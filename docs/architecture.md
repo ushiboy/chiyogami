@@ -40,4 +40,6 @@ docs/
 
 coreはDOM、OSファイルI/O、ネットワーク、MCPに依存しない。I/Oはアダプターで行う。Reactは編集データを二重管理せず、revisionと表示用スナップショットを購読する。Canvasは最近傍拡大を使用する。Wasm境界は領域単位のバッファ転送を基本とする。
 
-候補技術：wasm-bindgen、wasm-pack、serde、serde-wasm-bindgen、image、rmcp、clap、Vite、pnpm、Vitest、Playwright。バージョンは着手時に互換性を確認して固定する。
+採用済み：wasm-bindgen 0.2.130、wasm-pack 0.15.1（`--target web`、出力は `apps/web/src/wasm`、コミットしない）。webは生成されたESモジュールを `apps/web/src/editor/core.ts` から初期化して呼び、Viteにwasm用プラグインは追加しない。ビルド結果のwasmは静的アセットとして配信される。
+
+候補技術：serde、serde-wasm-bindgen、image、rmcp、clap、Playwright。バージョンは着手時に互換性を確認して固定する。

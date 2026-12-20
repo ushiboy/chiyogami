@@ -1,6 +1,6 @@
 # chiyogami
 
-A 2D graphics editor for retro-style game assets (sprites, tilesets, animations, backgrounds and tilemaps), for people and for external AI agents. A Rust core holds the editing rules and is used from a static web app through WebAssembly, from an MCP server and from a CLI. The repository is still a frame: nothing is implemented yet.
+A 2D graphics editor for retro-style game assets (sprites, tilesets, animations, backgrounds and tilemaps), for people and for external AI agents. A Rust core holds the editing rules and is used from a static web app through WebAssembly, from an MCP server and from a CLI. Development is at its first phase (P0): the web app draws one sprite through the Rust core; editing is not implemented yet.
 
 The requirements and the design are in [docs/](docs/README.md) (Japanese). [AGENTS.md](AGENTS.md) is how to work on the code, for people and agents alike.
 
@@ -29,11 +29,13 @@ pnpm install
 
 | Command      | What it does                                                                           |
 | ------------ | -------------------------------------------------------------------------------------- |
-| `pnpm dev`   | Start the web app's dev server                                                         |
-| `pnpm build` | Build the web app into `apps/web/dist`                                                 |
+| `pnpm dev`   | Build the wasm and start the web app's dev server                                      |
+| `pnpm build` | Build the wasm and the web app into `apps/web/dist`                                    |
 | `pnpm test`  | Run the Rust tests and the web app's tests (`test:rust`, `test:web`)                   |
 | `pnpm fmt`   | Format with rustfmt and oxfmt (`fmt:check` only checks)                                |
 | `pnpm lint`  | clippy (also for `wasm32-unknown-unknown`), oxlint and `tsc` (`lint:rust`, `lint:web`) |
+
+`pnpm build:wasm` builds `crates/editor-wasm` with wasm-pack into `apps/web/src/wasm` (not committed); `dev`, `build`, `test:web` and `lint:web` run it first.
 
 CI (`.github/workflows/check.yml`) runs `fmt:check`, `lint`, `test` and `build` on pushes to `main` and on pull requests. The actions it uses are pinned in `.github/workflows/actions.lock`; after changing a workflow, run `gh actions-lock` (the [gh-actions-lock](https://github.com/github/gh-actions-lock) extension) to update it.
 

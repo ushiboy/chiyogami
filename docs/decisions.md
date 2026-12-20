@@ -8,6 +8,8 @@
 - 完全なサーバーレスSPA、OSS（MIT）。
 - 開発資料は用途別Markdown。
 - プロジェクト名・リポジトリ名は chiyogami。
+- P0の検証コードは本体の骨格として残す。
+- Wasmのビルドは wasm-pack `--target web`（wasm-bindgen 0.2.130）。
 - 開発環境：Rust 1.100.1、Node 26.15.1、pnpm 12.30.1（`rust-toolchain.toml`、`mise.toml`）。TypeScriptの整形・静的解析は oxfmt・oxlint。
 
 ## これまでの議論に基づく設計方針

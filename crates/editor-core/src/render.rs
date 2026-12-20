@@ -1,0 +1,28 @@
+/// Turns a cel's palette indices into RGBA bytes, four per pixel in the same row-major order.
+/// Returns `None` when an index has no entry in `palette`.
+pub fn cel_to_rgba(pixels: &[u8], palette: &[[u8; 4]]) -> Option<Vec<u8>> {
+    pixels.iter().map(|&index| palette.get(usize::from(index)).copied()).collect::<Option<Vec<_>>>().map(|colors| colors.concat())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PALETTE: [[u8; 4]; 2] = [[0, 0, 0, 0], [0x33, 0x44, 0x55, 0xff]];
+
+    #[test]
+    fn each_pixel_takes_the_rgba_of_its_palette_entry() {
+        let rgba = cel_to_rgba(&[1, 0, 1], &PALETTE);
+
+        assert_eq!(
+            rgba,
+            Some(vec![0x33, 0x44, 0x55, 0xff, 0, 0, 0, 0, 0x33, 0x44, 0x55, 0xff]),
+            "every index is replaced by its palette colour, in row-major order",
+        );
+    }
+
+    #[test]
+    fn an_index_outside_the_palette_yields_no_image() {
+        assert_eq!(cel_to_rgba(&[0, 2], &PALETTE), None, "index 2 has no entry in a 2-colour palette");
+    }
+}
