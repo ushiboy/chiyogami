@@ -5,7 +5,7 @@
 
 リアルタイム：WebMCPまたは任意のローカルMCPブリッジがブラウザの同一Wasmインスタンスにコマンドを送る。UIに即時反映する。外部AIのネイティブWebMCP対応は前提にしない。
 
-P0の検証用に、ツール契約とは別に `render_cel`（pixels, palette → RGBAバイトのJSON配列）だけを、MCPとWebMCPの両方に同じ名前・同じ結果で公開している。WebMCPは `document.modelContext.registerTool` で登録する（仕様ドラフトの一部の記述にある `window.toolManager` は、ポリフィル・型定義・Chrome 159のいずれにもない）。WebMCPではツールのエラー内容が呼び出し側に届かないため、エラーの理由をAIに返す方法はツール契約で決める。下記の契約が入るときに置き換える。
+P0の検証用に、ツール契約とは別に `preview_cel`（width, pixels, palette → RGBA PNG）だけを、MCPとWebMCPの両方に同じ名前・同じPNGで公開している。MCPは画像コンテンツ（base64のPNG、`image/png`）で返す。WebMCPには画像の型がないため、MCPの画像コンテンツと同じ形のオブジェクト `{ type: "image", mimeType: "image/png", data }` を返し、ブラウザがJSON文字列にする。これはP0の検証用ツールの挙動で、ツール契約ではない。WebMCPの幅は、wasmへ渡すと2^32で折り返されるため、渡す前に1〜2^32−1の整数かを確かめる。WebMCPは `document.modelContext.registerTool` で登録する（仕様ドラフトの一部の記述にある `window.toolManager` は、ポリフィル・型定義・Chrome 159のいずれにもない）。WebMCPではツールのエラー内容が呼び出し側に届かないため、エラーの理由をAIに返す方法はツール契約で決める。下記の契約が入るときに置き換える。
 
 ## ツール契約案
 | ツール | 入力の概要 | 結果 |
@@ -25,7 +25,7 @@ P0の検証用に、ツール契約とは別に `render_cel`（pixels, palette �
 | undo / redo | expected_revision | revision |
 | export_asset | 対象ID,形式 | 出力情報 |
 
-更新ツールは対象IDとexpected_revisionを要求する方針。座標は整数、色はパレット番号。rowsは文字列または数値配列の明示的な形式を定義し、幅・高さを検証する。画像プレビューは通常MCPの画像コンテンツを候補とし、WebMCP側の画像返却可否は実機検証する。不可の場合はピクセル配列と別の閲覧経路を用意する。
+更新ツールは対象IDとexpected_revisionを要求する方針。座標は整数、色はパレット番号。rowsは文字列または数値配列の明示的な形式を定義し、幅・高さを検証する。画像プレビューは通常MCPの画像コンテンツを候補とする（P0の `preview_cel` で返せることは確認済み）。WebMCPは画像をJSON内のbase64として返せるが、ブラウザのエージェントがそれを画像として扱うかは未確認。扱わない場合はピクセル配列と別の閲覧経路を用意する。
 
 ## 共同編集
 ブラウザを状態の正本とし、操作キューで直列化。revision不一致は拒否し、AIに再取得を促す。人間のドラッグ中は外部更新を待機または拒否する。セッション選択、接続表示、切断、AI操作のUndoを提供する。

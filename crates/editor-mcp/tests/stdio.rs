@@ -1,5 +1,8 @@
 #![cfg(test)]
 
+use std::time::Duration;
+
+use base64::{Engine, engine::general_purpose::STANDARD};
 use rmcp::{
     RoleClient, ServiceExt,
     model::{CallToolRequestParams, CallToolResult},
@@ -7,28 +10,23 @@ use rmcp::{
     service::RunningService,
     transport::TokioChildProcess,
 };
-use std::time::Duration;
-
 use tokio::{process::Command, time::timeout};
 
 const RESPONSE_TIMEOUT: Duration = Duration::from_secs(10);
+const PALETTE: [[u8; 4]; 2] = [[0, 0, 0, 0], [0x33, 0x44, 0x55, 0xff]];
 
 async fn connect() -> RunningService<RoleClient, ()> {
     let transport = TokioChildProcess::new(Command::new(env!("CARGO_BIN_EXE_chiyogami-mcp"))).expect("spawn the server");
     within(().serve(transport)).await.expect("initialize over stdio")
 }
 
-async fn render_cel(client: &RunningService<RoleClient, ()>, pixels: &[u8]) -> CallToolResult {
-    let arguments = object!({ "pixels": pixels, "palette": [[0, 0, 0, 0], [0x33, 0x44, 0x55, 0xff]] });
-    within(client.call_tool(CallToolRequestParams::new("render_cel").with_arguments(arguments))).await.expect("call render_cel")
+async fn preview_cel(client: &RunningService<RoleClient, ()>, width: u32, pixels: &[u8]) -> CallToolResult {
+    let arguments = object!({ "width": width, "pixels": pixels, "palette": PALETTE });
+    within(client.call_tool(CallToolRequestParams::new("preview_cel").with_arguments(arguments))).await.expect("call preview_cel")
 }
 
 async fn within<T>(step: impl Future<Output = T>) -> T {
     timeout(RESPONSE_TIMEOUT, step).await.expect("the server answers within the timeout")
-}
-
-fn text_of(result: &CallToolResult) -> &str {
-    &result.content[0].as_text().expect("a text result").text
 }
 
 #[tokio::test]
@@ -41,29 +39,35 @@ async fn the_server_introduces_itself_as_chiyogami() {
 }
 
 #[tokio::test]
-async fn a_client_over_stdio_finds_the_render_cel_tool() {
+async fn a_client_over_stdio_finds_the_preview_cel_tool() {
     let client = connect().await;
 
     let tools = within(client.list_all_tools()).await.expect("list tools");
 
-    assert!(tools.iter().any(|tool| tool.name == "render_cel"), "render_cel is listed: {tools:?}");
+    assert!(tools.iter().any(|tool| tool.name == "preview_cel"), "preview_cel is listed: {tools:?}");
 }
 
 #[tokio::test]
-async fn render_cel_returns_the_rgba_the_core_makes() {
+async fn preview_cel_returns_the_png_the_core_makes_as_image_content() {
     let client = connect().await;
 
-    let result = render_cel(&client, &[1, 0]).await;
+    let result = preview_cel(&client, 2, &[1, 0, 0, 1]).await;
 
     assert_eq!(result.is_error, Some(false), "the call succeeds");
-    assert_eq!(text_of(&result), "[51,68,85,255,0,0,0,0]", "the RGBA bytes come back as a JSON array");
+    let image = result.content[0].as_image().expect("an image result");
+    assert_eq!(image.mime_type, "image/png", "the image is a PNG");
+    assert_eq!(
+        STANDARD.decode(&image.data).expect("base64 data"),
+        editor_core::cel_to_png(2, &[1, 0, 0, 1], &PALETTE).expect("the core encodes the cel"),
+        "the bytes are the core's PNG",
+    );
 }
 
 #[tokio::test]
-async fn render_cel_reports_an_index_outside_the_palette_as_a_tool_error() {
+async fn preview_cel_reports_a_cel_it_cannot_draw_as_a_tool_error() {
     let client = connect().await;
 
-    let result = render_cel(&client, &[2]).await;
+    let result = preview_cel(&client, 2, &[2, 0]).await;
 
     assert_eq!(result.is_error, Some(true), "the call is refused: {result:?}");
 }

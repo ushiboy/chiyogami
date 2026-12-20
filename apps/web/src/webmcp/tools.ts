@@ -1,9 +1,12 @@
-import { renderCel } from '../editor/core';
+import { celToPng } from '../editor/core';
 
-const BYTE_SCHEMA = { type: 'integer', minimum: 0, maximum: 255 } as const;
-const RENDER_CEL_INPUT_SCHEMA = {
+const BYTE_MAX = 0xff;
+const WASM_U32_MAX = 0xffff_ffff;
+const BYTE_SCHEMA = { type: 'integer', minimum: 0, maximum: BYTE_MAX } as const;
+const PREVIEW_CEL_INPUT_SCHEMA = {
   type: 'object',
   properties: {
+    width: { type: 'integer', minimum: 1, maximum: WASM_U32_MAX, description: 'Width of the cel in pixels' },
     pixels: {
       type: 'array',
       items: BYTE_SCHEMA,
@@ -15,7 +18,7 @@ const RENDER_CEL_INPUT_SCHEMA = {
       description: 'Palette entries as [r, g, b, a]',
     },
   },
-  required: ['pixels', 'palette'],
+  required: ['width', 'pixels', 'palette'],
 } as const;
 
 export function registerEditorTools(modelContext: WebMCP.ModelContext): () => void {
@@ -23,12 +26,14 @@ export function registerEditorTools(modelContext: WebMCP.ModelContext): () => vo
   modelContext
     .registerTool(
       {
-        name: 'render_cel',
-        description: "Turn a cel's palette indices into RGBA bytes, four per pixel",
-        inputSchema: RENDER_CEL_INPUT_SCHEMA,
-        execute: ({ pixels, palette }) => {
+        name: 'preview_cel',
+        description: 'Draw a cel as a PNG image to look at',
+        inputSchema: PREVIEW_CEL_INPUT_SCHEMA,
+        execute: ({ width, pixels, palette }) => {
+          if (!isWholeUpTo(WASM_U32_MAX, width)) throw new RangeError(`width is a whole number up to ${WASM_U32_MAX}`);
           if (!palette.every((entry) => entry.length === 4)) throw new RangeError('palette entries are [r, g, b, a]');
-          return Array.from(renderCel(toBytes(pixels), toBytes(palette.flat())));
+          const png = celToPng(width, toBytes(pixels), toBytes(palette.flat()));
+          return { type: 'image', mimeType: 'image/png', data: png.toBase64() };
         },
       },
       { signal: registration.signal },
@@ -38,8 +43,12 @@ export function registerEditorTools(modelContext: WebMCP.ModelContext): () => vo
 }
 
 function toBytes(values: readonly number[]): Uint8Array {
-  if (!values.every((value) => Number.isInteger(value) && value >= 0 && value <= 255)) {
-    throw new RangeError('values are integers from 0 to 255');
+  if (!values.every((value) => isWholeUpTo(BYTE_MAX, value))) {
+    throw new RangeError(`values are integers from 0 to ${BYTE_MAX}`);
   }
   return Uint8Array.from(values);
+}
+
+function isWholeUpTo(max: number, value: number): boolean {
+  return Number.isInteger(value) && value >= 0 && value <= max;
 }

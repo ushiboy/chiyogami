@@ -1,8 +1,9 @@
+use base64::{Engine, engine::general_purpose::STANDARD};
 use rmcp::{
     ServerHandler, ServiceExt,
     handler::server::wrapper::Parameters,
-    model::{Implementation, ServerCapabilities, ServerConfig},
-    schemars, serde_json, tool, tool_handler, tool_router,
+    model::{ContentBlock, Implementation, ServerCapabilities, ServerConfig},
+    schemars, tool, tool_handler, tool_router,
     transport::stdio,
 };
 use serde::Deserialize;
@@ -12,11 +13,11 @@ struct EditorServer;
 
 #[tool_router]
 impl EditorServer {
-    #[tool(description = "Turn a cel's palette indices into RGBA bytes, four per pixel")]
-    fn render_cel(&self, Parameters(RenderCelRequest { pixels, palette }): Parameters<RenderCelRequest>) -> Result<String, String> {
-        editor_core::cel_to_rgba(&pixels, &palette)
-            .map(|rgba| serde_json::Value::from(rgba).to_string())
-            .ok_or_else(|| "a pixel's index is outside the palette".to_owned())
+    #[tool(description = "Draw a cel as a PNG image to look at")]
+    fn preview_cel(&self, Parameters(PreviewCelRequest { width, pixels, palette }): Parameters<PreviewCelRequest>) -> Result<ContentBlock, String> {
+        editor_core::cel_to_png(width, &pixels, &palette)
+            .map(|png| ContentBlock::image(STANDARD.encode(png), "image/png"))
+            .ok_or_else(|| "the pixels must fill rows of width and every index must be in the palette".to_owned())
     }
 }
 
@@ -28,7 +29,9 @@ impl ServerHandler for EditorServer {
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
-struct RenderCelRequest {
+struct PreviewCelRequest {
+    #[schemars(description = "Width of the cel in pixels")]
+    width: u32,
     #[schemars(description = "Palette indices of the cel, row-major from the top-left")]
     pixels: Vec<u8>,
     #[schemars(description = "Palette entries as [r, g, b, a]")]

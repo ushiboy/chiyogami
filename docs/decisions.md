@@ -11,14 +11,16 @@
 - P0の検証コードは本体の骨格として残す。
 - Wasmのビルドは wasm-pack `--target web`。
 - 利用者に見える名前はプロジェクト名に揃える：CLIは `chiyogami`、MCPサーバーはバイナリ `chiyogami-mcp`、`serverInfo.name` は `chiyogami`。crate名は `editor-*` のまま。
-- P0のMCP検証は接続確認のみとし、ツール契約やPNGは決めない（検証用ツール `render_cel` を1つ公開）。
+- P0のMCP検証は接続確認のみとし、ツール契約は決めない（検証用ツールは1つ。画像プレビューの検証で `render_cel` を `preview_cel` に置き換えた）。
+- PNGの書き出しはcoreで png クレートを使う。
+- P0の検証用ツールのWebMCPの返り値は、MCPの画像コンテンツと同じ形 `{ type, mimeType, data }` とする（P0の挙動であり、ツール契約ではない）。
 - 開発環境：Rust 1.100.1、Node 26.15.1、pnpm 12.30.1（`rust-toolchain.toml`、`mise.toml`）。TypeScriptの整形・静的解析は oxfmt・oxlint。
 
 ## これまでの議論に基づく設計方針
 Pure Rustコア、Wasm、React/TypeScript、Canvas 2D、通常MCP・WebMCP・CLI、インデックスカラー、IndexedDBとJSON保存。静的SPAと任意のローカルブリッジを分離する。
 
 ## 本資料で追加した設計案（承認・検証対象）
-透明インデックス0、単一画像パレットから開始、安定ID、revisionによる楽観的競合制御、バッチ原子性、行優先データ、初期RGBA PNG、固定セルシート、UI配置、フェーズ順序。NPC等のゲームロジックは対象外、衝突情報は保留。
+透明インデックス0、単一画像パレットから開始、安定ID、revisionによる楽観的競合制御、バッチ原子性、行優先データ、初期RGBA PNG、固定セルシート（初期RGBA PNGはP0で `cel_to_png` として実装済み、承認待ち）、UI配置、フェーズ順序。NPC等のゲームロジックは対象外、衝突情報は保留。
 
 ## 未決事項
 | 項目 | 判断時期 |

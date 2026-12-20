@@ -3,6 +3,7 @@
 import { installWebMCP } from '@w3c/webmcp-polyfill';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 
+import { celToPng } from '../editor/core';
 import { registerEditorTools } from './tools';
 
 const PALETTE = [
@@ -21,13 +22,13 @@ function modelContext(): WebMCP.ModelContext {
   return context;
 }
 
-async function renderCelTool(): Promise<WebMCP.Tool | undefined> {
-  return (await modelContext().getTools()).find((tool) => tool.name === 'render_cel');
+async function previewCelTool(): Promise<WebMCP.Tool | undefined> {
+  return (await modelContext().getTools()).find((tool) => tool.name === 'preview_cel');
 }
 
-async function callRenderCel(input: object): Promise<string> {
-  const tool = await renderCelTool();
-  if (!tool) throw new Error('render_cel is registered');
+async function callPreviewCel(input: object): Promise<string> {
+  const tool = await previewCelTool();
+  if (!tool) throw new Error('preview_cel is registered');
   return modelContext().executeTool(tool, input);
 }
 
@@ -37,31 +38,45 @@ describe('registerEditorTools', () => {
     return registerEditorTools(modelContext());
   });
 
-  it('lets an agent find render_cel on the page', async () => {
-    expect(await renderCelTool()).toBeDefined();
+  it('lets an agent find preview_cel on the page', async () => {
+    expect(await previewCelTool()).toBeDefined();
   });
 
-  it('returns the RGBA the wasm core makes, as the MCP server does', async () => {
-    expect(await callRenderCel({ pixels: [1, 0], palette: PALETTE })).toBe('[51,68,85,255,0,0,0,0]');
+  it("returns the wasm core's PNG in the shape of MCP image content", async () => {
+    const png = celToPng(2, new Uint8Array([1, 0, 0, 1]), new Uint8Array(PALETTE.flat()));
+
+    expect(JSON.parse(await callPreviewCel({ width: 2, pixels: [1, 0, 0, 1], palette: PALETTE }))).toEqual({
+      type: 'image',
+      mimeType: 'image/png',
+      data: png.toBase64(),
+    });
   });
 
   it('rejects an index outside the palette', async () => {
-    await expect(callRenderCel({ pixels: [2], palette: PALETTE })).rejects.toThrow();
+    await expect(callPreviewCel({ width: 1, pixels: [2], palette: PALETTE })).rejects.toThrow();
   });
 
   it('rejects a value that is not a byte instead of wrapping it', async () => {
-    await expect(callRenderCel({ pixels: [257], palette: PALETTE })).rejects.toThrow();
+    await expect(callPreviewCel({ width: 1, pixels: [257], palette: PALETTE })).rejects.toThrow();
+  });
+
+  it.each([1.5, 2 ** 32 + 1, -(2 ** 32) + 1])('rejects a width of %d instead of wrapping it', async (width) => {
+    await expect(callPreviewCel({ width, pixels: [1], palette: PALETTE })).rejects.toThrow();
+  });
+
+  it('rejects a palette entry that is not [r, g, b, a]', async () => {
+    await expect(callPreviewCel({ width: 1, pixels: [0], palette: [[0, 0, 0]] })).rejects.toThrow();
   });
 });
 
 describe('unregistering', () => {
-  it('removes render_cel from the page', async () => {
+  it('removes preview_cel from the page', async () => {
     installPolyfill();
     const unregister = registerEditorTools(modelContext());
-    await expect.poll(renderCelTool).toBeDefined();
+    await expect.poll(previewCelTool).toBeDefined();
 
     unregister();
 
-    await expect.poll(renderCelTool).toBeUndefined();
+    await expect.poll(previewCelTool).toBeUndefined();
   });
 });
