@@ -19,6 +19,6 @@ describe('renderCel', () => {
   });
 
   it('refuses an index outside the palette', () => {
-    expect(() => renderCel(new Uint8Array([2]), PALETTE)).toThrow();
+    expect(() => renderCel(new Uint8Array([2]), PALETTE)).toThrow(/outside the palette/);
   });
 });

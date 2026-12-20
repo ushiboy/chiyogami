@@ -42,4 +42,6 @@ coreはDOM、OSファイルI/O、ネットワーク、MCPに依存しない。I/
 
 採用済み：wasm-bindgen 0.2.130、wasm-pack 0.15.1（`--target web`、出力は `apps/web/src/wasm`、コミットしない）。webは生成されたESモジュールを `apps/web/src/editor/core.ts` から初期化して呼び、Viteにwasm用プラグインは追加しない。ビルド結果のwasmは静的アセットとして配信される。
 
-候補技術：serde、serde-wasm-bindgen、image、rmcp、clap、Playwright。バージョンは着手時に互換性を確認して固定する。
+serde（MCPの引数）。Vite、pnpm、Vitestはリポジトリ作成時から使用。MCPはrmcp 3.16.0（既定featureを外し `macros`・`server`・`transport-io` のみ。chronoはRUSTSEC-2026-0543のため入れない）とtokioのシングルスレッドランタイム。テストはrmcpのクライアント（`client`・`transport-child-process`）でビルド済みバイナリを子プロセスとして起動する。
+
+候補技術：serde-wasm-bindgen、image、clap、Playwright。バージョンは着手時に互換性を確認して固定する。

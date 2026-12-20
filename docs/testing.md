@@ -7,7 +7,7 @@
 | Wasm | Vitest（実際のwasmビルドを読み込む） | REQ-008：ネイティブとWasmの同一入力結果 |
 | UI | Vitest | REQ-009,010,024,025：座標変換、操作、状態通知 |
 | E2E | Playwright | REQ-008〜011,026：描画、保存復元、静的配信 |
-| MCP/CLI | プロトコル統合テスト | REQ-012〜016,028：ツール契約、競合、エラー |
+| MCP/CLI | プロトコル統合テスト（`crates/editor-mcp/tests`：rmcpクライアントがバイナリをstdioで起動） | REQ-012〜016,028：ツール契約、競合、エラー |
 | VRT | Playwright | Canvas・タイムライン・マップの代表画面 |
 
 ## 重要ケース

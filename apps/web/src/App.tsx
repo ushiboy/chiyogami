@@ -28,11 +28,13 @@ export function App() {
 
   useEffect(() => {
     let isCancelled = false;
-    loadCore().then(() => {
-      const context = canvasRef.current?.getContext('2d');
-      if (isCancelled || !context) return;
-      context.putImageData(new ImageData(renderCel(SPRITE, PALETTE), SPRITE_SIZE_PX), 0, 0);
-    }, console.error);
+    loadCore()
+      .then(() => {
+        const context = canvasRef.current?.getContext('2d');
+        if (isCancelled || !context) return;
+        context.putImageData(new ImageData(renderCel(SPRITE, PALETTE), SPRITE_SIZE_PX), 0, 0);
+      })
+      .catch(console.error);
     return () => {
       isCancelled = true;
     };

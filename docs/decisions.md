@@ -9,7 +9,9 @@
 - 開発資料は用途別Markdown。
 - プロジェクト名・リポジトリ名は chiyogami。
 - P0の検証コードは本体の骨格として残す。
-- Wasmのビルドは wasm-pack `--target web`（wasm-bindgen 0.2.130）。
+- Wasmのビルドは wasm-pack `--target web`。
+- 利用者に見える名前はプロジェクト名に揃える：CLIは `chiyogami`、MCPサーバーはバイナリ `chiyogami-mcp`、`serverInfo.name` は `chiyogami`。crate名は `editor-*` のまま。
+- P0のMCP検証は接続確認のみとし、ツール契約やPNGは決めない（検証用ツール `render_cel` を1つ公開）。
 - 開発環境：Rust 1.100.1、Node 26.15.1、pnpm 12.30.1（`rust-toolchain.toml`、`mise.toml`）。TypeScriptの整形・静的解析は oxfmt・oxlint。
 
 ## これまでの議論に基づく設計方針
@@ -30,4 +32,4 @@ Pure Rustコア、Wasm、React/TypeScript、Canvas 2D、通常MCP・WebMCP・CLI
 | マップJSON互換性・オートタイル規則 | P4/P5 |
 | 依存ライブラリのバージョン | 各フェーズ着手時 |
 
-本資料作成時点では実装、性能測定、外部AI接続検証は行っていない。WebMCPの仕様やブリッジの動作は最新の公式資料とPoCで確認する。未検証のAPIを確定仕様として扱わない。
+性能測定は未実施。実装と外部AI接続検証はP0で一部実施した（結果はroadmap）。WebMCPの仕様やブリッジの動作は最新の公式資料とPoCで確認する。未検証のAPIを確定仕様として扱わない。
