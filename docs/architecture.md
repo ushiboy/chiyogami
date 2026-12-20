@@ -1,0 +1,43 @@
+# アーキテクチャ
+
+```mermaid
+flowchart TD
+ UI[React UI] --> Session[Browser session adapter]
+ WM[WebMCP] --> Session
+ Bridge[Optional local MCP bridge] --> Session
+ Session --> WASM[editor-wasm]
+ WASM --> Core[editor-core]
+ CLI[editor-cli] --> Core
+ MCP[editor-mcp independent mode] --> Core
+ Session --> IDB[IndexedDB]
+```
+
+図のCoreは共通ソースを示す。ブラウザとネイティブでメモリを共有しない。リアルタイムモードではブラウザの既存セッションに操作を転送し、ネイティブ側で別の編集状態を持たない。
+
+## リポジトリ案
+```text
+Cargo.toml
+pnpm-workspace.yaml
+crates/
+  editor-core/
+  editor-wasm/
+  editor-mcp/
+  editor-cli/
+apps/web/
+  src/components/
+  src/editor/
+  src/webmcp/
+docs/
+```
+
+| モジュール | 責務 |
+|---|---|
+| core | モデル、編集コマンド、検証、履歴、レンダリング用RGBA、形式変換 |
+| wasm | wasm-bindgen、型変換、エラー変換 |
+| mcp | ツール定義、stdio、独立編集、任意のセッション転送 |
+| cli | ファイル操作、一括変換、検証 |
+| web | React、Canvas 2D、入力、IndexedDB、WebMCP登録 |
+
+coreはDOM、OSファイルI/O、ネットワーク、MCPに依存しない。I/Oはアダプターで行う。Reactは編集データを二重管理せず、revisionと表示用スナップショットを購読する。Canvasは最近傍拡大を使用する。Wasm境界は領域単位のバッファ転送を基本とする。
+
+候補技術：wasm-bindgen、wasm-pack、serde、serde-wasm-bindgen、image、rmcp、clap、Vite、pnpm、Vitest、Playwright。バージョンは着手時に互換性を確認して固定する。

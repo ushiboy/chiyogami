@@ -1,0 +1,23 @@
+{
+  "name": "chiyogami",
+  "version": "0.0.1",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "dev": "pnpm --filter web dev",
+    "build": "pnpm --filter web build",
+    "test": "pnpm test:rust && pnpm test:web",
+    "test:rust": "cargo test --workspace",
+    "test:web": "pnpm --filter web test",
+    "fmt": "cargo fmt --all && oxfmt",
+    "fmt:check": "cargo fmt --all --check && oxfmt --check",
+    "lint": "pnpm lint:rust && pnpm lint:web",
+    "lint:rust": "cargo clippy --workspace --all-targets -q -- -D warnings && cargo clippy -p editor-core -p editor-wasm --target wasm32-unknown-unknown -q -- -D warnings",
+    "lint:web": "oxlint --deny-warnings && pnpm --filter web typecheck"
+  },
+  "devDependencies": {
+    "oxfmt": "0.83.0",
+    "oxlint": "1.98.0"
+  }
+}

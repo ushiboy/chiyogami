@@ -1,0 +1,7 @@
+node_modules
+dist
+target
+apps/web/src/wasm
+*.tsbuildinfo
+.claude/worktrees
+.claude/settings.local.json

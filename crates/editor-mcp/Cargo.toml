@@ -1,0 +1,10 @@
+[package]
+name = "editor-mcp"
+description = "MCP server editing projects with editor-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

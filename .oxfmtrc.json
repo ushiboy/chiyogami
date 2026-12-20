@@ -1,0 +1,9 @@
+{
+  "$schema": "./node_modules/oxfmt/configuration_schema.json",
+  "printWidth": 120,
+  "singleQuote": true,
+  "trailingComma": "all",
+  "semi": true,
+  "sortImports": {},
+  "ignorePatterns": ["docs/**", "pnpm-lock.yaml", ".github/workflows/actions.lock"]
+}
