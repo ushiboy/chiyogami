@@ -5,7 +5,7 @@
 | Rust単体 | cargo test | REQ-001〜007,022,027：描画、履歴、制約、形式 |
 | Rust統合 | cargo test | REQ-017〜021：フレーム、タイル参照、マップ |
 | Wasm | Vitest（実際のwasmビルドを読み込む） | REQ-008：ネイティブとWasmの同一入力結果 |
-| UI | Vitest | REQ-009,010,024,025：座標変換、操作、状態通知 |
+| UI | Vitest（DOMが要るものはjsdom、WebMCPはポリフィル） | REQ-009,010,024,025：座標変換、操作、状態通知 |
 | E2E | Playwright | REQ-008〜011,026：描画、保存復元、静的配信 |
 | MCP/CLI | プロトコル統合テスト（`crates/editor-mcp/tests`：rmcpクライアントがバイナリをstdioで起動） | REQ-012〜016,028：ツール契約、競合、エラー |
 | VRT | Playwright | Canvas・タイムライン・マップの代表画面 |

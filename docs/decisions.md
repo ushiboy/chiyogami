@@ -23,7 +23,7 @@ Pure Rustコア、Wasm、React/TypeScript、Canvas 2D、通常MCP・WebMCP・CLI
 ## 未決事項
 | 項目 | 判断時期 |
 |---|---|
-| WebMCP API・対応ブラウザ・Claude/Codex互換性 | P0 |
+| WebMCP API・対応ブラウザ・Claude/Codex互換性（API面はP0でChrome 159の `document.modelContext` を確認済み。エージェントからの呼び出しと他ブラウザは未） | P0 |
 | ローカルブリッジの方式と認証 | P0/P5 |
 | パレットバンク・透明色の厳密な実機制約 | P4 |
 | 最大画像/マップサイズ・履歴容量・性能目標 | P0/P1 |

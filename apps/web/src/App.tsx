@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 
 import { loadCore, renderCel } from './editor/core';
+import { registerEditorTools } from './webmcp/tools';
 
 const SPRITE_SIZE_PX = 8;
 const ZOOM = 32;
@@ -28,15 +29,20 @@ export function App() {
 
   useEffect(() => {
     let isCancelled = false;
+    let unregisterTools = () => {};
     loadCore()
       .then(() => {
+        if (isCancelled) return;
+        const modelContext = document.modelContext;
+        if (modelContext) unregisterTools = registerEditorTools(modelContext);
         const context = canvasRef.current?.getContext('2d');
-        if (isCancelled || !context) return;
+        if (!context) return;
         context.putImageData(new ImageData(renderCel(SPRITE, PALETTE), SPRITE_SIZE_PX), 0, 0);
       })
       .catch(console.error);
     return () => {
       isCancelled = true;
+      unregisterTools();
     };
   }, []);
 

@@ -5,7 +5,7 @@
 
 リアルタイム：WebMCPまたは任意のローカルMCPブリッジがブラウザの同一Wasmインスタンスにコマンドを送る。UIに即時反映する。外部AIのネイティブWebMCP対応は前提にしない。
 
-P0の検証用に、ツール契約とは別に `render_cel`（pixels, palette → RGBAバイトのJSON配列）だけを公開している。下記の契約が入るときに置き換える。
+P0の検証用に、ツール契約とは別に `render_cel`（pixels, palette → RGBAバイトのJSON配列）だけを、MCPとWebMCPの両方に同じ名前・同じ結果で公開している。WebMCPは `document.modelContext.registerTool` で登録する（仕様ドラフトの一部の記述にある `window.toolManager` は、ポリフィル・型定義・Chrome 159のいずれにもない）。WebMCPではツールのエラー内容が呼び出し側に届かないため、エラーの理由をAIに返す方法はツール契約で決める。下記の契約が入るときに置き換える。
 
 ## ツール契約案
 | ツール | 入力の概要 | 結果 |
