@@ -26,12 +26,12 @@ Pure Rustコア、Wasm、React/TypeScript、Canvas 2D、通常MCP・WebMCP・CLI
 ## 未決事項
 | 項目 | 判断時期 |
 |---|---|
-| WebMCP API・対応ブラウザ・Claude/Codex互換性（API面はP0でChrome 159の `document.modelContext` を確認済み。エージェントからの呼び出しと他ブラウザは未） | P0 |
+| WebMCP API・対応ブラウザ・Claude/Codex互換性（API面はP0でChrome 159の `document.modelContext` を確認済み。Claude Code・Codex CLIからはchiyogami-mcp経由（stdioとブリッジ）で呼べることを確認済み。ブラウザのエージェントからWebMCPを直接呼ぶことと他ブラウザは未） | P0/P2 |
 | パレットバンク・透明色の厳密な実機制約 | P4 |
-| 最大画像/マップサイズ・履歴容量・性能目標 | P0/P1 |
+| 最大画像/マップサイズ・履歴容量・性能目標 | P1 |
 | 正式JSONスキーマと拡張子 | P1 |
 | UIデザイン・ショートカット | P2 |
 | マップJSON互換性・オートタイル規則 | P4/P5 |
 | 依存ライブラリのバージョン | 各フェーズ着手時 |
 
-性能測定は未実施。実装と外部AI接続検証はP0で一部実施した（結果はroadmap）。WebMCPの仕様やブリッジの動作は最新の公式資料とPoCで確認する。未検証のAPIを確定仕様として扱わない。
+性能測定は未実施（P1で行う）。実装と外部AI接続検証はP0で実施した（結果と残りはroadmap）。WebMCPの仕様やブリッジの動作は最新の公式資料とPoCで確認する。未検証のAPIを確定仕様として扱わない。
