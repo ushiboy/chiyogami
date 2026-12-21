@@ -1,7 +1,9 @@
+use crate::model::palette_entry;
+
 /// Turns a cel's palette indices into RGBA bytes, four per pixel in the same row-major order.
 /// Returns `None` when an index has no entry in `palette`.
 pub fn cel_to_rgba(pixels: &[u8], palette: &[[u8; 4]]) -> Option<Vec<u8>> {
-    pixels.iter().map(|&index| palette.get(usize::from(index)).copied()).collect::<Option<Vec<_>>>().map(|colors| colors.concat())
+    pixels.iter().map(|&index| palette_entry(palette, index)).collect::<Option<Vec<_>>>().map(Vec::into_flattened)
 }
 
 #[cfg(test)]
@@ -19,6 +21,11 @@ mod tests {
             Some(vec![0xaa, 0xbb, 0xcc, 0x80, 0, 0, 0, 0, 0x33, 0x44, 0x55, 0xff]),
             "every index is replaced by its palette colour, in row-major order",
         );
+    }
+
+    #[test]
+    fn a_raw_cel_keeps_an_opaque_palette_entry_zero() {
+        assert_eq!(cel_to_rgba(&[0], &[[1, 2, 3, 255]]), Some(vec![1, 2, 3, 255]), "the raw preview uses the supplied alpha");
     }
 
     #[test]

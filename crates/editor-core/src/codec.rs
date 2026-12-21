@@ -1,11 +1,13 @@
-use crate::cel_to_rgba;
+use crate::{cel_to_rgba, model::pixel_count};
 
 /// Encodes a cel as an 8-bit RGBA PNG `width` pixels wide, with as many rows as `pixels` fills.
 /// Returns `None` when `width` is zero, `pixels` is empty or does not fill whole rows, or an index has no entry in `palette`.
 pub fn cel_to_png(width: u32, pixels: &[u8], palette: &[[u8; 4]]) -> Option<Vec<u8>> {
-    let columns = usize::try_from(width).ok().filter(|&columns| columns > 0)?;
-    let rows = Some(pixels.len() / columns).filter(|&rows| rows > 0 && rows * columns == pixels.len())?;
+    let rows = pixels.len().checked_div(usize::try_from(width).ok()?)?;
     let height = u32::try_from(rows).ok()?;
+    if pixel_count(width, height).ok()? != pixels.len() {
+        return None;
+    }
     let rgba = cel_to_rgba(pixels, palette)?;
 
     let mut png = Vec::new();
