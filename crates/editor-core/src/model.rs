@@ -44,12 +44,16 @@ impl Project {
         &self.image.frame.cel.pixels
     }
 
-    pub(crate) fn pixel_mut(&mut self, x: u32, y: u32) -> Result<(usize, &mut u8), EditorError> {
-        if x >= self.width() || y >= self.height() {
-            return Err(EditorError::OutsideImage);
-        }
-        let position = usize::try_from(u64::from(y) * u64::from(self.width()) + u64::from(x)).map_err(|_| EditorError::ResourceLimit)?;
-        Ok((position, &mut self.image.frame.cel.pixels[position]))
+    pub(crate) fn contains(&self, (x, y): (u32, u32)) -> bool {
+        x < self.width() && y < self.height()
+    }
+
+    pub(crate) fn position(&self, (x, y): (u32, u32)) -> usize {
+        (y * self.width() + x) as usize
+    }
+
+    pub(crate) fn pixels_mut(&mut self) -> &mut [u8] {
+        &mut self.image.frame.cel.pixels
     }
 }
 
