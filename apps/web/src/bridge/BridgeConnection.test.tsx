@@ -1,0 +1,131 @@
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+// @vitest-environment jsdom
+import { StrictMode } from 'react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+import { EDITOR_TOOLS } from '../webmcp/tools';
+import { BridgeConnection } from './BridgeConnection';
+import { type BridgeEvents, connectBridge } from './connectBridge';
+
+vi.mock('./connectBridge', { spy: true });
+
+const CODE = '50123-f00d';
+const STORED_CODE_KEY = 'chiyogami.bridgeCode';
+
+function connectedWith(code: string) {
+  const disconnect = vi.fn();
+  let events: BridgeEvents | undefined;
+  vi.mocked(connectBridge).mockImplementationOnce((given, _tools, givenEvents) => {
+    expect(given).toBe(code);
+    events = givenEvents;
+    return disconnect;
+  });
+  return {
+    disconnect,
+    open: () => act(() => events?.onOpen()),
+    close: () => act(() => events?.onClose()),
+  };
+}
+
+function pasteAndConnect(code: string) {
+  fireEvent.change(screen.getByRole('textbox', { name: 'Connection code' }), { target: { value: code } });
+  fireEvent.click(screen.getByRole('button', { name: 'Connect' }));
+}
+
+afterEach(() => {
+  cleanup();
+  sessionStorage.clear();
+  vi.mocked(connectBridge).mockClear();
+});
+
+describe('BridgeConnection', () => {
+  it('connects with a pasted code, lends the editor tools and says when it is connected', () => {
+    const bridge = connectedWith(CODE);
+    render(<BridgeConnection />);
+
+    pasteAndConnect(CODE);
+    bridge.open();
+
+    expect(connectBridge).toHaveBeenCalledWith(CODE, EDITOR_TOOLS, expect.anything());
+    expect(screen.getByText('Connected to chiyogami-mcp')).toBeDefined();
+  });
+
+  it('connects again with the same code after the page reloads', () => {
+    const bridge = connectedWith(CODE);
+    sessionStorage.setItem(STORED_CODE_KEY, CODE);
+
+    render(<BridgeConnection />);
+    bridge.open();
+
+    expect(screen.getByText('Connected to chiyogami-mcp')).toBeDefined();
+  });
+
+  it('disconnects on request and forgets the code', () => {
+    const bridge = connectedWith(CODE);
+    render(<BridgeConnection />);
+    pasteAndConnect(CODE);
+    bridge.open();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Disconnect' }));
+    bridge.close();
+
+    expect(bridge.disconnect).toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Connect' })).toBeDefined();
+    expect(sessionStorage.getItem(STORED_CODE_KEY)).toBeNull();
+  });
+
+  it('shows that chiyogami-mcp went away and forgets its code', () => {
+    const bridge = connectedWith(CODE);
+    render(<BridgeConnection />);
+    pasteAndConnect(CODE);
+    bridge.open();
+
+    bridge.close();
+
+    expect(screen.getByRole('button', { name: 'Connect' })).toBeDefined();
+    expect(sessionStorage.getItem(STORED_CODE_KEY)).toBeNull();
+  });
+
+  it('keeps the code when the page itself goes away, so a reload connects again', () => {
+    const bridge = connectedWith(CODE);
+    const { unmount } = render(<BridgeConnection />);
+    pasteAndConnect(CODE);
+    bridge.open();
+
+    unmount();
+    bridge.close();
+
+    expect(bridge.disconnect).toHaveBeenCalled();
+    expect(sessionStorage.getItem(STORED_CODE_KEY)).toBe(CODE);
+  });
+
+  it('ignores a connection it already replaced when that one closes late, as after StrictMode or a hot update', () => {
+    sessionStorage.setItem(STORED_CODE_KEY, CODE);
+    const replaced = connectedWith(CODE);
+    const current = connectedWith(CODE);
+
+    render(
+      <StrictMode>
+        <BridgeConnection />
+      </StrictMode>,
+    );
+    current.open();
+    replaced.close();
+
+    expect(replaced.disconnect).toHaveBeenCalled();
+    expect(screen.getByText('Connected to chiyogami-mcp')).toBeDefined();
+    expect(sessionStorage.getItem(STORED_CODE_KEY)).toBe(CODE);
+  });
+
+  it('says what is wrong with a code that is not a connection code', () => {
+    vi.mocked(connectBridge).mockImplementationOnce(() => {
+      throw new RangeError('a connection code is a port, a hyphen and a token');
+    });
+    render(<BridgeConnection />);
+
+    pasteAndConnect('hello');
+
+    expect(screen.getByRole('alert').textContent).toMatch(/port, a hyphen and a token/);
+    expect(sessionStorage.getItem(STORED_CODE_KEY)).toBeNull();
+  });
+});

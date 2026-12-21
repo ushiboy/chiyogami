@@ -1,5 +1,6 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
+import { BridgeConnection } from './bridge/BridgeConnection';
 import { loadCore, renderCel } from './editor/core';
 import { registerEditorTools } from './webmcp/tools';
 
@@ -26,6 +27,7 @@ const PALETTE = new Uint8Array([
 
 export function App() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const [isCoreLoaded, setIsCoreLoaded] = useState(false);
 
   useEffect(() => {
     let isCancelled = false;
@@ -33,6 +35,7 @@ export function App() {
     loadCore()
       .then(() => {
         if (isCancelled) return;
+        setIsCoreLoaded(true);
         const modelContext = document.modelContext;
         if (modelContext) unregisterTools = registerEditorTools(modelContext);
         const context = canvasRef.current?.getContext('2d');
@@ -56,6 +59,7 @@ export function App() {
         height={SPRITE_SIZE_PX}
         style={{ width: SPRITE_SIZE_PX * ZOOM, height: SPRITE_SIZE_PX * ZOOM, imageRendering: 'pixelated' }}
       />
+      {isCoreLoaded && <BridgeConnection />}
     </main>
   );
 }

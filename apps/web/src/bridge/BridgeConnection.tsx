@@ -1,0 +1,80 @@
+import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react';
+
+import { EDITOR_TOOLS } from '../webmcp/tools';
+import { connectBridge, messageOf } from './connectBridge';
+
+const STORED_CODE_KEY = 'chiyogami.bridgeCode';
+const NOT_CONNECTED = () => {};
+
+type Connection = { kind: 'disconnected'; problem?: string } | { kind: 'connecting' } | { kind: 'connected' };
+
+export function BridgeConnection() {
+  const [storedCode] = useState(() => sessionStorage.getItem(STORED_CODE_KEY));
+  const [connection, setConnection] = useState<Connection>(
+    storedCode ? { kind: 'connecting' } : { kind: 'disconnected' },
+  );
+  const [code, setCode] = useState('');
+  const disconnectCurrent = useRef(NOT_CONNECTED);
+
+  const open = useCallback((codeToUse: string) => {
+    const disconnect = connectBridge(codeToUse, EDITOR_TOOLS, {
+      onOpen: () => {
+        if (disconnectCurrent.current === disconnect) setConnection({ kind: 'connected' });
+      },
+      onClose: () => {
+        if (disconnectCurrent.current !== disconnect) return;
+        disconnectCurrent.current = NOT_CONNECTED;
+        sessionStorage.removeItem(STORED_CODE_KEY);
+        setConnection({ kind: 'disconnected' });
+      },
+    });
+    disconnectCurrent.current = disconnect;
+    sessionStorage.setItem(STORED_CODE_KEY, codeToUse);
+  }, []);
+
+  useEffect(() => {
+    if (storedCode) open(storedCode);
+    return () => {
+      const disconnect = disconnectCurrent.current;
+      disconnectCurrent.current = NOT_CONNECTED;
+      disconnect();
+    };
+  }, [open, storedCode]);
+
+  function onSubmit(event: FormEvent) {
+    event.preventDefault();
+    try {
+      open(code);
+      setConnection({ kind: 'connecting' });
+    } catch (error) {
+      setConnection({ kind: 'disconnected', problem: messageOf(error) });
+    }
+  }
+
+  switch (connection.kind) {
+    case 'disconnected':
+      return (
+        <form onSubmit={onSubmit}>
+          <label>
+            Connection code <input value={code} onChange={(event) => setCode(event.target.value)} />
+          </label>
+          <button type="submit">Connect</button>
+          {connection.problem && <p role="alert">{connection.problem}</p>}
+        </form>
+      );
+    case 'connecting':
+    case 'connected':
+      return (
+        <p>
+          {connection.kind === 'connected' ? 'Connected to chiyogami-mcp' : 'Connecting…'}{' '}
+          <button type="button" onClick={() => disconnectCurrent.current()}>
+            Disconnect
+          </button>
+        </p>
+      );
+    default: {
+      const unreachable: never = connection;
+      return unreachable;
+    }
+  }
+}

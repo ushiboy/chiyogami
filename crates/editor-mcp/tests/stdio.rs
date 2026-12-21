@@ -1,37 +1,24 @@
 #![cfg(test)]
 
-use std::time::Duration;
+mod common;
 
 use base64::{Engine, engine::general_purpose::STANDARD};
+use common::{Client, connect, within};
 use rmcp::{
-    RoleClient, ServiceExt,
     model::{CallToolRequestParams, CallToolResult},
     object,
-    service::RunningService,
-    transport::TokioChildProcess,
 };
-use tokio::{process::Command, time::timeout};
 
-const RESPONSE_TIMEOUT: Duration = Duration::from_secs(10);
 const PALETTE: [[u8; 4]; 2] = [[0, 0, 0, 0], [0x33, 0x44, 0x55, 0xff]];
 
-async fn connect() -> RunningService<RoleClient, ()> {
-    let transport = TokioChildProcess::new(Command::new(env!("CARGO_BIN_EXE_chiyogami-mcp"))).expect("spawn the server");
-    within(().serve(transport)).await.expect("initialize over stdio")
-}
-
-async fn preview_cel(client: &RunningService<RoleClient, ()>, width: u32, pixels: &[u8]) -> CallToolResult {
+async fn preview_cel(client: &Client, width: u32, pixels: &[u8]) -> CallToolResult {
     let arguments = object!({ "width": width, "pixels": pixels, "palette": PALETTE });
     within(client.call_tool(CallToolRequestParams::new("preview_cel").with_arguments(arguments))).await.expect("call preview_cel")
 }
 
-async fn within<T>(step: impl Future<Output = T>) -> T {
-    timeout(RESPONSE_TIMEOUT, step).await.expect("the server answers within the timeout")
-}
-
 #[tokio::test]
 async fn the_server_introduces_itself_as_chiyogami() {
-    let client = connect().await;
+    let client = connect(&[]).await;
 
     let info = client.peer_info().expect("the server answered initialize");
 
@@ -40,7 +27,7 @@ async fn the_server_introduces_itself_as_chiyogami() {
 
 #[tokio::test]
 async fn a_client_over_stdio_finds_the_preview_cel_tool() {
-    let client = connect().await;
+    let client = connect(&[]).await;
 
     let tools = within(client.list_all_tools()).await.expect("list tools");
 
@@ -49,7 +36,7 @@ async fn a_client_over_stdio_finds_the_preview_cel_tool() {
 
 #[tokio::test]
 async fn preview_cel_returns_the_png_the_core_makes_as_image_content() {
-    let client = connect().await;
+    let client = connect(&[]).await;
 
     let result = preview_cel(&client, 2, &[1, 0, 0, 1]).await;
 
@@ -65,7 +52,7 @@ async fn preview_cel_returns_the_png_the_core_makes_as_image_content() {
 
 #[tokio::test]
 async fn preview_cel_reports_a_cel_it_cannot_draw_as_a_tool_error() {
-    let client = connect().await;
+    let client = connect(&[]).await;
 
     let result = preview_cel(&client, 2, &[2, 0]).await;
 

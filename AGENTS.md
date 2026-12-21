@@ -11,7 +11,7 @@ chiyogami is a 2D graphics editor for retro-style game assets (sprites, tilesets
 | `apps/web/`           | The React UI, Canvas drawing, IndexedDB saving and WebMCP registration                                                                  |
 | `docs/`               | Requirements and design, in Japanese. [docs/README.md](docs/README.md) is the index                                                     |
 
-The repository is in P0 of `docs/roadmap.md`: the core turns one cel into RGBA and PNG, the web app draws it through wasm, and the MCP server over stdio and the page through WebMCP each offer one tool that previews it as a PNG; the CLI is still empty. The phases fill the rest.
+The repository is in P0 of `docs/roadmap.md`: the core turns one cel into RGBA and PNG, the web app draws it through wasm, and the MCP server over stdio and the page through WebMCP each offer one tool that previews it as a PNG, and the MCP server forwards that tool to an open page while the page is connected; the CLI is still empty. The phases fill the rest.
 
 ## Requirements and design
 

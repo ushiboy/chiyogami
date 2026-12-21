@@ -35,7 +35,7 @@ pnpm install
 | `pnpm fmt`   | Format with rustfmt and oxfmt (`fmt:check` only checks)                                |
 | `pnpm lint`  | clippy (also for `wasm32-unknown-unknown`), oxlint and `tsc` (`lint:rust`, `lint:web`) |
 
-`pnpm build:wasm` builds `crates/editor-wasm` with wasm-pack into `apps/web/src/wasm` (not committed); `dev`, `build`, `test:web` and `lint:web` run it first. `cargo run -p editor-mcp` starts the MCP server on stdio; an MCP client launches the built `target/debug/chiyogami-mcp` as its command.
+`pnpm build:wasm` builds `crates/editor-wasm` with wasm-pack into `apps/web/src/wasm` (not committed); `dev`, `build`, `test:web` and `lint:web` run it first. `cargo run -p editor-mcp` starts the MCP server on stdio; an MCP client launches the built `target/debug/chiyogami-mcp` as its command. To let a published page connect to it, pass that page's origin with `--allow-origin <origin>`; loopback `http` origins are always allowed.
 
 CI (`.github/workflows/check.yml`) runs `fmt:check`, `lint`, `test` and `build` on pushes to `main` and on pull requests. The actions it uses are pinned in `.github/workflows/actions.lock`; after changing a workflow, run `gh actions-lock` (the [gh-actions-lock](https://github.com/github/gh-actions-lock) extension) to update it.
 
