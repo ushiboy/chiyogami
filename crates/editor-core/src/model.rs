@@ -1,4 +1,4 @@
-const LIMITS: Limits = Limits { side_px: 1024, pixels: 1024 * 1024, palette_entries: 256 };
+pub(crate) const LIMITS: Limits = Limits { side_px: 1024, pixels: 1024 * 1024, palette_entries: 256, batch_commands: 10_000, history_bytes: 64 * 1024 * 1024 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Project {
@@ -48,8 +48,8 @@ impl Project {
         x < self.width() && y < self.height()
     }
 
-    pub(crate) fn position(&self, (x, y): (u32, u32)) -> usize {
-        (y * self.width() + x) as usize
+    pub(crate) fn position(&self, (x, y): (u32, u32)) -> u32 {
+        y * self.width() + x
     }
 
     pub(crate) fn pixels_mut(&mut self) -> &mut [u8] {
@@ -63,13 +63,16 @@ pub enum EditorError {
     InvalidPalette,
     IndexOutsidePalette,
     OutsideImage,
+    HistoryEmpty,
     ResourceLimit,
 }
 
-struct Limits {
+pub(crate) struct Limits {
     side_px: u32,
     pixels: usize,
     palette_entries: usize,
+    pub(crate) batch_commands: usize,
+    pub(crate) history_bytes: usize,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -1,5 +1,6 @@
 mod codec;
 mod command;
+mod history;
 mod model;
 mod render;
 
