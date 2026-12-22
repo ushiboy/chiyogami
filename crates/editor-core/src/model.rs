@@ -64,7 +64,27 @@ pub enum EditorError {
     OutsideImage,
     HistoryEmpty,
     ResourceLimit,
+    PngEncoding,
 }
+
+impl std::fmt::Display for EditorError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::InvalidDimensions => "the pixels must fill rows of the given width with at least one row and column",
+            Self::InvalidJson => "the project JSON is invalid",
+            Self::InvalidReference => "a project reference is invalid",
+            Self::UnsupportedFormat => "the project format is unsupported",
+            Self::InvalidPalette => "the project needs a palette with a transparent first entry",
+            Self::IndexOutsidePalette => "a pixel's index is outside the palette",
+            Self::OutsideImage => "a coordinate is outside the image",
+            Self::HistoryEmpty => "there is no edit to undo or redo in that direction",
+            Self::ResourceLimit => "the input exceeds a resource limit",
+            Self::PngEncoding => "the image could not be encoded as PNG",
+        })
+    }
+}
+
+impl std::error::Error for EditorError {}
 
 pub(crate) struct Limits {
     side_px: u32,
@@ -129,8 +149,8 @@ struct LayerId(String);
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct FrameId(String);
 
-pub(crate) fn palette_entry(colors: &[[u8; 4]], index: u8) -> Option<[u8; 4]> {
-    colors.get(usize::from(index)).copied()
+pub(crate) fn palette_entry(colors: &[[u8; 4]], index: u8) -> Result<[u8; 4], EditorError> {
+    colors.get(usize::from(index)).copied().ok_or(EditorError::IndexOutsidePalette)
 }
 
 pub(crate) fn pixel_count(width: u32, height: u32) -> Result<usize, EditorError> {
@@ -148,7 +168,7 @@ fn validate_image(width: u32, height: u32, colors: &[[u8; 4]]) -> Result<usize, 
     if count > LIMITS.pixels {
         return Err(EditorError::ResourceLimit);
     }
-    if colors.len() > LIMITS.palette_entries || !matches!(palette_entry(colors, 0), Some([_, _, _, 0])) {
+    if colors.len() > LIMITS.palette_entries || !matches!(palette_entry(colors, 0), Ok([_, _, _, 0])) {
         return Err(EditorError::InvalidPalette);
     }
     Ok(count)

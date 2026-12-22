@@ -1,6 +1,6 @@
 # chiyogami
 
-A 2D graphics editor for retro-style game assets (sprites, tilesets, animations, backgrounds and tilemaps), for people and for external AI agents. The Rust core holds the editing rules. Work on the core foundation (P1) is underway. Rust callers can create indexed images, draw points, lines and rectangle outlines, flood-fill regions, and save and load projects as JSON. Each batch of edits can be undone or redone as a unit while it remains in history. The static web app draws a sample sprite through WebAssembly, and the MCP server (stdio) and the page (WebMCP) each offer a PNG preview tool. The CLI is planned for P3.
+A 2D graphics editor for retro-style game assets (sprites, tilesets, animations, backgrounds and tilemaps), for people and for external AI agents. The Rust core holds the editing rules. Work on the core foundation (P1) is underway. Rust callers can create indexed images, draw points, lines and rectangle outlines, flood-fill regions, save and load projects as JSON, and export images as PNG. Each batch of edits can be undone or redone as a unit while it remains in history. The static web app draws a sample sprite through WebAssembly, and the MCP server (stdio) and the page (WebMCP) each offer a PNG preview tool. The CLI is planned for P3.
 
 The requirements and the design are in [docs/](docs/README.md) (Japanese). [AGENTS.md](AGENTS.md) is how to work on the code, for people and agents alike.
 

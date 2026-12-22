@@ -41,7 +41,7 @@ impl Project {
             return Err(EditorError::InvalidDimensions);
         }
         for &index in &cel.pixels {
-            super::palette_entry(&palette.colors, index).ok_or(EditorError::IndexOutsidePalette)?;
+            super::palette_entry(&palette.colors, index)?;
         }
         Ok(Self { id: document.id.into_owned(), name: document.name.into_owned(), palette, image })
     }

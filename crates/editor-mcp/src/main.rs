@@ -34,9 +34,7 @@ impl EditorServer {
 
     #[tool(description = "Draw a cel as a PNG image to look at")]
     fn preview_cel(&self, Parameters(PreviewCelRequest { width, pixels, palette }): Parameters<PreviewCelRequest>) -> Result<ContentBlock, String> {
-        editor_core::cel_to_png(width, &pixels, &palette)
-            .map(|png| ContentBlock::image(STANDARD.encode(png), "image/png"))
-            .ok_or_else(|| "the pixels must fill rows of width and every index must be in the palette".to_owned())
+        editor_core::cel_to_png(width, &pixels, &palette).map(|png| ContentBlock::image(STANDARD.encode(png), "image/png")).map_err(|error| error.to_string())
     }
 
     #[tool(

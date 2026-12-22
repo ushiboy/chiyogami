@@ -1,6 +1,6 @@
 # Rustコア設計
 
-P1では `Project::new` による画像とパレットの作成・入力検査、点・線・矩形・塗りつぶしの一括実行、Undo/Redoと履歴の容量制限を実装済み。JSON v1の読み書きもcoreで行う。
+P1では `Project::new` による画像とパレットの作成・入力検査、点・線・矩形・塗りつぶしの一括実行、Undo/Redoと履歴の容量制限を実装済み。JSON v1の読み書きとPNG出力もcoreで行う。
 
 ## P1の編集単位（REQ-001〜003、005、027）
 
@@ -31,9 +31,9 @@ UndoとRedoは1つの履歴を共有し、カーソルの前をUndo、後をRedo
 
 ## レンダリングと入出力（REQ-006、007）
 
-P0で実装した `cel_to_rgba(pixels, palette)` と `cel_to_png(width, pixels, palette)` を使う。単一celの変換ではインデックス0を含め、渡されたパレットのRGBAをそのまま出力する。PNGの高さは幅とピクセル数から求め、行が完成しない入力は拒否する。[JSONとPNGの形式](file-format.md)はcoreで扱い、ファイル操作はアダプターが担う。
+`Project::to_png()` は画像の幅、celのピクセル、プロジェクトのパレットを `cel_to_png(width, pixels, palette)` に渡す。PNGの高さは幅とピクセル数から求め、行が完成しない入力は拒否する。色の変換には `cel_to_rgba(pixels, palette)` を使う。単一celのプレビューではインデックス0を含め、渡されたパレットのRGBAをそのまま出力する。[JSONとPNGの形式](file-format.md)はcoreで扱い、ファイル操作はアダプターが担う。
 
-P0では両関数が失敗時に `None` を返し、WasmとMCPがメッセージを付けている。P1ではエラーの種類と説明をcoreに集約し、各アダプターで呼び出し元のエラー形式に変換する。
+これらの関数は `Result<Vec<u8>, EditorError>` を返す。寸法の不正は `InvalidDimensions`、パレット範囲外のインデックスは `IndexOutsidePalette`、PNGの符号化失敗は `PngEncoding` で区別する。エラーの説明はcoreで定義し、WasmとMCPが呼び出し元のエラー形式に変換する。
 
 ## 後続フェーズ
 

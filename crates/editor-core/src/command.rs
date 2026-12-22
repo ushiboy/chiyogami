@@ -79,7 +79,7 @@ impl Batch<'_> {
             Command::Point { x, y, color } | Command::Fill { x, y, color } => ((x, y), (x, y), color),
             Command::Line { from, to, color } | Command::Rectangle { from, to, color } => (from, to, color),
         };
-        palette_entry(self.project.colors(), color).ok_or(EditorError::IndexOutsidePalette)?;
+        palette_entry(self.project.colors(), color)?;
         if !self.project.contains(from) || !self.project.contains(to) {
             return Err(EditorError::OutsideImage);
         }
