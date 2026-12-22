@@ -1,4 +1,9 @@
-pub(crate) const LIMITS: Limits = Limits { side_px: 1024, pixels: 1024 * 1024, palette_entries: 256, batch_commands: 10_000, history_bytes: 64 * 1024 * 1024 };
+mod json;
+
+use serde::{Deserialize, Serialize};
+
+pub(crate) const LIMITS: Limits =
+    Limits { side_px: 1024, pixels: 1024 * 1024, palette_entries: 256, batch_commands: 10_000, history_bytes: 64 * 1024 * 1024, json_bytes: 16 * 1024 * 1024 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Project {
@@ -10,22 +15,13 @@ pub struct Project {
 
 impl Project {
     pub fn new(name: &str, width: u32, height: u32, colors: &[[u8; 4]]) -> Result<Self, EditorError> {
-        if width > LIMITS.side_px || height > LIMITS.side_px {
-            return Err(EditorError::ResourceLimit);
-        }
-        let count = pixel_count(width, height)?;
-        if count > LIMITS.pixels {
-            return Err(EditorError::ResourceLimit);
-        }
-        if colors.len() > LIMITS.palette_entries || !matches!(palette_entry(colors, 0), Some([_, _, _, 0])) {
-            return Err(EditorError::InvalidPalette);
-        }
-        let palette = Palette { id: PaletteId(1), colors: colors.to_vec() };
-        let layer = Layer { id: LayerId(1) };
-        let cel = Cel { layer_id: layer.id, pixels: vec![0; count] };
-        let frame = Frame { id: FrameId(1), cel };
-        let image = Image { id: ImageId(1), width, height, palette_id: palette.id, layer, frame };
-        Ok(Self { id: ProjectId(1), name: name.to_owned(), palette, image })
+        let count = validate_image(width, height, colors)?;
+        let palette = Palette { id: PaletteId("palette-1".into()), colors: colors.to_vec() };
+        let layer = Layer { id: LayerId("layer-1".into()) };
+        let cel = Cel { layer_id: layer.id.clone(), pixels: vec![0; count] };
+        let frame = Frame { id: FrameId("frame-1".into()), cel };
+        let image = Image { id: ImageId("image-1".into()), width, height, palette_id: palette.id.clone(), layer, frame };
+        Ok(Self { id: ProjectId("project-1".into()), name: name.to_owned(), palette, image })
     }
 
     pub const fn width(&self) -> u32 {
@@ -60,6 +56,9 @@ impl Project {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EditorError {
     InvalidDimensions,
+    InvalidJson,
+    InvalidReference,
+    UnsupportedFormat,
     InvalidPalette,
     IndexOutsidePalette,
     OutsideImage,
@@ -73,51 +72,62 @@ pub(crate) struct Limits {
     palette_entries: usize,
     pub(crate) batch_commands: usize,
     pub(crate) history_bytes: usize,
+    json_bytes: usize,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Palette {
     id: PaletteId,
+    #[serde(with = "json::colors")]
     colors: Vec<[u8; 4]>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Image {
     id: ImageId,
     width: u32,
     height: u32,
     palette_id: PaletteId,
+    #[serde(rename = "layers", with = "json::one")]
     layer: Layer,
+    #[serde(rename = "frames", with = "json::one")]
     frame: Frame,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Layer {
     id: LayerId,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Frame {
     id: FrameId,
+    #[serde(rename = "cels", with = "json::one")]
     cel: Cel,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Cel {
     layer_id: LayerId,
+    #[serde(deserialize_with = "json::pixels")]
     pixels: Vec<u8>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct ProjectId(u32);
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct PaletteId(u32);
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct ImageId(u32);
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct LayerId(u32);
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct FrameId(u32);
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct ProjectId(String);
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct PaletteId(String);
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct ImageId(String);
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct LayerId(String);
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct FrameId(String);
 
 pub(crate) fn palette_entry(colors: &[[u8; 4]], index: u8) -> Option<[u8; 4]> {
     colors.get(usize::from(index)).copied()
@@ -128,6 +138,20 @@ pub(crate) fn pixel_count(width: u32, height: u32) -> Result<usize, EditorError>
         return Err(EditorError::InvalidDimensions);
     }
     usize::try_from(u64::from(width) * u64::from(height)).map_err(|_| EditorError::ResourceLimit)
+}
+
+fn validate_image(width: u32, height: u32, colors: &[[u8; 4]]) -> Result<usize, EditorError> {
+    if width > LIMITS.side_px || height > LIMITS.side_px {
+        return Err(EditorError::ResourceLimit);
+    }
+    let count = pixel_count(width, height)?;
+    if count > LIMITS.pixels {
+        return Err(EditorError::ResourceLimit);
+    }
+    if colors.len() > LIMITS.palette_entries || !matches!(palette_entry(colors, 0), Some([_, _, _, 0])) {
+        return Err(EditorError::InvalidPalette);
+    }
+    Ok(count)
 }
 
 #[cfg(test)]
