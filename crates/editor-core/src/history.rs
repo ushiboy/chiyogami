@@ -21,14 +21,14 @@ impl History {
 
     pub(crate) fn record(&mut self, changes: Box<[PixelChange]>) {
         for discarded in self.entries.drain(self.cursor..) {
-            self.used_bytes -= size_of_val(&*discarded);
+            self.used_bytes -= batch_bytes(&discarded);
         }
-        self.used_bytes += size_of_val(&*changes);
+        self.used_bytes += batch_bytes(&changes);
         self.entries.push_back(changes);
         while self.used_bytes > self.budget_bytes
             && let Some(oldest) = self.entries.pop_front()
         {
-            self.used_bytes -= size_of_val(&*oldest);
+            self.used_bytes -= batch_bytes(&oldest);
         }
         self.cursor = self.entries.len();
     }
@@ -50,4 +50,9 @@ pub(crate) struct PixelChange {
     pub(crate) position: u32,
     pub(crate) before: u8,
     pub(crate) after: u8,
+}
+
+fn batch_bytes(changes: &[PixelChange]) -> usize {
+    const BATCH_OVERHEAD_BYTES: usize = 64;
+    BATCH_OVERHEAD_BYTES + size_of_val(changes)
 }

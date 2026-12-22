@@ -2,8 +2,15 @@ mod json;
 
 use serde::{Deserialize, Serialize};
 
-pub(crate) const LIMITS: Limits =
-    Limits { side_px: 1024, pixels: 1024 * 1024, palette_entries: 256, batch_commands: 10_000, history_bytes: 64 * 1024 * 1024, json_bytes: 16 * 1024 * 1024 };
+pub(crate) const LIMITS: Limits = Limits {
+    side_px: 1024,
+    pixels: 1024 * 1024,
+    palette_entries: 256,
+    batch_commands: 10_000,
+    batch_pixel_visits: 8_388_608,
+    history_bytes: 64 * 1024 * 1024,
+    json_bytes: 16 * 1024 * 1024,
+};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Project {
@@ -91,6 +98,7 @@ pub(crate) struct Limits {
     pixels: usize,
     palette_entries: usize,
     pub(crate) batch_commands: usize,
+    pub(crate) batch_pixel_visits: usize,
     pub(crate) history_bytes: usize,
     json_bytes: usize,
 }

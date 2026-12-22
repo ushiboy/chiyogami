@@ -27,12 +27,14 @@ impl Editor {
         if commands.len() > LIMITS.batch_commands {
             return Err(EditorError::ResourceLimit);
         }
+        let mut remaining = LIMITS.batch_pixel_visits;
+        for &command in commands {
+            let visits = command.checked_pixel_visits(&self.project)?;
+            remaining = remaining.checked_sub(visits).ok_or(EditorError::ResourceLimit)?;
+        }
         let mut batch = Batch { touched: vec![false; self.project.pixels().len()], project: &mut self.project, changes: Vec::new() };
         for &command in commands {
-            if let Err(error) = batch.draw(command) {
-                restore(batch.project, &batch.changes);
-                return Err(error);
-            }
+            batch.draw(command);
         }
         batch.changes.retain_mut(|change| {
             change.after = batch.project.pixels()[change.position as usize];
@@ -46,7 +48,9 @@ impl Editor {
     }
 
     pub fn undo(&mut self) -> Result<ChangeSet, EditorError> {
-        restore(&mut self.project, self.history.undo()?);
+        for change in self.history.undo()? {
+            self.project.pixels_mut()[change.position as usize] = change.before;
+        }
         Ok(self.advance_revision())
     }
 
@@ -74,26 +78,18 @@ struct Batch<'a> {
 }
 
 impl Batch<'_> {
-    fn draw(&mut self, command: Command) -> Result<(), EditorError> {
-        let (from, to, color) = match command {
-            Command::Point { x, y, color } | Command::Fill { x, y, color } => ((x, y), (x, y), color),
-            Command::Line { from, to, color } | Command::Rectangle { from, to, color } => (from, to, color),
-        };
-        palette_entry(self.project.colors(), color)?;
-        if !self.project.contains(from) || !self.project.contains(to) {
-            return Err(EditorError::OutsideImage);
-        }
+    fn draw(&mut self, command: Command) {
         match command {
-            Command::Point { .. } | Command::Line { .. } => self.line(from, to, color),
-            Command::Fill { .. } => self.fill(from, color),
-            Command::Rectangle { .. } => {
+            Command::Point { x, y, color } => self.line((x, y), (x, y), color),
+            Command::Line { from, to, color } => self.line(from, to, color),
+            Command::Fill { x, y, color } => self.fill((x, y), color),
+            Command::Rectangle { from, to, color } => {
                 for corner in [(from.0, to.1), (to.0, from.1)] {
                     self.line(from, corner, color);
                     self.line(corner, to, color);
                 }
             }
         }
-        Ok(())
     }
 
     fn line(&mut self, from: (u32, u32), to: (u32, u32), color: u8) {
@@ -163,16 +159,30 @@ pub enum Command {
     Rectangle { from: (u32, u32), to: (u32, u32), color: u8 },
 }
 
+impl Command {
+    fn checked_pixel_visits(self, project: &Project) -> Result<usize, EditorError> {
+        let (from, to, color) = match self {
+            Self::Point { x, y, color } | Self::Fill { x, y, color } => ((x, y), (x, y), color),
+            Self::Line { from, to, color } | Self::Rectangle { from, to, color } => (from, to, color),
+        };
+        palette_entry(project.colors(), color)?;
+        if !project.contains(from) || !project.contains(to) {
+            return Err(EditorError::OutsideImage);
+        }
+        let dx = from.0.abs_diff(to.0) as usize;
+        let dy = from.1.abs_diff(to.1) as usize;
+        Ok(match self {
+            Self::Fill { .. } => project.pixels().len(),
+            Self::Rectangle { .. } if dx != 0 && dy != 0 => 2 * (dx + dy),
+            Self::Point { .. } | Self::Line { .. } | Self::Rectangle { .. } => dx.max(dy) + 1,
+        })
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ChangeSet {
     pub revision: u64,
     pub can_undo: bool,
-}
-
-fn restore(project: &mut Project, changes: &[PixelChange]) {
-    for change in changes {
-        project.pixels_mut()[change.position as usize] = change.before;
-    }
 }
 
 #[cfg(test)]
@@ -209,9 +219,20 @@ mod tests {
     }
 
     #[test]
+    fn a_single_pixel_history_batch_costs_64_bytes_plus_its_eight_byte_record() {
+        for (budget, retained) in [(71, false), (72, true)] {
+            let mut editor = blank_editor(1, 1);
+            editor.history = History::new(budget);
+            let edit = editor.apply(&[Command::Point { x: 0, y: 0, color: 1 }]).expect("the point is applied");
+            assert_eq!(edit.can_undo, retained, "one batch needs exactly 72 bytes with a {budget}-byte budget");
+            assert_eq!(editor.project().pixels(), [1], "the edit survives eviction");
+        }
+    }
+
+    #[test]
     fn the_history_budget_evicts_whole_batches_oldest_first() {
         let mut editor = blank_editor(3, 1);
-        editor.history = History::new(3 * size_of::<PixelChange>());
+        editor.history = History::new(2 * 64 + 3 * 8);
         let first = Command::Line { from: (0, 0), to: (1, 0), color: 1 };
         let second = Command::Point { x: 2, y: 0, color: 1 };
         editor.apply(&[first]).expect("two records");
@@ -229,15 +250,15 @@ mod tests {
 
     #[test]
     fn a_batch_over_the_history_budget_applies_but_reports_undo_unavailable_and_clears_both_directions() {
-        let mut editor = blank_editor(4, 1);
-        editor.history = History::new(2 * size_of::<PixelChange>());
+        let mut editor = blank_editor(12, 1);
+        editor.history = History::new(2 * 72);
         editor.apply(&[Command::Point { x: 0, y: 0, color: 1 }]).expect("one undo record");
-        editor.apply(&[Command::Point { x: 3, y: 0, color: 1 }]).expect("a second record");
+        editor.apply(&[Command::Point { x: 11, y: 0, color: 1 }]).expect("a second record");
         let before = editor.undo().expect("one undo and one redo record");
         assert!(before.can_undo, "the first edit remains available before the fill");
 
-        let applied = editor.apply(&[Command::Fill { x: 1, y: 0, color: 1 }]).expect("three changes exceed the budget");
-        assert_eq!(editor.project().pixels(), [1, 1, 1, 1], "the oversized fill is applied");
+        let applied = editor.apply(&[Command::Fill { x: 1, y: 0, color: 1 }]).expect("a 152-byte batch exceeds the 144-byte budget");
+        assert_eq!(editor.project().pixels(), [1; 12], "the oversized fill is applied");
         assert_eq!(applied.revision, before.revision + 1, "the fill counts as a successful edit");
         assert!(!applied.can_undo, "the result tells the caller the fill cannot be undone");
         assert_eq!(editor.undo(), Err(EditorError::HistoryEmpty), "the prior undo was discarded");
@@ -247,7 +268,7 @@ mod tests {
     #[test]
     fn replacing_redo_releases_its_bytes_before_evicting_undo() {
         let mut editor = blank_editor(3, 1);
-        editor.history = History::new(2 * size_of::<PixelChange>());
+        editor.history = History::new(2 * 72);
         for x in [0, 1] {
             editor.apply(&[Command::Point { x, y: 0, color: 1 }]).expect("one record");
         }
