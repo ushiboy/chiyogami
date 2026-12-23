@@ -2,8 +2,8 @@
 
 use editor_core::{Command, Editor, EditorError, Project};
 
-const MIDDLE: Command = Command::Point { x: 1, y: 0, color: 1 };
-const LEFT: Command = Command::Fill { x: 0, y: 0, color: 2 };
+const MIDDLE: Command = Command::point((1, 0), 1);
+const LEFT: Command = Command::fill((0, 0), 2);
 
 fn editor(width: u32, height: u32) -> Editor {
     Editor::new(Project::new("Star", width, height, &[[0; 4], [255; 4], [128; 4]]).expect("a three-color project"))
@@ -17,8 +17,8 @@ fn a_failed_batch_with_overlapping_writes_preserves_the_project_revision_undo_an
     editor.undo().expect("leave one edit on each side of the cursor");
     let before = editor.project().clone();
     let revision = editor.revision();
-    let invalid = Command::Point { x: 3, y: 0, color: 1 };
-    let result = editor.apply(&[LEFT, Command::Point { x: 0, y: 0, color: 1 }, invalid, MIDDLE]);
+    let invalid = Command::point((3, 0), 1);
+    let result = editor.apply(&[LEFT, Command::point((0, 0), 1), invalid, MIDDLE]);
 
     assert_eq!(result, Err(EditorError::OutsideImage), "the third command fails");
     assert_eq!(editor.project(), &before, "the overlapping pixel keeps its original value");
@@ -36,7 +36,7 @@ fn editing_after_undo_discards_only_the_redo_branch() {
     editor.apply(&[MIDDLE]).expect("first batch");
     editor.apply(&[LEFT]).expect("second batch");
     editor.undo().expect("undo the second batch");
-    let branch = editor.apply(&[Command::Point { x: 2, y: 0, color: 2 }]).expect("start a new branch");
+    let branch = editor.apply(&[Command::point((2, 0), 2)]).expect("start a new branch");
 
     assert_eq!(editor.redo(), Err(EditorError::HistoryEmpty), "the old branch is gone");
     assert_eq!(editor.revision(), branch.revision, "an unavailable redo leaves the revision alone");
@@ -53,7 +53,7 @@ fn batches_with_no_net_change_preserve_revision_and_redo() {
     let mut editor = editor(3, 1);
     editor.apply(&[MIDDLE]).expect("an edit to redo");
     let before = editor.undo().expect("return to empty pixels");
-    let erase = Command::Point { x: 1, y: 0, color: 0 };
+    let erase = Command::point((1, 0), 0);
     for commands in [&[][..], &[erase], &[MIDDLE, erase]] {
         let change = editor.apply(commands).expect("a valid no-op");
         assert_eq!(change, before, "{commands:?} leaves the edit state unchanged");
@@ -67,7 +67,7 @@ fn batches_with_no_net_change_preserve_revision_and_redo() {
 fn an_oversized_batch_is_rejected_before_any_command_is_processed() {
     let mut editor = editor(32, 32);
     let mut commands = vec![MIDDLE; 10_001];
-    commands[0] = Command::Point { x: 32, y: 0, color: 1 };
+    commands[0] = Command::point((32, 0), 1);
     assert_eq!(editor.apply(&commands), Err(EditorError::ResourceLimit), "count is checked before coordinates");
     assert_eq!(editor.project().pixels(), [0; 32 * 32], "no pixels changed");
     assert_eq!(editor.revision(), 0, "no revision was consumed");
@@ -81,7 +81,7 @@ fn exceeding_the_batch_pixel_visit_budget_by_one_preserves_the_project_revision_
     let mut editor = editor(1024, 1024);
     editor.apply(&[MIDDLE]).expect("an edit to redo");
     let before = editor.undo().expect("back to an empty image");
-    let mut commands = vec![Command::Fill { x: 0, y: 0, color: 0 }; 8];
+    let mut commands = vec![Command::fill((0, 0), 0); 8];
     assert_eq!(editor.apply(&commands), Ok(before), "eight full-image estimates fit even when the fills do nothing");
     commands.push(MIDDLE);
     assert_eq!(editor.apply(&commands), Err(EditorError::ResourceLimit), "the point exceeds 8,388,608 visits by one");
@@ -95,20 +95,44 @@ fn exceeding_the_batch_pixel_visit_budget_by_one_preserves_the_project_revision_
 #[test]
 fn batch_work_counts_inclusive_line_lengths_and_rectangle_outlines() {
     let mut editor = editor(1024, 1024);
-    let mut commands = vec![Command::Fill { x: 0, y: 0, color: 0 }; 7];
-    commands.extend([Command::Line { from: (2, 1023), to: (0, 0), color: 0 }; 1023]);
-    commands.push(Command::Rectangle { from: (255, 257), to: (0, 0), color: 0 });
+    let mut commands = vec![Command::fill((0, 0), 0); 7];
+    commands.extend([Command::line((2, 1023), (0, 0), 0); 1023]);
+    commands.push(Command::rectangle((255, 257), (0, 0), 0));
     editor.apply(&commands).expect("1,023 lines and a 1,024-pixel outline use the remaining image area");
-    commands.push(Command::Rectangle { from: (3, 1), to: (3, 1), color: 1 });
+    commands.push(Command::rectangle((3, 1), (3, 1), 1));
     assert_eq!(editor.apply(&commands), Err(EditorError::ResourceLimit), "even a one-pixel rectangle exceeds the budget");
     assert_eq!(editor.revision(), 0, "the extra pixel was rejected");
+}
+
+#[test]
+fn the_default_history_budget_retains_seven_of_eight_full_image_fills() {
+    let mut editor = editor(1024, 1024);
+    for color in [1, 2, 1, 2, 1, 2, 1, 2] {
+        editor.apply(&[Command::fill((0, 0), color)]).expect("a full fill");
+    }
+    for color in [1, 2, 1, 2, 1, 2, 1] {
+        editor.undo().expect("one of seven retained batches");
+        assert!(editor.project().pixels().iter().all(|&index| index == color), "undo restores every pixel");
+    }
+    assert_eq!(editor.undo(), Err(EditorError::HistoryEmpty), "the oldest full fill no longer fits");
+}
+
+#[test]
+fn a_line_shaped_rectangle_uses_one_visit_per_pixel_at_the_batch_limit() {
+    let mut editor = editor(1024, 1024);
+    let mut commands = vec![Command::fill((0, 0), 0); 7];
+    commands.extend([Command::line((0, 0), (1023, 0), 0); 1023]);
+    commands.push(Command::rectangle((1023, 1), (0, 1), 1));
+    editor.apply(&commands).expect("the final 1024 visits fit exactly");
+    commands.push(MIDDLE);
+    assert_eq!(editor.apply(&commands), Err(EditorError::ResourceLimit), "one more visit exceeds the budget");
 }
 
 #[test]
 fn undo_and_redo_restore_every_pixel_changed_by_a_batch() {
     let mut editor = editor(3, 1);
     let before = editor.project().clone();
-    let applied = editor.apply(&[MIDDLE, LEFT, Command::Point { x: 1, y: 0, color: 2 }]).expect("an ordered batch");
+    let applied = editor.apply(&[MIDDLE, LEFT, Command::point((1, 0), 2)]).expect("an ordered batch");
     assert_eq!(editor.project().pixels(), [2, 2, 0], "the middle point blocked the fill before being overwritten");
     assert_eq!(applied.revision, 1, "one revision for the whole batch");
     let after = editor.project().clone();

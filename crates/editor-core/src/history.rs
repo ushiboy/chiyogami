@@ -1,6 +1,6 @@
 use std::collections::VecDeque;
 
-use crate::EditorError;
+use crate::{EditorError, model::LIMITS};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct History {
@@ -33,16 +33,21 @@ impl History {
         self.cursor = self.entries.len();
     }
 
-    pub(crate) fn undo(&mut self) -> Result<&[PixelChange], EditorError> {
-        self.cursor = self.cursor.checked_sub(1).ok_or(EditorError::HistoryEmpty)?;
-        Ok(&self.entries[self.cursor])
-    }
-
-    pub(crate) fn redo(&mut self) -> Result<&[PixelChange], EditorError> {
-        let changes = self.entries.get(self.cursor).ok_or(EditorError::HistoryEmpty)?;
-        self.cursor += 1;
+    pub(crate) fn step(&mut self, direction: Direction) -> Result<&[PixelChange], EditorError> {
+        let next = match direction {
+            Direction::Undo => self.cursor.checked_sub(1).ok_or(EditorError::HistoryEmpty)?,
+            Direction::Redo => self.cursor + 1,
+        };
+        let changes = self.entries.get(self.cursor.min(next)).ok_or(EditorError::HistoryEmpty)?;
+        self.cursor = next;
         Ok(changes)
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Direction {
+    Undo,
+    Redo,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -53,6 +58,5 @@ pub(crate) struct PixelChange {
 }
 
 fn batch_bytes(changes: &[PixelChange]) -> usize {
-    const BATCH_OVERHEAD_BYTES: usize = 64;
-    BATCH_OVERHEAD_BYTES + size_of_val(changes)
+    LIMITS.history_batch_overhead_bytes + size_of_val(changes)
 }

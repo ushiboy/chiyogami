@@ -16,7 +16,7 @@ fn decode(png: &[u8]) -> (u32, u32, Vec<u8>) {
 fn exporting_an_edited_project_preserves_image_size_colours_and_transparency() {
     let palette = [[1, 2, 3, 0], [40, 50, 60, 255], [70, 80, 90, 128]];
     let mut editor = Editor::new(Project::new("Star", 3, 2, &palette).expect("a 3x2 image"));
-    editor.apply(&[Command::Point { x: 2, y: 0, color: 2 }, Command::Point { x: 0, y: 1, color: 1 }]).expect("edit both rows");
+    editor.apply(&[Command::point((2, 0), 2), Command::point((0, 1), 1)]).expect("edit both rows");
 
     let png = editor.project().to_png().expect("the edited project encodes");
 
@@ -25,6 +25,12 @@ fn exporting_an_edited_project_preserves_image_size_colours_and_transparency() {
         (3, 2, [[1, 2, 3, 0], [1, 2, 3, 0], [70, 80, 90, 128], [40, 50, 60, 255], [1, 2, 3, 0], [1, 2, 3, 0]].concat()),
         "the PNG preserves the two edited rows including RGB under full transparency",
     );
+}
+
+#[test]
+fn raw_png_keeps_an_opaque_palette_entry_zero() {
+    let png = cel_to_png(1, &[0], &[[1, 2, 3, 255]]).expect("an opaque first entry is valid in a raw cel");
+    assert_eq!(decode(&png), (1, 1, vec![1, 2, 3, 255]), "the supplied alpha is preserved");
 }
 
 #[test]

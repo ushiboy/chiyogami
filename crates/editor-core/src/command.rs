@@ -1,8 +1,10 @@
 use crate::{
     EditorError, Project,
-    history::{History, PixelChange},
+    history::{Direction, History, PixelChange},
     model::{LIMITS, palette_entry},
 };
+
+const PIXELS_PER_WORD: usize = u64::BITS as usize;
 
 pub struct Editor {
     project: Project,
@@ -32,7 +34,8 @@ impl Editor {
             let visits = command.checked_pixel_visits(&self.project)?;
             remaining = remaining.checked_sub(visits).ok_or(EditorError::ResourceLimit)?;
         }
-        let mut batch = Batch { touched: vec![false; self.project.pixels().len()], project: &mut self.project, changes: Vec::new() };
+        let touched = vec![0; self.project.pixels().len().div_ceil(PIXELS_PER_WORD)];
+        let mut batch = Batch { project: &mut self.project, touched, changes: Vec::new() };
         for &command in commands {
             batch.draw(command);
         }
@@ -48,15 +51,19 @@ impl Editor {
     }
 
     pub fn undo(&mut self) -> Result<ChangeSet, EditorError> {
-        for change in self.history.undo()? {
-            self.project.pixels_mut()[change.position as usize] = change.before;
-        }
-        Ok(self.advance_revision())
+        self.step(Direction::Undo)
     }
 
     pub fn redo(&mut self) -> Result<ChangeSet, EditorError> {
-        for change in self.history.redo()? {
-            self.project.pixels_mut()[change.position as usize] = change.after;
+        self.step(Direction::Redo)
+    }
+
+    fn step(&mut self, direction: Direction) -> Result<ChangeSet, EditorError> {
+        for change in self.history.step(direction)? {
+            self.project.pixels_mut()[change.position as usize] = match direction {
+                Direction::Undo => change.before,
+                Direction::Redo => change.after,
+            };
         }
         Ok(self.advance_revision())
     }
@@ -73,20 +80,23 @@ impl Editor {
 
 struct Batch<'a> {
     project: &'a mut Project,
+    touched: Vec<u64>,
     changes: Vec<PixelChange>,
-    touched: Vec<bool>,
 }
 
 impl Batch<'_> {
-    fn draw(&mut self, command: Command) {
-        match command {
-            Command::Point { x, y, color } => self.line((x, y), (x, y), color),
-            Command::Line { from, to, color } => self.line(from, to, color),
-            Command::Fill { x, y, color } => self.fill((x, y), color),
-            Command::Rectangle { from, to, color } => {
-                for corner in [(from.0, to.1), (to.0, from.1)] {
-                    self.line(from, corner, color);
-                    self.line(corner, to, color);
+    fn draw(&mut self, Command { shape, from, to, color }: Command) {
+        match shape {
+            Shape::Line => self.line(from, to, color),
+            Shape::Fill => self.fill(from, color),
+            Shape::Rectangle => {
+                for y in [from.1, to.1] {
+                    self.line((from.0, y), (to.0, y), color);
+                }
+                for y in from.1.min(to.1) + 1..from.1.max(to.1) {
+                    for x in [from.0, to.0] {
+                        self.paint(self.project.position((x, y)), color);
+                    }
                 }
             }
         }
@@ -143,8 +153,10 @@ impl Batch<'_> {
             return None;
         }
         let before = std::mem::replace(pixel, color);
-        if !self.touched[index] {
-            self.touched[index] = true;
+        let word = &mut self.touched[index / PIXELS_PER_WORD];
+        let bit = 1_u64 << (index % PIXELS_PER_WORD);
+        if *word & bit == 0 {
+            *word |= bit;
             self.changes.push(PixelChange { position, before, after: color });
         }
         Some(before)
@@ -152,31 +164,53 @@ impl Batch<'_> {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Command {
-    Point { x: u32, y: u32, color: u8 },
-    Fill { x: u32, y: u32, color: u8 },
-    Line { from: (u32, u32), to: (u32, u32), color: u8 },
-    Rectangle { from: (u32, u32), to: (u32, u32), color: u8 },
+pub struct Command {
+    shape: Shape,
+    from: (u32, u32),
+    to: (u32, u32),
+    color: u8,
 }
 
 impl Command {
+    pub const fn point(at: (u32, u32), color: u8) -> Self {
+        Self::line(at, at, color)
+    }
+
+    pub const fn line(from: (u32, u32), to: (u32, u32), color: u8) -> Self {
+        Self { shape: Shape::Line, from, to, color }
+    }
+
+    pub const fn rectangle(from: (u32, u32), to: (u32, u32), color: u8) -> Self {
+        if from.0 == to.0 || from.1 == to.1 {
+            return Self::line(from, to, color);
+        }
+        Self { shape: Shape::Rectangle, from, to, color }
+    }
+
+    pub const fn fill(start: (u32, u32), color: u8) -> Self {
+        Self { shape: Shape::Fill, from: start, to: start, color }
+    }
+
     fn checked_pixel_visits(self, project: &Project) -> Result<usize, EditorError> {
-        let (from, to, color) = match self {
-            Self::Point { x, y, color } | Self::Fill { x, y, color } => ((x, y), (x, y), color),
-            Self::Line { from, to, color } | Self::Rectangle { from, to, color } => (from, to, color),
-        };
-        palette_entry(project.colors(), color)?;
-        if !project.contains(from) || !project.contains(to) {
+        palette_entry(project.colors(), self.color)?;
+        if !project.contains(self.from) || !project.contains(self.to) {
             return Err(EditorError::OutsideImage);
         }
-        let dx = from.0.abs_diff(to.0) as usize;
-        let dy = from.1.abs_diff(to.1) as usize;
-        Ok(match self {
-            Self::Fill { .. } => project.pixels().len(),
-            Self::Rectangle { .. } if dx != 0 && dy != 0 => 2 * (dx + dy),
-            Self::Point { .. } | Self::Line { .. } | Self::Rectangle { .. } => dx.max(dy) + 1,
+        let dx = self.from.0.abs_diff(self.to.0) as usize;
+        let dy = self.from.1.abs_diff(self.to.1) as usize;
+        Ok(match self.shape {
+            Shape::Fill => project.pixels().len(),
+            Shape::Rectangle => 2 * (dx + dy),
+            Shape::Line => dx.max(dy) + 1,
         })
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Shape {
+    Line,
+    Rectangle,
+    Fill,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -212,10 +246,14 @@ mod tests {
     #[test]
     fn a_batch_records_each_net_pixel_change_once() {
         let mut editor = blank_editor(2, 1);
-        let fill = Command::Fill { x: 0, y: 0, color: 1 };
-        let clear = Command::Fill { x: 1, y: 0, color: 0 };
-        editor.apply(&[fill, clear, Command::Point { x: 1, y: 0, color: 1 }]).expect("overlapping writes");
-        assert_eq!(editor.history.undo().expect("one recorded batch"), &[PixelChange { position: 1, before: 0, after: 1 }], "only the final change survives");
+        let fill = Command::fill((0, 0), 1);
+        let clear = Command::fill((1, 0), 0);
+        editor.apply(&[fill, clear, Command::point((1, 0), 1)]).expect("overlapping writes");
+        assert_eq!(
+            editor.history.step(Direction::Undo).expect("one recorded batch"),
+            &[PixelChange { position: 1, before: 0, after: 1 }],
+            "only the final change survives"
+        );
     }
 
     #[test]
@@ -223,7 +261,7 @@ mod tests {
         for (budget, retained) in [(71, false), (72, true)] {
             let mut editor = blank_editor(1, 1);
             editor.history = History::new(budget);
-            let edit = editor.apply(&[Command::Point { x: 0, y: 0, color: 1 }]).expect("the point is applied");
+            let edit = editor.apply(&[Command::point((0, 0), 1)]).expect("the point is applied");
             assert_eq!(edit.can_undo, retained, "one batch needs exactly 72 bytes with a {budget}-byte budget");
             assert_eq!(editor.project().pixels(), [1], "the edit survives eviction");
         }
@@ -233,15 +271,15 @@ mod tests {
     fn the_history_budget_evicts_whole_batches_oldest_first() {
         let mut editor = blank_editor(3, 1);
         editor.history = History::new(2 * 64 + 3 * 8);
-        let first = Command::Line { from: (0, 0), to: (1, 0), color: 1 };
-        let second = Command::Point { x: 2, y: 0, color: 1 };
+        let first = Command::line((0, 0), (1, 0), 1);
+        let second = Command::point((2, 0), 1);
         editor.apply(&[first]).expect("two records");
         editor.apply(&[second]).expect("exactly three records");
         editor.undo().expect("undo the second batch");
         editor.undo().expect("the first batch fits at the exact limit");
         editor.redo().expect("redo the first batch");
         editor.redo().expect("redo the second batch");
-        editor.apply(&[Command::Point { x: 0, y: 0, color: 0 }]).expect("evict the oldest batch");
+        editor.apply(&[Command::point((0, 0), 0)]).expect("evict the oldest batch");
         editor.undo().expect("the newest batch is retained");
         editor.undo().expect("the second batch is retained");
         assert_eq!(editor.undo(), Err(EditorError::HistoryEmpty), "the entire oldest batch was evicted");
@@ -252,12 +290,12 @@ mod tests {
     fn a_batch_over_the_history_budget_applies_but_reports_undo_unavailable_and_clears_both_directions() {
         let mut editor = blank_editor(12, 1);
         editor.history = History::new(2 * 72);
-        editor.apply(&[Command::Point { x: 0, y: 0, color: 1 }]).expect("one undo record");
-        editor.apply(&[Command::Point { x: 11, y: 0, color: 1 }]).expect("a second record");
+        editor.apply(&[Command::point((0, 0), 1)]).expect("one undo record");
+        editor.apply(&[Command::point((11, 0), 1)]).expect("a second record");
         let before = editor.undo().expect("one undo and one redo record");
         assert!(before.can_undo, "the first edit remains available before the fill");
 
-        let applied = editor.apply(&[Command::Fill { x: 1, y: 0, color: 1 }]).expect("a 152-byte batch exceeds the 144-byte budget");
+        let applied = editor.apply(&[Command::fill((1, 0), 1)]).expect("a 152-byte batch exceeds the 144-byte budget");
         assert_eq!(editor.project().pixels(), [1; 12], "the oversized fill is applied");
         assert_eq!(applied.revision, before.revision + 1, "the fill counts as a successful edit");
         assert!(!applied.can_undo, "the result tells the caller the fill cannot be undone");
@@ -270,10 +308,10 @@ mod tests {
         let mut editor = blank_editor(3, 1);
         editor.history = History::new(2 * 72);
         for x in [0, 1] {
-            editor.apply(&[Command::Point { x, y: 0, color: 1 }]).expect("one record");
+            editor.apply(&[Command::point((x, 0), 1)]).expect("one record");
         }
         editor.undo().expect("leave the second edit in redo");
-        editor.apply(&[Command::Point { x: 2, y: 0, color: 1 }]).expect("replace the second edit");
+        editor.apply(&[Command::point((2, 0), 1)]).expect("replace the second edit");
         editor.undo().expect("undo the replacement");
         editor.undo().expect("the original first edit still fits");
         assert_eq!(editor.project().pixels(), [0, 0, 0], "both retained batches were undone");
@@ -281,36 +319,41 @@ mod tests {
 
     #[test]
     fn drawing_a_point_changes_only_the_requested_pixel() {
-        assert_drawing(3, 2, Command::Point { x: 1, y: 1, color: 1 }, &[0, 0, 0, 0, 1, 0]);
+        assert_drawing(3, 2, Command::point((1, 1), 1), &[0, 0, 0, 0, 1, 0]);
     }
 
     #[test]
     fn points_and_fills_outside_the_image_are_rejected_without_changes() {
         for (x, y) in [(2, 0), (0, 1), (u32::MAX, u32::MAX)] {
-            assert_outside_image(Command::Point { x, y, color: 1 });
-            assert_outside_image(Command::Fill { x, y, color: 1 });
+            assert_outside_image(Command::point((x, y), 1));
+            assert_outside_image(Command::fill((x, y), 1));
         }
     }
 
     #[test]
     fn a_line_includes_both_endpoints_and_breaks_ties_the_same_way_in_reverse() {
         for (from, to) in [((0, 0), (4, 2)), ((4, 2), (0, 0))] {
-            assert_drawing(5, 3, Command::Line { from, to, color: 1 }, &[1, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 1, 1]);
+            assert_drawing(5, 3, Command::line(from, to, 1), &[1, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 0, 1, 1]);
         }
     }
 
     #[test]
     fn lines_and_rectangles_with_either_endpoint_outside_the_image_are_rejected_without_changes() {
         for (from, to) in [((0, 0), (2, 0)), ((0, 1), (0, 0)), ((1, 0), (u32::MAX, u32::MAX))] {
-            assert_outside_image(Command::Line { from, to, color: 1 });
-            assert_outside_image(Command::Rectangle { from, to, color: 1 });
+            assert_outside_image(Command::line(from, to, 1));
+            assert_outside_image(Command::rectangle(from, to, 1));
         }
+    }
+
+    #[test]
+    fn a_flat_rectangle_draws_its_inclusive_line() {
+        assert_drawing(3, 3, Command::rectangle((0, 1), (2, 1), 1), &[0, 0, 0, 1, 1, 1, 0, 0, 0]);
     }
 
     #[test]
     fn a_rectangle_draws_only_its_inclusive_outline_in_any_corner_order() {
         for (from, to) in [((1, 0), (3, 2)), ((3, 2), (1, 0)), ((1, 2), (3, 0)), ((3, 0), (1, 2))] {
-            assert_drawing(4, 3, Command::Rectangle { from, to, color: 1 }, &[0, 1, 1, 1, 0, 1, 0, 1, 0, 1, 1, 1]);
+            assert_drawing(4, 3, Command::rectangle(from, to, 1), &[0, 1, 1, 1, 0, 1, 0, 1, 0, 1, 1, 1]);
         }
     }
 
@@ -318,21 +361,16 @@ mod tests {
     fn a_fill_changes_only_the_four_connected_region_of_the_starting_index() {
         let mut editor = blank_editor(4, 3);
         for (x, y) in [(1, 0), (2, 1), (1, 2)] {
-            editor.apply(&[Command::Point { x, y, color: 1 }]).expect("a boundary pixel");
+            editor.apply(&[Command::point((x, y), 1)]).expect("a boundary pixel");
         }
-        let change = editor.apply(&[Command::Fill { x: 1, y: 1, color: 1 }]).expect("a fill inside the image");
+        let change = editor.apply(&[Command::fill((1, 1), 1)]).expect("a fill inside the image");
         assert_eq!(editor.project().pixels(), [1, 1, 0, 0, 1, 1, 1, 0, 1, 1, 0, 0], "the fill cannot cross a diagonal gap");
         assert_eq!(change.revision, 4, "the fill advances the revision once");
     }
 
     #[test]
     fn drawing_the_same_color_again_keeps_the_revision_and_history() {
-        for command in [
-            Command::Point { x: 1, y: 1, color: 1 },
-            Command::Line { from: (0, 2), to: (1, 0), color: 1 },
-            Command::Rectangle { from: (1, 2), to: (0, 0), color: 1 },
-            Command::Fill { x: 0, y: 0, color: 1 },
-        ] {
+        for command in [Command::point((1, 1), 1), Command::line((0, 2), (1, 0), 1), Command::rectangle((1, 2), (0, 0), 1), Command::fill((0, 0), 1)] {
             let mut editor = blank_editor(2, 3);
             let change = editor.apply(&[command]).expect("a valid drawing command");
             let before = editor.project().clone();
@@ -347,42 +385,42 @@ mod tests {
     #[test]
     fn a_steep_descending_line_reaches_both_image_edges_in_either_direction() {
         for (from, to) in [((0, 4), (2, 0)), ((2, 0), (0, 4))] {
-            assert_drawing(3, 5, Command::Line { from, to, color: 1 }, &[0, 0, 1, 0, 0, 1, 0, 1, 0, 0, 1, 0, 1, 0, 0]);
+            assert_drawing(3, 5, Command::line(from, to, 1), &[0, 0, 1, 0, 0, 1, 0, 1, 0, 0, 1, 0, 1, 0, 0]);
         }
     }
 
     #[test]
     fn a_fill_reaches_every_pixel_of_the_largest_empty_image() {
         let mut editor = blank_editor(1024, 1024);
-        editor.apply(&[Command::Fill { x: 0, y: 0, color: 1 }]).expect("a full-size fill");
+        editor.apply(&[Command::fill((0, 0), 1)]).expect("a full-size fill");
         assert!(editor.project().pixels().iter().all(|&index| index == 1), "every pixel is connected to the starting corner");
-        assert_eq!(editor.history.undo().expect("the fill is recorded").len(), editor.project().pixels().len(), "each pixel changes once");
+        assert_eq!(editor.history.step(Direction::Undo).expect("the fill is recorded").len(), editor.project().pixels().len(), "each pixel changes once");
     }
 
     #[test]
     fn a_fill_stops_at_a_different_index_even_when_the_rgba_values_match() {
         let project = Project::new("Star", 3, 1, &[[0; 4], [0; 4], [255; 4]]).expect("two transparent entries");
         let mut editor = Editor::new(project);
-        editor.apply(&[Command::Point { x: 1, y: 0, color: 1 }]).expect("a transparent boundary");
-        editor.apply(&[Command::Fill { x: 0, y: 0, color: 2 }]).expect("a fill beside the boundary");
+        editor.apply(&[Command::point((1, 0), 1)]).expect("a transparent boundary");
+        editor.apply(&[Command::fill((0, 0), 2)]).expect("a fill beside the boundary");
         assert_eq!(editor.project().pixels(), [2, 1, 0], "index 1 separates the two regions of index 0");
     }
 
     #[test]
     fn drawing_with_an_index_outside_the_palette_leaves_the_project_unchanged() {
-        let mut editor = blank_editor(2, 1);
-        let change = editor.apply(&[Command::Point { x: 1, y: 0, color: 1 }]).expect("a valid edit");
+        let mut editor = blank_editor(2, 2);
+        let change = editor.apply(&[Command::point((1, 0), 1)]).expect("a valid edit");
         assert_eq!(change.revision, 1, "the first edit advanced the revision");
-        assert_eq!(editor.project().pixels(), [0, 1], "the prior edit is visible");
+        assert_eq!(editor.project().pixels(), [0, 1, 0, 0], "the prior edit is visible");
         let before = editor.project().clone();
         let history = editor.history.clone();
-        assert_eq!(history.clone().undo().expect("the prior edit is in history").len(), 1, "one recorded pixel");
+        assert_eq!(history.clone().step(Direction::Undo).expect("the prior edit is in history").len(), 1, "one recorded pixel");
 
-        let result = editor.apply(&[Command::Point { x: 1, y: 0, color: 2 }]);
-
-        assert_eq!(result, Err(EditorError::IndexOutsidePalette), "index 2 has no entry");
-        assert_eq!(editor.project(), &before, "the entire project is unchanged");
-        assert_eq!(editor.revision(), change.revision, "a rejected edit does not advance the revision");
-        assert_eq!(editor.history, history, "the prior history is intact");
+        for command in [Command::point((1, 0), 2), Command::line((0, 0), (1, 0), 2), Command::rectangle((0, 0), (1, 1), 2), Command::fill((0, 0), 2)] {
+            assert_eq!(editor.apply(&[command]), Err(EditorError::IndexOutsidePalette), "{command:?} has no palette entry");
+            assert_eq!(editor.project(), &before, "the entire project is unchanged");
+            assert_eq!(editor.revision(), change.revision, "a rejected edit does not advance the revision");
+            assert_eq!(editor.history, history, "the prior history is intact");
+        }
     }
 }

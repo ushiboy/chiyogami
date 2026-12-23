@@ -2,17 +2,22 @@ use std::{borrow::Cow, fmt, io, marker::PhantomData};
 
 use serde::{
     Deserialize, Deserializer, Serialize,
-    de::{Error, MapAccess, SeqAccess, Visitor, value::MapAccessDeserializer},
+    de::{IgnoredAny, MapAccess, SeqAccess, Visitor, value::MapAccessDeserializer},
 };
 
 use super::{EditorError, Image, LIMITS, Palette, Project, ProjectId};
 
-const SCHEMA_VERSION: u32 = 1;
+const SCHEMA_VERSION: i128 = 1;
+
+#[derive(Deserialize)]
+struct Version {
+    schema_version: i128,
+}
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Document<'a> {
-    schema_version: u32,
+    schema_version: i128,
     id: Cow<'a, ProjectId>,
     name: Cow<'a, str>,
     #[serde(rename = "palettes", with = "one")]
@@ -26,20 +31,19 @@ impl Project {
         if json.len() > LIMITS.json_bytes {
             return Err(EditorError::ResourceLimit);
         }
-        let Object(document) = serde_json::from_str::<Object<Document>>(json).map_err(|_| EditorError::InvalidJson)?;
-        if document.schema_version != SCHEMA_VERSION {
+        let Object(version) = serde_json::from_str::<Object<Version>>(json).map_err(|_| EditorError::InvalidJson)?;
+        if version.schema_version != SCHEMA_VERSION {
             return Err(EditorError::UnsupportedFormat);
         }
+        let Object(document) = serde_json::from_str::<Object<Document>>(json).map_err(|_| EditorError::InvalidJson)?;
         let image = document.image.into_owned();
         let palette = document.palette.into_owned();
-        let count = super::validate_image(image.width, image.height, &palette.colors)?;
+        super::validate_project(&document.name, &palette.colors)?;
         let cel = &image.frame.cel;
         if image.palette_id != palette.id || cel.layer_id != image.layer.id {
             return Err(EditorError::InvalidReference);
         }
-        if cel.pixels.len() != count {
-            return Err(EditorError::InvalidDimensions);
-        }
+        super::validate_pixels(image.width, image.height, &cel.pixels)?;
         for &index in &cel.pixels {
             super::palette_entry(&palette.colors, index)?;
         }
@@ -56,7 +60,8 @@ impl Project {
         };
         let mut output = JsonBuffer(Vec::new());
         serde_json::to_writer(&mut output, &document).map_err(|_| EditorError::ResourceLimit)?;
-        String::from_utf8(output.0).map_err(|_| EditorError::InvalidJson)
+        let Ok(json) = String::from_utf8(output.0) else { unreachable!("serde_json writes valid UTF-8") };
+        Ok(json)
     }
 }
 
@@ -110,12 +115,11 @@ impl<'de, T: Deserialize<'de>> Visitor<'de> for Entries<T> {
 
     fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Vec<T>, A::Error> {
         let mut values = Vec::new();
-        while let Some(value) = seq.next_element()? {
-            if values.len() == self.limit {
-                return Err(A::Error::invalid_length(values.len() + 1, &self));
-            }
+        while values.len() <= self.limit {
+            let Some(value) = seq.next_element()? else { return Ok(values) };
             values.push(value);
         }
+        while seq.next_element::<IgnoredAny>()?.is_some() {}
         Ok(values)
     }
 }
@@ -166,13 +170,17 @@ mod tests {
     use super::super::{Cel, LIMITS, Palette};
 
     #[test]
-    fn json_array_decoding_stops_at_the_palette_and_pixel_limits() {
-        let colors = r##""#00000000","##.repeat(LIMITS.palette_entries);
+    fn json_array_decoding_keeps_one_extra_entry_to_detect_oversized_palettes_and_pixels() {
+        let colors = r##""#00000000","##.repeat(LIMITS.palette_entries + 1);
         let palette = format!(r##"{{"id":"p","colors":[{colors}"#00000000"]}}"##);
-        assert!(serde_json::from_str::<Palette>(&palette).is_err(), "a palette cannot decode more than 256 entries");
+        assert_eq!(
+            serde_json::from_str::<Palette>(&palette).expect("decode palette").colors.len(),
+            LIMITS.palette_entries + 1,
+            "only the first excess color is retained"
+        );
 
-        let pixels = "0,".repeat(LIMITS.pixels);
+        let pixels = "0,".repeat(LIMITS.pixels + 1);
         let cel = format!(r#"{{"layer_id":"l","pixels":[{pixels}0]}}"#);
-        assert!(serde_json::from_str::<Cel>(&cel).is_err(), "a cel cannot decode more than the maximum image area");
+        assert_eq!(serde_json::from_str::<Cel>(&cel).expect("decode cel").pixels.len(), LIMITS.pixels + 1, "only the first excess pixel is retained");
     }
 }

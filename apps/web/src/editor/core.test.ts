@@ -28,6 +28,19 @@ describe('renderCel', () => {
 });
 
 describe('celToPng', () => {
+  it('keeps an opaque palette entry zero in the native one-pixel PNG', () => {
+    const png = celToPng(1, new Uint8Array([0]), new Uint8Array([1, 2, 3, 255]));
+    expect(png.toHex()).toBe(
+      '89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c63616462fe0f000128010a1dbc9da40000000049454e44ae426082',
+    );
+  });
+
+  it('refuses zero width and oversized previews', () => {
+    expect(() => celToPng(0, new Uint8Array([0]), PALETTE)).toThrow(/fill rows/);
+    expect(() => celToPng(1025, new Uint8Array(1025), PALETTE)).toThrow(/resource limit/);
+    expect(() => renderCel(new Uint8Array(1024 * 1024 + 1), PALETTE)).toThrow(/resource limit/);
+  });
+
   it('encodes a cel as a PNG of its width and rows through the wasm core', () => {
     const png = celToPng(3, new Uint8Array([1, 0, 1, 0, 1, 0]), PALETTE);
 

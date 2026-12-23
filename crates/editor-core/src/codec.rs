@@ -1,4 +1,4 @@
-use crate::{EditorError, Project, cel_to_rgba, model::pixel_count};
+use crate::{EditorError, Project, cel_to_rgba, model::validate_pixels};
 
 impl Project {
     pub fn to_png(&self) -> Result<Vec<u8>, EditorError> {
@@ -14,12 +14,9 @@ impl From<png::EncodingError> for EditorError {
 
 /// Encodes a cel as an 8-bit RGBA PNG `width` pixels wide, with as many rows as `pixels` fills.
 pub fn cel_to_png(width: u32, pixels: &[u8], palette: &[[u8; 4]]) -> Result<Vec<u8>, EditorError> {
-    let columns = usize::try_from(width).map_err(|_| EditorError::ResourceLimit)?;
-    let rows = pixels.len().checked_div(columns).ok_or(EditorError::InvalidDimensions)?;
-    let height = u32::try_from(rows).map_err(|_| EditorError::ResourceLimit)?;
-    if pixel_count(width, height)? != pixels.len() {
-        return Err(EditorError::InvalidDimensions);
-    }
+    let count = u32::try_from(pixels.len()).map_err(|_| EditorError::ResourceLimit)?;
+    let height = count.checked_div(width).ok_or(EditorError::InvalidDimensions)?;
+    validate_pixels(width, height, pixels)?;
     let rgba = cel_to_rgba(pixels, palette)?;
 
     let mut png = Vec::new();
@@ -36,6 +33,16 @@ mod tests {
     use super::*;
 
     const PALETTE: [[u8; 4]; 3] = [[0, 0, 0, 0], [0x33, 0x44, 0x55, 0xff], [0xaa, 0xbb, 0xcc, 0x80]];
+
+    #[test]
+    fn raw_png_rejects_oversized_sides_and_invalid_palette_counts() {
+        assert_eq!(cel_to_png(1024, &vec![0; 1024 * 1024 + 1], &PALETTE).err(), Some(EditorError::ResourceLimit), "the count limit precedes a partial row");
+        for width in [1, 1025] {
+            assert_eq!(cel_to_png(width, &[0; 1025], &PALETTE).err(), Some(EditorError::ResourceLimit), "neither side may exceed 1024 pixels");
+        }
+        assert_eq!(cel_to_png(1, &[0], &[[0; 4]; 257]).err(), Some(EditorError::ResourceLimit), "palette length is bounded");
+        assert_eq!(cel_to_png(1, &[0], &[]), Err(EditorError::InvalidPalette), "a palette needs an entry");
+    }
 
     #[test]
     fn a_cel_without_pixels_yields_no_png() {
