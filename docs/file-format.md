@@ -52,22 +52,51 @@ P1ではパレット、画像、レイヤー、フレーム、celは各1件。�
 
 `Project::to_png()` は画像と同じ幅・高さで各チャンネル8ビットのRGBA PNGを出力する。パレットのアルファ値は半透明も含めて保持し、完全に透明なピクセルでもRGB値を保持する。
 
-## P2のJSON v2（未実装）
+## P2のJSON v2（REQ-006、027、単層対応）
 
 読み書きはv2だけとする。入力の[バイト上限](requirements.md#非機能要件)を先に検査し、schema_version を先読みする。v1を含む未対応版は UnsupportedFormat。v1の例はP1の記録であり移行は行わない。拡張子、キー順、色表記、未知キーの拒否、履歴とrevisionを含めない規則はP1を引き継ぐ。
 
-上の例の schema_version を2にし、layers と cels を次の形に変える。属性はすべて必須。[層とcelの対応](data-model.md)を検査する。
+次はP1の例と同じ画像を表すv2の全体例。属性はすべて必須。現在はレイヤーとcelが各1件で、[複数層](data-model.md)は後続の実装で扱う。
 
 ```json
 {
-  "layers": [{"id":"layer-1","name":"Layer 1","visible":true,"locked":false}],
-  "cels": [{"layer_id":"layer-1","pixels":"020001010200"}]
+  "schema_version": 2,
+  "id": "project-1",
+  "name": "星",
+  "palettes": [
+    {
+      "id": "palette-1",
+      "colors": ["#00000000", "#334455FF", "#AABBCC80"]
+    }
+  ],
+  "images": [
+    {
+      "id": "image-1",
+      "width": 3,
+      "height": 2,
+      "palette_id": "palette-1",
+      "layers": [
+        { "id": "layer-1", "name": "Layer 1", "visible": true, "locked": false }
+      ],
+      "frames": [
+        {
+          "id": "frame-1",
+          "cels": [
+            {
+              "layer_id": "layer-1",
+              "pixels": "020001010200"
+            }
+          ]
+        }
+      ]
+    }
+  ]
 }
 ```
 
-この抜粋のlayersは画像、celsはフレームに置く。pixelsは行優先、番号ごとにASCIIの16進2桁を連結した文字列。長さが幅×高さ×2バイトであること、16進文字と色番号を検査する。出力は大文字。配列の件数、寸法と積を確保前に制限する。
+pixelsは行優先、番号ごとにASCIIの16進2桁を連結した文字列。長さが幅×高さ×2バイトであること、16進文字と色番号を検査する。出力は大文字。配列の件数、寸法と積を確保前に制限する。
 
-存在するProjectは必ず正規出力が上限に収まる。新規・JSON読込・PNG変換・構造や名前・パレットの変更時に、エスケープ後の実際の出力バイト数を確定前に検査する。超過は ResourceLimit とし、編集中の内容・履歴・revisionを保つ。画素は値によらず2バイトでエスケープ不要のため再検査しない。Undo/Redoは検査済みの状態間を移動する。
+存在するProjectは必ず正規出力が上限に収まる。新規作成・JSON読込時に、エスケープ後の実際の出力バイト数を確定前に検査する。超過は ResourceLimit とし、編集中の内容・履歴・revisionを保つ。画素は値によらず2バイトでエスケープ不要のため再検査しない。Undo/Redoは検査済みの状態間を移動する。今後のPNG変換・構造や名前・パレットの変更にも同じ検査を適用する。
 
 ## P2のPNG入出力（未実装）
 

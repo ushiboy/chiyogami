@@ -27,11 +27,11 @@ impl Project {
         let count = pixel_count(width, height)?;
         validate_project(name, colors)?;
         let palette = Palette { id: PaletteId("palette-1".into()), colors: colors.to_vec() };
-        let layer = Layer { id: LayerId("layer-1".into()) };
+        let layer = Layer { id: LayerId("layer-1".into()), name: "Layer 1".into(), visible: true, locked: false };
         let cel = Cel { layer_id: layer.id.clone(), pixels: vec![0; count] };
         let frame = Frame { id: FrameId("frame-1".into()), cel };
         let image = Image { id: ImageId("image-1".into()), width, height, palette_id: palette.id.clone(), layer, frame };
-        Ok(Self { id: ProjectId("project-1".into()), name: name.to_owned(), palette, image })
+        Self { id: ProjectId("project-1".into()), name: name.to_owned(), palette, image }.check_json_size()
     }
 
     pub const fn width(&self) -> u32 {
@@ -132,6 +132,9 @@ struct Image {
 #[serde(deny_unknown_fields)]
 struct Layer {
     id: LayerId,
+    name: String,
+    visible: bool,
+    locked: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -146,7 +149,7 @@ struct Frame {
 #[serde(deny_unknown_fields)]
 struct Cel {
     layer_id: LayerId,
-    #[serde(deserialize_with = "json::pixels")]
+    #[serde(with = "json::pixels")]
     pixels: Vec<u8>,
 }
 

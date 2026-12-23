@@ -7,7 +7,7 @@ use serde::{
 
 use super::{EditorError, Image, LIMITS, Palette, Project, ProjectId};
 
-const SCHEMA_VERSION: i128 = 1;
+const SCHEMA_VERSION: i128 = 2;
 
 #[derive(Deserialize)]
 struct Version {
@@ -39,6 +39,9 @@ impl Project {
         let image = document.image.into_owned();
         let palette = document.palette.into_owned();
         super::validate_project(&document.name, &palette.colors)?;
+        if image.layer.name.trim().is_empty() {
+            return Err(EditorError::InvalidJson);
+        }
         let cel = &image.frame.cel;
         if image.palette_id != palette.id || cel.layer_id != image.layer.id {
             return Err(EditorError::InvalidReference);
@@ -47,10 +50,22 @@ impl Project {
         for &index in &cel.pixels {
             super::palette_entry(&palette.colors, index)?;
         }
-        Ok(Self { id: document.id.into_owned(), name: document.name.into_owned(), palette, image })
+        Self { id: document.id.into_owned(), name: document.name.into_owned(), palette, image }.check_json_size()
     }
 
     pub fn to_json(&self) -> Result<String, EditorError> {
+        let mut output = Vec::new();
+        self.write_json(&mut output)?;
+        let Ok(json) = String::from_utf8(output) else { unreachable!("serde_json writes valid UTF-8") };
+        Ok(json)
+    }
+
+    pub(super) fn check_json_size(self) -> Result<Self, EditorError> {
+        self.write_json(io::sink())?;
+        Ok(self)
+    }
+
+    fn write_json(&self, output: impl io::Write) -> Result<(), EditorError> {
         let document = Document {
             schema_version: SCHEMA_VERSION,
             id: Cow::Borrowed(&self.id),
@@ -58,26 +73,27 @@ impl Project {
             palette: Cow::Borrowed(&self.palette),
             image: Cow::Borrowed(&self.image),
         };
-        let mut output = JsonBuffer(Vec::new());
-        serde_json::to_writer(&mut output, &document).map_err(|_| EditorError::ResourceLimit)?;
-        let Ok(json) = String::from_utf8(output.0) else { unreachable!("serde_json writes valid UTF-8") };
-        Ok(json)
+        serde_json::to_writer(JsonWriter { output, remaining: LIMITS.json_bytes }, &document).map_err(|_| EditorError::ResourceLimit)
     }
 }
 
-struct JsonBuffer(Vec<u8>);
+struct JsonWriter<W> {
+    output: W,
+    remaining: usize,
+}
 
-impl io::Write for JsonBuffer {
+impl<W: io::Write> io::Write for JsonWriter<W> {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        if bytes.len() > LIMITS.json_bytes - self.0.len() {
+        if bytes.len() > self.remaining {
             return Err(io::ErrorKind::WriteZero.into());
         }
-        self.0.extend_from_slice(bytes);
-        Ok(bytes.len())
+        let written = self.output.write(bytes)?;
+        self.remaining -= written;
+        Ok(written)
     }
 
     fn flush(&mut self) -> io::Result<()> {
-        Ok(())
+        self.output.flush()
     }
 }
 
@@ -101,21 +117,18 @@ impl<'de, T: Deserialize<'de>> Visitor<'de> for Object<PhantomData<T>> {
     }
 }
 
-struct Entries<T> {
-    limit: usize,
-    item: PhantomData<T>,
-}
+struct ColorEntries;
 
-impl<'de, T: Deserialize<'de>> Visitor<'de> for Entries<T> {
-    type Value = Vec<T>;
+impl<'de> Visitor<'de> for ColorEntries {
+    type Value = Vec<String>;
 
     fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-        write!(formatter, "at most {} entries", self.limit)
+        write!(formatter, "at most {} colors", LIMITS.palette_entries)
     }
 
-    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Vec<T>, A::Error> {
+    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
         let mut values = Vec::new();
-        while values.len() <= self.limit {
+        while values.len() <= LIMITS.palette_entries {
             let Some(value) = seq.next_element()? else { return Ok(values) };
             values.push(value);
         }
@@ -124,14 +137,33 @@ impl<'de, T: Deserialize<'de>> Visitor<'de> for Entries<T> {
     }
 }
 
-pub(super) fn pixels<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<u8>, D::Error> {
-    deserializer.deserialize_seq(Entries { limit: LIMITS.pixels, item: PhantomData })
+pub(super) mod pixels {
+    use super::LIMITS;
+    use serde::{Deserialize, Deserializer, Serializer, de::Error};
+
+    pub fn serialize<S: Serializer>(pixels: &[u8], serializer: S) -> Result<S::Ok, S::Error> {
+        const HEX: &[u8; 16] = b"0123456789ABCDEF";
+        let mut text = String::with_capacity(pixels.len() * 2);
+        for &pixel in pixels {
+            text.push(char::from(HEX[usize::from(pixel >> 4)]));
+            text.push(char::from(HEX[usize::from(pixel & 15)]));
+        }
+        serializer.serialize_str(&text)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<u8>, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        if !text.len().is_multiple_of(2) || !text.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err(D::Error::custom("expected two hex digits per pixel"));
+        }
+        (0..text.len()).step_by(2).take(LIMITS.pixels + 1).map(|i| u8::from_str_radix(&text[i..i + 2], 16).map_err(D::Error::custom)).collect()
+    }
 }
 
 pub(super) mod colors {
     use serde::{Deserializer, Serializer, de::Error};
 
-    use super::{Entries, LIMITS, PhantomData};
+    use super::ColorEntries;
 
     pub fn serialize<S: Serializer>(colors: &[[u8; 4]], serializer: S) -> Result<S::Ok, S::Error> {
         serializer.collect_seq(colors.iter().map(|&rgba| format!("#{:08X}", u32::from_be_bytes(rgba))))
@@ -139,7 +171,7 @@ pub(super) mod colors {
 
     pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<[u8; 4]>, D::Error> {
         deserializer
-            .deserialize_seq(Entries::<String> { limit: LIMITS.palette_entries, item: PhantomData })?
+            .deserialize_seq(ColorEntries)?
             .into_iter()
             .map(|color| {
                 let hex = color
@@ -170,7 +202,7 @@ mod tests {
     use super::super::{Cel, LIMITS, Palette};
 
     #[test]
-    fn json_array_decoding_keeps_one_extra_entry_to_detect_oversized_palettes_and_pixels() {
+    fn req_027_decoding_keeps_one_extra_entry_to_detect_oversized_palettes_and_pixels() {
         let colors = r##""#00000000","##.repeat(LIMITS.palette_entries + 1);
         let palette = format!(r##"{{"id":"p","colors":[{colors}"#00000000"]}}"##);
         assert_eq!(
@@ -179,8 +211,8 @@ mod tests {
             "only the first excess color is retained"
         );
 
-        let pixels = "0,".repeat(LIMITS.pixels + 1);
-        let cel = format!(r#"{{"layer_id":"l","pixels":[{pixels}0]}}"#);
+        let pixels = "00".repeat(LIMITS.pixels + 2);
+        let cel = format!(r#"{{"layer_id":"l","pixels":"{pixels}"}}"#);
         assert_eq!(serde_json::from_str::<Cel>(&cel).expect("decode cel").pixels.len(), LIMITS.pixels + 1, "only the first excess pixel is retained");
     }
 }
