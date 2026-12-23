@@ -1,30 +1,43 @@
 # データモデル
 
-## 論理モデル（提案）
+## P1の論理モデル（REQ-001、002、006、027）
+
+プロジェクトはパレットと画像を1つずつ持つ。画像はレイヤーとフレームを1つずつ持ち、フレームにはそのレイヤーのcelが1つある。パレットは画像から独立したオブジェクトで、画像は `palette_id` で参照する。celは同じ画像のレイヤーを `layer_id` で参照する。
+
+| 型 | P1で保持する属性 |
+|---|---|
+| Project | id, name, palettes, images |
+| Palette | id, colors (RGBA) |
+| Image | id, width, height, palette_id, layers, frames |
+| Layer | id |
+| Frame | id, cels |
+| Cel | layer_id, pixels (u8配列) |
+
+RustではIDを種類ごとに別の型にする。新規作成時は種類ごとに決まった順で連番を割り当て、乱数を使わない。保存時は `layer-1` などの文字列にする。読み込みや並べ替えでIDを振り直さない。同じ種類のIDの重複と参照先の欠落は拒否する。[JSON v1](file-format.md) では形式を識別する `schema_version` も保存する。
+
+### 色と座標
+
+- パレットの[色数](requirements.md#非機能要件)には透明色も含む。各色はRGBA順の `[u8; 4]` で、ピクセルはそのパレットを指す `u8` のインデックス。パレットにない番号は拒否する。
+- インデックス0のアルファ値は0を必須とする。違反するパレットは書き換えずに拒否する。他の色は半透明を含めてそのまま保持する。新規画像の全ピクセルは0とする。この制約はプロジェクトに適用し、P0の単一celのプレビューは渡された色をそのまま使う。
+- 左上を原点とし、右にx、下にyが増える。ピクセルは行優先で、座標 `(x, y)` の位置は `y * width + x`。幅と高さはそれぞれ1以上とし、積のオーバーフローと[入力上限](requirements.md#非機能要件)を検査してから領域を確保する。celの長さは幅×高さに一致しなければならない。
+
+## P2以降の拡張案
+
+画像の種類、レイヤー名・表示・ロック、フレームの表示時間、プロファイル、タイルセット、マップは後続フェーズで扱う。複数レイヤーに対応する際は、フレーム内のcelはレイヤーごとに最大1つとし、欠落は透明として扱う案がある。
+
 | 型 | 主な属性 |
 |---|---|
-| Project | schema_version, id, name, profile, palettes, images, tilesets, maps |
-| Palette | id, colors (RGBA) |
-| Image | id, kind, width, height, palette_id, layers, frames |
-| Layer | id, name, visible, locked |
-| Frame | id, duration_ms, cels |
-| Cel | layer_id, pixels (u8配列) |
 | Tileset | id, image_id, tile_width, tile_height, tiles |
 | Tile | id, source_rect |
 | Tilemap | id, width, height, tile_width, tile_height, layers |
 | MapLayer | id, name, visible, locked, cells |
 | TileRef | tileset_id, tile_id, flip_x, flip_y, rotation |
 
-ピクセルは行優先、左上原点。パレット番号0を透明に予約する案を採用候補とする。最大256エントリ（透明を含む）。マップの空セルはnullとし、タイルID 0と区別する。IDは安定した識別子とし、配列の並べ替えで参照が壊れないようにする。
-
-## 不変条件
-- 幅・高さは正、積のオーバーフローと上限を検査する。
-- celの長さは幅×高さ。パレット外インデックスは禁止。
-- フレーム内のcelはレイヤーごとに最大1つ。欠落は透明として扱う。
+- マップの空セルはnullとし、タイルID 0と区別する。
 - タイル参照は存在するタイルを指す。参照中の削除は拒否または明示的置換。
 - マップのタイルサイズは参照先と一致させる。90度回転は正方形タイルに限定する初期案。
 
-## プロファイル
+### プロファイル
 | プロファイル | 初期制約の目安 |
 |---|---|
 | Custom | 1〜256色、任意タイルサイズ（上限内） |

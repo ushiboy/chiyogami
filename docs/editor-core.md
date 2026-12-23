@@ -1,31 +1,57 @@
 # Rustコア設計
 
-## モジュール案
-model / pixel / animation / tileset / tilemap / palette / profile / render / command / history / codec。
+P1では `Project::new` による画像とパレットの作成・入力検査、点・線・矩形・塗りつぶしの一括実行、Undo/Redoと履歴の容量制限を実装済み。JSON v1の読み書きとPNG出力もcoreで行う。
 
-## API方針
-```rust
-// 概念的なAPI。型の詳細は実装時に確定する。
-impl Editor {
-    pub fn apply(&mut self, cmd: Command, expected_revision: Option<u64>)
-        -> Result<ChangeSet, EditorError> { todo!() }
-    pub fn undo(&mut self) -> Result<ChangeSet, EditorError> { todo!() }
-    pub fn redo(&mut self) -> Result<ChangeSet, EditorError> { todo!() }
-    pub fn validate(&self) -> Vec<Diagnostic> { todo!() }
-}
-```
+## P1の編集単位（REQ-001〜003、005、027）
 
-描画コマンド：点、線（整数座標）、矩形、塗りつぶし（4近傍を初期値）、消しゴム、領域コピー、反転、回転、一括パッチ。レイヤー、フレーム、パレット、タイル、マップの構造操作もコマンド化する。
+`Editor` が[プロジェクト](data-model.md)、revision、Undo/Redo履歴をまとめて所有する。描画の入口は `apply(&[Command])` に統一し、単独のコマンドも1件のバッチとして渡す。`apply`、`undo`、`redo` は `Result<ChangeSet, EditorError>` を返す。`ChangeSet` には操作後の `revision` と、次にUndoできるかを示す `can_undo` が入る。UndoまたはRedoの対象がない場合は状態を変えず `HistoryEmpty` を返す。
 
-## トランザクションと履歴
-変更前に対象ID、範囲、色、ロック、revisionを検証。バッチは全成功または全失敗。成功時のみrevisionを増加させ、変更領域と対象IDを返す。Undo/Redoもrevisionを増加させる。新規編集でRedoを破棄する。ドラッグ1回、AIのバッチ1回を履歴1単位とする。履歴は差分を基本とし、構造操作は必要に応じスナップショットを使用する。履歴上限は計測後決定。
+入力の[上限](requirements.md#非機能要件)はcoreの1つの定数表にまとめる。幅・高さ・総ピクセル数、JSONのバイト数、配列の要素数、バッチのコマンド数と推定処理量を、入力に応じたメモリ確保や重い処理の前に検査する。不正な外部入力でpanicしない。
 
-## レンダリング
-レイヤー順に合成してRGBAを返す。透明ピクセルは下層を表示する。マップはタイル参照を解決して描画する。プレビューは領域と整数倍率を指定可能にする。選択枠やグリッド等はUI側で描画し、出力に含めない。
+## 描画
 
-実装済み（P0）：単一celの変換 `cel_to_rgba(pixels, palette) -> Option<Vec<u8>>` と、それをRGBA PNGにする `cel_to_png(width, pixels, palette) -> Option<Vec<u8>>`（codecモジュール） のみ。レイヤー合成、領域、倍率は未実装。
+座標は整数、色はパレット番号で指定する。`Command` は形状、始点、終点、色を保持する。専用のコンストラクターで点は両端が同じ線にし、塗りつぶしは始点と終点に同じ開始座標を設定する。処理量はピクセルの訪問数で見積もる。端点のx座標の差の絶対値をdx、y座標の差の絶対値をdyとする。
+
+| コマンド | 変更するピクセル | 推定訪問数 |
+|---|---|---|
+| 点 `Command::point` | 指定した1点 | 1 |
+| 線 `Command::line` | 整数のBresenham法で両端を含む線。xの小さい端点（同じならyの小さい端点）から進み、候補が同距離なら斜めに進む。両端を入れ替えても同じピクセル集合になる | max(dx, dy) + 1 |
+| 矩形 `Command::rectangle` | 対角の2点をどちらの順で指定しても、外周の各点を角も含めて1回ずつ描く。dxかdyが0なら線1本にする | 2 × (dx + dy)。線の場合は max(dx, dy) + 1 |
+| 塗りつぶし `Command::fill` | 開始点と同じインデックスで上下左右につながる領域。再帰を使わずにたどる | 画像の全ピクセル数 |
+
+## バッチと履歴
+
+1. コマンド数を検査し、各コマンドの色、座標、推定訪問数を順に検査する。重複や同色の上書きも処理量に含める。コマンド数または推定訪問数の合計が上限を超えたら `ResourceLimit` を返す。検査に失敗したら描画を始めず、プロジェクト、Undo/Redo履歴、revisionを保つ。
+2. 全件が検査を通ったら、バッチごとに1ピクセル1ビットのビット集合（最大128 KiB）を用意し、コマンドを順に実行する。各位置で初めてインデックスを書き換えるときにビットを立て、位置と変更前のインデックスを記録する。後のコマンドは先の変更を参照する。
+3. 記録した位置の最終値を画像から読み、変更前と同じなら記録を除く。残った差分をバッチ1回分のUndo履歴にする。
+
+revisionは0から始める。内容が変わったバッチ、成功したUndo、成功したRedoごとに1増やす。Undoは変更前、Redoは変更後のインデックスを復元する。Undoの後に内容を変更したらRedo履歴を破棄する。空バッチ、同じ色の上書き、バッチ内で元の色に戻した場合など、最終的に差分がなければ履歴もrevisionも変更しない。
+
+UndoとRedoは1つの履歴を共有し、カーソルの前をUndo、後をRedoの対象とする。各バッチの固定費と差分レコードの合計を[容量上限](requirements.md#非機能要件)に収める。新しい編集で破棄するRedoの分を差し引き、上限を超えたら古い履歴からバッチ単位で破棄する。1バッチだけで上限を超えた場合も編集は適用し、UndoとRedoの全履歴を破棄して `can_undo` に `false` を返す。
+
+## レンダリングと入出力（REQ-006、007）
+
+`Project::to_png()` は画像の幅、celのピクセル、プロジェクトのパレットを `cel_to_png(width, pixels, palette)` に渡す。PNGの高さは幅とピクセル数から求め、プロジェクトと同じ寸法の上限とピクセル数の一致を検査する。色の変換には `cel_to_rgba(pixels, palette)` を使う。変換前にピクセル総数とパレットの色数を検査する。単一celのプレビューではインデックス0を含め、渡されたパレットのRGBAをそのまま出力する。[JSONとPNGの形式](file-format.md)はcoreで扱い、ファイル操作はアダプターが担う。
 
 ## エラー
-InvalidArgument / NotFound / Locked / ConstraintViolation / RevisionConflict / ResourceLimit / UnsupportedFormat。エラー時に状態と履歴を変更しない。外部入力でpanicしない。
 
-P0の `cel_to_rgba` と `cel_to_png` はエラー種別を持たず `None` を返し、wasmとMCPがそれぞれメッセージを付けている。エラー型はP1で上記の種別として入れ、各アダプターのメッセージはそこへ寄せる。
+`EditorError` の種類と説明はcoreで定義し、WasmとMCPが呼び出し元のエラー形式に変換する。
+
+| 種類 | 返す条件 |
+|---|---|
+| `InvalidDimensions` | 幅または高さが0、ピクセルが空、またはピクセル数が寸法と一致しない（行の途中で終わる場合を含む） |
+| `InvalidJson` | 読み込み時にJSONの構文、必須キー、型、色の表記、オブジェクト数などが不正、またはv1に未知のキーがある |
+| `InvalidReference` | 画像のパレットIDまたはcelのレイヤーIDが参照先と一致しない |
+| `UnsupportedFormat` | 読み込んだ整数の `schema_version` が未対応 |
+| `InvalidPalette` | 色が1つもない、またはプロジェクトのパレットの0番が完全に透明でない |
+| `IndexOutsidePalette` | 描画色またはピクセルのインデックスに対応する色がない |
+| `OutsideImage` | 描画に指定した座標が画像外 |
+| `HistoryEmpty` | 指定方向にUndoまたはRedoできるバッチがない |
+| `ResourceLimit` | 寸法、ピクセル数、色数、名前・JSONのバイト数、コマンド数または推定訪問数が上限を超える |
+| `PngEncoding` | PNGの符号化に失敗した |
+
+## 後続フェーズ
+
+- P2以降の編集では消しゴム、領域コピー、反転、回転、レイヤー・フレーム・パレット・タイル・マップの構造操作もコマンドで扱う。レイヤーのロックを検査し、構造操作の履歴には必要に応じてスナップショットを使う案がある。
+- ドラッグ1回、AIのバッチ1回をそれぞれ履歴1単位とする。期待するrevisionとの照合はP3のMCP契約で定める。診断や変更領域・対象IDの返却は各機能の導入時に扱う。
+- レイヤーを順に合成し、透明な部分では下層を表示する。マップはタイル参照を解決して描画する。プレビューの領域と整数倍率を指定可能にする案がある。選択枠やグリッドはUIで描画し、出力に含めない。
