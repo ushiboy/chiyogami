@@ -23,5 +23,9 @@ impl Editor {
 ## レンダリング
 レイヤー順に合成してRGBAを返す。透明ピクセルは下層を表示する。マップはタイル参照を解決して描画する。プレビューは領域と整数倍率を指定可能にする。選択枠やグリッド等はUI側で描画し、出力に含めない。
 
+実装済み（P0）：単一celの変換 `cel_to_rgba(pixels, palette) -> Option<Vec<u8>>` と、それをRGBA PNGにする `cel_to_png(width, pixels, palette) -> Option<Vec<u8>>`（codecモジュール） のみ。レイヤー合成、領域、倍率は未実装。
+
 ## エラー
 InvalidArgument / NotFound / Locked / ConstraintViolation / RevisionConflict / ResourceLimit / UnsupportedFormat。エラー時に状態と履歴を変更しない。外部入力でpanicしない。
+
+P0の `cel_to_rgba` と `cel_to_png` はエラー種別を持たず `None` を返し、wasmとMCPがそれぞれメッセージを付けている。エラー型はP1で上記の種別として入れ、各アダプターのメッセージはそこへ寄せる。

@@ -5,16 +5,17 @@
   "license": "MIT",
   "type": "module",
   "scripts": {
-    "dev": "pnpm --filter web dev",
-    "build": "pnpm --filter web build",
+    "dev": "pnpm build:wasm && pnpm --filter web dev",
+    "build": "pnpm build:wasm && pnpm --filter web build",
+    "build:wasm": "wasm-pack build crates/editor-wasm --target web --out-dir ../../apps/web/src/wasm --no-pack",
     "test": "pnpm test:rust && pnpm test:web",
     "test:rust": "cargo test --workspace",
-    "test:web": "pnpm --filter web test",
+    "test:web": "pnpm build:wasm && pnpm --filter web test",
     "fmt": "cargo fmt --all && oxfmt",
     "fmt:check": "cargo fmt --all --check && oxfmt --check",
     "lint": "pnpm lint:rust && pnpm lint:web",
     "lint:rust": "cargo clippy --workspace --all-targets -q -- -D warnings && cargo clippy -p editor-core -p editor-wasm --target wasm32-unknown-unknown -q -- -D warnings",
-    "lint:web": "oxlint --deny-warnings && pnpm --filter web typecheck"
+    "lint:web": "oxlint --deny-warnings && pnpm build:wasm && pnpm --filter web typecheck"
   },
   "devDependencies": {
     "oxfmt": "0.83.0",
