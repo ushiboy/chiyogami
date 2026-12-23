@@ -1,6 +1,6 @@
 # Working on this repository
 
-chiyogami is a 2D graphics editor for retro-style game assets (sprites, tilesets, animations, backgrounds and tilemaps), usable by people and by external AI agents. One Rust core holds every editing rule; the browser UI (React and TypeScript through WebAssembly), the MCP server and the CLI all call it. The web app runs from static hosting alone.
+chiyogami is a 2D graphics editor for retro-style game assets (sprites, tilesets, animations, backgrounds and tilemaps), designed for people and external AI agents. All editing rules belong in one Rust core shared by the browser UI (React and TypeScript through WebAssembly), the MCP server and the planned CLI. The web app runs from static hosting alone.
 
 | Path                  | What it is                                                                                                                              |
 | --------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
@@ -8,10 +8,10 @@ chiyogami is a 2D graphics editor for retro-style game assets (sprites, tilesets
 | `crates/editor-wasm/` | The wasm-bindgen boundary between the core and the browser                                                                              |
 | `crates/editor-mcp/`  | The MCP server (stdio)                                                                                                                  |
 | `crates/editor-cli/`  | The command-line tool                                                                                                                   |
-| `apps/web/`           | The React UI, Canvas drawing, IndexedDB saving and WebMCP registration                                                                  |
+| `apps/web/`           | The React UI, Canvas drawing and WebMCP registration                                                                                    |
 | `docs/`               | Requirements and design, in Japanese. [docs/README.md](docs/README.md) is the index                                                     |
 
-The repository is in P1 of `docs/roadmap.md`. The core supports project creation, basic drawing, atomic batches, bounded undo/redo history, JSON v1 project I/O and PNG export. The P0 web app draws one cel through wasm. The MCP server over stdio and the page through WebMCP each offer a PNG preview tool. The server forwards that tool to the page while it is connected. The CLI is still empty.
+[P1](docs/roadmap.md#p1-コア基盤) is complete. The Rust core supports indexed project creation, basic drawing, atomic batches, bounded undo/redo history, JSON v1 project I/O and PNG export. The web app and MCP server still run the P0 demos. The page draws one cel through WebAssembly, and both WebMCP and the stdio server offer `preview_cel` for PNG previews. The server forwards calls to the page while connected. The CLI is still empty.
 
 ## Requirements and design
 
