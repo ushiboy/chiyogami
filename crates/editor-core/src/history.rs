@@ -2,7 +2,7 @@ use std::collections::VecDeque;
 
 use crate::{
     EditorError,
-    model::{LIMITS, LayerChange},
+    model::{LIMITS, LayerChange, StructureChange},
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -24,7 +24,7 @@ impl History {
 
     pub(crate) fn record(&mut self, changes: Record) {
         if self.cursor == self.entries.len()
-            && let Record::Layer { change, .. } = &changes
+            && let Record::Structure(StructureChange::Layer { change, .. }) = &changes
             && matches!(change.as_ref(), LayerChange::Visibility | LayerChange::Lock)
             && self.entries.back() == Some(&changes)
         {
@@ -73,14 +73,15 @@ pub(crate) struct PixelChange {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Record {
     Pixels(usize, Box<[PixelChange]>),
-    Layer { index: usize, change: Box<LayerChange>, payload: usize },
+    Structure(StructureChange),
 }
 impl Record {
     fn bytes(&self) -> usize {
         LIMITS.history_batch_overhead_bytes
             + match self {
                 Self::Pixels(_, changes) => size_of_val(changes.as_ref()),
-                Self::Layer { payload, .. } => size_of::<LayerChange>() + payload,
+                Self::Structure(StructureChange::Layer { payload, .. }) => size_of::<LayerChange>() + payload,
+                Self::Structure(StructureChange::Color(..) | StructureChange::Append(_)) => size_of::<[u8; 4]>(),
             }
     }
 }

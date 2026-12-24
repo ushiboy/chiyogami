@@ -1,13 +1,15 @@
 use crate::{
     EditorError, Layer, Project,
     history::{Direction, History, PixelChange, Record},
-    model::{LIMITS, LayerChange, palette_entry},
+    model::{LIMITS, LayerChange, StructureChange, palette_entry},
 };
 
 const PIXELS_PER_WORD: usize = u64::BITS as usize;
 
 /// Layer positions start at zero at the bottom of the image.
 pub enum Edit<'a> {
+    SetColor(u8, [u8; 4]),
+    AppendColor([u8; 4]),
     Draw(usize, &'a [Command]),
     Layer(usize, LayerEdit<'a>),
 }
@@ -45,18 +47,41 @@ impl Editor {
     }
 
     pub fn apply(&mut self, edit: Edit<'_>) -> Result<ChangeSet, EditorError> {
-        let (Edit::Draw(index, _) | Edit::Layer(index, _)) = edit;
-        let layer = self.project.layers().get(index).ok_or(EditorError::InvalidReference)?;
-        if layer.locked && matches!(edit, Edit::Draw(..) | Edit::Layer(_, LayerEdit::Delete)) {
-            return Err(EditorError::LayerLocked);
+        match edit {
+            Edit::Draw(index, commands) => self.draw(index, commands),
+            Edit::Layer(index, op) => self.edit_layer(index, op),
+            Edit::AppendColor(color) => {
+                if self.project.colors().len() == LIMITS.palette_entries {
+                    return Err(EditorError::ResourceLimit);
+                }
+                self.commit(StructureChange::Append(Some(color)))
+            }
+            Edit::SetColor(index, color) => {
+                if index == 0 {
+                    return Err(EditorError::InvalidPalette);
+                }
+                if palette_entry(self.project.colors(), index)? == color {
+                    return Ok(self.change_set());
+                }
+                self.commit(StructureChange::Color(index, color))
+            }
         }
-        if !layer.visible && matches!(edit, Edit::Draw(..)) {
+    }
+
+    pub fn undo(&mut self) -> Result<ChangeSet, EditorError> {
+        self.step(Direction::Undo)
+    }
+
+    pub fn redo(&mut self) -> Result<ChangeSet, EditorError> {
+        self.step(Direction::Redo)
+    }
+
+    fn draw(&mut self, index: usize, commands: &[Command]) -> Result<ChangeSet, EditorError> {
+        let layer = self.project.layers().get(index).ok_or(EditorError::InvalidReference)?;
+        layer.require_unlocked()?;
+        if !layer.visible {
             return Err(EditorError::LayerHidden);
         }
-        let commands = match edit {
-            Edit::Draw(_, commands) => commands,
-            Edit::Layer(index, op) => return self.edit_layer(index, op),
-        };
         let count = self.project.pixel_count();
         if commands.len() > LIMITS.batch_commands {
             return Err(EditorError::ResourceLimit);
@@ -82,19 +107,11 @@ impl Editor {
         Ok(self.advance_revision())
     }
 
-    pub fn undo(&mut self) -> Result<ChangeSet, EditorError> {
-        self.step(Direction::Undo)
-    }
-
-    pub fn redo(&mut self) -> Result<ChangeSet, EditorError> {
-        self.step(Direction::Redo)
-    }
-
     fn edit_layer(&mut self, mut index: usize, op: LayerEdit<'_>) -> Result<ChangeSet, EditorError> {
-        let layer = &self.project.layers()[index];
+        let layer = self.project.layers().get(index).ok_or(EditorError::InvalidReference)?;
         let count = self.project.pixel_count();
         let payload = |l: &Layer| l.id.0.len() * 2 + l.name.len() + count;
-        let (mut change, payload) = match op {
+        let (change, payload) = match op {
             LayerEdit::AddAbove => {
                 if self.project.layers().len() == LIMITS.layers {
                     return Err(EditorError::ResourceLimit);
@@ -128,27 +145,33 @@ impl Editor {
                 (LayerChange::Move(to), 0)
             }
             LayerEdit::Delete => {
+                layer.require_unlocked()?;
                 if self.project.layers().len() == 1 {
                     return Err(EditorError::LastLayer);
                 }
                 (LayerChange::Presence(None), payload(layer))
             }
         };
-        change.swap(&mut self.project, &mut index);
-        if let Err(error) = self.project.check_json_size() {
-            change.swap(&mut self.project, &mut index);
-            return Err(error);
-        }
+        let result = self.commit(StructureChange::Layer { index, change: Box::new(change), payload })?;
         if matches!(op, LayerEdit::AddAbove) {
             self.next += 1;
         }
-        self.history.record(Record::Layer { index, change: Box::new(change), payload });
+        Ok(result)
+    }
+
+    fn commit(&mut self, mut change: StructureChange) -> Result<ChangeSet, EditorError> {
+        change.swap(&mut self.project);
+        if let Err(error) = self.project.check_json_size() {
+            change.swap(&mut self.project);
+            return Err(error);
+        }
+        self.history.record(Record::Structure(change));
         Ok(self.advance_revision())
     }
 
     fn step(&mut self, direction: Direction) -> Result<ChangeSet, EditorError> {
         match self.history.step(direction)? {
-            Record::Layer { index, change, .. } => change.swap(&mut self.project, index),
+            Record::Structure(change) => change.swap(&mut self.project),
             Record::Pixels(index, changes) => {
                 for change in changes.iter() {
                     self.project.pixels_mut(*index)[change.position as usize] = match direction {
@@ -615,6 +638,67 @@ mod tests {
             assert_eq!(e.project.pixels(1), Some([1, 0, 0].as_slice()), "deleted pixels survive");
             e.undo().expect("undo rename");
             assert_eq!(e.undo().is_ok(), excess == 0, "only the exact fit retains the drawing");
+        }
+    }
+
+    #[test]
+    fn req_031_rejects_changes_to_entry_zero_without_altering_the_project_revision_or_history() {
+        let mut editor = blank_editor(1, 1);
+        editor.apply(Edit::Draw(0, &[Command::point((0, 0), 1)])).expect("draw");
+        editor.apply(Edit::Draw(0, &[Command::point((0, 0), 0)])).expect("erase");
+        editor.undo().expect("keep redo");
+        assert_rejected(&mut editor, Edit::SetColor(2, [5; 4]), EditorError::IndexOutsidePalette);
+        for color in [[1, 2, 3, 0], [255; 4], [0; 4]] {
+            assert_rejected(&mut editor, Edit::SetColor(0, color), EditorError::InvalidPalette);
+        }
+    }
+
+    #[test]
+    fn req_031_rejects_a_257th_color_without_altering_the_project_revision_or_history() {
+        let mut editor = Editor::new(Project::new("Star", 1, 1, &[[0; 4]; 255]).expect("one free entry"));
+        editor.apply(Edit::AppendColor([255; 4])).expect("fill palette");
+        editor.apply(Edit::Draw(0, &[Command::point((0, 0), 255)])).expect("use the last color");
+        editor.undo().expect("leave a drawing to redo");
+        assert_rejected(&mut editor, Edit::AppendColor([3; 4]), EditorError::ResourceLimit);
+        editor.redo().expect("draw again");
+        assert_eq!(editor.project().pixels(0), Some([255].as_slice()), "redo still uses the last color");
+    }
+
+    #[test]
+    fn req_031_appending_a_color_checks_the_exact_json_size_before_committing() {
+        let overhead = Project::new("", 1, 1, &[[0; 4]; 3]).expect("three entries").to_json().expect("measure").len();
+        for extra in [0, 1] {
+            let name = "x".repeat(16 * 1024 * 1024 - overhead + extra);
+            let mut editor = Editor::new(Project::new(&name, 1, 1, &[[0; 4]; 2]).expect("two colors fit"));
+            editor.apply(Edit::SetColor(1, [1; 4])).expect("edit");
+            editor.apply(Edit::SetColor(1, [2; 4])).expect("another edit");
+            editor.undo().expect("leave redo");
+            let append = Edit::AppendColor([3; 4]);
+            if extra == 0 {
+                editor.apply(append).expect("the exact limit fits");
+                let saved = editor.project().to_json().expect("save");
+                assert_eq!(saved.len(), 16 * 1024 * 1024, "the last byte is used");
+                assert_eq!(Project::from_json(&saved).as_ref(), Ok(editor.project()), "the full project reloads");
+            } else {
+                assert_rejected(&mut editor, append, EditorError::ResourceLimit);
+                editor.redo().expect("the rejected append preserves redo");
+                assert_eq!(editor.project().colors(), [[0; 4], [2; 4]], "no extra entry survives");
+            }
+        }
+    }
+
+    #[test]
+    fn req_031_palette_and_drawing_records_share_the_history_budget() {
+        for excess in [0, 1] {
+            let mut editor = blank_editor(1, 1);
+            editor.history = History::new(2 * (64 + 4) + 64 + 8 - excess);
+            editor.apply(Edit::SetColor(1, [1; 4])).expect("change");
+            editor.apply(Edit::AppendColor([2; 4])).expect("append");
+            editor.apply(Edit::Draw(0, &[Command::point((0, 0), 2)])).expect("draw");
+            editor.undo().expect("undo drawing");
+            editor.undo().expect("undo append");
+            assert_eq!(editor.project.colors(), [[0; 4], [1; 4]], "only the first edit remains applied");
+            assert_eq!(editor.undo().is_ok(), excess == 0, "one byte over evicts the first edit");
         }
     }
 }

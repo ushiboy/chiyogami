@@ -111,7 +111,7 @@ impl std::fmt::Display for EditorError {
             Self::InvalidJson => "the project JSON is invalid",
             Self::InvalidReference => "a project reference is invalid",
             Self::UnsupportedFormat => "the project format is unsupported",
-            Self::InvalidPalette => "a palette needs at least one entry and project palettes require a transparent first entry",
+            Self::InvalidPalette => "a palette needs at least one entry and its transparent first entry is fixed in a project",
             Self::IndexOutsidePalette => "a pixel's index is outside the palette",
             Self::OutsideImage => "a coordinate is outside the image",
             Self::HistoryEmpty => "there is no edit to undo or redo in that direction",
@@ -126,7 +126,7 @@ impl std::error::Error for EditorError {}
 pub(crate) struct Limits {
     side_px: u32,
     pub(crate) pixels: usize,
-    palette_entries: usize,
+    pub(crate) palette_entries: usize,
     pub(crate) layers: usize,
     pub(crate) batch_commands: usize,
     pub(crate) batch_pixel_visits: usize,
@@ -166,6 +166,13 @@ pub struct Layer {
 }
 
 impl Layer {
+    pub(crate) fn require_unlocked(&self) -> Result<(), EditorError> {
+        if self.locked {
+            return Err(EditorError::LayerLocked);
+        }
+        Ok(())
+    }
+
     pub(crate) fn validate_name(name: &str) -> Result<(), EditorError> {
         if name.len() > LIMITS.json_bytes {
             return Err(EditorError::ResourceLimit);
@@ -272,6 +279,13 @@ fn validate_project(name: &str, colors: &[[u8; 4]]) -> Result<(), EditorError> {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum StructureChange {
+    Layer { index: usize, change: Box<LayerChange>, payload: usize },
+    Color(u8, [u8; 4]),
+    Append(Option<[u8; 4]>),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum LayerChange {
     Visibility,
     Lock,
@@ -280,8 +294,24 @@ pub(crate) enum LayerChange {
     Presence(Option<(Layer, Cel)>),
 }
 
+impl StructureChange {
+    pub(crate) fn swap(&mut self, project: &mut Project) {
+        match self {
+            Self::Append(entry) => {
+                if let Some(color) = entry.take() {
+                    project.palette.colors.push(color);
+                } else {
+                    *entry = project.palette.colors.pop();
+                }
+            }
+            Self::Color(index, color) => std::mem::swap(color, &mut project.palette.colors[usize::from(*index)]),
+            Self::Layer { index, change, .. } => change.swap(project, index),
+        }
+    }
+}
+
 impl LayerChange {
-    pub(crate) fn swap(&mut self, project: &mut Project, index: &mut usize) {
+    fn swap(&mut self, project: &mut Project, index: &mut usize) {
         match self {
             Self::Visibility => {
                 let layer = &mut project.image.layers[*index];

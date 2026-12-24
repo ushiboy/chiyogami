@@ -248,3 +248,66 @@ fn req_005_toggles_do_not_merge_across_layers_attributes_or_a_redo_branch() {
     e.undo().expect("undo hiding lower");
     assert!(e.project().layers()[0].visible, "both shown");
 }
+
+#[test]
+fn req_031_changes_every_layer_using_the_edited_palette_entry() {
+    let mut editor = editor(3, 1);
+    editor.apply(Edit::Layer(0, LayerEdit::AddAbove)).expect("second layer");
+    for index in 0..2 {
+        editor.apply(Edit::Draw(index, &[MIDDLE])).expect("use color one");
+    }
+    editor.apply(Edit::Layer(0, LayerEdit::Locked(true))).expect("lock lower layer");
+    editor.apply(Edit::Layer(1, LayerEdit::Visible(false))).expect("hide upper layer");
+    let before = editor.project().clone();
+    let color = [17, 34, 51, 128];
+    let change = editor.apply(Edit::SetColor(1, color)).expect("edit the shared palette");
+    assert_eq!(change.revision, 6, "one revision for the whole palette edit");
+    for index in 0..2 {
+        let pixels = editor.project().pixels(index).expect("layer");
+        assert_eq!(pixels, [0, 1, 0], "indices stay fixed");
+        assert_eq!(editor.project().colors()[usize::from(pixels[1])], color, "the new RGBA applies on both layers");
+    }
+    let edited = editor.project().clone();
+    editor.undo().expect("undo the color change");
+    assert_eq!(editor.project(), &before, "the original color is restored");
+    editor.redo().expect("redo the color change");
+    assert_eq!(editor.project(), &edited, "the updated color is restored");
+}
+
+#[test]
+fn req_031_reapplying_the_same_color_preserves_revision_and_redo() {
+    let mut editor = editor(3, 1);
+    editor.apply(Edit::SetColor(1, [8; 4])).expect("first change");
+    editor.apply(Edit::SetColor(1, [9; 4])).expect("next change");
+    let before = editor.undo().expect("undo");
+    assert_eq!(editor.apply(Edit::SetColor(1, [8; 4])), Ok(before), "same color is a no-op");
+    editor.redo().expect("redo remains");
+    assert_eq!(editor.project().colors()[1], [9; 4], "redo restores the next color");
+    editor.undo().expect("undo next change");
+    editor.undo().expect("undo first change");
+    assert_eq!(editor.project().colors()[1], [255; 4], "original color");
+}
+
+#[test]
+fn req_031_undo_and_redo_keep_added_colors_available_while_pixels_reference_them() {
+    let mut editor = Editor::new(Project::new("Star", 1, 1, &[[0; 4]; 255]).expect("one free entry"));
+    let initial = editor.project().clone();
+    let color = [5, 9, 13, 127];
+    let change = editor.apply(Edit::AppendColor(color)).expect("append the last color");
+    assert_eq!(change.revision, 1, "one revision for the added entry");
+    assert_eq!(editor.project().colors().len(), 256, "the palette is full");
+    assert_eq!(editor.project().colors()[255], color, "added at the end");
+    let added = editor.project().clone();
+    editor.apply(Edit::Draw(0, &[Command::point((0, 0), 255)])).expect("use the new color");
+    let painted = editor.project().clone();
+    let step = editor.undo().expect("remove paint");
+    assert_eq!(step.revision, 3, "undo advances");
+    assert_eq!(editor.project(), &added, "the color remains after undoing the drawing");
+    editor.undo().expect("remove color");
+    assert_eq!(editor.project(), &initial, "the original palette is restored");
+    editor.redo().expect("add color");
+    assert_eq!(editor.project(), &added, "color is restored before the drawing");
+    editor.redo().expect("draw");
+    assert_eq!(editor.project(), &painted, "both edits restored");
+    assert_eq!(Project::from_json(&editor.project().to_json().expect("save")), Ok(painted), "the index survives a round trip");
+}
