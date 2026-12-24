@@ -99,6 +99,7 @@ pub enum EditorError {
     InvalidPalette,
     IndexOutsidePalette,
     OutsideImage,
+    PreviewActive,
     HistoryEmpty,
     ResourceLimit,
     PngEncoding,
@@ -118,6 +119,7 @@ impl std::fmt::Display for EditorError {
             Self::InvalidPalette => "a palette needs at least one entry and its transparent first entry is fixed in a project",
             Self::IndexOutsidePalette => "a pixel's index is outside the palette",
             Self::OutsideImage => "a coordinate is outside the image",
+            Self::PreviewActive => "commit or cancel the current preview first",
             Self::HistoryEmpty => "there is no edit to undo or redo in that direction",
             Self::ResourceLimit => "the input exceeds a resource limit",
             Self::PngEncoding => "the image could not be encoded as PNG",
@@ -233,7 +235,7 @@ pub(crate) fn palette_entry(colors: &[[u8; 4]], index: u8) -> Result<[u8; 4], Ed
     colors.get(usize::from(index)).copied().ok_or(EditorError::IndexOutsidePalette)
 }
 
-fn pixel_count(width: u32, height: u32) -> Result<usize, EditorError> {
+pub(crate) fn pixel_count(width: u32, height: u32) -> Result<usize, EditorError> {
     if width > LIMITS.side_px || height > LIMITS.side_px {
         return Err(EditorError::ResourceLimit);
     }

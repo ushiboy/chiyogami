@@ -1,8 +1,11 @@
+mod region;
+
 use crate::{
     EditorError, Layer, Project,
     history::{Direction, History, PixelChange, Record},
     model::{LIMITS, LayerChange, StructureChange, palette_entry},
 };
+pub use region::{Block, Rect, Region, Transform};
 
 const PIXELS_PER_WORD: usize = u64::BITS as usize;
 
@@ -10,8 +13,45 @@ const PIXELS_PER_WORD: usize = u64::BITS as usize;
 pub enum Edit<'a> {
     SetColor(u8, [u8; 4]),
     AppendColor([u8; 4]),
+    Region(usize, Region<'a>),
     Draw(usize, &'a [Command]),
     Layer(usize, LayerEdit<'a>),
+}
+
+impl Project {
+    fn replay(&mut self, index: usize, changes: &[PixelChange], direction: Direction) {
+        let pixels = self.pixels_mut(index);
+        for change in changes {
+            pixels[change.position as usize] = match direction {
+                Direction::Undo => change.before,
+                Direction::Redo => change.after,
+            };
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PixelEdit<'a> {
+    Draw(&'a [Command]),
+    Region(Region<'a>),
+}
+
+impl PixelEdit<'_> {
+    fn check(self, project: &Project, mut remaining: usize) -> Result<(), EditorError> {
+        match self {
+            Self::Draw(commands) => {
+                if commands.len() > LIMITS.batch_commands {
+                    return Err(EditorError::ResourceLimit);
+                }
+                for &command in commands {
+                    let visits = command.checked_pixel_visits(project)?;
+                    remaining = remaining_visits(remaining, visits)?;
+                }
+            }
+            Self::Region(region) => region.check(project, remaining)?,
+        }
+        Ok(())
+    }
 }
 
 /// Reorder takes the final zero-based position, counted from the bottom.
@@ -30,12 +70,13 @@ pub struct Editor {
     project: Project,
     revision: u64,
     history: History,
+    preview: Option<(usize, Box<[PixelChange]>)>,
 }
 
 impl Editor {
     pub fn new(project: Project) -> Self {
         let reserved = project.layers().iter().filter_map(|l| l.id.number()).collect();
-        Self { reserved, next: 1, project, revision: 0, history: History::new(LIMITS.history_bytes) }
+        Self { preview: None, reserved, next: 1, project, revision: 0, history: History::new(LIMITS.history_bytes) }
     }
 
     pub const fn project(&self) -> &Project {
@@ -47,14 +88,16 @@ impl Editor {
     }
 
     pub fn apply(&mut self, edit: Edit<'_>) -> Result<ChangeSet, EditorError> {
+        self.require_idle()?;
         match edit {
-            Edit::Draw(index, commands) => self.draw(index, commands),
+            Edit::Draw(index, commands) => self.edit_pixels(index, PixelEdit::Draw(commands)),
+            Edit::Region(index, region) => self.edit_pixels(index, PixelEdit::Region(region)),
             Edit::Layer(index, op) => self.edit_layer(index, op),
             Edit::AppendColor(color) => {
                 if self.project.colors().len() == LIMITS.palette_entries {
                     return Err(EditorError::ResourceLimit);
                 }
-                self.commit(StructureChange::Append(Some(color)))
+                self.commit_structure(StructureChange::Append(Some(color)))
             }
             Edit::SetColor(index, color) => {
                 if index == 0 {
@@ -63,48 +106,86 @@ impl Editor {
                 if palette_entry(self.project.colors(), index)? == color {
                     return Ok(self.change_set());
                 }
-                self.commit(StructureChange::Color(index, color))
+                self.commit_structure(StructureChange::Color(index, color))
             }
         }
     }
 
+    pub fn preview(&mut self, index: usize, region: Region<'_>) -> Result<Vec<u8>, EditorError> {
+        let changes = self.execute(index, PixelEdit::Region(region))?;
+        let image = self.project.composite_rgba();
+        self.project.replay(index, &changes, Direction::Undo);
+        let image = image?;
+        self.preview = Some((index, changes));
+        Ok(image)
+    }
+
+    pub fn commit(&mut self) -> ChangeSet {
+        let Some((index, changes)) = self.preview.take() else { return self.change_set() };
+        self.project.replay(index, &changes, Direction::Redo);
+        self.record_pixels(index, changes)
+    }
+
+    pub fn cancel(&mut self) {
+        self.preview = None;
+    }
+
     pub fn undo(&mut self) -> Result<ChangeSet, EditorError> {
+        if self.preview.is_some() {
+            self.cancel();
+            return Ok(self.change_set());
+        }
         self.step(Direction::Undo)
     }
 
     pub fn redo(&mut self) -> Result<ChangeSet, EditorError> {
+        self.require_idle()?;
         self.step(Direction::Redo)
     }
 
-    fn draw(&mut self, index: usize, commands: &[Command]) -> Result<ChangeSet, EditorError> {
+    fn require_idle(&self) -> Result<(), EditorError> {
+        if self.preview.is_some() {
+            return Err(EditorError::PreviewActive);
+        }
+        Ok(())
+    }
+
+    fn edit_pixels(&mut self, index: usize, edit: PixelEdit<'_>) -> Result<ChangeSet, EditorError> {
+        let changes = self.execute(index, edit)?;
+        Ok(self.record_pixels(index, changes))
+    }
+
+    fn execute(&mut self, index: usize, edit: PixelEdit<'_>) -> Result<Box<[PixelChange]>, EditorError> {
         let layer = self.project.layers().get(index).ok_or(EditorError::InvalidReference)?;
         layer.require_unlocked()?;
         if !layer.visible {
             return Err(EditorError::LayerHidden);
         }
+        edit.check(&self.project, LIMITS.batch_pixel_visits)?;
         let count = self.project.pixel_count();
-        if commands.len() > LIMITS.batch_commands {
-            return Err(EditorError::ResourceLimit);
-        }
-        let mut remaining = LIMITS.batch_pixel_visits;
-        for &command in commands {
-            let visits = command.checked_pixel_visits(&self.project)?;
-            remaining = remaining.checked_sub(visits).ok_or(EditorError::ResourceLimit)?;
-        }
         let touched = vec![0; count.div_ceil(PIXELS_PER_WORD)];
         let mut batch = Batch { index, project: &mut self.project, touched, changes: Vec::new() };
-        for &command in commands {
-            batch.draw(command);
+        match edit {
+            PixelEdit::Draw(commands) => {
+                for &command in commands {
+                    batch.draw(command);
+                }
+            }
+            PixelEdit::Region(region) => batch.region(region),
         }
         batch.changes.retain_mut(|change| {
             change.after = batch.project.pixels_mut(index)[change.position as usize];
             change.before != change.after
         });
-        if batch.changes.is_empty() {
-            return Ok(self.change_set());
+        Ok(batch.changes.into_boxed_slice())
+    }
+
+    fn record_pixels(&mut self, index: usize, changes: Box<[PixelChange]>) -> ChangeSet {
+        if changes.is_empty() {
+            return self.change_set();
         }
-        self.history.record(Record::Pixels(index, batch.changes.into_boxed_slice()));
-        Ok(self.advance_revision())
+        self.history.record(Record::Pixels(index, changes));
+        self.advance_revision()
     }
 
     fn edit_layer(&mut self, mut index: usize, op: LayerEdit<'_>) -> Result<ChangeSet, EditorError> {
@@ -152,14 +233,14 @@ impl Editor {
                 (LayerChange::Presence(None), payload(layer))
             }
         };
-        let result = self.commit(StructureChange::Layer { index, change: Box::new(change), payload })?;
+        let result = self.commit_structure(StructureChange::Layer { index, change: Box::new(change), payload })?;
         if matches!(op, LayerEdit::AddAbove) {
             self.next += 1;
         }
         Ok(result)
     }
 
-    fn commit(&mut self, mut change: StructureChange) -> Result<ChangeSet, EditorError> {
+    fn commit_structure(&mut self, mut change: StructureChange) -> Result<ChangeSet, EditorError> {
         change.swap(&mut self.project);
         if let Err(error) = self.project.check_json_size() {
             change.swap(&mut self.project);
@@ -172,14 +253,7 @@ impl Editor {
     fn step(&mut self, direction: Direction) -> Result<ChangeSet, EditorError> {
         match self.history.step(direction)? {
             Record::Structure(change) => change.swap(&mut self.project),
-            Record::Pixels(index, changes) => {
-                for change in changes.iter() {
-                    self.project.pixels_mut(*index)[change.position as usize] = match direction {
-                        Direction::Undo => change.before,
-                        Direction::Redo => change.after,
-                    };
-                }
-            }
+            Record::Pixels(index, changes) => self.project.replay(*index, changes, direction),
         }
         Ok(self.advance_revision())
     }
@@ -336,15 +410,19 @@ pub struct ChangeSet {
     pub can_undo: bool,
 }
 
+fn remaining_visits(budget: usize, visits: usize) -> Result<usize, EditorError> {
+    budget.checked_sub(visits).ok_or(EditorError::ResourceLimit)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn blank_editor(width: u32, height: u32) -> Editor {
+    pub(super) fn blank_editor(width: u32, height: u32) -> Editor {
         Editor::new(Project::new("Star", width, height, &[[0; 4], [255; 4]]).expect("a two-color project"))
     }
 
-    fn assert_rejected(editor: &mut Editor, edit: Edit<'_>, error: EditorError) {
+    pub(super) fn assert_rejected(editor: &mut Editor, edit: Edit<'_>, error: EditorError) {
         let before = editor.project.clone();
         let history = editor.history.clone();
         let revision = editor.revision;
