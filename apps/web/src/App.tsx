@@ -1,65 +1,64 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 
 import { BridgeConnection } from './bridge/BridgeConnection';
-import { loadCore, renderCel } from './editor/core';
+import { messageOf } from './bridge/connectBridge';
+import { loadCore, WasmEditor } from './editor/core';
 import { registerEditorTools } from './webmcp/tools';
+import { Workspace } from './Workspace';
 
-const SPRITE_SIZE_PX = 8;
-const ZOOM = 32;
-// oxfmt-ignore
-const SPRITE = new Uint8Array([
-  0, 0, 1, 1, 1, 1, 0, 0,
-  0, 1, 2, 2, 2, 2, 1, 0,
-  1, 2, 3, 2, 2, 3, 2, 1,
-  1, 2, 2, 2, 2, 2, 2, 1,
-  1, 2, 3, 2, 2, 3, 2, 1,
-  1, 2, 2, 3, 3, 2, 2, 1,
-  0, 1, 2, 2, 2, 2, 1, 0,
-  0, 0, 1, 1, 1, 1, 0, 0,
-]);
-// oxfmt-ignore
-const PALETTE = new Uint8Array([
-  0x00, 0x00, 0x00, 0x00,
-  0x1d, 0x2b, 0x53, 0xff,
-  0xff, 0xcc, 0xaa, 0xff,
-  0x7e, 0x25, 0x53, 0xff,
-]);
+const COLORS = [
+  '00000000',
+  '181818ff',
+  'ffffffff',
+  '808080ff',
+  '9b2226ff',
+  'ef4444ff',
+  'f97316ff',
+  'facc15ff',
+  '84cc16ff',
+  '15803dff',
+  '14b8a6ff',
+  '38bdf8ff',
+  '2563ebff',
+  '6d28d9ff',
+  'ec4899ff',
+  '92400eff',
+];
+const SIZE = 32;
+const NAME = 'Untitled';
 
 export function App() {
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-  const [isCoreLoaded, setIsCoreLoaded] = useState(false);
-
+  const [editor, setEditor] = useState<WasmEditor>();
+  const [problem, setProblem] = useState('');
   useEffect(() => {
-    let isCancelled = false;
-    let unregisterTools = () => {};
+    let disposed = false;
+    let session: WasmEditor | undefined;
+    let unregister: (() => void) | undefined;
     loadCore()
       .then(() => {
-        if (isCancelled) return;
-        setIsCoreLoaded(true);
-        const modelContext = document.modelContext;
-        if (modelContext) unregisterTools = registerEditorTools(modelContext);
-        const context = canvasRef.current?.getContext('2d');
-        if (!context) return;
-        context.putImageData(new ImageData(renderCel(SPRITE, PALETTE), SPRITE_SIZE_PX), 0, 0);
+        if (disposed) return;
+        session = new WasmEditor(NAME, SIZE, SIZE, Uint8Array.fromHex(COLORS.join('')));
+        setEditor(session);
+        if (document.modelContext) unregister = registerEditorTools(document.modelContext);
       })
-      .catch(console.error);
+      .catch((error: unknown) => {
+        if (!disposed) setProblem(messageOf(error));
+      });
     return () => {
-      isCancelled = true;
-      unregisterTools();
+      disposed = true;
+      unregister?.();
+      session?.free();
     };
   }, []);
-
   return (
     <main>
-      <h1>chiyogami</h1>
-      <canvas
-        ref={canvasRef}
-        aria-label="Sprite"
-        width={SPRITE_SIZE_PX}
-        height={SPRITE_SIZE_PX}
-        style={{ width: SPRITE_SIZE_PX * ZOOM, height: SPRITE_SIZE_PX * ZOOM, imageRendering: 'pixelated' }}
-      />
-      {isCoreLoaded && <BridgeConnection />}
+      <header>
+        <h1>chiyogami</h1>
+        <strong>{NAME}</strong>
+        {editor && <BridgeConnection />}
+      </header>
+      {problem && <p role="alert">{problem}</p>}
+      {editor && <Workspace colors={COLORS} editor={editor} size={SIZE} onError={setProblem} />}
     </main>
   );
 }

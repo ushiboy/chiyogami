@@ -1,5 +1,7 @@
 mod region;
 
+use std::collections::HashMap;
+
 use crate::{
     EditorError, Layer, Project,
     history::{Direction, History, PixelChange, Record},
@@ -19,6 +21,10 @@ pub enum Edit<'a> {
 }
 
 impl Project {
+    pub(crate) fn rect(&self) -> Rect {
+        Rect { x: 0, y: 0, width: self.width(), height: self.height() }
+    }
+
     fn replay(&mut self, index: usize, changes: &[PixelChange], direction: Direction) {
         let pixels = self.pixels_mut(index);
         for change in changes {
@@ -64,19 +70,68 @@ pub enum LayerEdit<'a> {
     Reorder(usize),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tool {
+    Pencil,
+    Line,
+    Rectangle,
+    Eraser,
+    Fill,
+}
+
+impl Tool {
+    fn rectangle(self, from: Point, to: Point) -> bool {
+        self == Self::Rectangle && from.0 != to.0 && from.1 != to.1
+    }
+
+    fn visits(self, from: Point, to: Point) -> u64 {
+        let dx = from.0.abs_diff(to.0);
+        let dy = from.1.abs_diff(to.1);
+        if self.rectangle(from, to) { 2 * (dx + dy) } else { dx.max(dy) + 1 }
+    }
+
+    fn visit(self, from: Point, to: Point, mut visit: impl FnMut(Point)) {
+        if !self.rectangle(from, to) {
+            return line(from, to, visit);
+        }
+        for y in [from.1, to.1] {
+            line((from.0, y), (to.0, y), &mut visit);
+        }
+        for y in from.1.min(to.1) + 1..from.1.max(to.1) {
+            for x in [from.0, to.0] {
+                visit((x, y));
+            }
+        }
+    }
+}
+type Point = (i64, i64);
+struct Stroke {
+    tool: Tool,
+    origin: Point,
+    last: Point,
+    color: u8,
+    remaining: usize,
+}
+pub(crate) struct Preview {
+    stroke: Option<Stroke>,
+    pub(crate) index: usize,
+    pub(crate) pixels: HashMap<u32, u8>,
+}
+
 pub struct Editor {
     reserved: Vec<usize>,
     next: usize,
     project: Project,
     revision: u64,
     history: History,
-    preview: Option<(usize, Box<[PixelChange]>)>,
+    preview: Option<Preview>,
+    dirty: Option<Rect>,
 }
 
 impl Editor {
     pub fn new(project: Project) -> Self {
         let reserved = project.layers().iter().filter_map(|l| l.id.number()).collect();
-        Self { preview: None, reserved, next: 1, project, revision: 0, history: History::new(LIMITS.history_bytes) }
+        Self { dirty: None, preview: None, reserved, next: 1, project, revision: 0, history: History::new(LIMITS.history_bytes) }
     }
 
     pub const fn project(&self) -> &Project {
@@ -85,6 +140,10 @@ impl Editor {
 
     pub const fn revision(&self) -> u64 {
         self.revision
+    }
+
+    pub fn change_set(&self) -> ChangeSet {
+        ChangeSet { revision: self.revision, can_undo: self.history.can_undo(), can_redo: self.history.can_redo() }
     }
 
     pub fn apply(&mut self, edit: Edit<'_>) -> Result<ChangeSet, EditorError> {
@@ -111,23 +170,89 @@ impl Editor {
         }
     }
 
+    pub fn take_dirty(&mut self) -> Option<Rect> {
+        self.dirty.take()
+    }
+
+    pub fn rgba(&self, rect: Rect) -> Result<Vec<u8>, EditorError> {
+        self.project.composite_rect(rect, self.preview.as_ref())
+    }
+
+    pub fn begin(&mut self, index: usize, tool: Tool, at: (u32, u32), color: u8) -> Result<(), EditorError> {
+        self.require_idle()?;
+        let (tool, color) = match tool {
+            Tool::Eraser => (Tool::Pencil, 0),
+            Tool::Fill => return self.stage(index, PixelEdit::Draw(&[Command::fill(at, color)]), None),
+            Tool::Pencil | Tool::Line | Tool::Rectangle => (tool, color),
+        };
+        self.stage(
+            index,
+            PixelEdit::Draw(&[Command::point(at, color)]),
+            Some(Stroke { tool, origin: wide(at), last: wide(at), color, remaining: LIMITS.batch_pixel_visits - 1 }),
+        )
+    }
+
     pub fn preview(&mut self, index: usize, region: Region<'_>) -> Result<Vec<u8>, EditorError> {
-        let changes = self.execute(index, PixelEdit::Region(region))?;
-        let image = self.project.composite_rgba();
+        self.stage(index, PixelEdit::Region(region), None)?;
+        self.rgba(self.project.rect())
+    }
+
+    pub fn drag(&mut self, offset: (i32, i32)) -> Result<(), EditorError> {
+        let Some(Preview { index, pixels, stroke: Some(stroke) }) = &mut self.preview else { return Err(EditorError::InvalidReference) };
+        let layer = self.project.pixels(*index).ok_or(EditorError::InvalidReference)?;
+        let to = (stroke.origin.0 + i64::from(offset.0), stroke.origin.1 + i64::from(offset.1));
+        if stroke.last == to {
+            return Ok(());
+        }
+        let mut dirty = None;
+        let append = stroke.tool == Tool::Pencil;
+        let from = if append { stroke.last } else { stroke.origin };
+        let visits = usize::try_from(stroke.tool.visits(from, to)).map_err(|_| EditorError::ResourceLimit)?;
+        if append {
+            stroke.remaining = remaining_visits(stroke.remaining, visits)?;
+        } else {
+            remaining_visits(LIMITS.batch_pixel_visits, visits)?;
+            dirty = bounds(self.project.width(), pixels.keys().copied());
+            pixels.clear();
+        }
+        stroke.tool.visit(from, to, |(x, y)| {
+            let (Ok(x), Ok(y)) = (u32::try_from(x), u32::try_from(y)) else { return };
+            if !self.project.contains((x, y)) {
+                return;
+            }
+            let pos = self.project.position((x, y));
+            if layer[pos as usize] != stroke.color && pixels.insert(pos, stroke.color).is_none() {
+                let point = Rect { x, y, width: 1, height: 1 };
+                dirty = Some(dirty.map_or(point, |r| union(r, point)));
+            }
+        });
+        stroke.last = to;
+        self.invalidate(dirty);
+        Ok(())
+    }
+
+    fn stage(&mut self, index: usize, edit: PixelEdit<'_>, stroke: Option<Stroke>) -> Result<(), EditorError> {
+        let changes = self.execute(index, edit)?;
         self.project.replay(index, &changes, Direction::Undo);
-        let image = image?;
-        self.preview = Some((index, changes));
-        Ok(image)
+        self.cancel();
+        self.preview = Some(Preview { stroke, index, pixels: changes.iter().map(|c| (c.position, c.after)).collect() });
+        Ok(())
     }
 
     pub fn commit(&mut self) -> ChangeSet {
-        let Some((index, changes)) = self.preview.take() else { return self.change_set() };
-        self.project.replay(index, &changes, Direction::Redo);
+        let Some(Preview { index, pixels, .. }) = self.preview.take() else { return self.change_set() };
+        let layer = self.project.pixels_mut(index);
+        let changes = pixels
+            .into_iter()
+            .map(|(position, after)| PixelChange { position, before: std::mem::replace(&mut layer[position as usize], after), after })
+            .collect();
         self.record_pixels(index, changes)
     }
 
     pub fn cancel(&mut self) {
-        self.preview = None;
+        if let Some(preview) = self.preview.take() {
+            self.invalidate(bounds(self.project.width(), preview.pixels.keys().copied()));
+        }
     }
 
     pub fn undo(&mut self) -> Result<ChangeSet, EditorError> {
@@ -141,6 +266,10 @@ impl Editor {
     pub fn redo(&mut self) -> Result<ChangeSet, EditorError> {
         self.require_idle()?;
         self.step(Direction::Redo)
+    }
+
+    fn invalidate(&mut self, area: Option<Rect>) {
+        self.dirty = self.dirty.into_iter().chain(area).reduce(union);
     }
 
     fn require_idle(&self) -> Result<(), EditorError> {
@@ -177,7 +306,9 @@ impl Editor {
             change.after = batch.project.pixels_mut(index)[change.position as usize];
             change.before != change.after
         });
-        Ok(batch.changes.into_boxed_slice())
+        let changes = batch.changes.into_boxed_slice();
+        self.invalidate(bounds(self.project.width(), changes.iter().map(|c| c.position)));
+        Ok(changes)
     }
 
     fn record_pixels(&mut self, index: usize, changes: Box<[PixelChange]>) -> ChangeSet {
@@ -185,7 +316,7 @@ impl Editor {
             return self.change_set();
         }
         self.history.record(Record::Pixels(index, changes));
-        self.advance_revision()
+        self.advance_revision(None)
     }
 
     fn edit_layer(&mut self, mut index: usize, op: LayerEdit<'_>) -> Result<ChangeSet, EditorError> {
@@ -247,24 +378,27 @@ impl Editor {
             return Err(error);
         }
         self.history.record(Record::Structure(change));
-        Ok(self.advance_revision())
+        Ok(self.advance_revision(Some(self.project.rect())))
     }
 
     fn step(&mut self, direction: Direction) -> Result<ChangeSet, EditorError> {
-        match self.history.step(direction)? {
-            Record::Structure(change) => change.swap(&mut self.project),
-            Record::Pixels(index, changes) => self.project.replay(*index, changes, direction),
-        }
-        Ok(self.advance_revision())
+        let dirty = match self.history.step(direction)? {
+            Record::Structure(change) => {
+                change.swap(&mut self.project);
+                Some(self.project.rect())
+            }
+            Record::Pixels(index, changes) => {
+                self.project.replay(*index, changes, direction);
+                bounds(self.project.width(), changes.iter().map(|c| c.position))
+            }
+        };
+        Ok(self.advance_revision(dirty))
     }
 
-    fn advance_revision(&mut self) -> ChangeSet {
+    fn advance_revision(&mut self, dirty: Option<Rect>) -> ChangeSet {
         self.revision += 1;
+        self.invalidate(dirty);
         self.change_set()
-    }
-
-    fn change_set(&self) -> ChangeSet {
-        ChangeSet { revision: self.revision, can_undo: self.history.can_undo() }
     }
 }
 
@@ -277,43 +411,12 @@ struct Batch<'a> {
 
 impl Batch<'_> {
     fn draw(&mut self, Command { shape, from, to, color }: Command) {
-        match shape {
-            Shape::Line => self.line(from, to, color),
-            Shape::Fill => self.fill(from, color),
-            Shape::Rectangle => {
-                for y in [from.1, to.1] {
-                    self.line((from.0, y), (to.0, y), color);
-                }
-                for y in from.1.min(to.1) + 1..from.1.max(to.1) {
-                    for x in [from.0, to.0] {
-                        self.paint(self.project.position((x, y)), color);
-                    }
-                }
-            }
+        if shape == Tool::Fill {
+            return self.fill(from, color);
         }
-    }
-
-    fn line(&mut self, from: (u32, u32), to: (u32, u32), color: u8) {
-        let (mut x, mut y) = from.min(to);
-        let (end_x, end_y) = from.max(to);
-        let dx = i64::from(end_x - x);
-        let dy = -i64::from(end_y.abs_diff(y));
-        let mut error = dx + dy;
-        loop {
-            self.paint(self.project.position((x, y)), color);
-            if (x, y) == (end_x, end_y) {
-                return;
-            }
-            let twice = 2 * error;
-            if twice >= dy {
-                error += dy;
-                x += 1;
-            }
-            if twice <= dx {
-                error += dx;
-                y = if y < end_y { y + 1 } else { y - 1 };
-            }
-        }
+        shape.visit(wide(from), wide(to), |(x, y)| {
+            self.paint(self.project.position((x as u32, y as u32)), color);
+        });
     }
 
     fn fill(&mut self, start: (u32, u32), color: u8) {
@@ -356,7 +459,7 @@ impl Batch<'_> {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Command {
-    shape: Shape,
+    shape: Tool,
     from: (u32, u32),
     to: (u32, u32),
     color: u8,
@@ -368,18 +471,15 @@ impl Command {
     }
 
     pub const fn line(from: (u32, u32), to: (u32, u32), color: u8) -> Self {
-        Self { shape: Shape::Line, from, to, color }
+        Self { shape: Tool::Line, from, to, color }
     }
 
     pub const fn rectangle(from: (u32, u32), to: (u32, u32), color: u8) -> Self {
-        if from.0 == to.0 || from.1 == to.1 {
-            return Self::line(from, to, color);
-        }
-        Self { shape: Shape::Rectangle, from, to, color }
+        Self { shape: Tool::Rectangle, from, to, color }
     }
 
     pub const fn fill(start: (u32, u32), color: u8) -> Self {
-        Self { shape: Shape::Fill, from: start, to: start, color }
+        Self { shape: Tool::Fill, from: start, to: start, color }
     }
 
     fn checked_pixel_visits(self, project: &Project) -> Result<usize, EditorError> {
@@ -387,27 +487,55 @@ impl Command {
         if !project.contains(self.from) || !project.contains(self.to) {
             return Err(EditorError::OutsideImage);
         }
-        let dx = self.from.0.abs_diff(self.to.0) as usize;
-        let dy = self.from.1.abs_diff(self.to.1) as usize;
-        Ok(match self.shape {
-            Shape::Fill => project.pixel_count(),
-            Shape::Rectangle => 2 * (dx + dy),
-            Shape::Line => dx.max(dy) + 1,
-        })
+        if self.shape == Tool::Fill {
+            return Ok(project.pixel_count());
+        }
+        Ok(self.shape.visits(wide(self.from), wide(self.to)) as usize)
     }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Shape {
-    Line,
-    Rectangle,
-    Fill,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ChangeSet {
     pub revision: u64,
     pub can_undo: bool,
+    pub can_redo: bool,
+}
+
+fn wide((x, y): (u32, u32)) -> Point {
+    (i64::from(x), i64::from(y))
+}
+
+fn line(from: Point, to: Point, mut visit: impl FnMut(Point)) {
+    let (mut x, mut y) = from.min(to);
+    let (end_x, end_y) = from.max(to);
+    let dx = end_x - x;
+    let dy = -(end_y - y).abs();
+    let mut error = dx + dy;
+    loop {
+        visit((x, y));
+        if (x, y) == (end_x, end_y) {
+            return;
+        }
+        let twice = 2 * error;
+        if twice >= dy {
+            error += dy;
+            x += 1;
+        }
+        if twice <= dx {
+            error += dx;
+            y = if y < end_y { y + 1 } else { y - 1 };
+        }
+    }
+}
+
+fn bounds(width: u32, positions: impl Iterator<Item = u32>) -> Option<Rect> {
+    positions.map(|p| Rect { x: p % width, y: p / width, width: 1, height: 1 }).reduce(union)
+}
+
+fn union(a: Rect, b: Rect) -> Rect {
+    let x = a.x.min(b.x);
+    let y = a.y.min(b.y);
+    Rect { x, y, width: (a.x + a.width).max(b.x + b.width) - x, height: (a.y + a.height).max(b.y + b.height) - y }
 }
 
 fn remaining_visits(budget: usize, visits: usize) -> Result<usize, EditorError> {
@@ -778,5 +906,94 @@ mod tests {
             assert_eq!(editor.project.colors(), [[0; 4], [1; 4]], "only the first edit remains applied");
             assert_eq!(editor.undo().is_ok(), excess == 0, "one byte over evicts the first edit");
         }
+    }
+
+    #[test]
+    fn req_008_composites_a_rectangular_preview_before_committing_one_point() {
+        let mut e = blank_editor(3, 2);
+        let rect = Rect { x: 1, y: 0, width: 2, height: 2 };
+        e.begin(0, Tool::Pencil, (2, 1), 1).expect("start");
+        assert_eq!(e.rgba(rect).expect("crop"), [[0; 4], [0; 4], [0; 4], [255; 4]].concat(), "two rows");
+        assert_eq!(e.project().pixels(0).expect("layer"), [0; 6], "still floating");
+        assert_eq!(e.commit().revision, 1, "commit once");
+        assert_eq!(e.project().pixels(0).expect("layer"), [0, 0, 0, 0, 0, 1], "committed");
+    }
+
+    #[test]
+    fn req_008_pencil_updates_only_the_new_segment_and_undo_restores_the_whole_stroke() {
+        let mut e = blank_editor(4, 2);
+        e.begin(0, Tool::Pencil, (0, 0), 1).expect("start");
+        e.drag((3, 0)).expect("across");
+        e.take_dirty();
+        e.drag((3, 1)).expect("down");
+        let dirty = e.take_dirty();
+        assert_eq!(dirty, Some(Rect { x: 3, y: 1, width: 1, height: 1 }), "new pixel only");
+        assert_eq!(e.project().pixels(0).expect("committed"), [0; 8], "floating");
+        let change = e.commit();
+        assert_eq!(change.revision, 1, "one edit");
+        assert_eq!(e.project().pixels(0).expect("row"), [1, 1, 1, 1, 0, 0, 0, 1], "connected");
+        e.take_dirty();
+        let undo = e.undo().expect("undo");
+        assert_eq!(e.take_dirty(), Some(Rect { x: 0, y: 0, width: 4, height: 2 }), "whole stroke");
+        assert!(undo.can_redo, "one redo");
+        assert_eq!(e.project().pixels(0).expect("undone"), [0; 8], "all restored");
+        assert!(!e.redo().expect("redo").can_redo, "redo consumed");
+    }
+
+    #[test]
+    fn req_008_clips_each_segment_even_when_both_ends_are_outside() {
+        let mut e = blank_editor(4, 3);
+        e.begin(0, Tool::Pencil, (0, 0), 1).expect("start");
+        for offset in [(-2, 1), (5, 1), (5, 3), (2, 2)] {
+            e.drag(offset).expect("captured pointer");
+        }
+        e.commit();
+        assert_eq!(e.project().pixels(0).expect("layer"), [1, 0, 0, 0, 1, 1, 1, 1, 0, 0, 1, 1], "no line along the right edge");
+    }
+
+    #[test]
+    fn req_008_replaces_the_previous_outline_with_the_clipped_shape_from_the_start() {
+        for (tool, expected) in [(Tool::Line, [1, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 1]), (Tool::Rectangle, [1, 1, 1, 1, 1, 0, 0, 1, 1, 1, 1, 1])] {
+            let mut e = blank_editor(4, 3);
+            e.begin(0, tool, (0, 0), 1).expect("start");
+            e.drag((0, 2)).expect("first");
+            e.take_dirty();
+            e.drag((3, 2)).expect("reshape");
+            assert_eq!(e.take_dirty(), Some(e.project.rect()), "clear previous outline");
+            e.commit();
+            assert_eq!(e.project().pixels(0).expect("layer"), expected, "{tool:?}");
+        }
+    }
+
+    #[test]
+    fn req_008_rejected_segments_leave_the_current_preview_and_both_history_directions_intact() {
+        let mut e = blank_editor(2, 1);
+        e.apply(Edit::Draw(0, &[Command::point((0, 0), 1)])).expect("first");
+        e.apply(Edit::Draw(0, &[Command::point((1, 0), 1)])).expect("second");
+        e.undo().expect("create redo");
+        let history = e.history.clone();
+        let before = e.project.clone();
+        e.begin(0, Tool::Pencil, (1, 0), 1).expect("start");
+        assert_eq!(e.drag((i32::MAX, i32::MIN)), Err(EditorError::ResourceLimit), "bounded work");
+        assert_eq!(e.rgba(e.project.rect()).expect("preview"), [255; 8], "unchanged preview");
+        assert_eq!(e.rgba(Rect { x: u32::MAX, y: 0, width: 2, height: 1 }), Err(EditorError::OutsideImage), "checked before indexing");
+        e.cancel();
+        assert_eq!(e.project, before, "no changes");
+        assert_eq!(e.history, history, "history unchanged");
+        assert_eq!(e.revision(), 3, "revision unchanged");
+    }
+
+    #[test]
+    fn req_008_more_than_ten_thousand_moves_commit_as_one_stroke() {
+        let mut e = blank_editor(3, 1);
+        e.begin(0, Tool::Pencil, (0, 0), 1).expect("start");
+        for i in 0..10_001 {
+            e.drag((1 - i % 2, 0)).expect("short segment");
+        }
+        e.drag((2, 0)).expect("final pixel");
+        assert_eq!(e.commit().revision, 1, "one commit");
+        assert_eq!(e.project().pixels(0).expect("row"), [1, 1, 1], "first and last pixels retained");
+        assert!(!e.undo().expect("undo stroke").can_undo, "one history entry");
+        assert_eq!(e.project().pixels(0).expect("row"), [0, 0, 0], "blank again");
     }
 }

@@ -1,0 +1,92 @@
+body {
+  margin: 0;
+  background: #e8e8e4;
+  color: #202433;
+  font:
+    14px system-ui,
+    sans-serif;
+}
+header,
+.history {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+header {
+  background: white;
+  padding: 12px 24px;
+  border-bottom: 1px solid #bfc1c7;
+  gap: 24px;
+}
+header > :last-child {
+  margin-left: auto;
+}
+h1 {
+  font-size: 20px;
+  margin: 0;
+}
+.workspace {
+  display: grid;
+  grid-template-columns: 168px 1fr 168px;
+  gap: 24px;
+  padding: 24px;
+}
+aside {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+button {
+  font: inherit;
+  border: 1px solid #babdc3;
+  background: white;
+  padding: 7px 10px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+button:disabled {
+  cursor: default;
+}
+button[aria-pressed='true'] {
+  background: #1d3557;
+  color: white;
+}
+button:focus-visible {
+  outline: 3px solid #b94700;
+  outline-offset: 3px;
+}
+.history {
+  margin-bottom: 16px;
+}
+.history button {
+  flex: 1;
+}
+.palette {
+  margin-top: 18px;
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+}
+.palette button {
+  aspect-ratio: 1;
+}
+.palette [aria-pressed='true'] {
+  box-shadow:
+    0 0 0 2px white,
+    0 0 0 4px #1d3557;
+}
+.palette button:first-child {
+  background: linear-gradient(135deg, white 47%, #c44 48% 52%, white 53%);
+}
+canvas {
+  justify-self: center;
+  image-rendering: pixelated;
+  touch-action: none;
+  cursor: crosshair;
+  background: repeating-conic-gradient(#ddd 0 25%, white 0 50%) 0 0 / 32px 32px;
+  box-shadow: 0 0 0 1px #999;
+}
+[role='alert'] {
+  color: #832011;
+  padding-inline: 24px;
+}

@@ -44,11 +44,13 @@ coreはDOM、OSファイルI/O、ネットワーク、MCPに依存しない。I/
 
 serde（MCPの引数とcoreのJSON v2）、serde_json（JSONの読み書き）、png 0.18.1（coreのPNG書き出し）、base64 0.23.1（MCPの画像コンテンツ）。webのTypeScriptは `Uint8Array.prototype.toBase64` を使うため lib を ES2026 にしている。`toBase64` はページのツール（WebMCPとブリッジ）の中だけで使っており、P2の対象ブラウザは[要件](requirements.md#非機能要件)を参照。Vite、pnpm、Vitestはリポジトリ作成時から使用。WebMCPの型は webmcp-types 0.2.1。テストでは @w3c/webmcp-polyfill 0.2.2 を jsdom 上で使う（本番には含めない。happy-dom はポリフィルが前提とする `Document.prototype.defaultView` がないため使えない）。MCPはrmcp 3.16.0（既定featureを外し `macros`・`server`・`transport-io` のみ。chronoはRUSTSEC-2026-0543のため入れない）とtokioのシングルスレッドランタイム。テストはrmcpのクライアント（`client`・`transport-child-process`）でビルド済みバイナリを子プロセスとして起動する。ブリッジはtokio-tungstenite 0.30.0（WebSocket）、futures-util 0.3.34、getrandom 0.4.4（トークン）。webのブリッジのテストは ws 8 を偽のchiyogami-mcpとしてnode環境で使い、画面のテストは @testing-library/react 16 を使う（jsdom 31 のWebSocketは内部のundiciとjsdomのEventが合わず動かないため、画面のテストでは接続をモックする）。
 
-## P2の実装方針（未実装）
+## P2の実装方針（編集セッションと描画は実装済み）
 
-ブラウザの編集セッションがWasmのEditorを1つ所有する。候補の検証と置換確認の後に古い所有者を解放し、取消時は候補を、画面破棄時は使用中の所有者を解放する。遅れて完了した初期化も対象にする。Reactには表示用の層・色・revision・Undo/Redo可否を渡す。
+`App` が `WasmEditor` を1つ所有する。初期化が完了する前に破棄した場合は生成せず、生成後は画面破棄時にWebMCPの登録を解除して `free()` する。`Workspace` はツール、選択色、revisionとUndo/Redo可否を持ち、描画中のポインターIDと始点をrefに置く。
 
-操作別の型付き入口でcoreの編集に変換する。入力は符号なし型やバイト配列への変換前に有限な整数と範囲を検査する。画像外に置ける浮動内容の原点だけは負数も扱う。エラーは種別と表示文を分ける。画素番号はcoreに保ち、合成RGBAは変更矩形をJS所有の配列にコピーする。Wasmメモリ拡張で無効になるビューを保持しない。全体の変更と初回表示は全面を転送する。
+作品の置換は後続で実装する。候補の検証と置換確認の後に古い所有者を解放し、取消時は候補を、画面破棄時は使用中の所有者を解放する。遅れて完了した初期化も対象にする。Reactには表示用の層・色・revision・Undo/Redo可否を渡す。
+
+操作別の型付き入口でcoreの編集に変換する。入力は符号なし型やバイト配列への変換前に有限な整数と範囲を検査する。描画の開始位置は画像内に限る。`drag` は始点からの変位を符号付き32ビット整数として受ける。領域編集の浮動内容の原点にも負数を許す。編集エラーはjs-sysの `Error` の `name` に種別、`message` に表示文を入れる。画素番号はcoreに保ち、合成RGBAは変更矩形をJS所有の配列にコピーする。Wasmメモリ拡張で無効になるビューを保持しない。`takeDirty()` は前回取得後の変更を囲む矩形を `[x,y,幅,高さ]` で返し、変更なしなら空配列を返す。初回表示は全面を転送する。
 
 Viteのbaseを相対指定し、静的配信のサブパスからJSとWasmを解決する。P0のWebMCP登録・ブリッジ・preview_celを維持し、接続なしで編集できるようにする。新しいツール契約はP3で扱う。
 

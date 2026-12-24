@@ -1,5 +1,6 @@
 use crate::{
-    EditorError, Project,
+    EditorError, Project, Rect,
+    command::Preview,
     model::{palette_entry, validate_palette, validate_pixel_count},
 };
 
@@ -9,22 +10,28 @@ impl Project {
             return Err(EditorError::OutsideImage);
         }
         let position = self.position(at) as usize;
-        Ok(self.visible_cels().rev().map(|pixels| pixels[position]).find(|&index| self.colors()[usize::from(index)][3] != 0).unwrap_or(0))
+        Ok(self.visible_cels().rev().map(|(_, pixels)| pixels[position]).find(|&index| self.colors()[usize::from(index)][3] != 0).unwrap_or(0))
     }
 
     pub(crate) fn composite_rgba(&self) -> Result<Vec<u8>, EditorError> {
-        let mut layers = self.visible_cels();
-        let Some(bottom) = layers.next() else {
-            return Ok(vec![0; self.pixel_count() * 4]);
-        };
-        let mut rgba = cel_to_rgba(bottom, self.colors())?;
-        let (pixels, _) = rgba.as_chunks_mut::<4>();
-        for layer in layers {
-            for (pixel, &index) in pixels.iter_mut().zip(layer) {
-                composite(pixel, self.colors()[usize::from(index)]);
+        self.composite_rect(self.rect(), None)
+    }
+
+    pub(crate) fn composite_rect(&self, rect: Rect, preview: Option<&Preview>) -> Result<Vec<u8>, EditorError> {
+        let mut rgba = vec![[0; 4]; rect.area(self)?];
+        for (order, (index, layer)) in self.visible_cels().enumerate() {
+            let overlay = preview.filter(|p| p.index == index);
+            for (pixel, pos) in rgba.iter_mut().zip(rect.positions(self)) {
+                let color = overlay.and_then(|p| p.pixels.get(&pos)).copied().unwrap_or(layer[pos as usize]);
+                let value = self.colors()[usize::from(color)];
+                if order == 0 {
+                    *pixel = value;
+                } else {
+                    composite(pixel, value);
+                }
             }
         }
-        Ok(rgba)
+        Ok(rgba.into_flattened())
     }
 }
 

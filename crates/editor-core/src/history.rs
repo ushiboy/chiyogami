@@ -22,6 +22,10 @@ impl History {
         self.cursor > 0
     }
 
+    pub(crate) fn can_redo(&self) -> bool {
+        self.cursor < self.entries.len()
+    }
+
     pub(crate) fn record(&mut self, changes: Record) {
         if self.cursor == self.entries.len()
             && let Record::Structure(StructureChange::Layer { change, .. }) = &changes

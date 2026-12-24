@@ -56,7 +56,7 @@ pub struct Rect {
 }
 
 impl Rect {
-    fn area(self, project: &Project) -> Result<usize, EditorError> {
+    pub(crate) fn area(self, project: &Project) -> Result<usize, EditorError> {
         let area = pixel_count(self.width, self.height)?;
         if self.width > project.width().saturating_sub(self.x) || self.height > project.height().saturating_sub(self.y) {
             return Err(EditorError::OutsideImage);
@@ -64,7 +64,7 @@ impl Rect {
         Ok(area)
     }
 
-    fn positions(self, project: &Project) -> impl Iterator<Item = u32> + use<> {
+    pub(crate) fn positions(self, project: &Project) -> impl Iterator<Item = u32> + use<> {
         let start = project.position((self.x, self.y));
         let stride = project.width();
         (0..self.height).flat_map(move |y| {
