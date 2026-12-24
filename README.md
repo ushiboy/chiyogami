@@ -2,7 +2,7 @@
 
 A 2D graphics editor for retro-style game assets (sprites, tilesets, animations, backgrounds and tilemaps), designed for people and external AI agents.
 
-The [Rust core foundation (P1)](docs/roadmap.md#p1-コア基盤) is complete. Rust callers can create and edit indexed images, undo and redo batches, save and load JSON projects, and export PNGs. The static web app lets you draw on a 32×32 canvas through WebAssembly. Choose a color and use the pencil, eraser, line, rectangle or fill tool. Press Escape to cancel a stroke. Undo and Redo work per stroke. Reloading loses your edits. The MCP server (stdio) and the page (WebMCP) offer PNG previews. The rest of the web editor is in progress in P2. The CLI is planned for P3.
+The [Rust core foundation (P1)](docs/roadmap.md#p1-コア基盤) is complete. Rust callers can create and edit indexed images, undo and redo batches, save and load JSON projects, and export PNGs. The static web app lets you draw on a 32×32 canvas through WebAssembly. Choose a color and use the pencil, eraser, line, rectangle or fill tool. Press Escape to cancel a stroke. Undo and Redo work per stroke. Use Ctrl+wheel to zoom around the pointer, + or - to zoom around the center, and 1 for actual size. Drag with the middle button or hold Space and drag with the left button to pan. Reloading loses your edits. The MCP server (stdio) and the page (WebMCP) offer PNG previews. The rest of the web editor is in progress in P2. The CLI is planned for P3.
 
 The requirements and the design are in [docs/](docs/README.md) (Japanese). [AGENTS.md](AGENTS.md) is how to work on the code, for people and agents alike.
 

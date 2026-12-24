@@ -6,7 +6,6 @@ body {
     14px system-ui,
     sans-serif;
 }
-header,
 .history {
   display: flex;
   align-items: center;
@@ -16,7 +15,6 @@ header {
   background: white;
   padding: 12px 24px;
   border-bottom: 1px solid #bfc1c7;
-  gap: 24px;
 }
 header > :last-child {
   margin-left: auto;
@@ -27,7 +25,8 @@ h1 {
 }
 .workspace {
   display: grid;
-  grid-template-columns: 168px 1fr 168px;
+  grid-template-columns: 168px minmax(0, 1fr) 168px;
+  grid-template-rows: minmax(0, 1fr) auto;
   gap: 24px;
   padding: 24px;
 }
@@ -35,6 +34,8 @@ aside {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  overflow: auto;
+  padding: 4px;
 }
 button {
   font: inherit;
@@ -78,15 +79,79 @@ button:focus-visible {
 .palette button:first-child {
   background: linear-gradient(135deg, white 47%, #c44 48% 52%, white 53%);
 }
-canvas {
-  justify-self: center;
-  image-rendering: pixelated;
+.viewport {
+  display: grid;
+  place-items: center;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  min-width: 0;
+  min-height: 0;
+  overflow: clip;
   touch-action: none;
+}
+canvas {
+  image-rendering: pixelated;
   cursor: crosshair;
   background: repeating-conic-gradient(#ddd 0 25%, white 0 50%) 0 0 / 32px 32px;
   box-shadow: 0 0 0 1px #999;
 }
 [role='alert'] {
   color: #832011;
-  padding-inline: 24px;
+  background: #fff0eb;
+  position: fixed;
+  bottom: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 8px 16px;
+  max-width: 80vw;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.viewport > * {
+  grid-area: 1/1;
+  position: relative;
+}
+.grid {
+  pointer-events: none;
+  background-image:
+    linear-gradient(to right, #26324730 1px, transparent 1px),
+    linear-gradient(to bottom, #26324730 1px, transparent 1px);
+}
+footer {
+  grid-column: 2;
+  display: flex;
+  justify-content: space-between;
+  font-variant-numeric: tabular-nums;
+}
+
+main {
+  height: 100dvh;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+}
+header,
+header form {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+header input {
+  max-width: 40vw;
+}
+aside > button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+kbd {
+  font-size: 12px;
+}
+@media (max-width: 950px) {
+  .workspace {
+    grid-template-columns: 160px minmax(0, 1fr);
+    gap: 12px;
+    padding: 12px;
+  }
 }
