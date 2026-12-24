@@ -36,6 +36,10 @@ function button(name: string) {
   return screen.getByRole('button', { name });
 }
 
+function layerOrder() {
+  return screen.getAllByRole('button', { name: /^Layer \d/ }).map((entry) => entry.textContent);
+}
+
 describe('App', () => {
   it('offers the connection to chiyogami-mcp only once the wasm core is ready', async () => {
     vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
@@ -413,4 +417,217 @@ it.each(['Line', 'Color 2'])('REQ-009 pans without painting after a pointer clic
   fireEvent.click(control, { detail: 0 });
   expect(document.activeElement).toBe(control);
   expect(fireEvent.keyDown(control, { key: ' ' })).toBe(true);
+});
+
+it('REQ-010 draws on the newly selected layer and hides only its pixels', async () => {
+  const { canvas, draw } = await workspace();
+  fireEvent.click(button('Add layer'));
+  expect(button('Layer 2').getAttribute('aria-pressed')).toBe('true');
+  fireEvent.pointerDown(canvas, { pointerId: 1, clientX: 15, clientY: 25, button: 0 });
+  fireEvent.pointerUp(canvas, { pointerId: 1, clientX: 15, clientY: 25 });
+  expect(draw).toHaveBeenLastCalledWith(
+    expect.objectContaining({ data: new Uint8ClampedArray([24, 24, 24, 255]) }),
+    0,
+    0,
+  );
+  fireEvent.click(button('Visible — Layer 2'));
+  expect(draw).toHaveBeenLastCalledWith(expect.objectContaining({ data: new Uint8ClampedArray(4096) }), 0, 0);
+  fireEvent.pointerDown(canvas, { pointerId: 2, clientX: 15, clientY: 25, button: 0 });
+  expect(screen.getByRole('alert').textContent).toMatch(/hidden/);
+});
+
+it('REQ-010 keeps selection through reordering and picks the nearest lower surviving layer after deletion', async () => {
+  await workspace();
+  const selected = (name: string) => expect(button(name).getAttribute('aria-pressed')).toBe('true');
+  fireEvent.click(button('Add layer'));
+  fireEvent.click(button('Layer 1'));
+  fireEvent.click(button('Add layer'));
+  expect(layerOrder()).toEqual(['Layer 2', 'Layer 3', 'Layer 1']);
+  fireEvent.click(button('Move up'));
+  selected('Layer 3');
+  expect(layerOrder()).toEqual(['Layer 3', 'Layer 2', 'Layer 1']);
+  fireEvent.click(button('Undo'));
+  selected('Layer 3');
+  fireEvent.click(button('Redo'));
+  selected('Layer 3');
+  fireEvent.click(button('Move down'));
+  fireEvent.click(button('Delete layer'));
+  selected('Layer 1');
+  fireEvent.click(button('Delete layer'));
+  selected('Layer 2');
+  fireEvent.click(button('Delete layer'));
+  expect(screen.getByRole('alert').textContent).toMatch(/last layer/);
+  selected('Layer 2');
+  fireEvent.click(button('Undo'));
+  fireEvent.click(button('Layer 1'));
+  fireEvent.click(button('Redo'));
+  selected('Layer 2');
+});
+
+it('REQ-010 and REQ-009 rename only on confirmation outside IME composition and keep shortcuts out of the field', async () => {
+  await workspace();
+  const name = screen.getByRole('textbox', { name: 'Layer name' });
+  name.focus();
+  fireEvent.change(name, { target: { value: '空' } });
+  fireEvent.compositionStart(name);
+  fireEvent.keyDown(name, { key: 'Enter' });
+  fireEvent.compositionEnd(name);
+  fireEvent.keyDown(name, { key: 'Enter', isComposing: true });
+  expect(button('Layer 1')).toBeDefined();
+  fireEvent.keyDown(name, { key: 'l' });
+  expect(button('Pencil').getAttribute('aria-pressed')).toBe('true');
+  fireEvent.keyDown(name, { key: 'Enter' });
+  expect(button('空').getAttribute('aria-pressed')).toBe('true');
+  fireEvent.change(screen.getByRole('textbox', { name: 'Layer name' }), { target: { value: '  ' } });
+  fireEvent.click(button('Rename'));
+  expect(screen.getByRole('alert').textContent).toMatch(/non-whitespace/);
+  expect(button('空').getAttribute('aria-pressed')).toBe('true');
+  fireEvent.click(button('Undo'));
+  expect(button('Layer 1')).toBeDefined();
+});
+
+it('REQ-010 reports locked drawing and deletion without adding a history entry', async () => {
+  const { canvas } = await workspace();
+  fireEvent.click(button('Add layer'));
+  fireEvent.click(button('Locked — Layer 2'));
+  fireEvent.pointerDown(canvas, { pointerId: 2, clientX: 15, clientY: 25, button: 0 });
+  expect(screen.getByRole('alert').textContent).toMatch(/locked/);
+  fireEvent.click(button('Delete layer'));
+  expect(screen.getByRole('alert').textContent).toMatch(/locked/);
+  expect(button('Layer 2').getAttribute('aria-pressed')).toBe('true');
+  fireEvent.click(button('Undo'));
+  expect(button('Locked — Layer 2').getAttribute('aria-pressed')).toBe('false');
+  fireEvent.click(button('Undo'));
+  expect(button('Layer 1').getAttribute('aria-pressed')).toBe('true');
+});
+
+it('REQ-031 applies one RGBA decision to the canvas as one undoable edit', async () => {
+  const { canvas, draw } = await workspace();
+  fireEvent.pointerDown(canvas, { pointerId: 1, clientX: 15, clientY: 25, button: 0 });
+  fireEvent.pointerUp(canvas, { pointerId: 1, clientX: 15, clientY: 25 });
+  const rgb = screen.getByLabelText('RGB');
+  fireEvent.input(rgb, { target: { value: '#ff0000' } });
+  fireEvent.input(rgb, { target: { value: '#abcdef' } });
+  fireEvent.input(screen.getByLabelText('Alpha'), { target: { value: '128' } });
+  fireEvent.click(button('Apply color'));
+  const pixels = new Uint8ClampedArray(4096);
+  pixels.set([171, 205, 239, 128]);
+  expect(draw).toHaveBeenLastCalledWith(expect.objectContaining({ data: pixels }), 0, 0);
+  fireEvent.click(button('Undo'));
+  pixels.set([24, 24, 24, 255]);
+  expect(draw).toHaveBeenLastCalledWith(expect.objectContaining({ data: pixels }), 0, 0);
+  expect(screen.getByLabelText('RGB')).toHaveProperty('value', '#181818');
+  fireEvent.click(button('Redo'));
+  expect(screen.getByLabelText('Alpha')).toHaveProperty('value', '128');
+  fireEvent.click(button('Color 0'));
+  expect(button('Apply color')).toHaveProperty('disabled', true);
+  expect(screen.getByText(/transparent.*fixed/i)).toBeDefined();
+});
+
+it('REQ-031 selects an appended color and keeps a usable color when undo removes it', async () => {
+  const { canvas, draw } = await workspace();
+  fireEvent.click(button('Color 0'));
+  fireEvent.input(screen.getByLabelText('RGB'), { target: { value: '#010203' } });
+  fireEvent.input(screen.getByLabelText('Alpha'), { target: { value: '254' } });
+  fireEvent.click(button('Add color'));
+  expect(button('Color 16').getAttribute('aria-pressed')).toBe('true');
+  fireEvent.click(button('Undo'));
+  expect(screen.queryByRole('button', { name: 'Color 16' })).toBeNull();
+  expect(button('Color 15').getAttribute('aria-pressed')).toBe('true');
+  fireEvent.click(button('Redo'));
+  fireEvent.click(button('Color 16'));
+  fireEvent.pointerDown(canvas, { pointerId: 1, clientX: 15, clientY: 25, button: 0 });
+  expect(draw).toHaveBeenLastCalledWith(expect.objectContaining({ data: new Uint8ClampedArray([1, 2, 3, 254]) }), 0, 0);
+});
+
+it('REQ-010 and REQ-031 disable layer and palette controls until the stroke ends', async () => {
+  const { canvas } = await workspace();
+  fireEvent.pointerDown(canvas, { pointerId: 2, clientX: 15, clientY: 25, button: 0 });
+  const controls = [
+    button('Color 2'),
+    button('Add color'),
+    button('Add layer'),
+    button('Locked — Layer 1'),
+    screen.getByLabelText('Layer name'),
+    screen.getByLabelText('Alpha'),
+  ];
+  expect(controls.every((control) => control.matches(':disabled'))).toBe(true);
+  fireEvent.pointerCancel(canvas, { pointerId: 2 });
+  expect(controls.some((control) => control.matches(':disabled'))).toBe(false);
+  fireEvent.pointerDown(canvas, { pointerId: 3, clientX: 15, clientY: 25, button: 0 });
+  fireEvent.pointerUp(canvas, { pointerId: 3, clientX: 15, clientY: 25 });
+  expect(controls.some((control) => control.matches(':disabled'))).toBe(false);
+});
+
+it('REQ-010 explains the layer limit and keeps the selected layer and undo history', async () => {
+  await workspace();
+  const add = button('Add layer');
+  for (let i = 1; i <= 16; i++) fireEvent.click(add);
+  expect(screen.getByRole('alert').textContent).toMatch(/layer.*resource limit/i);
+  expect(button('Layer 16').getAttribute('aria-pressed')).toBe('true');
+  fireEvent.click(button('Undo'));
+  expect(button('Layer 15').getAttribute('aria-pressed')).toBe('true');
+});
+
+it('REQ-031 keeps the selected color and history on invalid alpha input', async () => {
+  await workspace();
+  fireEvent.click(button('Color 3'));
+  fireEvent.input(screen.getByLabelText('Alpha'), { target: { value: '256' } });
+  fireEvent.click(button('Add color'));
+  expect(screen.getByRole('alert').textContent).toMatch(/alpha.*integer in range/i);
+  expect(button('Undo')).toHaveProperty('disabled', true);
+  expect(button('Color 3').getAttribute('aria-pressed')).toBe('true');
+  expect(screen.queryByRole('button', { name: 'Color 16' })).toBeNull();
+});
+
+it('REQ-010 toggles visibility and lock on an unselected row without changing selection', async () => {
+  await workspace();
+  fireEvent.click(button('Add layer'));
+  fireEvent.click(button('Visible — Layer 1'));
+  fireEvent.click(button('Locked — Layer 1'));
+  expect(button('Visible — Layer 1').getAttribute('aria-pressed')).toBe('false');
+  expect(button('Locked — Layer 1').getAttribute('aria-pressed')).toBe('true');
+  expect(button('Visible — Layer 2').getAttribute('aria-pressed')).toBe('true');
+  expect(button('Locked — Layer 2').getAttribute('aria-pressed')).toBe('false');
+  expect(button('Layer 2').getAttribute('aria-pressed')).toBe('true');
+  expect(screen.queryByRole('button', { name: /^(Visible|Locked)$/ })).toBeNull();
+});
+
+it('REQ-010 and REQ-031 scroll only the affected list to reveal a selection beyond either edge', async () => {
+  const { canvas } = await workspace();
+  const palette = button('Color 1').parentElement;
+  const layers = button('Layer 1').parentElement?.parentElement;
+  if (!palette || !layers) throw new Error('Missing list');
+  const frame = screen.getByLabelText('Viewport');
+  const rect = new DOMRect(0, 100, 150, 100);
+  vi.spyOn(palette, 'getBoundingClientRect').mockReturnValue(rect);
+  vi.spyOn(layers, 'getBoundingClientRect').mockReturnValue(rect);
+  const measure = HTMLElement.prototype.getBoundingClientRect;
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+    if (this.getAttribute('aria-label') === 'Color 16') return new DOMRect(0, 230, 30, 30);
+    if (this.parentElement === layers && this.textContent === 'Layer 1') return new DOMRect(0, 60, 130, 30);
+    return measure.call(this);
+  });
+  fireEvent.click(button('Add color'));
+  expect(palette.scrollTop).toBe(60);
+  fireEvent.click(button('Add layer'));
+  layers.scrollTop = 90;
+  fireEvent.click(button('Layer 1'));
+  expect(layers.scrollTop).toBe(50);
+  expect(palette.scrollTop).toBe(60);
+  expect([document.documentElement, frame, canvas].map((node) => node.scrollTop)).toEqual([0, 0, 0]);
+});
+
+it('REQ-010 keeps focus after Enter renames a layer and follows undo and redo in the same field', async () => {
+  await workspace();
+  const field = screen.getByLabelText('Layer name');
+  field.focus();
+  fireEvent.change(field, { target: { value: 'Sky' } });
+  fireEvent.keyDown(field, { key: 'Enter' });
+  expect(button('Sky')).toBeDefined();
+  expect(document.activeElement).toBe(field);
+  fireEvent.click(button('Undo'));
+  expect(field).toHaveProperty('value', 'Layer 1');
+  fireEvent.click(button('Redo'));
+  expect(field).toHaveProperty('value', 'Sky');
 });

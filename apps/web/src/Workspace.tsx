@@ -1,7 +1,7 @@
 import { useRef, useLayoutEffect, useEffectEvent, useState, type PointerEvent } from 'react';
 
 import { messageOf } from './bridge/connectBridge';
-import type { WasmEditor } from './editor/core';
+import { snapshot, type WasmEditor } from './editor/core';
 import { imageCoordinate, INITIAL_VIEW, moveView, zoomAt } from './editor/viewport';
 
 const TOOLS = [
@@ -14,16 +14,39 @@ const TOOLS = [
 
 type Tool = (typeof TOOLS)[number][0];
 
+type LayerAction = 'add' | 'delete' | 'up' | 'down' | 'visibility' | 'lock';
+
 interface Props {
-  colors: string[];
   editor: WasmEditor;
   size: number;
   onError: (message: string) => void;
 }
-export function Workspace({ colors, editor, size, onError }: Props) {
+export function Workspace({ editor, size, onError }: Props) {
   const [tool, setTool] = useState<Tool>('pencil');
   const [color, setColor] = useState(1);
-  const [history, setHistory] = useState(() => snapshot(editor));
+  const [isDrawing, setDrawing] = useState(false);
+  const [state, setState] = useState(() => snapshot(editor));
+  const [layer, setLayer] = useState(0);
+  const canUndo = isDrawing || state.canUndo;
+  const { layers, colors } = state;
+  const rgb = useRef<HTMLInputElement>(null);
+  const alpha = useRef<HTMLInputElement>(null);
+  function applyColor(action: 'set' | 'append') {
+    if (!rgb.current || !alpha.current) return;
+    const [r, g, b] = Uint8Array.fromHex(rgb.current.value.slice(1));
+    const a = alpha.current.valueAsNumber;
+    if (action === 'append') editor.appendColor(r, g, b, a);
+    else editor.setColor(color, r, g, b, a);
+  }
+  const selected = layers[layer];
+  const palette = useRef<HTMLDivElement>(null);
+  const layerList = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => reveal(palette.current, color), [color]);
+  useLayoutEffect(() => reveal(layerList.current, layers.length - 1 - layer), [layer, layers.length]);
+  const nameInput = useRef<HTMLInputElement>(null);
+  useLayoutEffect(() => {
+    if (nameInput.current) nameInput.current.value = selected.name;
+  }, [selected.name]);
   const [view, setView] = useState(INITIAL_VIEW);
   const pixel = useRef<HTMLSpanElement>(null);
   const frame = useRef<HTMLElement>(null);
@@ -64,7 +87,7 @@ export function Workspace({ colors, editor, size, onError }: Props) {
       if (stroke.target.hasPointerCapture(stroke.pointer)) stroke.target.releasePointerCapture(stroke.pointer);
       if (stroke.kind === 'pan') return;
       editor.cancel();
-      setHistory(snapshot(editor));
+      setDrawing(false);
       refresh();
     } catch (error) {
       onError(messageOf(error));
@@ -108,7 +131,7 @@ export function Workspace({ colors, editor, size, onError }: Props) {
       const action = shortcut === 'Z' ? 'undo' : shortcut === 'Y' || shortcut === 'Shift+Z' ? 'redo' : undefined;
       if (!action) return;
       event.preventDefault();
-      if (action === 'undo' ? history.canUndo : history.canRedo) change(action);
+      if (action === 'undo' ? canUndo : state.canRedo) change(action);
       return;
     }
     if (event.key === 'Escape') return cancel();
@@ -162,16 +185,35 @@ export function Workspace({ colors, editor, size, onError }: Props) {
     if (width) paint(canvas.current, editor, x, y, width, height);
   }
 
-  function change(action: 'commit' | 'undo' | 'redo') {
-    if (action === 'commit') active.current = null;
-    else if (active.current) return cancel();
+  function change(action: 'commit' | 'undo' | 'redo' | LayerAction | 'set' | 'append' | 'rename', targetLayer = layer) {
+    if (action === 'commit') {
+      active.current = null;
+      setDrawing(false);
+    } else if (active.current) {
+      if (action === 'undo' || action === 'redo') cancel();
+      return;
+    }
     try {
-      editor[action]();
-      setHistory(snapshot(editor));
+      if (action === 'set' || action === 'append') applyColor(action);
+      else if (action === 'rename') {
+        if (composing.current || !nameInput.current) return;
+        editor.rename(layer, nameInput.current.value);
+      } else if (action === 'commit' || action === 'undo' || action === 'redo') editor[action]();
+      else editor.layer(targetLayer, action);
+      const next = snapshot(editor);
+      const retained = next.layers.findIndex((entry) => entry.id === selected.id);
+      setLayer(action === 'add' ? layer + 1 : retained < 0 ? Math.max(0, layer - 1) : retained);
+      setColor(action === 'append' ? colors.length : Math.min(color, next.colors.length - 1));
+      setState(next);
       refresh();
       onError('');
     } catch (error) {
-      onError(messageOf(error));
+      const message = messageOf(error);
+      if ((action === 'set' || action === 'append') && error instanceof Error && error.name === 'InvalidNumber') {
+        onError(`Alpha (0–255) — ${message}`);
+      } else if (action === 'add') onError(`Cannot add another layer (${layers.length} present) — ${message}`);
+      else if (action === 'append') onError(`Cannot add another color (${colors.length} present) — ${message}`);
+      else onError(message);
     }
   }
 
@@ -210,9 +252,9 @@ export function Workspace({ colors, editor, size, onError }: Props) {
       if (!stroke) {
         target.setPointerCapture(id);
         active.current = { kind: 'draw', target, pointer: id, x, y };
-        editor.begin(tool, x, y, color);
+        editor.begin(layer, tool, x, y, color);
         if (tool === 'fill') return change('commit');
-        if (!history.canUndo) setHistory({ ...history, canUndo: true });
+        setDrawing(true);
       } else {
         editor.drag(x - stroke.x, y - stroke.y);
       }
@@ -237,10 +279,10 @@ export function Workspace({ colors, editor, size, onError }: Props) {
     >
       <aside>
         <div className="history">
-          <button disabled={!history.canUndo} onClick={() => change('undo')}>
+          <button disabled={!canUndo} onClick={() => change('undo')}>
             Undo
           </button>
-          <button disabled={!history.canRedo} onClick={() => change('redo')}>
+          <button disabled={!state.canRedo} onClick={() => change('redo')}>
             Redo
           </button>
         </div>
@@ -250,17 +292,35 @@ export function Workspace({ colors, editor, size, onError }: Props) {
             <kbd aria-hidden="true">{key}</kbd>
           </button>
         ))}
-        <div className="palette">
-          {colors.map((entry, index) => (
-            <button
-              key={entry}
-              aria-label={`Color ${index}`}
-              aria-pressed={color === index}
-              style={{ backgroundColor: '#' + entry }}
-              onClick={() => setColor(index)}
-            />
-          ))}
-        </div>
+        <fieldset disabled={isDrawing}>
+          <legend>Palette</legend>
+          <div className="palette" ref={palette}>
+            {colors.map((entry, index) => (
+              <button
+                key={index}
+                aria-label={`Color ${index}`}
+                aria-pressed={color === index}
+                style={{ backgroundColor: '#' + entry }}
+                onClick={() => setColor(index)}
+              />
+            ))}
+          </div>
+          {color === 0 && <span>Transparent · fixed</span>}
+          <div key={color + ':' + colors[color]}>
+            <label>
+              RGB
+              <input type="color" ref={rgb} defaultValue={'#' + colors[color].slice(0, 6)} />
+            </label>
+            <label>
+              Alpha
+              <input type="number" ref={alpha} defaultValue={parseInt(colors[color].slice(6), 16)} />
+            </label>
+          </div>
+          <button disabled={color === 0} onClick={() => change('set')}>
+            Apply color
+          </button>
+          <button onClick={() => change('append')}>Add color</button>
+        </fieldset>
       </aside>
       <section
         ref={frame}
@@ -286,12 +346,79 @@ export function Workspace({ colors, editor, size, onError }: Props) {
           />
         )}
       </section>
+      <aside>
+        <fieldset disabled={isDrawing}>
+          <legend>Layers</legend>
+          <div className="layers" ref={layerList}>
+            {layers
+              .map((entry, index) => (
+                <div key={entry.id}>
+                  <button aria-pressed={layer === index} onClick={() => setLayer(index)} title={entry.name}>
+                    {entry.name}
+                  </button>
+                  <button
+                    aria-label={`Visible — ${entry.name}`}
+                    title={entry.visible ? 'Hide' : 'Show'}
+                    aria-pressed={entry.visible}
+                    onClick={() => change('visibility', index)}
+                  >
+                    <svg aria-hidden="true" viewBox="0 0 24 24">
+                      <path d="M2 12Q12 -3 22 12Q12 27 2 12Z" />
+                      {entry.visible ? <circle cx="12" cy="12" r="3" /> : <path d="M3 3L21 21" />}
+                    </svg>
+                  </button>
+                  <button
+                    aria-label={`Locked — ${entry.name}`}
+                    title={entry.locked ? 'Unlock' : 'Lock'}
+                    aria-pressed={entry.locked}
+                    onClick={() => change('lock', index)}
+                  >
+                    <svg aria-hidden="true" viewBox="0 0 24 24">
+                      <rect x="5" y="10" width="14" height="11" rx="2" />
+                      <path d={entry.locked ? 'M8 10V7a4 4 0 0 1 8 0V10' : 'M8 10V7a4 4 0 0 1 8 0'} />
+                    </svg>
+                  </button>
+                </div>
+              ))
+              .toReversed()}
+          </div>
+          <label>
+            Layer name
+            <input
+              key={selected.id}
+              defaultValue={selected.name}
+              ref={nameInput}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' && !event.nativeEvent.isComposing && event.keyCode !== 229) change('rename');
+              }}
+            />
+          </label>
+          <button onClick={() => change('rename')}>Rename</button>
+          <button disabled={layer === layers.length - 1} onClick={() => change('up')}>
+            Move up
+          </button>
+          <button disabled={layer === 0} onClick={() => change('down')}>
+            Move down
+          </button>
+          <button onClick={() => change('add')}>Add layer</button>
+          <button onClick={() => change('delete')}>Delete layer</button>
+        </fieldset>
+      </aside>
       <footer>
         <span ref={pixel} aria-label="Pixel" />
         <span aria-label="Zoom">{view.zoom}×</span>
       </footer>
     </div>
   );
+}
+
+function reveal(list: HTMLElement | null, index: number) {
+  const item = list?.children.item(index);
+  if (!item || !list) return;
+  const bounds = list.getBoundingClientRect();
+  const { top, bottom } = item.getBoundingClientRect();
+  if (top < bounds.top) list.scrollTop += top - bounds.top;
+  else if (bottom > bounds.bottom) list.scrollTop += bottom - bounds.bottom;
 }
 
 function paint(
@@ -310,10 +437,6 @@ function paint(
       ? new Uint8ClampedArray(pixels.buffer, pixels.byteOffset, pixels.length)
       : new Uint8ClampedArray(pixels);
   context.putImageData(new ImageData(data, width), x, y);
-}
-
-function snapshot(editor: WasmEditor) {
-  return { revision: editor.revision(), canUndo: editor.canUndo(), canRedo: editor.canRedo() };
 }
 
 function isInput(target: EventTarget | null) {

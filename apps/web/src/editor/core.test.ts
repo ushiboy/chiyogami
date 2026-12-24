@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { celToPng, renderCel, WasmEditor, loadCore } from './core';
+import { celToPng, renderCel, WasmEditor, snapshot, loadCore } from './core';
 
 const PALETTE = new Uint8Array([0, 0, 0, 0, 0x33, 0x44, 0x55, 0xff]);
 const PALETTE_WITH_A_STRAY_BYTE = new Uint8Array([0, 0, 0, 0, 0x33]);
@@ -60,7 +60,7 @@ describe('celToPng', () => {
 it('REQ-008 paints one pixel through the Wasm editor', () => {
   const editor = new WasmEditor('Test', 2, 1, PALETTE);
   try {
-    editor.begin('pencil', 1, 0, 1);
+    editor.begin(0, 'pencil', 1, 0, 1);
     editor.commit();
     expect(editor.rgba(0, 0, 2, 1)).toEqual(new Uint8Array([0, 0, 0, 0, 51, 68, 85, 255]));
   } finally {
@@ -72,13 +72,13 @@ it('REQ-008 refuses invalid numbers before conversion to unsigned coordinates or
   const editor = new WasmEditor('Test', 2, 1, PALETTE);
   try {
     for (const bad of [-1, Number.NaN, Infinity, -Infinity, 0.5, 2 ** 32, 2 ** 32 + 1]) {
-      expect(() => editor.begin('pencil', bad, 0, 1)).toThrow(expect.objectContaining({ name: 'InvalidNumber' }));
+      expect(() => editor.begin(0, 'pencil', bad, 0, 1)).toThrow(expect.objectContaining({ name: 'InvalidNumber' }));
       expect(() => editor.rgba(0, bad, 1, 1)).toThrow(expect.objectContaining({ name: 'InvalidNumber' }));
       expect(() => new WasmEditor('Test', bad, 1, PALETTE)).toThrow(expect.objectContaining({ name: 'InvalidNumber' }));
-      expect(() => editor.begin('pencil', 0, 0, bad)).toThrow(expect.objectContaining({ name: 'InvalidNumber' }));
+      expect(() => editor.begin(0, 'pencil', 0, 0, bad)).toThrow(expect.objectContaining({ name: 'InvalidNumber' }));
     }
-    expect(() => editor.begin('pencil', 0, 0, 256)).toThrow(expect.objectContaining({ name: 'InvalidNumber' }));
-    expect(() => editor.begin('pencil', 2, 0, 1)).toThrow(expect.objectContaining({ name: 'OutsideImage' }));
+    expect(() => editor.begin(0, 'pencil', 0, 0, 256)).toThrow(expect.objectContaining({ name: 'InvalidNumber' }));
+    expect(() => editor.begin(0, 'pencil', 2, 0, 1)).toThrow(expect.objectContaining({ name: 'OutsideImage' }));
     expect(editor.rgba(0, 0, 2, 1)).toEqual(new Uint8Array(8));
   } finally {
     editor.free();
@@ -88,7 +88,7 @@ it('REQ-008 refuses invalid numbers before conversion to unsigned coordinates or
 it('REQ-008 transfers only changed pixels during a stroke and reports history availability', () => {
   const editor = new WasmEditor('Test', 4, 2, PALETTE);
   try {
-    editor.begin('pencil', 0, 0, 1);
+    editor.begin(0, 'pencil', 0, 0, 1);
     expect([...editor.takeDirty()]).toEqual([0, 0, 1, 1]);
     editor.drag(3, 0);
     expect([...editor.takeDirty()]).toEqual([1, 0, 3, 1]);
@@ -96,7 +96,7 @@ it('REQ-008 transfers only changed pixels during a stroke and reports history av
     editor.cancel();
     expect([...editor.takeDirty()]).toEqual([0, 0, 4, 1]);
     expect(editor.canUndo()).toBe(false);
-    editor.begin('pencil', 0, 0, 1);
+    editor.begin(0, 'pencil', 0, 0, 1);
     editor.commit();
     expect(editor.revision()).toBe(1n);
     editor.undo();
@@ -112,7 +112,7 @@ it('REQ-008 keeps JS-owned RGBA across real Wasm memory growth', async () => {
   const { memory } = await loadCore();
   const editor = new WasmEditor('Test', 1, 1, PALETTE);
   try {
-    editor.begin('pencil', 0, 0, 1);
+    editor.begin(0, 'pencil', 0, 0, 1);
     const rgba = editor.rgba(0, 0, 1, 1);
     const size = memory.buffer.byteLength;
     memory.grow(1);
@@ -136,7 +136,7 @@ it('REQ-008 uses the selected drawing tool including erase and fill through Wasm
       ['line', [1, 1, 1, 1, 1, 1, 1, 1, 1]],
     ] as const) {
       const start = tool === 'fill' ? 1 : 0;
-      editor.begin(tool, start, start, 1);
+      editor.begin(0, tool, start, start, 1);
       if (tool !== 'fill') editor.drag(2, 2);
       editor.commit();
       expect([...editor.rgba(0, 0, 3, 3)]).toEqual(
@@ -157,12 +157,46 @@ it('REQ-008 rejects untyped palette arrays before Wasm can truncate their compon
 it('REQ-008 keeps only unpainted segments dirty when committing a long stroke', () => {
   const editor = new WasmEditor('Test', 32, 32, PALETTE);
   try {
-    editor.begin('pencil', 0, 0, 1);
+    editor.begin(0, 'pencil', 0, 0, 1);
     editor.drag(31, 31);
     expect([...editor.takeDirty()]).toEqual([0, 0, 32, 32]);
     editor.drag(31, 30);
     editor.commit();
     expect([...editor.takeDirty()]).toEqual([31, 30, 1, 1]);
+  } finally {
+    editor.free();
+  }
+});
+
+it('REQ-010 and REQ-031 reject invalid layer positions and RGBA bytes without changing the project or history', () => {
+  const editor = new WasmEditor('Test', 1, 1, PALETTE);
+  try {
+    editor.layer(0, 'add');
+    editor.undo();
+    const before = snapshot(editor);
+    const invalid = expect.objectContaining({ name: 'InvalidNumber' });
+    const reference = expect.objectContaining({ name: 'InvalidReference' });
+    for (const bad of [-1, NaN, Infinity, 0.5, 2 ** 32, 2 ** 32 + 1]) {
+      expect(() => editor.layer(bad, 'add')).toThrow(invalid);
+      expect(() => editor.rename(bad, 'Sky')).toThrow(invalid);
+      expect(() => editor.begin(bad, 'pencil', 0, 0, 1)).toThrow(invalid);
+    }
+    for (const bad of [1, 2 ** 32 - 1]) {
+      expect(() => editor.layer(bad, 'up')).toThrow(reference);
+      expect(() => editor.rename(bad, 'Sky')).toThrow(reference);
+      expect(() => editor.begin(bad, 'pencil', 0, 0, 1)).toThrow(reference);
+    }
+    for (const bad of [-1, NaN, Infinity, 0.5, 256, 2 ** 32 + 1]) {
+      expect(() => editor.setColor(bad, 1, 2, 3, 4)).toThrow(invalid);
+      expect(() => editor.setColor(1, 1, 2, 3, bad)).toThrow(invalid);
+      expect(() => editor.appendColor(bad, 2, 3, 4)).toThrow(invalid);
+    }
+    expect(() => editor.setColor(0, 1, 2, 3, 4)).toThrow(expect.objectContaining({ name: 'InvalidPalette' }));
+    expect(() => editor.setColor(2, 1, 2, 3, 4)).toThrow(expect.objectContaining({ name: 'IndexOutsidePalette' }));
+    expect(snapshot(editor)).toEqual(before);
+    expect(editor.rgba(0, 0, 1, 1)).toEqual(new Uint8Array(4));
+    editor.redo();
+    expect(snapshot(editor).layers).toHaveLength(2);
   } finally {
     editor.free();
   }

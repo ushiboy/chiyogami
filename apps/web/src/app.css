@@ -30,12 +30,14 @@ h1 {
   gap: 24px;
   padding: 24px;
 }
-aside {
+aside,
+fieldset,
+.layers {
   display: flex;
   flex-direction: column;
   gap: 6px;
   overflow: auto;
-  padding: 4px;
+  padding: 6px;
 }
 button {
   font: inherit;
@@ -52,7 +54,8 @@ button[aria-pressed='true'] {
   background: #1d3557;
   color: white;
 }
-button:focus-visible {
+button:focus-visible,
+aside input:focus-visible {
   outline: 3px solid #b94700;
   outline-offset: 3px;
 }
@@ -63,13 +66,16 @@ button:focus-visible {
   flex: 1;
 }
 .palette {
-  margin-top: 18px;
+  overflow: auto;
+  max-height: 27vh;
+  padding: 6px;
   display: grid;
   grid-template-columns: repeat(4, 1fr);
   gap: 6px;
 }
 .palette button {
   aspect-ratio: 1;
+  padding: 0;
 }
 .palette [aria-pressed='true'] {
   box-shadow:
@@ -79,7 +85,54 @@ button:focus-visible {
 .palette button:first-child {
   background: linear-gradient(135deg, white 47%, #c44 48% 52%, white 53%);
 }
+fieldset {
+  overflow: visible;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+  flex: none;
+}
+legend {
+  padding: 12px 0 6px;
+  font-weight: 600;
+}
+aside label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 6px;
+}
+aside input {
+  flex: 1;
+  min-width: 0;
+  font: inherit;
+}
+.layers {
+  max-height: 32vh;
+}
+.layers > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 28px 28px;
+  gap: 4px;
+}
+.layers button {
+  padding: 6px 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.layers svg {
+  display: block;
+  margin: auto;
+  width: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+}
 .viewport {
+  outline: none;
   display: grid;
   place-items: center;
   grid-template: minmax(0, 1fr) / minmax(0, 1fr);
@@ -140,7 +193,7 @@ header form {
 header input {
   max-width: 40vw;
 }
-aside > button {
+aside > button:has(kbd) {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -150,7 +203,7 @@ kbd {
 }
 @media (max-width: 950px) {
   .workspace {
-    grid-template-columns: 160px minmax(0, 1fr);
+    grid-template-columns: 156px minmax(0, 1fr) 156px;
     gap: 12px;
     padding: 12px;
   }

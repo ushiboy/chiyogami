@@ -58,7 +58,7 @@ export function App() {
         {editor && <BridgeConnection />}
       </header>
       {problem && <p role="alert">{problem}</p>}
-      {editor && <Workspace colors={COLORS} editor={editor} size={SIZE} onError={setProblem} />}
+      {editor && <Workspace editor={editor} size={SIZE} onError={setProblem} />}
     </main>
   );
 }

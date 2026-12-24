@@ -1,4 +1,4 @@
-use editor_core::{Editor, EditorError, Project, Rect, Tool};
+use editor_core::{Edit, Editor, EditorError, LayerEdit, Project, Rect, Tool};
 use js_sys::Error;
 use wasm_bindgen::prelude::*;
 
@@ -40,7 +40,44 @@ impl WasmEditor {
         Ok(Self { editor: Editor::new(project) })
     }
 
-    pub fn begin(&mut self, tool: &str, x: f64, y: f64, color: f64) -> Result<(), Error> {
+    pub fn colors(&self) -> Vec<u8> {
+        self.editor.project().colors().as_flattened().to_vec()
+    }
+
+    #[wasm_bindgen(js_name=setColor)]
+    pub fn set_color(&mut self, index: f64, r: f64, g: f64, b: f64, a: f64) -> Result<(), Error> {
+        self.editor.apply(Edit::SetColor(byte(index)?, rgba(r, g, b, a)?)).map(|_| ()).map_err(error)
+    }
+
+    #[wasm_bindgen(js_name=appendColor)]
+    pub fn append_color(&mut self, r: f64, g: f64, b: f64, a: f64) -> Result<(), Error> {
+        self.editor.apply(Edit::AppendColor(rgba(r, g, b, a)?)).map(|_| ()).map_err(error)
+    }
+
+    pub fn layers(&self) -> Result<String, JsError> {
+        Ok(serde_json::to_string(self.editor.project().layers())?)
+    }
+
+    pub fn rename(&mut self, index: f64, name: &str) -> Result<(), Error> {
+        self.editor.apply(Edit::Layer(number(index)? as usize, LayerEdit::Rename(name))).map(|_| ()).map_err(error)
+    }
+
+    pub fn layer(&mut self, index: f64, action: &str) -> Result<(), Error> {
+        let index = number(index)? as usize;
+        let layer = self.editor.project().layers().get(index).ok_or_else(|| error(EditorError::InvalidReference))?;
+        let edit = match action {
+            "up" => LayerEdit::Reorder(index + 1),
+            "down" => LayerEdit::Reorder(index.checked_sub(1).ok_or_else(|| error(EditorError::InvalidReference))?),
+            "delete" => LayerEdit::Delete,
+            "add" => LayerEdit::AddAbove,
+            "lock" => LayerEdit::Locked(!layer.locked),
+            "visibility" => LayerEdit::Visible(!layer.visible),
+            _ => return Err(Error::new("unknown layer action")),
+        };
+        self.editor.apply(Edit::Layer(index, edit)).map(|_| ()).map_err(error)
+    }
+
+    pub fn begin(&mut self, layer: f64, tool: &str, x: f64, y: f64, color: f64) -> Result<(), Error> {
         let tool = match tool {
             "pencil" => Tool::Pencil,
             "eraser" => Tool::Eraser,
@@ -49,7 +86,7 @@ impl WasmEditor {
             "fill" => Tool::Fill,
             _ => return Err(Error::new("unknown tool")),
         };
-        self.editor.begin(0, tool, (number(x)?, number(y)?), u8::try_from(number(color)?).map_err(|_| invalid_number())?).map_err(error)
+        self.editor.begin(number(layer)? as usize, tool, (number(x)?, number(y)?), byte(color)?).map_err(error)
     }
 
     pub fn drag(&mut self, dx: f64, dy: f64) -> Result<(), Error> {
@@ -107,6 +144,14 @@ fn number(value: f64) -> Result<u32, Error> {
         return Err(invalid_number());
     }
     Ok(value as u32)
+}
+
+fn rgba(r: f64, g: f64, b: f64, a: f64) -> Result<[u8; 4], Error> {
+    Ok([byte(r)?, byte(g)?, byte(b)?, byte(a)?])
+}
+
+fn byte(value: f64) -> Result<u8, Error> {
+    u8::try_from(number(value)?).map_err(|_| invalid_number())
 }
 
 fn invalid_number() -> Error {
