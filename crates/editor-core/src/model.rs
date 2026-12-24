@@ -7,6 +7,7 @@ pub(crate) const LIMITS: Limits = Limits {
     side_px: SIDE_PX,
     pixels: (SIDE_PX * SIDE_PX) as usize,
     palette_entries: 256,
+    layers: 16,
     batch_commands: 10_000,
     batch_pixel_visits: 8_388_608,
     history_bytes: 64 * 1024 * 1024,
@@ -27,11 +28,12 @@ impl Project {
         let count = pixel_count(width, height)?;
         validate_project(name, colors)?;
         let palette = Palette { id: PaletteId("palette-1".into()), colors: colors.to_vec() };
-        let layer = Layer { id: LayerId("layer-1".into()), name: "Layer 1".into(), visible: true, locked: false };
-        let cel = Cel { layer_id: layer.id.clone(), pixels: vec![0; count] };
-        let frame = Frame { id: FrameId("frame-1".into()), cel };
-        let image = Image { id: ImageId("image-1".into()), width, height, palette_id: palette.id.clone(), layer, frame };
-        Self { id: ProjectId("project-1".into()), name: name.to_owned(), palette, image }.check_json_size()
+        let (layer, cel) = Layer::blank(1, count);
+        let frame = Frame { id: FrameId("frame-1".into()), cels: vec![cel] };
+        let image = Image { id: ImageId("image-1".into()), width, height, palette_id: palette.id.clone(), layers: vec![layer], frame };
+        let project = Self { id: ProjectId("project-1".into()), name: name.to_owned(), palette, image };
+        project.check_json_size()?;
+        Ok(project)
     }
 
     pub const fn width(&self) -> u32 {
@@ -46,8 +48,25 @@ impl Project {
         &self.palette.colors
     }
 
-    pub fn pixels(&self) -> &[u8] {
-        &self.image.frame.cel.pixels
+    pub(crate) fn pixel_count(&self) -> usize {
+        (self.width() * self.height()) as usize
+    }
+
+    pub fn layers(&self) -> &[Layer] {
+        &self.image.layers
+    }
+
+    pub fn pixels(&self, index: usize) -> Option<&[u8]> {
+        self.image.frame.cels.get(index).map(|cel| cel.pixels.as_slice())
+    }
+
+    fn remove(&mut self, index: usize) -> (Layer, Cel) {
+        (self.image.layers.remove(index), self.image.frame.cels.remove(index))
+    }
+
+    fn insert(&mut self, index: usize, (layer, cel): (Layer, Cel)) {
+        self.image.layers.insert(index, layer);
+        self.image.frame.cels.insert(index, cel);
     }
 
     pub(crate) fn contains(&self, (x, y): (u32, u32)) -> bool {
@@ -58,13 +77,17 @@ impl Project {
         y * self.width() + x
     }
 
-    pub(crate) fn pixels_mut(&mut self) -> &mut [u8] {
-        &mut self.image.frame.cel.pixels
+    pub(crate) fn pixels_mut(&mut self, index: usize) -> &mut [u8] {
+        &mut self.image.frame.cels[index].pixels
     }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EditorError {
+    LayerLocked,
+    LayerHidden,
+    InvalidLayerName,
+    LastLayer,
     InvalidDimensions,
     InvalidJson,
     InvalidReference,
@@ -80,6 +103,10 @@ pub enum EditorError {
 impl std::fmt::Display for EditorError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
+            Self::LayerLocked => "the layer is locked",
+            Self::LayerHidden => "the layer is hidden",
+            Self::InvalidLayerName => "a layer name needs non-whitespace text",
+            Self::LastLayer => "the last layer cannot be removed",
             Self::InvalidDimensions => "width and height must be positive and pixels must fill rows of the given width",
             Self::InvalidJson => "the project JSON is invalid",
             Self::InvalidReference => "a project reference is invalid",
@@ -100,6 +127,7 @@ pub(crate) struct Limits {
     side_px: u32,
     pub(crate) pixels: usize,
     palette_entries: usize,
+    pub(crate) layers: usize,
     pub(crate) batch_commands: usize,
     pub(crate) batch_pixel_visits: usize,
     pub(crate) history_bytes: usize,
@@ -122,32 +150,49 @@ struct Image {
     width: u32,
     height: u32,
     palette_id: PaletteId,
-    #[serde(rename = "layers", with = "json::one")]
-    layer: Layer,
+    #[serde(deserialize_with = "json::layer_entries")]
+    layers: Vec<Layer>,
     #[serde(rename = "frames", with = "json::one")]
     frame: Frame,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Layer {
-    id: LayerId,
-    name: String,
-    visible: bool,
-    locked: bool,
+pub struct Layer {
+    pub id: LayerId,
+    pub name: String,
+    pub visible: bool,
+    pub locked: bool,
+}
+
+impl Layer {
+    pub(crate) fn validate_name(name: &str) -> Result<(), EditorError> {
+        if name.len() > LIMITS.json_bytes {
+            return Err(EditorError::ResourceLimit);
+        }
+        if name.trim().is_empty() {
+            return Err(EditorError::InvalidLayerName);
+        }
+        Ok(())
+    }
+    pub(crate) fn blank(number: usize, count: usize) -> (Self, Cel) {
+        let id = LayerId::numbered(number);
+        let cel = Cel { layer_id: id.clone(), pixels: vec![0; count] };
+        (Self { id, name: format!("Layer {number}"), visible: true, locked: false }, cel)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Frame {
     id: FrameId,
-    #[serde(rename = "cels", with = "json::one")]
-    cel: Cel,
+    #[serde(deserialize_with = "json::layer_entries")]
+    cels: Vec<Cel>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Cel {
+pub(crate) struct Cel {
     layer_id: LayerId,
     #[serde(with = "json::pixels")]
     pixels: Vec<u8>,
@@ -160,7 +205,16 @@ struct PaletteId(String);
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct ImageId(String);
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-struct LayerId(String);
+pub struct LayerId(pub(crate) String);
+impl LayerId {
+    fn numbered(number: usize) -> Self {
+        Self(format!("layer-{number}"))
+    }
+    pub(crate) fn number(&self) -> Option<usize> {
+        let number = self.0.strip_prefix("layer-")?.parse().ok()?;
+        (Self::numbered(number) == *self).then_some(number)
+    }
+}
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct FrameId(String);
 
@@ -217,6 +271,43 @@ fn validate_project(name: &str, colors: &[[u8; 4]]) -> Result<(), EditorError> {
     Ok(())
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum LayerChange {
+    Visibility,
+    Lock,
+    Rename(String),
+    Move(usize),
+    Presence(Option<(Layer, Cel)>),
+}
+
+impl LayerChange {
+    pub(crate) fn swap(&mut self, project: &mut Project, index: &mut usize) {
+        match self {
+            Self::Visibility => {
+                let layer = &mut project.image.layers[*index];
+                layer.visible = !layer.visible;
+            }
+            Self::Lock => {
+                let layer = &mut project.image.layers[*index];
+                layer.locked = !layer.locked;
+            }
+            Self::Rename(name) => std::mem::swap(name, &mut project.image.layers[*index].name),
+            Self::Move(to) => {
+                let pair = project.remove(*index);
+                project.insert(*to, pair);
+                std::mem::swap(index, to);
+            }
+            Self::Presence(stored) => {
+                if let Some(pair) = stored.take() {
+                    project.insert(*index, pair);
+                } else {
+                    *stored = Some(project.remove(*index));
+                }
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -229,7 +320,7 @@ mod tests {
             assert_eq!(Project::new("Star", width, height, &COLORS), Err(EditorError::ResourceLimit), "{width} by {height} exceeds the image limit");
         }
         let largest = Project::new("Star", 1024, 1024, &COLORS).expect("the maximum dimensions are inclusive");
-        assert_eq!(largest.pixels().len(), 1024 * 1024, "the entire image fits at the limit");
+        assert_eq!(largest.pixels(0).expect("first layer").len(), 1024 * 1024, "the entire image fits at the limit");
     }
 
     #[test]
@@ -266,8 +357,8 @@ mod tests {
         assert_eq!(project.name, "Star", "the project keeps its name");
         assert_eq!((project.width(), project.height()), (3, 2), "the requested dimensions");
         assert_eq!(project.colors(), COLORS, "all supplied RGBA values are preserved");
-        assert_eq!(project.pixels(), [0; 6], "the entire image is transparent");
+        assert_eq!(project.pixels(0).expect("first layer"), [0; 6], "the entire image is transparent");
         assert_eq!(image.palette_id, project.palette.id, "the image refers to the project palette");
-        assert_eq!(image.frame.cel.layer_id, image.layer.id, "the cel belongs to the image layer");
+        assert_eq!(image.frame.cels[0].layer_id, image.layers[0].id, "the cel belongs to the image layer");
     }
 }

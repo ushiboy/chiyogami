@@ -2,7 +2,7 @@ use crate::{EditorError, Project, cel_to_rgba, model::validate_pixels};
 
 impl Project {
     pub fn to_png(&self) -> Result<Vec<u8>, EditorError> {
-        cel_to_png(self.width(), self.pixels(), self.colors())
+        cel_to_png(self.width(), self.pixels(0).ok_or(EditorError::InvalidReference)?, self.colors())
     }
 }
 

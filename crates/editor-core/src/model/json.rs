@@ -36,21 +36,33 @@ impl Project {
             return Err(EditorError::UnsupportedFormat);
         }
         let Object(document) = serde_json::from_str::<Object<Document>>(json).map_err(|_| EditorError::InvalidJson)?;
-        let image = document.image.into_owned();
+        let mut image = document.image.into_owned();
         let palette = document.palette.into_owned();
         super::validate_project(&document.name, &palette.colors)?;
-        if image.layer.name.trim().is_empty() {
+        if image.layers.len() > LIMITS.layers || image.frame.cels.len() > LIMITS.layers {
+            return Err(EditorError::ResourceLimit);
+        }
+        if image.layers.is_empty() || image.layers.len() != image.frame.cels.len() {
             return Err(EditorError::InvalidJson);
         }
-        let cel = &image.frame.cel;
-        if image.palette_id != palette.id || cel.layer_id != image.layer.id {
+        if image.palette_id != palette.id {
             return Err(EditorError::InvalidReference);
         }
-        super::validate_pixels(image.width, image.height, &cel.pixels)?;
-        for &index in &cel.pixels {
-            super::palette_entry(&palette.colors, index)?;
+        let cels = &mut image.frame.cels;
+        for (i, layer) in image.layers.iter().enumerate() {
+            if super::Layer::validate_name(&layer.name).is_err() || image.layers[..i].iter().any(|other| other.id == layer.id) {
+                return Err(EditorError::InvalidJson);
+            }
+            let offset = cels[i..].iter().position(|cel| cel.layer_id == layer.id).ok_or(EditorError::InvalidReference)?;
+            cels.swap(i, i + offset);
+            super::validate_pixels(image.width, image.height, &cels[i].pixels)?;
+            for &index in &cels[i].pixels {
+                super::palette_entry(&palette.colors, index)?;
+            }
         }
-        Self { id: document.id.into_owned(), name: document.name.into_owned(), palette, image }.check_json_size()
+        let project = Self { id: document.id.into_owned(), name: document.name.into_owned(), palette, image };
+        project.check_json_size()?;
+        Ok(project)
     }
 
     pub fn to_json(&self) -> Result<String, EditorError> {
@@ -60,9 +72,8 @@ impl Project {
         Ok(json)
     }
 
-    pub(super) fn check_json_size(self) -> Result<Self, EditorError> {
-        self.write_json(io::sink())?;
-        Ok(self)
+    pub(crate) fn check_json_size(&self) -> Result<(), EditorError> {
+        self.write_json(io::sink())
     }
 
     fn write_json(&self, output: impl io::Write) -> Result<(), EditorError> {
@@ -117,18 +128,22 @@ impl<'de, T: Deserialize<'de>> Visitor<'de> for Object<PhantomData<T>> {
     }
 }
 
-struct ColorEntries;
+pub(super) fn layer_entries<'de, D: Deserializer<'de>, T: Deserialize<'de>>(deserializer: D) -> Result<Vec<T>, D::Error> {
+    deserializer.deserialize_seq(Entries::<Object<T>>(LIMITS.layers, PhantomData)).map(|entries| entries.into_iter().map(|Object(value)| value).collect())
+}
 
-impl<'de> Visitor<'de> for ColorEntries {
-    type Value = Vec<String>;
+struct Entries<T>(usize, PhantomData<T>);
+
+impl<'de, T: Deserialize<'de>> Visitor<'de> for Entries<T> {
+    type Value = Vec<T>;
 
     fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-        write!(formatter, "at most {} colors", LIMITS.palette_entries)
+        write!(formatter, "at most {} entries", self.0)
     }
 
     fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
         let mut values = Vec::new();
-        while values.len() <= LIMITS.palette_entries {
+        while values.len() <= self.0 {
             let Some(value) = seq.next_element()? else { return Ok(values) };
             values.push(value);
         }
@@ -163,7 +178,7 @@ pub(super) mod pixels {
 pub(super) mod colors {
     use serde::{Deserializer, Serializer, de::Error};
 
-    use super::ColorEntries;
+    use super::{Entries, LIMITS, PhantomData};
 
     pub fn serialize<S: Serializer>(colors: &[[u8; 4]], serializer: S) -> Result<S::Ok, S::Error> {
         serializer.collect_seq(colors.iter().map(|&rgba| format!("#{:08X}", u32::from_be_bytes(rgba))))
@@ -171,7 +186,7 @@ pub(super) mod colors {
 
     pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<[u8; 4]>, D::Error> {
         deserializer
-            .deserialize_seq(ColorEntries)?
+            .deserialize_seq(Entries::<String>(LIMITS.palette_entries, PhantomData))?
             .into_iter()
             .map(|color| {
                 let hex = color

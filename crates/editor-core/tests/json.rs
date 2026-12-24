@@ -1,6 +1,6 @@
 #![cfg(test)]
 
-use editor_core::{Command, Editor, EditorError, Project};
+use editor_core::{Command, Edit, Editor, EditorError, LayerEdit, Project};
 use serde_json::{Value, json};
 
 fn documented_example(version: usize) -> &'static str {
@@ -26,7 +26,7 @@ fn req_006_rejects_a_version_one_project_as_unsupported() {
 #[test]
 fn req_006_the_documented_json_v2_example_round_trips_without_losing_data() {
     let project = Project::from_json(documented_example(2)).expect("load the documented example");
-    assert_eq!(project.pixels(), [2, 0, 1, 1, 2, 0], "the example's row-major indices");
+    assert_eq!(project.pixels(0).expect("first layer"), [2, 0, 1, 1, 2, 0], "the example's row-major indices");
     assert_eq!(project.colors(), [[0; 4], [51, 68, 85, 255], [170, 187, 204, 128]], "all RGBA bytes");
     let json = project.to_json().expect("save the example");
     let compact = concat!(
@@ -169,8 +169,8 @@ fn loading_json_rejects_duplicate_ids_and_missing_or_extra_objects() {
 #[test]
 fn req_027_a_failed_json_load_leaves_the_active_project_revision_and_history_intact() {
     let mut editor = Editor::new(Project::from_json(documented_example(2)).expect("a project"));
-    editor.apply(&[Command::point((0, 0), 0)]).expect("an edit to undo");
-    editor.apply(&[Command::point((0, 1), 0)]).expect("an edit to redo");
+    editor.apply(Edit::Draw(0, &[Command::point((0, 0), 0)])).expect("an edit to undo");
+    editor.apply(Edit::Draw(0, &[Command::point((0, 1), 0)])).expect("an edit to redo");
     editor.undo().expect("leave both history directions available");
     let before = editor.project().clone();
     let revision = editor.revision();
@@ -189,10 +189,10 @@ fn req_027_a_failed_json_load_leaves_the_active_project_revision_and_history_int
     assert_eq!(editor.project(), &before, "the active project is intact");
     assert_eq!(editor.revision(), revision, "loading did not consume a revision");
     editor.redo().expect("redo remains available");
-    assert_eq!(editor.project().pixels(), [0, 0, 1, 0, 2, 0], "redo restores the second edit");
+    assert_eq!(editor.project().pixels(0).expect("first layer"), [0, 0, 1, 0, 2, 0], "redo restores the second edit");
     editor.undo().expect("undo the second edit");
     editor.undo().expect("the first edit is still in history");
-    assert_eq!(editor.project().pixels(), [2, 0, 1, 1, 2, 0], "the original pixels are recoverable");
+    assert_eq!(editor.project().pixels(0).expect("first layer"), [2, 0, 1, 1, 2, 0], "the original pixels are recoverable");
 }
 
 #[test]
@@ -239,7 +239,7 @@ fn req_027_accepts_a_project_at_the_json_limit_but_rejects_one_more_byte_at_crea
     assert_eq!(json.len(), 16 * 1024 * 1024, "the document fills the byte budget");
     assert_eq!(Project::from_json(&json).as_ref(), Ok(&project), "the entire document reloads");
     let mut editor = Editor::new(project);
-    editor.apply(&[Command::point((0, 0), 255)]).expect("an edit at the limit");
+    editor.apply(Edit::Draw(0, &[Command::point((0, 0), 255)])).expect("an edit at the limit");
     let edited = editor.project().to_json().expect("the edited image still fits");
     assert_eq!(edited.len(), json.len(), "pixel changes preserve size");
     assert!(edited.contains(r#""pixels":"FF""#), "the highest index uses two uppercase digits");
@@ -258,11 +258,59 @@ fn req_027_rejects_a_new_project_whose_escaped_json_exceeds_the_limit() {
 fn a_json_round_trip_preserves_the_edited_projects_logical_data() {
     let project = Project::new("星 \"A\"", 3, 2, &[[1, 2, 3, 0], [4, 5, 6, 128]]).expect("a valid project");
     let mut editor = Editor::new(project);
-    editor.apply(&[Command::point((2, 1), 1)]).expect("an edit with history");
+    editor.apply(Edit::Draw(0, &[Command::point((2, 1), 1)])).expect("an edit with history");
 
     let json = editor.project().to_json().expect("serialize the project");
     let restored = Project::from_json(&json).expect("read the saved project");
     assert_eq!(&restored, editor.project(), "all logical data survives");
     assert_eq!(restored.to_json().expect("serialize again"), json, "the encoding is deterministic");
     assert!(!json.contains("revision") && !json.contains("history"), "editor state stays out of the project file");
+}
+
+#[test]
+fn req_010_pairs_each_layer_with_its_cel_by_id_instead_of_array_position() {
+    let mut doc = parse(documented_example(2));
+    let image = &mut doc["images"][0];
+    image["layers"].as_array_mut().expect("layers").push(json!({"id":"sky","name":"Layer 1","visible":false,"locked":true}));
+    let cels = image["frames"][0]["cels"].as_array_mut().expect("cels");
+    cels.push(json!({"layer_id":"sky","pixels":"010101010101"}));
+    let expected = doc.clone();
+    doc["images"][0]["frames"][0]["cels"].as_array_mut().expect("cels").reverse();
+    let project = Project::from_json(&doc.to_string()).expect("out-of-order cels");
+    assert_eq!(parse(&project.to_json().expect("save")), expected, "cel order follows layers");
+    for (path, value, error) in [
+        ("/images/0/layers/1/id", json!("layer-1"), EditorError::InvalidJson),
+        ("/images/0/frames/0/cels/1/layer_id", json!("sky"), EditorError::InvalidReference),
+        ("/images/0/frames/0/cels/0/layer_id", json!("missing"), EditorError::InvalidReference),
+        ("/images/0/frames/0/cels/0/pixels", json!("00"), EditorError::InvalidDimensions),
+        ("/images/0/frames/0/cels/0/pixels", json!("000000000003"), EditorError::IndexOutsidePalette),
+    ] {
+        let mut invalid = doc.clone();
+        *invalid.pointer_mut(path).expect("existing field") = value;
+        assert_eq!(Project::from_json(&invalid.to_string()), Err(error), "bad {path}");
+    }
+    for path in ["/images/0/layers", "/images/0/frames/0/cels"] {
+        let mut invalid = doc.clone();
+        invalid.pointer_mut(path).expect("array").as_array_mut().expect("list").pop();
+        assert_eq!(Project::from_json(&invalid.to_string()), Err(EditorError::InvalidJson), "unpaired {path}");
+        *invalid.pointer_mut(path).expect("array") = json!(vec![doc.pointer(path).expect("list")[0].clone(); 17]);
+        assert_eq!(Project::from_json(&invalid.to_string()), Err(EditorError::ResourceLimit), "too many {path}");
+    }
+}
+
+#[test]
+fn req_010_reserves_only_exact_generated_ids_and_keeps_them_reserved_after_deletion() {
+    let custom = documented_example(2).replace("layer-1", "layer-01");
+    let mut editor = Editor::new(Project::from_json(&custom).expect("custom ID"));
+    editor.apply(Edit::Layer(0, LayerEdit::AddAbove)).expect("first generated ID");
+    let mut saved = parse(&editor.project().to_json().expect("save"));
+    assert_eq!(saved["images"][0]["layers"][1]["id"], "layer-1", "a different string does not reserve layer-1");
+    saved["images"][0]["layers"][1]["id"] = json!("layer-2");
+    saved["images"][0]["frames"][0]["cels"][1]["layer_id"] = json!("layer-2");
+    let mut editor = Editor::new(Project::from_json(&saved.to_string()).expect("load reserved ID"));
+    editor.apply(Edit::Layer(1, LayerEdit::Delete)).expect("delete reserved ID");
+    for _ in 0..2 {
+        editor.apply(Edit::Layer(0, LayerEdit::AddAbove)).expect("add");
+    }
+    assert_eq!(parse(&editor.project().to_json().expect("save"))["images"][0]["layers"][1]["id"], "layer-3", "deleted ID stays reserved");
 }

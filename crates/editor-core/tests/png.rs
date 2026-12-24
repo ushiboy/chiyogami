@@ -1,6 +1,6 @@
 #![cfg(test)]
 
-use editor_core::{Command, Editor, Project, cel_to_png};
+use editor_core::{Command, Edit, Editor, Project, cel_to_png};
 
 fn decode(png: &[u8]) -> (u32, u32, Vec<u8>) {
     let mut reader = png::Decoder::new(std::io::Cursor::new(png)).read_info().expect("a readable PNG");
@@ -16,7 +16,7 @@ fn decode(png: &[u8]) -> (u32, u32, Vec<u8>) {
 fn exporting_an_edited_project_preserves_image_size_colours_and_transparency() {
     let palette = [[1, 2, 3, 0], [40, 50, 60, 255], [70, 80, 90, 128]];
     let mut editor = Editor::new(Project::new("Star", 3, 2, &palette).expect("a 3x2 image"));
-    editor.apply(&[Command::point((2, 0), 2), Command::point((0, 1), 1)]).expect("edit both rows");
+    editor.apply(Edit::Draw(0, &[Command::point((2, 0), 2), Command::point((0, 1), 1)])).expect("edit both rows");
 
     let png = editor.project().to_png().expect("the edited project encodes");
 
