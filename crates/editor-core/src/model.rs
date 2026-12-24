@@ -60,6 +60,10 @@ impl Project {
         self.image.frame.cels.get(index).map(|cel| cel.pixels.as_slice())
     }
 
+    pub(crate) fn visible_cels(&self) -> impl DoubleEndedIterator<Item = &[u8]> {
+        self.image.layers.iter().zip(&self.image.frame.cels).filter(|(layer, _)| layer.visible).map(|(_, cel)| cel.pixels.as_slice())
+    }
+
     fn remove(&mut self, index: usize) -> (Layer, Cel) {
         (self.image.layers.remove(index), self.image.frame.cels.remove(index))
     }

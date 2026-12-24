@@ -1,7 +1,55 @@
 use crate::{
-    EditorError,
+    EditorError, Project,
     model::{palette_entry, validate_palette, validate_pixel_count},
 };
+
+impl Project {
+    pub fn pick(&self, at: (u32, u32)) -> Result<u8, EditorError> {
+        if !self.contains(at) {
+            return Err(EditorError::OutsideImage);
+        }
+        let position = self.position(at) as usize;
+        Ok(self.visible_cels().rev().map(|pixels| pixels[position]).find(|&index| self.colors()[usize::from(index)][3] != 0).unwrap_or(0))
+    }
+
+    pub(crate) fn composite_rgba(&self) -> Result<Vec<u8>, EditorError> {
+        let mut layers = self.visible_cels();
+        let Some(bottom) = layers.next() else {
+            return Ok(vec![0; self.pixel_count() * 4]);
+        };
+        let mut rgba = cel_to_rgba(bottom, self.colors())?;
+        let (pixels, _) = rgba.as_chunks_mut::<4>();
+        for layer in layers {
+            for (pixel, &index) in pixels.iter_mut().zip(layer) {
+                composite(pixel, self.colors()[usize::from(index)]);
+            }
+        }
+        Ok(rgba)
+    }
+}
+
+fn composite(bottom: &mut [u8; 4], top: [u8; 4]) {
+    let alpha = u32::from(top[3]);
+    if alpha == 0 {
+        return;
+    }
+    if alpha == 255 {
+        *bottom = top;
+        return;
+    }
+    let source = alpha * 255;
+    let destination = u32::from(bottom[3]) * (255 - alpha);
+    let total = source + destination;
+    for channel in 0..3 {
+        let sum = u32::from(top[channel]) * source + u32::from(bottom[channel]) * destination;
+        bottom[channel] = rounded_channel(sum, total);
+    }
+    bottom[3] = rounded_channel(total, 255);
+}
+
+fn rounded_channel(value: u32, divisor: u32) -> u8 {
+    ((value + divisor / 2) / divisor) as u8
+}
 
 /// Turns a cel's palette indices into RGBA bytes, four per pixel in the same row-major order.
 pub fn cel_to_rgba(pixels: &[u8], palette: &[[u8; 4]]) -> Result<Vec<u8>, EditorError> {

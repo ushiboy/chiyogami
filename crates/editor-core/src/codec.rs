@@ -2,7 +2,7 @@ use crate::{EditorError, Project, cel_to_rgba, model::validate_pixels};
 
 impl Project {
     pub fn to_png(&self) -> Result<Vec<u8>, EditorError> {
-        cel_to_png(self.width(), self.pixels(0).ok_or(EditorError::InvalidReference)?, self.colors())
+        encode_png(self.width(), self.height(), &self.composite_rgba()?)
     }
 }
 
@@ -17,13 +17,15 @@ pub fn cel_to_png(width: u32, pixels: &[u8], palette: &[[u8; 4]]) -> Result<Vec<
     let count = u32::try_from(pixels.len()).map_err(|_| EditorError::ResourceLimit)?;
     let height = count.checked_div(width).ok_or(EditorError::InvalidDimensions)?;
     validate_pixels(width, height, pixels)?;
-    let rgba = cel_to_rgba(pixels, palette)?;
+    encode_png(width, height, &cel_to_rgba(pixels, palette)?)
+}
 
+fn encode_png(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>, EditorError> {
     let mut png = Vec::new();
     let mut encoder = png::Encoder::new(&mut png, width, height);
     encoder.set_color(png::ColorType::Rgba);
     let mut writer = encoder.write_header()?;
-    writer.write_image_data(&rgba)?;
+    writer.write_image_data(rgba)?;
     writer.finish()?;
     Ok(png)
 }
