@@ -27,10 +27,15 @@ struct Document<'a> {
 }
 
 impl Project {
-    pub fn from_json(json: &str) -> Result<Self, EditorError> {
-        if json.len() > LIMITS.json_bytes {
+    pub fn check_json_size_bytes(bytes: usize) -> Result<(), EditorError> {
+        if bytes > LIMITS.json_bytes {
             return Err(EditorError::ResourceLimit);
         }
+        Ok(())
+    }
+
+    pub fn from_json(json: &str) -> Result<Self, EditorError> {
+        Self::check_json_size_bytes(json.len())?;
         let Object(version) = serde_json::from_str::<Object<Version>>(json).map_err(|_| EditorError::InvalidJson)?;
         if version.schema_version != SCHEMA_VERSION {
             return Err(EditorError::UnsupportedFormat);

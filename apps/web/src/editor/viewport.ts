@@ -5,19 +5,24 @@ export function imageCoordinate(client: number, start: number, extent: number, s
   return ((client - start) * size) / extent;
 }
 
-export function moveView(frame: DOMRect, size: number, zoom: number, x: number, y: number) {
-  const extent = size * zoom;
-  function limit(length: number, value: number) {
-    const max = (length + extent) / 2 - Math.min(16, length / 2, extent / 2);
-    return Math.max(-max, Math.min(max, value));
-  }
-  return { zoom, x: limit(frame.width, x), y: limit(frame.height, y) };
+type Size = { width: number; height: number };
+export function initialView(frame: Size, size: Size) {
+  if (!frame.width || !frame.height) return INITIAL_VIEW;
+  const zoom =
+    LEVELS.findLast(
+      (level) => level <= INITIAL_VIEW.zoom && size.width * level <= frame.width && size.height * level <= frame.height,
+    ) ?? LEVELS[0];
+  return { ...INITIAL_VIEW, zoom };
+}
+
+export function moveView(frame: DOMRect, size: Size, zoom: number, x: number, y: number) {
+  return { zoom, x: limit(frame.width, x, size.width * zoom), y: limit(frame.height, y, size.height * zoom) };
 }
 
 export function zoomAt(
   frame: DOMRect,
   box: DOMRect,
-  size: number,
+  size: Size,
   current: number,
   step: number,
   x = frame.left + frame.width / 2,
@@ -31,27 +36,32 @@ export function zoomAt(
     frame,
     size,
     zoom,
-    left + (size / 2 - imageCoordinate(x, box.left, box.width, size)) * zoom,
-    top + (size / 2 - imageCoordinate(y, box.top, box.height, size)) * zoom,
+    left + (size.width / 2 - imageCoordinate(x, box.left, box.width, size.width)) * zoom,
+    top + (size.height / 2 - imageCoordinate(y, box.top, box.height, size.height)) * zoom,
   );
 }
 
 export function pasteOrigin(
   frame: DOMRect,
   box: DOMRect,
-  size: number,
-  block: { width: number; height: number },
+  size: Size,
+  block: Size,
   x: number,
   y: number,
 ): [number, number] {
-  const left = Math.max(0, imageCoordinate(frame.left, box.left, box.width, size));
-  const right = Math.min(size, imageCoordinate(frame.right, box.left, box.width, size));
-  const top = Math.max(0, imageCoordinate(frame.top, box.top, box.height, size));
-  const bottom = Math.min(size, imageCoordinate(frame.bottom, box.top, box.height, size));
+  const left = Math.max(0, imageCoordinate(frame.left, box.left, box.width, size.width));
+  const right = Math.min(size.width, imageCoordinate(frame.right, box.left, box.width, size.width));
+  const top = Math.max(0, imageCoordinate(frame.top, box.top, box.height, size.height));
+  const bottom = Math.min(size.height, imageCoordinate(frame.bottom, box.top, box.height, size.height));
   if (left >= right || top >= bottom || (x < right && x + block.width > left && y < bottom && y + block.height > top))
     return [x, y];
-  function center(start: number, end: number, length: number) {
-    return Math.max(0, Math.min(size - length, Math.floor((start + end - length) / 2)));
-  }
-  return [center(left, right, block.width), center(top, bottom, block.height)];
+  return [center(left, right, block.width, size.width), center(top, bottom, block.height, size.height)];
+}
+
+function limit(length: number, value: number, extent: number) {
+  const max = (length + extent) / 2 - Math.min(16, length / 2, extent / 2);
+  return Math.max(-max, Math.min(max, value));
+}
+function center(start: number, end: number, length: number, size: number) {
+  return Math.max(0, Math.min(size - length, Math.floor((start + end - length) / 2)));
 }

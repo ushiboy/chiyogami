@@ -1,8 +1,16 @@
-import { useRef, useLayoutEffect, useEffectEvent, useState, type PointerEvent } from 'react';
+import {
+  useImperativeHandle,
+  type Ref,
+  useRef,
+  useLayoutEffect,
+  useEffectEvent,
+  useState,
+  type PointerEvent,
+} from 'react';
 
 import { messageOf } from './bridge/connectBridge';
 import { snapshot, type WasmEditor } from './editor/core';
-import { imageCoordinate, INITIAL_VIEW, moveView, pasteOrigin, zoomAt } from './editor/viewport';
+import { imageCoordinate, INITIAL_VIEW, initialView, moveView, pasteOrigin, zoomAt } from './editor/viewport';
 
 const TOOLS = [
   ['pencil', 'Pencil', 'N'],
@@ -38,19 +46,20 @@ type LayerAction = 'add' | 'delete' | 'up' | 'down' | 'visibility' | 'lock';
 
 interface Props {
   editor: WasmEditor;
-  size: number;
+  prepare: Ref<() => boolean>;
   onError: (message: string) => void;
 }
-export function Workspace({ editor, size, onError }: Props) {
+export function Workspace({ editor, prepare, onError }: Props) {
+  const [size] = useState(() => ({ width: editor.width(), height: editor.height() }));
   const [tool, setTool] = useState<Tool>('pencil');
   const [area, setArea] = useState<Area>();
   const [copySize, setCopySize] = useState<Pick<Area, 'width' | 'height'>>();
-  const [color, setColor] = useState(1);
   const [isDrawing, setDrawing] = useState(false);
   const [state, setState] = useState(() => snapshot(editor));
   const [layer, setLayer] = useState(0);
   const canUndo = !!area?.floating || isDrawing || state.canUndo;
   const { layers, colors } = state;
+  const [color, setColor] = useState(colors.length > 1 ? 1 : 0);
   const rgb = useRef<HTMLInputElement>(null);
   const alpha = useRef<HTMLInputElement>(null);
   function applyColor(action: 'set' | 'append') {
@@ -87,12 +96,16 @@ export function Workspace({ editor, size, onError }: Props) {
     const point = cursor.current;
     point.clientX = clientX;
     point.clientY = clientY;
-    point.x = Math.floor(imageCoordinate(clientX, box.left, box.width, size));
-    point.y = Math.floor(imageCoordinate(clientY, box.top, box.height, size));
+    point.x = Math.floor(imageCoordinate(clientX, box.left, box.width, size.width));
+    point.y = Math.floor(imageCoordinate(clientY, box.top, box.height, size.height));
     const { x, y } = point;
-    const label = x >= 0 && x < size && y >= 0 && y < size ? `${x}, ${y}` : '';
+    const label = x >= 0 && x < size.width && y >= 0 && y < size.height ? `${x}, ${y}` : '';
     if (pixel.current.textContent !== label) pixel.current.textContent = label;
   }
+  useLayoutEffect(() => {
+    if (frame.current) setView(initialView(frame.current.getBoundingClientRect(), size));
+  }, [size]);
+
   const updatePixel = useEffectEvent(() => locate(cursor.current.clientX, cursor.current.clientY));
   useLayoutEffect(() => {
     updatePixel();
@@ -100,7 +113,7 @@ export function Workspace({ editor, size, onError }: Props) {
 
   useLayoutEffect(() => {
     try {
-      paint(canvas.current, editor, 0, 0, size, size);
+      paint(canvas.current, editor, 0, 0, size.width, size.height);
     } catch (error) {
       onError(messageOf(error));
     }
@@ -142,7 +155,12 @@ export function Workspace({ editor, size, onError }: Props) {
   }
   const composing = useRef(false);
   function typing(target: EventTarget | null) {
-    return composing.current || isInput(target) || isInput(document.activeElement);
+    return (
+      !!document.querySelector('dialog[open]') ||
+      composing.current ||
+      isInput(target) ||
+      isInput(document.activeElement)
+    );
   }
   const wheel = useEffectEvent((event: WheelEvent) => {
     if (!event.ctrlKey && !event.metaKey) return;
@@ -195,7 +213,7 @@ export function Workspace({ editor, size, onError }: Props) {
         event.preventDefault();
         if (!finish()) return;
         setTool('select');
-        setArea({ x: 0, y: 0, width: size, height: size });
+        setArea({ x: 0, y: 0, ...size });
         return;
       }
       const action = shortcut === 'Z' ? 'undo' : shortcut === 'Y' || shortcut === 'Shift+Z' ? 'redo' : undefined;
@@ -308,6 +326,7 @@ export function Workspace({ editor, size, onError }: Props) {
     }
   }
 
+  useImperativeHandle(prepare, () => () => !active.current && finish());
   function finish() {
     if (!area?.floating) return true;
     try {
@@ -404,8 +423,8 @@ export function Workspace({ editor, size, onError }: Props) {
           if (area && (x - stroke.x !== area.x || y - stroke.y !== area.y)) move(x - stroke.x, y - stroke.y);
         } else {
           const start = stroke ?? { x, y };
-          const endX = Math.max(0, Math.min(size - 1, x));
-          const endY = Math.max(0, Math.min(size - 1, y));
+          const endX = Math.max(0, Math.min(size.width - 1, x));
+          const endY = Math.max(0, Math.min(size.height - 1, y));
           setArea({
             x: Math.min(start.x, endX),
             y: Math.min(start.y, endY),
@@ -442,7 +461,7 @@ export function Workspace({ editor, size, onError }: Props) {
       onError(messageOf(error));
     }
   }
-  const placement = { width: size * view.zoom, height: size * view.zoom, left: view.x, top: view.y };
+  const placement = { width: size.width * view.zoom, height: size.height * view.zoom, left: view.x, top: view.y };
   return (
     <div
       className="workspace"
@@ -524,7 +543,7 @@ export function Workspace({ editor, size, onError }: Props) {
           if (event.button === 1) event.preventDefault();
         }}
       >
-        <canvas ref={canvas} aria-label="Canvas" width={size} height={size} style={placement} />
+        <canvas ref={canvas} aria-label="Canvas" width={size.width} height={size.height} style={placement} />
         {view.zoom >= 8 && (
           <div
             aria-hidden="true"

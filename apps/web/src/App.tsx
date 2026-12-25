@@ -1,64 +1,57 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useRef, useLayoutEffect, useEffect, useState } from 'react';
 
 import { BridgeConnection } from './bridge/BridgeConnection';
 import { messageOf } from './bridge/connectBridge';
 import { loadCore, WasmEditor } from './editor/core';
+import { Files, DEFAULTS } from './Files';
 import { registerEditorTools } from './webmcp/tools';
 import { Workspace } from './Workspace';
 
-const COLORS = [
-  '00000000',
-  '181818ff',
-  'ffffffff',
-  '808080ff',
-  '9b2226ff',
-  'ef4444ff',
-  'f97316ff',
-  'facc15ff',
-  '84cc16ff',
-  '15803dff',
-  '14b8a6ff',
-  '38bdf8ff',
-  '2563ebff',
-  '6d28d9ff',
-  'ec4899ff',
-  '92400eff',
-];
-const SIZE = 32;
-const NAME = 'Untitled';
-
 export function App() {
-  const [editor, setEditor] = useState<WasmEditor>();
+  const prepare = useRef<() => boolean>(null);
+  const [session, setSession] = useState<{ editor: WasmEditor; id: number }>();
+  const editor = session?.editor;
+  const pending = useRef<WasmEditor | null>(null);
+  const install = useCallback((next: WasmEditor) => {
+    pending.current = next;
+    setSession((previous) => ({ editor: next, id: (previous?.id ?? 0) + 1 }));
+  }, []);
+  useLayoutEffect(() => {
+    pending.current = null;
+    return () => editor?.free();
+  }, [editor]);
   const [problem, setProblem] = useState('');
   useEffect(() => {
     let disposed = false;
-    let session: WasmEditor | undefined;
     let unregister: (() => void) | undefined;
     loadCore()
       .then(() => {
         if (disposed) return;
-        session = new WasmEditor(NAME, SIZE, SIZE, Uint8Array.fromHex(COLORS.join('')));
-        setEditor(session);
+        install(
+          new WasmEditor(DEFAULTS.name, DEFAULTS.width, DEFAULTS.height, Uint8Array.fromHex(DEFAULTS.colors.join(''))),
+        );
         if (document.modelContext) unregister = registerEditorTools(document.modelContext);
+        if (disposed) unregister?.();
       })
       .catch((error: unknown) => {
         if (!disposed) setProblem(messageOf(error));
       });
     return () => {
       disposed = true;
+      pending.current?.free();
+      pending.current = null;
       unregister?.();
-      session?.free();
     };
-  }, []);
+  }, [install]);
   return (
     <main>
       <header>
         <h1>chiyogami</h1>
-        <strong>{NAME}</strong>
+        {session && <Files editor={session.editor} replace={install} prepare={prepare} onError={setProblem} />}
         {editor && <BridgeConnection />}
       </header>
       {problem && <p role="alert">{problem}</p>}
-      {editor && <Workspace editor={editor} size={SIZE} onError={setProblem} />}
+      {session && <Workspace key={session.id} prepare={prepare} editor={session.editor} onError={setProblem} />}
     </main>
   );
 }

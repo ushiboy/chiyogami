@@ -39,7 +39,37 @@ impl WasmEditor {
         }
         let project = Project::new(name, number(width)?, number(height)?, palette_entries(&palette.to_vec()).map_err(|_| error(EditorError::InvalidPalette))?)
             .map_err(error)?;
-        Ok(Self { editor: Editor::new(project), clipboard: None, floating: None })
+        Ok(Self::from(project))
+    }
+
+    pub fn name(&self) -> String {
+        self.editor.project().name().to_owned()
+    }
+    pub fn width(&self) -> u32 {
+        self.editor.project().width()
+    }
+    pub fn height(&self) -> u32 {
+        self.editor.project().height()
+    }
+    pub fn png(&self) -> Result<Vec<u8>, Error> {
+        self.editor.project().to_png().map_err(error)
+    }
+
+    pub fn json(&self) -> Result<Vec<u8>, Error> {
+        self.editor.project().to_json().map(String::into_bytes).map_err(error)
+    }
+
+    #[wasm_bindgen(js_name=checkJsonSize)]
+    pub fn check_json_size(bytes: f64) -> Result<(), Error> {
+        Project::check_json_size_bytes(number(bytes)? as usize).map_err(error)
+    }
+
+    #[wasm_bindgen(js_name=openJson)]
+    pub fn open_json(bytes: &js_sys::Uint8Array) -> Result<Self, Error> {
+        Project::check_json_size_bytes(bytes.length() as usize).map_err(error)?;
+        let data = bytes.to_vec();
+        let json = str::from_utf8(&data).map_err(|_| error(EditorError::InvalidJson))?;
+        Project::from_json(json).map(Self::from).map_err(error)
     }
 
     pub fn selection(&mut self, index: f64, action: &str, x: f64, y: f64, width: f64, height: f64) -> Result<(), Error> {
@@ -186,6 +216,12 @@ impl WasmEditor {
 
     pub fn rgba(&self, x: f64, y: f64, width: f64, height: f64) -> Result<Vec<u8>, Error> {
         self.editor.rgba(rect(x, y, width, height)?).map_err(error)
+    }
+}
+
+impl From<Project> for WasmEditor {
+    fn from(project: Project) -> Self {
+        Self { editor: Editor::new(project), clipboard: None, floating: None }
     }
 }
 

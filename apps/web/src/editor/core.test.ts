@@ -327,3 +327,70 @@ it('REQ-004 rejects the whole paste even when the undone palette entry would be 
     e.free();
   }
 });
+
+it('REQ-006 and REQ-027 reopen only valid UTF-8 JSON v2 without history and check size before reading', () => {
+  const e = new WasmEditor('空', 3, 1, PALETTE);
+  try {
+    e.begin(0, 'pencil', 2, 0, 1);
+    e.commit();
+    const bytes = e.json();
+    const reopened = WasmEditor.openJson(bytes);
+    try {
+      expect([reopened.name(), reopened.width(), reopened.height(), reopened.canUndo()]).toEqual(['空', 3, 1, false]);
+      expect(reopened.json()).toEqual(bytes);
+    } finally {
+      reopened.free();
+    }
+    expect(() => WasmEditor.openJson(new TextEncoder().encode('{"schema_version":1}'))).toThrow(
+      expect.objectContaining({ name: 'UnsupportedFormat' }),
+    );
+    expect(() => WasmEditor.openJson(new Uint8Array([255]))).toThrow(expect.objectContaining({ name: 'InvalidJson' }));
+    WasmEditor.checkJsonSize(16 * 1024 * 1024);
+    expect(() => WasmEditor.checkJsonSize(16 * 1024 * 1024 + 1)).toThrow(
+      expect.objectContaining({ name: 'ResourceLimit' }),
+    );
+  } finally {
+    e.free();
+  }
+});
+
+it('REQ-025 and REQ-007 export the visible composite at the original background dimensions', () => {
+  const colors = new Uint8Array([0, 0, 0, 0, 0, 0, 255, 255, 255, 0, 0, 128]);
+  const e = new WasmEditor('Scene', 3, 1, colors);
+  try {
+    e.begin(0, 'fill', 0, 0, 1);
+    e.commit();
+    e.layer(0, 'add');
+    e.begin(1, 'pencil', 2, 0, 2);
+    e.commit();
+    expect(e.png()).toEqual(
+      celToPng(3, new Uint8Array([1, 1, 2]), new Uint8Array([0, 0, 0, 0, 0, 0, 255, 255, 128, 0, 127, 255])),
+    );
+    e.layer(1, 'visibility');
+    expect(e.png()).toEqual(celToPng(3, new Uint8Array([1, 1, 1]), colors));
+  } finally {
+    e.free();
+  }
+});
+it('REQ-006 and REQ-025 round-trip boundary sizes and export the last pixel', () => {
+  for (const [width, height] of [
+    [1, 1],
+    [1024, 1],
+    [1024, 1024],
+  ]) {
+    const e = new WasmEditor('Scene', width, height, PALETTE);
+    try {
+      e.begin(0, 'pencil', width - 1, height - 1, 1);
+      e.commit();
+      const copy = WasmEditor.openJson(e.json());
+      try {
+        expect(copy.pick(width - 1, height - 1)).toBe(1);
+        expect(sizeInHeader(copy.png())).toEqual([width, height]);
+      } finally {
+        copy.free();
+      }
+    } finally {
+      e.free();
+    }
+  }
+});

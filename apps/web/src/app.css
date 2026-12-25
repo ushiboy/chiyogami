@@ -184,13 +184,13 @@ main {
   grid-template-rows: auto minmax(0, 1fr);
 }
 header,
-header form {
+header > form {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 12px;
 }
-header input {
+header > form input {
   max-width: 40vw;
 }
 .tools button {
@@ -233,4 +233,60 @@ kbd {
 .tools button:last-child,
 .region-tools button:last-child {
   grid-column: 1/-1;
+}
+
+header > strong {
+  min-width: 0;
+  flex: 1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+dialog {
+  width: 360px;
+  padding: 24px;
+  border: 1px solid #babdc3;
+  border-radius: 8px;
+  color: inherit;
+  overflow-wrap: anywhere;
+}
+dialog::backdrop {
+  background: #17243966;
+}
+dialog h2 {
+  font-size: 18px;
+  margin: 0 0 16px;
+}
+dialog dt {
+  font-weight: 600;
+}
+dialog dd {
+  margin: 4px 0 12px;
+  max-height: 4.5em;
+  overflow: auto;
+  white-space: pre-wrap;
+}
+dialog label {
+  display: grid;
+  gap: 4px;
+  margin-bottom: 12px;
+}
+dialog input,
+dialog textarea {
+  font: inherit;
+  padding: 6px;
+}
+dialog textarea {
+  min-height: 96px;
+  font-family: monospace;
+}
+dialog button {
+  margin-right: 6px;
+}
+dialog form {
+  display: contents;
+}
+dialog [role='alert'] {
+  position: static;
+  transform: none;
 }

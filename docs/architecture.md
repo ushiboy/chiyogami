@@ -44,13 +44,13 @@ coreはDOM、OSファイルI/O、ネットワーク、MCPに依存しない。I/
 
 serde（MCPの引数とcoreのJSON v2）、serde_json（JSONの読み書き）、png 0.18.1（coreのPNG書き出し）、base64 0.23.1（MCPの画像コンテンツ）。webのTypeScriptは `Uint8Array.prototype.toBase64` を使うため lib を ES2026 にしている。`toBase64` はページのツール（WebMCPとブリッジ）の中だけで使っており、P2の対象ブラウザは[要件](requirements.md#非機能要件)を参照。Vite、pnpm、Vitestはリポジトリ作成時から使用。WebMCPの型は webmcp-types 0.2.1。テストでは @w3c/webmcp-polyfill 0.2.2 を jsdom 上で使う（本番には含めない。happy-dom はポリフィルが前提とする `Document.prototype.defaultView` がないため使えない）。MCPはrmcp 3.16.0（既定featureを外し `macros`・`server`・`transport-io` のみ。chronoはRUSTSEC-2026-0543のため入れない）とtokioのシングルスレッドランタイム。テストはrmcpのクライアント（`client`・`transport-child-process`）でビルド済みバイナリを子プロセスとして起動する。ブリッジはtokio-tungstenite 0.30.0（WebSocket）、futures-util 0.3.34、getrandom 0.4.4（トークン）。webのブリッジのテストは ws 8 を偽のchiyogami-mcpとしてnode環境で使い、画面のテストは @testing-library/react 16 を使う（jsdom 31 のWebSocketは内部のundiciとjsdomのEventが合わず動かないため、画面のテストでは接続をモックする）。
 
-## P2の実装方針（編集セッション・描画・レイヤー・パレットは実装済み）
+## P2の実装方針（編集セッション・描画・レイヤー・パレット・ファイル操作は実装済み）
 
 `App` が `WasmEditor` を1つ所有する。初期化が完了する前に破棄した場合は生成せず、生成後は画面破棄時にWebMCPの登録を解除して `free()` する。`Workspace` はツールと選択中の層・色を持ち、描画中のポインターIDと始点をrefに置く。
 
 矩形の座標と寸法は画面側で保持する。コピーと浮動中の画素番号は `WasmEditor` 内の別々の `Block` が所有し、移動・変形時にクリップボードを変えない。画面には浮動中の原点と寸法だけを返す。確定・取消で浮動内容を、エディタの解放で両方を破棄する。
 
-作品の置換は後続で実装する。候補の検証と置換確認の後に古い所有者を解放し、取消時は候補を、画面破棄時は使用中の所有者を解放する。遅れて完了した初期化も対象にする。
+ファイル操作は Workspace のポインター操作が終わってから受け付け、浮いた内容を確定できた場合だけ進む。Files は検証済みの候補を保持し、取消・画面破棄時に解放する。JSON読込には通し番号を付け、取消・破棄後に完了した読込から候補を作らない。Replace で候補の所有権を App に移し、作品ごとのキーで Workspace を作り直す。切替時に旧エディタを解放し、初回作成・置換から表示までに破棄された場合は待機中のエディタも解放する。ブリッジとWebMCP登録は作品の切替をまたいで維持する。
 
 初期表示と確定した操作の後に、表示用の層一覧（JSON）、パレット（RGBAバイト列）、revision、Undo/Redo可否をWasmから取得する。層の指定には一覧の下からの位置を渡す。選択の追跡にはIDを使う。色の変更・追加では各成分を数値のまま渡し、Wasm側でバイトへの変換前に検査する。
 

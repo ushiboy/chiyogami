@@ -7,6 +7,8 @@ import { App } from './App';
 import * as core from './editor/core';
 
 afterEach(() => {
+  Reflect.deleteProperty(HTMLDialogElement.prototype, 'showModal');
+  Reflect.deleteProperty(HTMLDialogElement.prototype, 'close');
   cleanup();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -817,4 +819,284 @@ it('REQ-004 and REQ-009 center an invisible paste in the visible image and prese
   fireEvent.keyDown(document, { key: '+' });
   fireEvent.click(button('Paste'));
   expect(selectionPosition()).toEqual(['360px', '360px']);
+});
+
+function downloads() {
+  const create = vi.fn((_blob: Blob) => 'blob:output');
+  const revoke = vi.fn();
+  vi.stubGlobal(
+    'URL',
+    class extends URL {
+      static createObjectURL = create;
+      static revokeObjectURL = revoke;
+    },
+  );
+  const names: string[] = [];
+  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+    names.push(this.download);
+  });
+  return { names, create, revoke };
+}
+
+it('REQ-025 and REQ-006 download the committed project and its native PNG and release URLs', async () => {
+  const { names, create, revoke } = downloads();
+  await workspace();
+  fireEvent.keyDown(document, { key: 'a', ctrlKey: true });
+  fireEvent.click(button('Rotate'));
+  const commit = vi.spyOn(core.WasmEditor.prototype, 'commit');
+  fireEvent.click(button('Download JSON'));
+  expect(commit).toHaveBeenCalledTimes(1);
+  fireEvent.click(button('Export PNG'));
+  expect(names).toEqual(['Untitled.chiyogami.json', 'Untitled.png']);
+  expect(create.mock.calls.map(([blob]) => blob.type)).toEqual(['application/json', 'image/png']);
+  await vi.waitFor(() => expect(revoke).toHaveBeenCalledTimes(2));
+});
+
+function dialogs() {
+  Object.assign(HTMLDialogElement.prototype, {
+    showModal(this: HTMLDialogElement) {
+      this.open = true;
+    },
+    close(this: HTMLDialogElement) {
+      this.open = false;
+    },
+  });
+}
+function fillField(label: string, value: string) {
+  fireEvent.change(screen.getByLabelText(label), { target: { value } });
+}
+it('REQ-001 and REQ-009 create a rectangular image with the supplied palette after confirmation', async () => {
+  dialogs();
+  const { canvas, draw } = await workspace();
+  fireEvent.click(button('New'));
+  fillField('Name', '背景');
+  fillField('Width', '3');
+  fillField('Height', '1');
+  fillField('Palette (RRGGBBAA)', '00000000 ff0080ff');
+  fireEvent.click(button('Create'));
+  expect(screen.getByLabelText('Canvas')).toBe(canvas);
+  fireEvent.click(button('Replace'));
+  const image = screen.getByLabelText('Canvas');
+  expect(image).toHaveProperty('width', 3);
+  expect(image).toHaveProperty('height', 1);
+  expect(screen.getByText('背景')).toBeDefined();
+  expect(screen.queryByRole('button', { name: 'Color 2' })).toBeNull();
+  expect(document.activeElement).toBe(button('New'));
+  vi.spyOn(image, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 48, 16));
+  Object.assign(image, { setPointerCapture: vi.fn() });
+  fireEvent.pointerDown(image, { pointerId: 1, button: 0, clientX: 47, clientY: 15 });
+  expect(draw).toHaveBeenLastCalledWith(
+    expect.objectContaining({ data: new Uint8ClampedArray([255, 0, 128, 255]) }),
+    2,
+    0,
+  );
+  fireEvent.pointerUp(image, { pointerId: 1, clientX: 47, clientY: 15 });
+  fireEvent.keyDown(document, { key: 'a', ctrlKey: true });
+  expect(screen.getByLabelText('Selection').style.height).toBe('16px');
+});
+
+it('REQ-006 and REQ-027 refuse oversized files before reading, retry invalid JSON and open a validated replacement', async () => {
+  dialogs();
+  const { canvas } = await workspace();
+  const open = button('Open JSON');
+  const input = screen.getByLabelText('Project JSON');
+  const huge = new File([], 'big.json');
+  Object.defineProperty(huge, 'size', { value: 16 * 1024 * 1024 + 1 });
+  const read = vi.spyOn(huge, 'arrayBuffer');
+  const choose = (file: File) => {
+    fireEvent.click(open);
+    fireEvent.change(input, { target: { files: [file] } });
+  };
+  choose(huge);
+  expect(read).not.toHaveBeenCalled();
+  expect(screen.getByRole('alert').textContent).toMatch(/resource limit/);
+  const bad = new File(['{'], 'bad.json');
+  const reads = vi.spyOn(bad, 'arrayBuffer');
+  for (let i = 0; i < 2; i++) {
+    choose(bad);
+    expect((await screen.findByRole('alert')).textContent).toMatch(/invalid/);
+    expect(screen.getByLabelText('Canvas')).toBe(canvas);
+  }
+  expect(reads).toHaveBeenCalledTimes(2);
+  const source = new core.WasmEditor('Imported', 1, 1, new Uint8Array(4));
+  const file = new File([new Uint8Array(source.json())], 'import.json');
+  source.free();
+  choose(file);
+  fireEvent.click(await screen.findByRole('button', { name: 'Replace' }));
+  expect(screen.getByText('Imported')).toBeDefined();
+  expect(button('Color 0').getAttribute('aria-pressed')).toBe('true');
+  expect(screen.getByLabelText('Canvas')).toHaveProperty('width', 1);
+  expect(document.activeElement).toBe(open);
+});
+
+it('REQ-006 and REQ-025 preserve Japanese names and replace invalid filename characters', async () => {
+  dialogs();
+  const { names } = downloads();
+  await workspace();
+  fireEvent.click(button('New'));
+  fillField('Name', '森/空:*?');
+  fireEvent.click(button('Create'));
+  fireEvent.click(button('Replace'));
+  fireEvent.click(button('Export PNG'));
+  fireEvent.click(button('Download JSON'));
+  expect(names).toEqual(['森_空___.png', '森_空___.chiyogami.json']);
+});
+
+it('REQ-005 and REQ-006 release only the candidate on cancel and the old editor on replace under StrictMode', async () => {
+  dialogs();
+  canvasApi();
+  const { names } = downloads();
+  const freed: string[] = [];
+  const free = core.WasmEditor.prototype.free;
+  vi.spyOn(core.WasmEditor.prototype, 'free').mockImplementation(function (this: core.WasmEditor) {
+    freed.push(this.name());
+    free.call(this);
+  });
+  const app = render(
+    <StrictMode>
+      <App />
+    </StrictMode>,
+  );
+  const canvas = await screen.findByLabelText('Canvas');
+  fireEvent.click(button('Add layer'));
+  fireEvent.keyDown(document, { key: 'a', ctrlKey: true });
+  fireEvent.click(button('Copy'));
+  fireEvent.keyDown(document, { key: '1' });
+  const create = (name: string) => {
+    fireEvent.click(button('New'));
+    fillField('Name', name);
+    fireEvent.click(button('Create'));
+  };
+  create('Discard');
+  fireEvent.keyDown(document, { key: 'z', ctrlKey: true });
+  fireEvent.click(
+    screen.getAllByRole('button', { name: 'Download JSON' }).find((b) => b.closest('dialog')) ?? button('Cancel'),
+  );
+  expect(names).toEqual(['Untitled.chiyogami.json']);
+  expect(freed).toEqual([]);
+  fireEvent(screen.getByRole('dialog'), new Event('cancel', { cancelable: true }));
+  expect(freed).toEqual(['Discard']);
+  expect(screen.getByLabelText('Canvas')).toBe(canvas);
+  expect(button('Layer 2').getAttribute('aria-pressed')).toBe('true');
+  expect(button('Undo')).toHaveProperty('disabled', false);
+  expect(button('Paste')).toHaveProperty('disabled', false);
+  expect(screen.getByLabelText('Selection').style.width).toBe('32px');
+  create('Current');
+  fireEvent.click(button('Replace'));
+  expect(freed).toEqual(['Discard', 'Untitled']);
+  expect(button('Undo')).toHaveProperty('disabled', true);
+  expect(button('Paste')).toHaveProperty('disabled', true);
+  expect(screen.queryByLabelText('Selection')).toBeNull();
+  expect(screen.getByLabelText('Zoom').textContent).toBe('16×');
+  create('Pending');
+  app.unmount();
+  expect(freed.toSorted()).toEqual(['Current', 'Discard', 'Pending', 'Untitled']);
+});
+
+it('REQ-006 ignores a late file after cancellation or unmount', async () => {
+  dialogs();
+  canvasApi();
+  const app = render(<App />);
+  const opener = await screen.findByRole('button', { name: 'Open JSON' });
+  const read = vi.spyOn(core.WasmEditor, 'openJson');
+  for (const cancel of [true, false]) {
+    const deferred = Promise.withResolvers<ArrayBuffer>();
+    const file = new File([], 'late.json');
+    vi.spyOn(file, 'arrayBuffer').mockReturnValue(deferred.promise);
+    fireEvent.click(opener);
+    fireEvent.change(screen.getByLabelText('Project JSON'), { target: { files: [file] } });
+    if (cancel) fireEvent.click(button('Cancel'));
+    else app.unmount();
+    deferred.resolve(new ArrayBuffer(0));
+    await deferred.promise;
+    expect(read).not.toHaveBeenCalled();
+  }
+});
+
+it('REQ-004 refuses every file action when a floating edit cannot commit', async () => {
+  const { create } = downloads();
+  await workspace();
+  fireEvent.keyDown(document, { key: 'a', ctrlKey: true });
+  fireEvent.click(button('Rotate'));
+  const commit = vi.spyOn(core.WasmEditor.prototype, 'commit').mockImplementation(() => {
+    throw new Error('Cannot commit');
+  });
+  const pick = vi.spyOn(HTMLInputElement.prototype, 'click');
+  for (const label of ['New', 'Open JSON', 'Download JSON', 'Export PNG']) fireEvent.click(button(label));
+  expect(commit).toHaveBeenCalledTimes(4);
+  expect(pick).not.toHaveBeenCalled();
+  expect(create).not.toHaveBeenCalled();
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(screen.getByLabelText('Selection')).toBeDefined();
+});
+
+it('REQ-001 keeps invalid new projects in the form and focuses safe actions for keyboard replacement', async () => {
+  dialogs();
+  const { canvas } = await workspace();
+  fireEvent.click(button('New'));
+  expect(document.activeElement).toBe(screen.getByLabelText('Name'));
+  fillField('Width', '0');
+  fireEvent.click(button('Create'));
+  expect(screen.getByRole('alert').textContent).toMatch(/positive/);
+  expect(screen.queryByRole('button', { name: 'Replace' })).toBeNull();
+  fillField('Width', '1024');
+  fillField('Height', '1');
+  fireEvent.click(button('Create'));
+  expect(document.activeElement).toBe(button('Cancel'));
+  fireEvent.click(button('Cancel'));
+  expect(screen.getByLabelText('Canvas')).toBe(canvas);
+  expect(document.activeElement).toBe(button('New'));
+});
+
+it('REQ-008 frees an editor if the page closes before its first canvas mounts', async () => {
+  const free = vi.spyOn(core.WasmEditor.prototype, 'free');
+  const app = render(<App />);
+  const registerTool = vi.fn(() => {
+    app.unmount();
+    return Promise.resolve();
+  });
+  Object.defineProperty(document, 'modelContext', { configurable: true, value: { registerTool } });
+  try {
+    await vi.waitFor(() => expect(registerTool).toHaveBeenCalledOnce());
+    expect(free).toHaveBeenCalledOnce();
+  } finally {
+    Reflect.deleteProperty(document, 'modelContext');
+  }
+});
+
+it('REQ-008 blocks file actions until a pointer stroke ends', async () => {
+  dialogs();
+  const { create } = downloads();
+  const { canvas } = await workspace();
+  const pick = vi.spyOn(HTMLInputElement.prototype, 'click');
+  const point = { button: 0, pointerId: 7, clientX: 15, clientY: 25 };
+  fireEvent.pointerDown(canvas, point);
+  for (const name of ['New', 'Open JSON', 'Download JSON', 'Export PNG']) fireEvent.click(button(name));
+  expect(create).not.toHaveBeenCalled();
+  expect(pick).not.toHaveBeenCalled();
+  expect(screen.queryByRole('dialog')).toBeNull();
+  fireEvent.pointerUp(canvas, point);
+  fireEvent.click(button('New'));
+  expect(screen.getByRole('dialog')).toBeDefined();
+});
+
+it('REQ-009 fits each newly mounted project once and preserves manual zoom on resize', async () => {
+  dialogs();
+  canvasApi();
+  let bounds = new DOMRect(0, 0, 320, 240);
+  vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(() => bounds);
+  render(<App />);
+  const canvas = await screen.findByLabelText('Canvas');
+  expect(canvas.style.width).toBe('192px');
+  fireEvent.keyDown(document, { key: '+' });
+  bounds = new DOMRect(0, 0, 784, 649);
+  fireEvent.resize(window);
+  expect(canvas.style.width).toBe('256px');
+  fireEvent.click(button('New'));
+  fillField('Width', '256');
+  fillField('Height', '240');
+  fireEvent.click(button('Create'));
+  fireEvent.click(button('Replace'));
+  expect(screen.getByLabelText('Zoom').textContent).toBe('2×');
+  expect(screen.getByLabelText('Canvas').style.height).toBe('480px');
 });

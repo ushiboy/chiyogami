@@ -36,6 +36,10 @@ impl Project {
         Ok(project)
     }
 
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
     pub const fn width(&self) -> u32 {
         self.image.width
     }
