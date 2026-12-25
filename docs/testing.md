@@ -6,7 +6,7 @@
 | Rust統合 | cargo test | REQ-005〜007：編集から履歴操作・入出力までの一連の操作。REQ-017〜021：フレーム、タイル参照、マップ |
 | Wasm | Vitest（実際のwasmビルドを読み込む） | REQ-008：ネイティブとWasmの同一入力結果 |
 | UI | Vitest（DOMが要るものはjsdomと@testing-library/react、WebMCPはポリフィル、ブリッジの通信はnode環境でwsの偽サーバー） | REQ-009,010,024,025,031：座標変換、操作、状態通知 |
-| E2E（P2で導入予定） | Playwright / Chromium | REQ-008〜011,026：描画、保存復元、静的配信 |
+| E2E | Playwright / Chromium | REQ-007〜009、011、024、026：描画、保存復元、PNG入出力、ズーム、静的配信 |
 | MCP/CLI | プロトコル統合テスト（`crates/editor-mcp/tests`：rmcpクライアントがバイナリをstdioで起動） | REQ-012〜016,028：ツール契約、競合、エラー |
 
 ## P1の重要ケース
@@ -26,7 +26,7 @@
 ## CI
 実装済み（`.github/workflows/check.yml`）：rustfmt・oxfmtの整形確認、clippy（`wasm32-unknown-unknown`向けのcore・wasmを含む）・oxlint・tscの検査、Rustとwebのテスト、webのビルド。使用するActionsは `gh actions-lock` でSHAを固定し、`verify-lockfile.yml` で検証する。依存の更新はdependabot（7日のクールダウン）。
 
-Wasmビルドは `pnpm build:wasm` を `test:web`・`lint:web`・`build` が先に実行するため、CIでも同じ経路で行われる。P2ではビルド済みの静的ファイルを手元とCIでサブパス配信し、PlaywrightのChromiumで描画→保存→再読み込み、PNG取込→書出し、サブパスからの起動、ズーム後の座標だけをE2Eで検証する。VRTは導入しない。
+Wasmビルドは `pnpm build:wasm` を `test:web`・`lint:web`・`build` が先に実行するため、CIでも同じ経路で行われる。`pnpm test:e2e` は `pnpm test` と分け、手元とCIで `pnpm build` 済みのファイルを Vite preview で `/some/path/` に配信する。配信時だけパスを指定し、再ビルドしない。PlaywrightのChromiumで描画→保存→再読み込み、PNG取込→書出し、サブパスからの起動、ズーム後の座標だけをE2Eで検証する。復元は `index.html` 付きでも確認する。書き出したPNGはブラウザで復号して寸法と画素を照合する。VRTは導入しない。
 
 ## P2の検証計画
 
