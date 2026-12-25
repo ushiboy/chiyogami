@@ -9,6 +9,7 @@
     "build": "pnpm build:wasm && pnpm --filter web build",
     "build:wasm": "wasm-pack build crates/editor-wasm --target web --out-dir ../../apps/web/src/wasm --no-pack",
     "test": "pnpm test:rust && pnpm test:web",
+    "test:e2e": "pnpm --filter web exec playwright test",
     "test:rust": "cargo test --workspace",
     "test:web": "pnpm build:wasm && pnpm --filter web test",
     "fmt": "cargo fmt --all && oxfmt",

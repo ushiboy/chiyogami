@@ -1,0 +1,409 @@
+use super::{Batch, Edit, Editor};
+use crate::{
+    EditorError, Project,
+    model::{palette_entry, pixel_count},
+};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Region<'a> {
+    Clear(Rect),
+    Move(Rect, (i32, i32), &'a Block),
+    Paste((i32, i32), &'a Block),
+}
+
+impl<'a> Region<'a> {
+    pub(super) fn check(self, project: &Project) -> Result<(), EditorError> {
+        if let Some(rect) = self.source() {
+            rect.area(project)?;
+        }
+        if let Some((_, block)) = self.placement() {
+            for &color in &block.pixels {
+                palette_entry(project.colors(), color)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn source(self) -> Option<Rect> {
+        match self {
+            Self::Clear(rect) | Self::Move(rect, ..) => Some(rect),
+            Self::Paste(..) => None,
+        }
+    }
+
+    fn placement(self) -> Option<((i32, i32), &'a Block)> {
+        match self {
+            Self::Clear(_) => None,
+            Self::Paste(at, block) | Self::Move(_, at, block) => Some((at, block)),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Rect {
+    pub x: u32,
+    pub y: u32,
+    pub width: u32,
+    pub height: u32,
+}
+
+impl Rect {
+    pub(crate) fn area(self, project: &Project) -> Result<usize, EditorError> {
+        let area = pixel_count(self.width, self.height)?;
+        if self.width > project.width().saturating_sub(self.x) || self.height > project.height().saturating_sub(self.y) {
+            return Err(EditorError::OutsideImage);
+        }
+        Ok(area)
+    }
+
+    pub(crate) fn positions(self, project: &Project) -> impl Iterator<Item = u32> + use<> {
+        let start = project.position((self.x, self.y));
+        let stride = project.width();
+        (0..self.height).flat_map(move |y| {
+            let row = start + y * stride;
+            row..row + self.width
+        })
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Block {
+    width: u32,
+    pixels: Vec<u8>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Transform {
+    FlipX,
+    FlipY,
+    RotateRight,
+}
+
+impl Block {
+    pub fn transform(&mut self, op: Transform) {
+        let (width, height) = (self.width as usize, self.height() as usize);
+        let mut pixels = vec![0; self.pixels.len()];
+        for (i, &color) in self.pixels.iter().enumerate() {
+            let (x, y) = (i % width, i / width);
+            let to = match op {
+                Transform::RotateRight => x * height + (height - 1 - y),
+                Transform::FlipX => y * width + (width - 1 - x),
+                Transform::FlipY => (height - 1 - y) * width + x,
+            };
+            pixels[to] = color;
+        }
+        self.pixels = pixels;
+        if op == Transform::RotateRight {
+            self.width = height as u32;
+        }
+    }
+
+    pub const fn width(&self) -> u32 {
+        self.width
+    }
+
+    pub fn height(&self) -> u32 {
+        self.pixels.len() as u32 / self.width
+    }
+}
+
+impl Project {
+    pub fn copy(&self, index: usize, rect: Rect) -> Result<Block, EditorError> {
+        let source = self.pixels(index).ok_or(EditorError::InvalidReference)?;
+        rect.area(self)?;
+        let pixels = rect.positions(self).map(|p| source[p as usize]).collect();
+        Ok(Block { width: rect.width, pixels })
+    }
+}
+
+impl Editor {
+    pub fn cut(&mut self, index: usize, rect: Rect) -> Result<Block, EditorError> {
+        let block = self.project.copy(index, rect)?;
+        self.apply(Edit::Region(index, Region::Clear(rect)))?;
+        Ok(block)
+    }
+}
+
+impl Batch<'_> {
+    pub(super) fn region(&mut self, region: Region<'_>) {
+        if let Some(rect) = region.source() {
+            for position in rect.positions(self.project) {
+                self.paint(position, 0);
+            }
+        }
+        if let Some((at, block)) = region.placement() {
+            self.place(at, block);
+        }
+    }
+
+    fn place(&mut self, (left, top): (i32, i32), block: &Block) {
+        for (i, &color) in block.pixels.iter().enumerate() {
+            if color == 0 {
+                continue;
+            }
+            let x = i64::from(left) + i64::from(i as u32 % block.width);
+            let y = i64::from(top) + i64::from(i as u32 / block.width);
+            if let (Ok(x), Ok(y)) = (u32::try_from(x), u32::try_from(y))
+                && self.project.contains((x, y))
+            {
+                self.paint(self.project.position((x, y)), color);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::command::{
+        Command, LayerEdit,
+        tests::{assert_rejected, blank_editor},
+    };
+
+    fn pattern() -> (Editor, Rect, Block) {
+        let mut e = Editor::new(Project::new("Pattern", 3, 3, &[[0; 4], [1; 4], [2; 4], [3; 4], [4; 4], [5; 4], [6; 4]]).expect("palette"));
+        let rect = Rect { x: 0, y: 0, width: 3, height: 2 };
+        e.apply(Edit::Draw(
+            0,
+            &[
+                Command::point((0, 0), 1),
+                Command::point((1, 0), 2),
+                Command::point((2, 0), 3),
+                Command::point((0, 1), 4),
+                Command::point((2, 1), 5),
+                Command::line((0, 2), (2, 2), 6),
+            ],
+        ))
+        .expect("pattern");
+        let block = e.project().copy(0, rect).expect("copy");
+        (e, rect, block)
+    }
+
+    #[test]
+    fn req_004_leaves_destination_pixels_intact_under_pasted_index_zero() {
+        let mut e = Editor::new(Project::new("Paste", 4, 1, &[[0; 4], [255; 4], [1, 2, 3, 0]]).expect("palette"));
+        e.apply(Edit::Draw(0, &[Command::point((1, 0), 2), Command::line((2, 0), (3, 0), 1)])).expect("source and destination");
+        let block = e.project().copy(0, Rect { x: 0, y: 0, width: 2, height: 1 }).expect("two pixels");
+        let change = e.apply(Edit::Region(0, Region::Paste((2, 0), &block))).expect("paste");
+        assert_eq!(e.project().pixels(0).expect("row"), [0, 2, 1, 2], "only zero skips a write");
+        assert_eq!(change.revision, 2, "one paste");
+        e.undo().expect("undo paste");
+        assert_eq!(e.project().pixels(0).expect("row"), [0, 2, 1, 1], "previous pixels");
+    }
+
+    #[test]
+    fn req_004_rejects_even_clipped_indices_removed_by_undo() {
+        let mut e = blank_editor(2, 1);
+        e.apply(Edit::Draw(0, &[Command::point((0, 0), 1)])).expect("base");
+        e.apply(Edit::AppendColor([3; 4])).expect("third color");
+        e.apply(Edit::Draw(0, &[Command::point((1, 0), 2)])).expect("new index");
+        let block = e.project().copy(0, Rect { x: 0, y: 0, width: 2, height: 1 }).expect("copy");
+        e.undo().expect("undo draw");
+        e.undo().expect("undo append");
+        assert_rejected(&mut e, Edit::Region(0, Region::Paste((1, 0), &block)), EditorError::IndexOutsidePalette);
+    }
+
+    #[test]
+    fn req_004_moves_overlapping_pixels_from_the_original_rectangle_in_one_step() {
+        let mut e = blank_editor(4, 1);
+        e.apply(Edit::Draw(0, &[Command::point((0, 0), 1), Command::line((2, 0), (3, 0), 1)])).expect("pattern");
+        let rect = Rect { x: 0, y: 0, width: 3, height: 1 };
+        let block = e.project().copy(0, rect).expect("original");
+        let change = e.apply(Edit::Region(0, Region::Move(rect, (0, 0), &block))).expect("stay");
+        assert_eq!(change.revision, 1, "same location");
+        e.apply(Edit::Region(0, Region::Move(rect, (1, 0), &block))).expect("overlap");
+        assert_eq!(e.project().pixels(0).expect("row"), [0, 1, 0, 1], "read before clearing");
+        e.undo().expect("undo both parts");
+        assert_eq!(e.project().pixels(0).expect("row"), [1, 0, 1, 1], "restored");
+    }
+
+    #[test]
+    fn req_004_cut_returns_the_original_pixels_only_after_a_successful_clear() {
+        let mut e = blank_editor(2, 1);
+        let rect = Rect { x: 1, y: 0, width: 1, height: 1 };
+        e.apply(Edit::Draw(0, &[Command::fill((0, 0), 1)])).expect("fill");
+        let block = e.cut(0, rect).expect("cut");
+        assert_eq!(block.pixels, [1], "copied before clear");
+        assert_eq!(e.project().pixels(0).expect("row"), [1, 0], "only selection cleared");
+        e.undo().expect("undo cut");
+        assert_eq!(e.project().pixels(0).expect("row"), [1, 1], "cut restored");
+        for (op, error) in [(LayerEdit::Locked(true), EditorError::LayerLocked), (LayerEdit::Visible(false), EditorError::LayerHidden)] {
+            e.apply(Edit::Layer(0, op)).expect("protect");
+            e.apply(Edit::Layer(0, LayerEdit::Rename("temp"))).expect("create redo");
+            e.undo().expect("undo rename");
+            assert_eq!(e.project().copy(0, rect), Ok(block.clone()), "copy allowed");
+            assert_rejected(&mut e, Edit::Region(0, Region::Clear(rect)), error);
+            assert_rejected(&mut e, Edit::Region(0, Region::Paste((0, 0), &block)), error);
+            assert_rejected(&mut e, Edit::Region(0, Region::Move(rect, (0, 0), &block)), error);
+            let before = (e.project.clone(), e.history.clone(), e.revision);
+            assert_eq!(e.cut(0, rect), Err(error), "no replacement clipboard");
+            assert_eq!((&e.project, &e.history, e.revision), (&before.0, &before.1, before.2), "no changes");
+            e.undo().expect("unprotect");
+        }
+    }
+
+    #[test]
+    fn req_004_flips_a_non_square_selection_along_either_axis() {
+        for (op, expected) in [(Transform::FlipX, [3, 2, 1, 5, 0, 4, 6, 6, 6]), (Transform::FlipY, [4, 0, 5, 1, 2, 3, 6, 6, 6])] {
+            let (mut e, rect, mut block) = pattern();
+            block.transform(op);
+            e.apply(Edit::Region(0, Region::Move(rect, (0, 0), &block))).expect("flip");
+            assert_eq!(e.project().pixels(0).expect("image"), expected, "{op:?}");
+        }
+    }
+
+    #[test]
+    fn req_004_rotates_a_three_by_two_block_clockwise_without_losing_pixels() {
+        let (mut e, rect, mut block) = pattern();
+        let original = block.clone();
+        block.transform(Transform::RotateRight);
+        assert_eq!((block.width, block.height()), (2, 3), "rotated size");
+        e.apply(Edit::Region(0, Region::Move(rect, (0, 0), &block))).expect("rotate");
+        assert_eq!(e.project().pixels(0).expect("image"), [4, 1, 0, 0, 2, 0, 5, 3, 6], "top left fixed");
+        for _ in 0..3 {
+            block.transform(Transform::RotateRight);
+        }
+        assert_eq!(block, original, "four turns");
+    }
+
+    #[test]
+    fn req_004_previews_only_the_latest_move_and_commits_it_as_one_change() {
+        let (mut e, rect, mut block) = pattern();
+        let before = e.project.clone();
+        let history = e.history.clone();
+        e.preview(0, Region::Move(rect, (-2, 0), &block)).expect("partially clipped");
+        let first = e.rgba(e.project().rect()).expect("preview pixels");
+        assert_eq!(first, [[3; 4], [0; 4], [0; 4], [5; 4], [0; 4], [0; 4], [6; 4], [6; 4], [6; 4]].concat(), "negative destination");
+        block.transform(Transform::RotateRight);
+        e.preview(0, Region::Move(rect, (0, 0), &block)).expect("rotate full copy");
+        let second = e.rgba(e.project().rect()).expect("preview pixels");
+        assert_eq!(second, [[4; 4], [1; 4], [0; 4], [0; 4], [2; 4], [0; 4], [5; 4], [3; 4], [6; 4]].concat(), "recomputed from the full block");
+        assert_eq!(e.project(), &before, "only committed pixels");
+        assert_eq!(e.history, history, "no preview history");
+        assert_eq!(e.revision(), 1, "preview does not advance revision");
+        assert_eq!(e.commit().revision, 2, "one change");
+        assert_eq!(e.project().pixels(0).expect("image"), [4, 1, 0, 0, 2, 0, 5, 3, 6], "matches preview");
+        e.undo().expect("undo");
+        assert_eq!(e.project(), &before, "undo all at once");
+        e.redo().expect("redo");
+        assert_eq!(e.project().pixels(0).expect("image"), [4, 1, 0, 0, 2, 0, 5, 3, 6], "redo final pixels");
+    }
+
+    #[test]
+    fn req_004_cancel_and_undo_discard_floating_pixels_without_touching_either_history_direction() {
+        let (mut e, rect, block) = pattern();
+        e.apply(Edit::Region(0, Region::Clear(rect))).expect("clear");
+        e.undo().expect("create redo");
+        let before = e.project.clone();
+        let history = e.history.clone();
+        for undo in [false, true] {
+            e.preview(0, Region::Move(rect, (1, 1), &block)).expect("float");
+            if undo {
+                e.undo().expect("cancel by undo");
+            } else {
+                e.cancel();
+            }
+            assert_eq!(e.commit().revision, 3, "nothing left to commit");
+            assert_eq!(e.project(), &before, "unchanged project");
+            assert_eq!(e.history, history, "both directions unchanged");
+        }
+    }
+
+    #[test]
+    fn req_004_an_intervening_edit_or_failed_preview_cannot_invalidate_a_floating_move() {
+        let (mut e, rect, block) = pattern();
+        e.apply(Edit::Region(0, Region::Clear(rect))).expect("clear");
+        e.undo().expect("create redo");
+        let before = e.project.clone();
+        let history = e.history.clone();
+        e.preview(0, Region::Move(rect, (1, 1), &block)).expect("float");
+        assert_rejected(&mut e, Edit::Layer(0, LayerEdit::Locked(true)), EditorError::PreviewActive);
+        assert_eq!(e.redo(), Err(EditorError::PreviewActive), "cannot advance history");
+        assert_eq!(e.preview(1, Region::Clear(rect)), Err(EditorError::InvalidReference), "bad replacement");
+        assert_eq!(e.project(), &before, "unchanged project");
+        assert_eq!(e.history, history, "both directions unchanged");
+        assert_eq!(e.revision(), 3, "same revision");
+        assert_eq!(e.commit().revision, 4, "original preview still commits");
+        assert_eq!(e.project().pixels(0).expect("image"), [0, 0, 0, 0, 1, 2, 6, 4, 6], "original move survives");
+    }
+
+    #[test]
+    fn req_004_only_a_move_clears_the_source_when_every_pixel_lands_outside() {
+        let mut e = blank_editor(1, 1);
+        let rect = Rect { x: 0, y: 0, width: 1, height: 1 };
+        e.apply(Edit::Draw(0, &[Command::point((0, 0), 1)])).expect("point");
+        let block = e.project().copy(0, rect).expect("one pixel");
+        e.apply(Edit::Region(0, Region::Clear(rect))).expect("clear");
+        e.undo().expect("redo available");
+        let history = e.history.clone();
+        for at in [(0, 0), (-1, 0), (0, 1), (i32::MIN, i32::MAX)] {
+            e.preview(0, Region::Paste(at, &block)).expect("float paste");
+            assert_eq!(e.commit().revision, 3, "no change at {at:?}");
+            assert_eq!(e.history, history, "keep redo at {at:?}");
+        }
+        e.preview(0, Region::Move(rect, (i32::MAX, i32::MIN), &block)).expect("move");
+        assert_eq!(e.rgba(e.project().rect()), Ok(vec![0; 4]), "clear only");
+        assert_eq!(e.commit().revision, 4, "one removal");
+        assert_eq!(e.project().pixels(0).expect("row"), [0], "cleared");
+        e.undo().expect("undo removal");
+        assert_eq!(e.project().pixels(0).expect("row"), [1], "restored");
+    }
+
+    #[test]
+    fn req_004_rejects_empty_oversized_and_out_of_bounds_sources_before_writing() {
+        let (mut e, rect, block) = pattern();
+        e.apply(Edit::Region(0, Region::Clear(rect))).expect("clear");
+        e.undo().expect("create redo");
+        for (bad, error) in [
+            (Rect { width: 0, ..rect }, EditorError::InvalidDimensions),
+            (Rect { height: 0, ..rect }, EditorError::InvalidDimensions),
+            (Rect { width: 1025, ..rect }, EditorError::ResourceLimit),
+            (Rect { x: u32::MAX, ..rect }, EditorError::OutsideImage),
+            (Rect { y: u32::MAX, ..rect }, EditorError::OutsideImage),
+            (Rect { x: 1, ..rect }, EditorError::OutsideImage),
+        ] {
+            assert_eq!(e.project().copy(0, bad), Err(error), "copy {bad:?}");
+            assert_rejected(&mut e, Edit::Region(0, Region::Move(bad, (0, 0), &block)), error);
+        }
+    }
+    #[test]
+    fn req_004_transformed_blocks_skip_only_zero_beyond_the_source() {
+        let mut e = Editor::new(Project::new("Transparent", 3, 3, &[[0; 4], [255; 4], [1, 2, 3, 0]]).expect("palette"));
+        e.apply(Edit::Draw(0, &[Command::point((2, 0), 2), Command::line((0, 2), (2, 2), 1)])).expect("pattern");
+        let rect = Rect { x: 0, y: 0, width: 3, height: 2 };
+        for (op, at, expected) in [(Transform::RotateRight, (0, 0), [1, 2, 1]), (Transform::FlipX, (0, 2), [2, 1, 1]), (Transform::FlipY, (0, 1), [1, 1, 2])] {
+            let mut block = e.project().copy(0, rect).expect("copy");
+            block.transform(op);
+            e.apply(Edit::Region(0, Region::Move(rect, at, &block))).expect("transform");
+            assert_eq!(&e.project().pixels(0).expect("image")[6..], expected, "{op:?} keeps zero only");
+            e.undo().expect("restore");
+        }
+    }
+
+    #[test]
+    fn req_004_extreme_origins_do_not_wrap_a_multi_pixel_block_into_the_image() {
+        let (mut e, _, block) = pattern();
+        let before = e.project.clone();
+        for at in [(i32::MAX, i32::MAX), (i32::MIN, i32::MIN)] {
+            let change = e.apply(Edit::Region(0, Region::Paste(at, &block))).expect("fully clipped");
+            assert_eq!(change.revision, 1, "outside at {at:?}");
+            assert_eq!(e.project(), &before, "unchanged pixels");
+        }
+    }
+
+    #[test]
+    fn req_004_previews_one_layer_through_the_visible_stack() {
+        let mut e = Editor::new(Project::new("Stack", 2, 1, &[[0; 4], [10, 20, 30, 255], [110, 120, 130, 128]]).expect("palette"));
+        e.apply(Edit::Draw(0, &[Command::fill((0, 0), 1)])).expect("opaque bottom");
+        e.apply(Edit::Layer(0, LayerEdit::AddAbove)).expect("top");
+        e.apply(Edit::Draw(1, &[Command::point((0, 0), 2)])).expect("translucent top");
+        let rect = Rect { x: 0, y: 0, width: 1, height: 1 };
+        let block = e.project().copy(1, rect).expect("top pixel");
+        e.preview(1, Region::Move(rect, (1, 0), &block)).expect("move on top");
+        let image = e.rgba(e.project().rect()).expect("preview pixels");
+        assert_eq!(image, [10, 20, 30, 255, 60, 70, 80, 255], "visible composite");
+        e.commit();
+        assert_eq!(e.project().pixels(0).expect("bottom"), [1, 1], "untouched");
+        assert_eq!(e.project().pixels(1).expect("top"), [0, 2], "moved");
+    }
+}

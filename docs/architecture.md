@@ -14,7 +14,9 @@ flowchart TD
 
 図のCoreは共通ソースを示す。ブラウザとネイティブでメモリを共有しない。リアルタイムモードではブラウザの既存セッションに操作を転送し、ネイティブ側で別の編集状態を持たない。
 
-## リポジトリ案
+現在ブラウザで作品を編集するのは `Workspace` だけで、WebMCPとブリッジが公開する `preview_cel` は作品に触れない。外部からの編集を同じセッションに加え、画面と自動保存に知らせる経路はP3で作る。浮いた内容や描画中の仮表示がある間、coreは別の編集を `PreviewActive` で拒否する。
+
+## リポジトリの構成
 ```text
 Cargo.toml
 pnpm-workspace.yaml
@@ -22,11 +24,14 @@ crates/
   editor-core/
   editor-wasm/
   editor-mcp/
-  editor-cli/
+  editor-cli/       （P3まで空）
 apps/web/
-  src/components/
-  src/editor/
-  src/webmcp/
+  e2e/              PlaywrightのE2E
+  src/              画面（App、Files、Workspace）
+  src/bridge/       chiyogami-mcpへの接続
+  src/editor/       Wasmの読込、表示倍率と座標、自動保存
+  src/wasm/         wasm-packの生成物（コミットしない）
+  src/webmcp/       WebMCPのツール
 docs/
 ```
 
@@ -42,6 +47,22 @@ coreはDOM、OSファイルI/O、ネットワーク、MCPに依存しない。I/
 
 採用済み：wasm-bindgen 0.2.130、wasm-pack 0.15.1（`--target web`、出力は `apps/web/src/wasm`、コミットしない）。webは生成されたESモジュールを `apps/web/src/editor/core.ts` から初期化して呼び、Viteにwasm用プラグインは追加しない。ビルド結果のwasmは静的アセットとして配信される。
 
-serde（MCPの引数とcoreのJSON v1）、serde_json（JSONの読み書き）、png 0.18.1（coreのPNG書き出し）、base64 0.23.1（MCPの画像コンテンツ）。webのTypeScriptは `Uint8Array.prototype.toBase64` を使うため lib を ES2026 にしている。`toBase64` はページのツール（WebMCPとブリッジ）の中だけで使っており、対応ブラウザの下限は未決のまま（`docs/decisions.md`）。Vite、pnpm、Vitestはリポジトリ作成時から使用。WebMCPの型は webmcp-types 0.2.1。テストでは @w3c/webmcp-polyfill 0.2.2 を jsdom 上で使う（本番には含めない。happy-dom はポリフィルが前提とする `Document.prototype.defaultView` がないため使えない）。MCPはrmcp 3.16.0（既定featureを外し `macros`・`server`・`transport-io` のみ。chronoはRUSTSEC-2026-0543のため入れない）とtokioのシングルスレッドランタイム。テストはrmcpのクライアント（`client`・`transport-child-process`）でビルド済みバイナリを子プロセスとして起動する。ブリッジはtokio-tungstenite 0.30.0（WebSocket）、futures-util 0.3.34、getrandom 0.4.4（トークン）。webのブリッジのテストは ws 8 を偽のchiyogami-mcpとしてnode環境で使い、画面のテストは @testing-library/react 16 を使う（jsdom 31 のWebSocketは内部のundiciとjsdomのEventが合わず動かないため、画面のテストでは接続をモックする）。
+serde（MCPの引数とcoreのJSON v2）、serde_json（JSONの読み書き）、png 0.18.1（coreのPNG入出力）、base64 0.23.1（MCPの画像コンテンツ）。webのTypeScriptは `Uint8Array` の `toBase64`・`fromHex`・`toHex` を使うため lib を ES2026 にしている。`toBase64` はページのツール（WebMCPとブリッジ）の中だけで使うが、`fromHex` と `toHex` はパレットの作成と表示に使い、起動時にも必要になる。P2の対象ブラウザは[要件](requirements.md#非機能要件)を参照。Vite、pnpm、Vitestはリポジトリ作成時から使用。WebMCPの型は webmcp-types 0.2.1。IndexedDBのテストには開発用依存の fake-indexeddb 6.2.9 を使う。テストでは @w3c/webmcp-polyfill 0.2.2 を jsdom 上で使う（本番には含めない。happy-dom はポリフィルが前提とする `Document.prototype.defaultView` がないため使えない）。MCPはrmcp 3.16.0（既定featureを外し `macros`・`server`・`transport-io` のみ。chronoはRUSTSEC-2026-0543のため入れない）とtokioのシングルスレッドランタイム。テストはrmcpのクライアント（`client`・`transport-child-process`）でビルド済みバイナリを子プロセスとして起動する。ブリッジはtokio-tungstenite 0.30.0（WebSocket）、futures-util 0.3.34、getrandom 0.4.4（トークン）。webのブリッジのテストは ws 8 を偽のchiyogami-mcpとしてnode環境で使い、画面のテストは @testing-library/react 16 を使う（jsdom 31 のWebSocketは内部のundiciとjsdomのEventが合わず動かないため、画面のテストでは接続をモックする）。
 
-候補技術：serde-wasm-bindgen、image（PNG入力 REQ-024 用。書き出しは png に決定）、clap、Playwright。バージョンは着手時に互換性を確認して固定する。
+## P2の実装方針（編集セッション・描画・レイヤー・パレット・ファイル操作は実装済み）
+
+`App` が `WasmEditor` を1つ所有する。初期化が完了する前に破棄した場合は生成せず、生成後は画面破棄時にWebMCPの登録を解除して `free()` する。`Workspace` はツールと選択中の層・色を持ち、描画中のポインターIDと始点をrefに置く。
+
+矩形の座標と寸法は画面側で保持する。コピーと浮動中の画素番号は `WasmEditor` 内の別々の `Block` が所有し、移動・変形時にクリップボードを変えない。画面には浮動中の原点と寸法だけを返す。確定・取消で浮動内容を、エディタの解放で両方を破棄する。
+
+ファイル操作は Workspace のポインター操作が終わってから受け付け、浮いた内容を先に確定してから始める。確定は失敗しない。Files は検証済みの候補を保持し、取消・画面破棄時に解放する。PNGはcoreが新規作品とパレット番号の変換結果を返す。Wasmで変換内容を取得した後に候補のエディタへ所有権を移し、編集画面と同じ描画処理で見本を表示する。JSON・PNG読込には通し番号を付け、取消・破棄後に完了した読込から候補を作らない。Replace で候補の所有権を App に移し、作品ごとのキーで Workspace を作り直す。切替時に旧エディタを解放し、初回作成・置換から表示までに破棄された場合は待機中のエディタも解放する。ブリッジとWebMCP登録は作品の切替をまたいで維持する。
+
+REQ-011では App が初期化時に[保存データ](file-format.md)を読み、Workspace がスナップショットの revision を Autosave に通知する。Autosave がタイマー、保存状態、ページの非表示・終了通知と書込み順序を管理する。JSON化は保存開始時に同期的に行い、IndexedDBにはそのバイト列を渡す。接続は操作ごとに開き、トランザクションを開始したら閉じるよう要求する。完了通知で作品と revision が一致した場合だけ保存済みとし、書込み中に作品や revision が変われば最新の状態を続けて書く。破棄時は通知を解除してタイマーを止め、遅れて届いた結果からエディタを使わない。
+
+初期表示と確定した操作の後に、表示用の層一覧（JSON）、パレット（RGBAバイト列）、revision、Undo/Redo可否をWasmから取得する。層の指定には一覧の下からの位置を渡す。選択の追跡にはIDを使う。色の変更・追加では各成分を数値のまま渡し、Wasm側でバイトへの変換前に検査する。
+
+操作別の型付き入口でcoreの編集に変換する。入力は符号なし型やバイト配列への変換前に有限な整数と範囲を検査する。描画の開始位置は画像内に限る。`drag` は始点からの変位を符号付き32ビット整数として受ける。領域編集の浮動内容の原点にも負数を許す。編集エラーはjs-sysの `Error` の `name` に[coreの種別](editor-core.md#エラー)、`message` に表示文を入れる。数値が有限な整数でない場合や型の範囲外の場合は、Wasm側だけの種別 `InvalidNumber` を返す。画素番号はcoreに保ち、合成RGBAは変更矩形をJS所有の配列にコピーする。Wasmメモリ拡張で無効になるビューを保持しない。`takeDirty()` は前回取得後の変更を囲む矩形を `[x,y,幅,高さ]` で返し、変更なしなら空配列を返す。初回表示は全面を転送する。
+
+Viteの `base` は `./` とし、静的配信のサブパスからJS・CSS・Wasmを解決する。末尾のスラッシュの補完は配信サーバーに任せる。P0のWebMCP登録・ブリッジ・preview_celを維持し、接続なしで編集できるようにする。新しいツール契約はP3で扱う。
+
+開発用の `@playwright/test` は1.66.1に固定し、Chromiumで静的ビルドを検査する。CLIのclapは後続の候補。

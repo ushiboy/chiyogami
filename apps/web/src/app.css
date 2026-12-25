@@ -1,0 +1,352 @@
+body {
+  margin: 0;
+  background: #e8e8e4;
+  color: #202433;
+  font:
+    14px system-ui,
+    sans-serif;
+}
+.history {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+header {
+  overflow-x: auto;
+  background: white;
+  padding: 12px 24px;
+  border-bottom: 1px solid #bfc1c7;
+}
+header > :last-child {
+  margin-left: auto;
+}
+h1 {
+  font-size: 20px;
+  margin: 0;
+}
+.workspace {
+  display: grid;
+  grid-template-columns: var(--tools-width) minmax(0, 1fr) var(--layers-width);
+  grid-template-rows: minmax(0, 1fr) auto;
+  gap: var(--workspace-gap);
+  padding: var(--workspace-gap);
+}
+aside,
+fieldset,
+.layers {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  overflow: auto;
+  padding: 6px;
+}
+button {
+  font: inherit;
+  border: 1px solid #babdc3;
+  background: white;
+  padding: 7px 10px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+button:disabled {
+  cursor: default;
+}
+button[aria-pressed='true'] {
+  background: #1d3557;
+  color: white;
+}
+button:focus-visible,
+aside input:focus-visible {
+  outline: 3px solid #b94700;
+  outline-offset: 3px;
+}
+.history {
+  margin-bottom: 4px;
+}
+.history button {
+  flex: 1;
+}
+.palette {
+  overflow: auto;
+  max-height: 27vh;
+  padding: 6px;
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  gap: 6px;
+}
+.palette button {
+  aspect-ratio: 1;
+  padding: 0;
+}
+.palette [aria-pressed='true'] {
+  box-shadow:
+    0 0 0 2px white,
+    0 0 0 4px #1d3557;
+}
+.palette button:first-child {
+  background: linear-gradient(135deg, white 47%, #c44 48% 52%, white 53%);
+}
+fieldset {
+  overflow: visible;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+  flex: none;
+}
+legend {
+  padding: 6px 0;
+  font-weight: 600;
+}
+aside label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 6px;
+}
+aside input {
+  flex: 1;
+  min-width: 0;
+  font: inherit;
+}
+.layers {
+  max-height: 32vh;
+}
+.layers > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 28px 28px;
+  gap: 4px;
+}
+.layers button {
+  padding: 6px 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.layers svg {
+  display: block;
+  margin: auto;
+  width: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+.viewport {
+  outline: none;
+  display: grid;
+  place-items: center;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  min-width: 0;
+  min-height: 0;
+  overflow: clip;
+  touch-action: none;
+}
+canvas {
+  image-rendering: pixelated;
+  cursor: crosshair;
+  background: repeating-conic-gradient(#ddd 0 25%, white 0 50%) 0 0 / 32px 32px;
+  box-shadow: 0 0 0 1px #999;
+}
+[role='alert'] {
+  color: #832011;
+  background: #fff0eb;
+  position: fixed;
+  bottom: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 8px 16px;
+  max-width: 80vw;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.viewport > * {
+  grid-area: 1/1;
+  position: relative;
+}
+.grid {
+  pointer-events: none;
+  background-image:
+    linear-gradient(to right, #26324730 1px, transparent 1px),
+    linear-gradient(to bottom, #26324730 1px, transparent 1px);
+}
+footer {
+  grid-column: 2;
+  display: flex;
+  justify-content: space-between;
+  font-variant-numeric: tabular-nums;
+}
+
+main > [role='alert'] {
+  max-height: 25dvh;
+  overflow: auto;
+}
+main {
+  --tools-width: 232px;
+  --layers-width: 168px;
+  --workspace-gap: 24px;
+  position: relative;
+  height: 100dvh;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+}
+header,
+header > form {
+  display: flex;
+  align-items: center;
+  white-space: nowrap;
+  gap: 8px;
+}
+header > form input {
+  width: 6rem;
+}
+header > p {
+  margin: 0;
+}
+.tools button {
+  padding: 4px;
+  font-size: 13px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+kbd {
+  font-size: 11px;
+}
+@media (max-width: 950px) {
+  main {
+    --tools-width: 202px;
+    --layers-width: 156px;
+    --workspace-gap: 12px;
+  }
+}
+
+.selection-plane {
+  pointer-events: none;
+}
+.selection-plane > div {
+  position: absolute;
+  outline: 1px dashed white;
+  box-shadow: 0 0 0 1px black;
+}
+
+.tools,
+.region-tools {
+  gap: 4px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.region-tools button {
+  padding: 4px 1px;
+  font-size: 13px;
+}
+.tools button:last-child,
+.region-tools button:last-child {
+  grid-column: 1/-1;
+}
+
+header > [role='status'] {
+  flex: 0 0 10rem;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+header > [role='status'],
+header > strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.save-error {
+  position: absolute;
+  grid-row: 2;
+  top: 4px;
+  left: calc(var(--tools-width) + 2 * var(--workspace-gap));
+  right: calc(var(--layers-width) + 2 * var(--workspace-gap));
+  max-height: 25%;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px;
+  overflow: auto;
+  background: #fff0eb;
+  color: #832011;
+}
+.save-error span {
+  flex: 1 1 12rem;
+  min-width: 0;
+  max-height: 4.5em;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.save-error button {
+  max-width: 100%;
+}
+header > strong {
+  min-width: 0;
+  flex: 1;
+}
+dialog {
+  white-space: normal;
+  width: 360px;
+  padding: 24px;
+  border: 1px solid #babdc3;
+  border-radius: 8px;
+  color: inherit;
+  overflow-wrap: anywhere;
+}
+dialog canvas {
+  display: block;
+  margin: auto;
+  cursor: default;
+}
+.swatch {
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  border: 1px solid currentColor;
+  vertical-align: middle;
+}
+dialog::backdrop {
+  background: #17243966;
+}
+dialog h2 {
+  font-size: 18px;
+  margin: 0 0 16px;
+}
+dialog dt {
+  font-weight: 600;
+}
+dialog dd {
+  margin: 4px 0 12px;
+  max-height: 4.5em;
+  overflow: auto;
+  white-space: pre-wrap;
+}
+dialog label {
+  display: grid;
+  gap: 4px;
+  margin-bottom: 12px;
+}
+dialog input,
+dialog textarea {
+  font: inherit;
+  padding: 6px;
+}
+dialog textarea {
+  min-height: 96px;
+  font-family: monospace;
+}
+dialog button {
+  margin-right: 6px;
+}
+dialog form {
+  display: contents;
+}
+dialog [role='alert'] {
+  position: static;
+  transform: none;
+}

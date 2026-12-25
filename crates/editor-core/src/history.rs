@@ -1,10 +1,13 @@
 use std::collections::VecDeque;
 
-use crate::{EditorError, model::LIMITS};
+use crate::{
+    EditorError,
+    model::{LIMITS, LayerChange, StructureChange},
+};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct History {
-    entries: VecDeque<Box<[PixelChange]>>,
+    entries: VecDeque<Record>,
     cursor: usize,
     budget_bytes: usize,
     used_bytes: usize,
@@ -19,26 +22,40 @@ impl History {
         self.cursor > 0
     }
 
-    pub(crate) fn record(&mut self, changes: Box<[PixelChange]>) {
-        for discarded in self.entries.drain(self.cursor..) {
-            self.used_bytes -= batch_bytes(&discarded);
+    pub(crate) fn can_redo(&self) -> bool {
+        self.cursor < self.entries.len()
+    }
+
+    pub(crate) fn record(&mut self, changes: Record) {
+        if self.cursor == self.entries.len()
+            && let Record::Structure(StructureChange::Layer { change, .. }) = &changes
+            && matches!(change.as_ref(), LayerChange::Visibility | LayerChange::Lock)
+            && self.entries.back() == Some(&changes)
+        {
+            self.entries.pop_back();
+            self.used_bytes -= changes.bytes();
+            self.cursor -= 1;
+            return;
         }
-        self.used_bytes += batch_bytes(&changes);
+        for discarded in self.entries.drain(self.cursor..) {
+            self.used_bytes -= discarded.bytes();
+        }
+        self.used_bytes += changes.bytes();
         self.entries.push_back(changes);
         while self.used_bytes > self.budget_bytes
             && let Some(oldest) = self.entries.pop_front()
         {
-            self.used_bytes -= batch_bytes(&oldest);
+            self.used_bytes -= oldest.bytes();
         }
         self.cursor = self.entries.len();
     }
 
-    pub(crate) fn step(&mut self, direction: Direction) -> Result<&[PixelChange], EditorError> {
+    pub(crate) fn step(&mut self, direction: Direction) -> Result<&mut Record, EditorError> {
         let next = match direction {
             Direction::Undo => self.cursor.checked_sub(1).ok_or(EditorError::HistoryEmpty)?,
             Direction::Redo => self.cursor + 1,
         };
-        let changes = self.entries.get(self.cursor.min(next)).ok_or(EditorError::HistoryEmpty)?;
+        let changes = self.entries.get_mut(self.cursor.min(next)).ok_or(EditorError::HistoryEmpty)?;
         self.cursor = next;
         Ok(changes)
     }
@@ -57,6 +74,18 @@ pub(crate) struct PixelChange {
     pub(crate) after: u8,
 }
 
-fn batch_bytes(changes: &[PixelChange]) -> usize {
-    LIMITS.history_batch_overhead_bytes + size_of_val(changes)
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Record {
+    Pixels(usize, Box<[PixelChange]>),
+    Structure(StructureChange),
+}
+impl Record {
+    fn bytes(&self) -> usize {
+        LIMITS.history_batch_overhead_bytes
+            + match self {
+                Self::Pixels(_, changes) => size_of_val(changes.as_ref()),
+                Self::Structure(StructureChange::Layer { payload, .. }) => size_of::<LayerChange>() + payload,
+                Self::Structure(StructureChange::Color(..) | StructureChange::Append(_)) => size_of::<[u8; 4]>(),
+            }
+    }
 }

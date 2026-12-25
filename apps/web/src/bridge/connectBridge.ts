@@ -1,3 +1,5 @@
+import { messageOf } from '../messageOf';
+
 const CODE_PATTERN = /^(\d{1,5})-([0-9a-f]+)$/;
 const PORT_MAX = 0xffff;
 
@@ -34,10 +36,6 @@ export function connectBridge(
     events.onClose();
   });
   return () => socket.close();
-}
-
-export function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }
 
 function addressOf(code: string): string {
