@@ -35,3 +35,23 @@ export function zoomAt(
     top + (size / 2 - imageCoordinate(y, box.top, box.height, size)) * zoom,
   );
 }
+
+export function pasteOrigin(
+  frame: DOMRect,
+  box: DOMRect,
+  size: number,
+  block: { width: number; height: number },
+  x: number,
+  y: number,
+): [number, number] {
+  const left = Math.max(0, imageCoordinate(frame.left, box.left, box.width, size));
+  const right = Math.min(size, imageCoordinate(frame.right, box.left, box.width, size));
+  const top = Math.max(0, imageCoordinate(frame.top, box.top, box.height, size));
+  const bottom = Math.min(size, imageCoordinate(frame.bottom, box.top, box.height, size));
+  if (left >= right || top >= bottom || (x < right && x + block.width > left && y < bottom && y + block.height > top))
+    return [x, y];
+  function center(start: number, end: number, length: number) {
+    return Math.max(0, Math.min(size - length, Math.floor((start + end - length) / 2)));
+  }
+  return [center(left, right, block.width), center(top, bottom, block.height)];
+}

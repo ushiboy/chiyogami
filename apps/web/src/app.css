@@ -25,7 +25,7 @@ h1 {
 }
 .workspace {
   display: grid;
-  grid-template-columns: 168px minmax(0, 1fr) 168px;
+  grid-template-columns: 232px minmax(0, 1fr) 168px;
   grid-template-rows: minmax(0, 1fr) auto;
   gap: 24px;
   padding: 24px;
@@ -60,7 +60,7 @@ aside input:focus-visible {
   outline-offset: 3px;
 }
 .history {
-  margin-bottom: 16px;
+  margin-bottom: 4px;
 }
 .history button {
   flex: 1;
@@ -70,7 +70,7 @@ aside input:focus-visible {
   max-height: 27vh;
   padding: 6px;
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(8, 1fr);
   gap: 6px;
 }
 .palette button {
@@ -94,7 +94,7 @@ fieldset {
   flex: none;
 }
 legend {
-  padding: 12px 0 6px;
+  padding: 6px 0;
   font-weight: 600;
 }
 aside label {
@@ -193,18 +193,44 @@ header form {
 header input {
   max-width: 40vw;
 }
-aside > button:has(kbd) {
+.tools button {
+  padding: 4px;
+  font-size: 13px;
   display: flex;
   align-items: center;
   justify-content: space-between;
 }
 kbd {
-  font-size: 12px;
+  font-size: 11px;
 }
 @media (max-width: 950px) {
   .workspace {
-    grid-template-columns: 156px minmax(0, 1fr) 156px;
+    grid-template-columns: 202px minmax(0, 1fr) 156px;
     gap: 12px;
     padding: 12px;
   }
+}
+
+.selection-plane {
+  pointer-events: none;
+}
+.selection-plane > div {
+  position: absolute;
+  outline: 1px dashed white;
+  box-shadow: 0 0 0 1px black;
+}
+
+.tools,
+.region-tools {
+  gap: 4px;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.region-tools button {
+  padding: 4px 1px;
+  font-size: 13px;
+}
+.tools button:last-child,
+.region-tools button:last-child {
+  grid-column: 1/-1;
 }

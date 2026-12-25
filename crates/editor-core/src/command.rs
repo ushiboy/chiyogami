@@ -192,9 +192,8 @@ impl Editor {
         )
     }
 
-    pub fn preview(&mut self, index: usize, region: Region<'_>) -> Result<Vec<u8>, EditorError> {
-        self.stage(index, PixelEdit::Region(region), None)?;
-        self.rgba(self.project.rect())
+    pub fn preview(&mut self, index: usize, region: Region<'_>) -> Result<(), EditorError> {
+        self.stage(index, PixelEdit::Region(region), None)
     }
 
     pub fn drag(&mut self, offset: (i32, i32)) -> Result<(), EditorError> {

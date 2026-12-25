@@ -2,7 +2,7 @@ import { useRef, useLayoutEffect, useEffectEvent, useState, type PointerEvent } 
 
 import { messageOf } from './bridge/connectBridge';
 import { snapshot, type WasmEditor } from './editor/core';
-import { imageCoordinate, INITIAL_VIEW, moveView, zoomAt } from './editor/viewport';
+import { imageCoordinate, INITIAL_VIEW, moveView, pasteOrigin, zoomAt } from './editor/viewport';
 
 const TOOLS = [
   ['pencil', 'Pencil', 'N'],
@@ -10,9 +10,29 @@ const TOOLS = [
   ['line', 'Line', 'L'],
   ['rectangle', 'Rectangle', 'U'],
   ['fill', 'Fill', 'Shift+B'],
+  ['select', 'Select', 'R'],
+  ['picker', 'Color picker', 'O'],
 ] as const;
 
+const ACTIONS = [
+  ['copy', 'Copy', 'C'],
+  ['cut', 'Cut', 'X'],
+  ['paste', 'Paste', 'V'],
+  ['clear', 'Delete', 'Delete'],
+  ['flipX', 'Flip horizontal', ''],
+  ['flipY', 'Flip vertical', ''],
+  ['rotateRight', 'Rotate', ''],
+] as const;
+const ARROWS = new Map([
+  ['ArrowRight', [1, 0]],
+  ['ArrowLeft', [-1, 0]],
+  ['ArrowDown', [0, 1]],
+  ['ArrowUp', [0, -1]],
+]);
+type RegionAction = (typeof ACTIONS)[number][0];
 type Tool = (typeof TOOLS)[number][0];
+
+type Area = { x: number; y: number; width: number; height: number; floating?: true };
 
 type LayerAction = 'add' | 'delete' | 'up' | 'down' | 'visibility' | 'lock';
 
@@ -23,11 +43,13 @@ interface Props {
 }
 export function Workspace({ editor, size, onError }: Props) {
   const [tool, setTool] = useState<Tool>('pencil');
+  const [area, setArea] = useState<Area>();
+  const [copySize, setCopySize] = useState<Pick<Area, 'width' | 'height'>>();
   const [color, setColor] = useState(1);
   const [isDrawing, setDrawing] = useState(false);
   const [state, setState] = useState(() => snapshot(editor));
   const [layer, setLayer] = useState(0);
-  const canUndo = isDrawing || state.canUndo;
+  const canUndo = !!area?.floating || isDrawing || state.canUndo;
   const { layers, colors } = state;
   const rgb = useRef<HTMLInputElement>(null);
   const alpha = useRef<HTMLInputElement>(null);
@@ -50,9 +72,13 @@ export function Workspace({ editor, size, onError }: Props) {
   const [view, setView] = useState(INITIAL_VIEW);
   const pixel = useRef<HTMLSpanElement>(null);
   const frame = useRef<HTMLElement>(null);
-  const active = useRef<{ kind: 'draw' | 'pan'; pointer: number; x: number; y: number; target: HTMLElement } | null>(
-    null,
-  );
+  const active = useRef<{
+    kind: 'draw' | 'pan' | 'select' | 'move';
+    pointer: number;
+    x: number;
+    y: number;
+    target: HTMLElement;
+  } | null>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const cursor = useRef({ clientX: NaN, clientY: NaN, x: 0, y: 0 });
   function locate(clientX: number, clientY: number) {
@@ -81,11 +107,19 @@ export function Workspace({ editor, size, onError }: Props) {
   }, [editor, size, onError]);
   function cancel() {
     const stroke = active.current;
-    if (!stroke) return;
+    if (!stroke) {
+      if (area?.floating) {
+        editor.cancel();
+        refresh();
+      }
+      setArea(undefined);
+      return;
+    }
     active.current = null;
     try {
       if (stroke.target.hasPointerCapture(stroke.pointer)) stroke.target.releasePointerCapture(stroke.pointer);
       if (stroke.kind === 'pan') return;
+      if (stroke.kind === 'select' || stroke.kind === 'move') setArea(undefined);
       editor.cancel();
       setDrawing(false);
       refresh();
@@ -122,12 +156,48 @@ export function Workspace({ editor, size, onError }: Props) {
   });
   const space = useRef(false);
   function selectTool(name: Tool) {
-    if (!active.current) setTool(name);
+    if (!active.current && finish()) {
+      setTool(name);
+      if (name !== 'select') setArea(undefined);
+    }
   }
   const keyDown = useEffectEvent((event: KeyboardEvent) => {
     if (event.altKey || event.isComposing || typing(event.target)) return;
+    if (
+      (event.key === 'Enter' || event.key === ' ') &&
+      (event.target instanceof HTMLButtonElement || document.activeElement instanceof HTMLButtonElement)
+    )
+      return;
+    const modifier = event.ctrlKey || event.metaKey;
+    if (!active.current && !event.shiftKey) {
+      if (area?.floating && !modifier) {
+        const delta = ARROWS.get(event.key);
+        if (delta || event.key === 'Enter') {
+          event.preventDefault();
+          if (delta) move(area.x + delta[0], area.y + delta[1]);
+          else change('commit');
+          return;
+        }
+      }
+      const command = ACTIONS.find(([, , key]) =>
+        key === 'Delete' ? event.key === key && !modifier : modifier && event.key.toUpperCase() === key,
+      );
+      if (command && enabled(command[0])) {
+        if (command[0] === 'copy' && document.getSelection()?.toString()) return;
+        event.preventDefault();
+        region(command[0]);
+        return;
+      }
+    }
     const shortcut = (event.shiftKey ? 'Shift+' : '') + event.key.toUpperCase();
-    if (event.ctrlKey || event.metaKey) {
+    if (modifier) {
+      if (shortcut === 'A' && !active.current) {
+        event.preventDefault();
+        if (!finish()) return;
+        setTool('select');
+        setArea({ x: 0, y: 0, width: size, height: size });
+        return;
+      }
       const action = shortcut === 'Z' ? 'undo' : shortcut === 'Y' || shortcut === 'Shift+Z' ? 'redo' : undefined;
       if (!action) return;
       event.preventDefault();
@@ -142,7 +212,6 @@ export function Workspace({ editor, size, onError }: Props) {
       return;
     }
     if (event.key === ' ') {
-      if (event.target instanceof HTMLButtonElement || document.activeElement instanceof HTMLButtonElement) return;
       event.preventDefault();
       if (!active.current) space.current = true;
       return;
@@ -185,7 +254,76 @@ export function Workspace({ editor, size, onError }: Props) {
     if (width) paint(canvas.current, editor, x, y, width, height);
   }
 
+  function showFloating() {
+    const [x, y, width, height] = editor.bounds();
+    setArea({ x, y, width, height, floating: true });
+    setTool('select');
+    refresh();
+    onError('');
+  }
+  function beginMove() {
+    if (area && !area.floating) editor.selection(layer, 'float', area.x, area.y, area.width, area.height);
+  }
+  function move(x: number, y: number) {
+    try {
+      beginMove();
+      editor.moveTo(x, y);
+      showFloating();
+    } catch (error) {
+      onError(messageOf(error));
+    }
+  }
+  function enabled(action: RegionAction) {
+    return !isDrawing && (action === 'paste' ? !!copySize : !!area && (!area.floating || isTransform(action)));
+  }
+  function region(action: RegionAction) {
+    if (active.current || composing.current) return;
+    try {
+      if (action === 'paste') {
+        if (!copySize || !frame.current || !canvas.current || !finish()) return;
+        const origin = pasteOrigin(
+          frame.current.getBoundingClientRect(),
+          canvas.current.getBoundingClientRect(),
+          size,
+          copySize,
+          area?.x ?? 0,
+          area?.y ?? 0,
+        );
+        editor.paste(layer, ...origin);
+        showFloating();
+      } else if (area) {
+        if (isTransform(action)) {
+          beginMove();
+          editor.transform(action);
+          return showFloating();
+        }
+        editor.selection(layer, action, area.x, area.y, area.width, area.height);
+        if (action === 'copy' || action === 'cut') setCopySize({ width: area.width, height: area.height });
+        setState(snapshot(editor));
+        refresh();
+      }
+      onError('');
+    } catch (error) {
+      onError(messageOf(error));
+    }
+  }
+
+  function finish() {
+    if (!area?.floating) return true;
+    try {
+      editor.commit();
+      setArea(undefined);
+      setState(snapshot(editor));
+      onError('');
+      return true;
+    } catch (error) {
+      onError(messageOf(error));
+      return false;
+    }
+  }
+
   function change(action: 'commit' | 'undo' | 'redo' | LayerAction | 'set' | 'append' | 'rename', targetLayer = layer) {
+    if (action === 'undo' && area?.floating) return cancel();
     if (action === 'commit') {
       active.current = null;
       setDrawing(false);
@@ -193,6 +331,7 @@ export function Workspace({ editor, size, onError }: Props) {
       if (action === 'undo' || action === 'redo') cancel();
       return;
     }
+    if (area?.floating && (!finish() || action === 'commit')) return;
     try {
       if (action === 'set' || action === 'append') applyColor(action);
       else if (action === 'rename') {
@@ -200,6 +339,7 @@ export function Workspace({ editor, size, onError }: Props) {
         editor.rename(layer, nameInput.current.value);
       } else if (action === 'commit' || action === 'undo' || action === 'redo') editor[action]();
       else editor.layer(targetLayer, action);
+      if (action === 'undo' || action === 'redo' || action === 'commit') setArea(undefined);
       const next = snapshot(editor);
       const retained = next.layers.findIndex((entry) => entry.id === selected.id);
       setLayer(action === 'add' ? layer + 1 : retained < 0 ? Math.max(0, layer - 1) : retained);
@@ -246,9 +386,44 @@ export function Workspace({ editor, size, onError }: Props) {
       if (event.type === 'pointerup') active.current = null;
       return;
     }
-    if (down && (target !== surface || event.button !== 0)) return;
+    if (down && ((!area?.floating && target !== surface) || event.button !== 0)) return;
     const { x, y } = cursor.current;
     try {
+      if (tool === 'select') {
+        if (!stroke) {
+          const inside = area && x >= area.x && x < area.x + area.width && y >= area.y && y < area.y + area.height;
+          if (area?.floating && !inside) return change('commit');
+          target.setPointerCapture(id);
+          active.current = inside
+            ? { kind: 'move', target, pointer: id, x: x - area.x, y: y - area.y }
+            : { kind: 'select', target, pointer: id, x, y };
+          setDrawing(true);
+          if (inside) return;
+        }
+        if (stroke?.kind === 'move') {
+          if (area && (x - stroke.x !== area.x || y - stroke.y !== area.y)) move(x - stroke.x, y - stroke.y);
+        } else {
+          const start = stroke ?? { x, y };
+          const endX = Math.max(0, Math.min(size - 1, x));
+          const endY = Math.max(0, Math.min(size - 1, y));
+          setArea({
+            x: Math.min(start.x, endX),
+            y: Math.min(start.y, endY),
+            width: Math.abs(start.x - endX) + 1,
+            height: Math.abs(start.y - endY) + 1,
+          });
+        }
+        if (event.type === 'pointerup') {
+          active.current = null;
+          setDrawing(false);
+        }
+        return;
+      }
+      if (!stroke && tool === 'picker') {
+        setColor(editor.pick(x, y));
+        onError('');
+        return;
+      }
       if (!stroke) {
         target.setPointerCapture(id);
         active.current = { kind: 'draw', target, pointer: id, x, y };
@@ -263,7 +438,7 @@ export function Workspace({ editor, size, onError }: Props) {
     } catch (error) {
       if (stroke && error instanceof Error && error.name === 'ResourceLimit') {
         if (event.type === 'pointerup') change('commit');
-      } else cancel();
+      } else if (active.current) cancel();
       onError(messageOf(error));
     }
   }
@@ -286,12 +461,22 @@ export function Workspace({ editor, size, onError }: Props) {
             Redo
           </button>
         </div>
-        {TOOLS.map(([name, label, key]) => (
-          <button key={name} aria-pressed={name === tool} onClick={() => selectTool(name)}>
-            {label}
-            <kbd aria-hidden="true">{key}</kbd>
-          </button>
-        ))}
+        <div className="tools">
+          {TOOLS.map(([name, label, key]) => (
+            <button key={name} aria-pressed={name === tool} onClick={() => selectTool(name)}>
+              {label}
+              <kbd aria-hidden="true">{key}</kbd>
+            </button>
+          ))}
+        </div>
+        <fieldset className="region-tools" disabled={isDrawing}>
+          <legend>Selection tools</legend>
+          {ACTIONS.map(([action, label]) => (
+            <button key={action} disabled={!enabled(action)} onClick={() => region(action)}>
+              {label}
+            </button>
+          ))}
+        </fieldset>
         <fieldset disabled={isDrawing}>
           <legend>Palette</legend>
           <div className="palette" ref={palette}>
@@ -301,7 +486,9 @@ export function Workspace({ editor, size, onError }: Props) {
                 aria-label={`Color ${index}`}
                 aria-pressed={color === index}
                 style={{ backgroundColor: '#' + entry }}
-                onClick={() => setColor(index)}
+                onClick={() => {
+                  if (finish()) setColor(index);
+                }}
               />
             ))}
           </div>
@@ -345,6 +532,19 @@ export function Workspace({ editor, size, onError }: Props) {
             style={{ ...placement, backgroundSize: `${view.zoom}px ${view.zoom}px` }}
           />
         )}
+        {area && (
+          <div className="selection-plane" style={placement}>
+            <div
+              aria-label="Selection"
+              style={{
+                left: area.x * view.zoom,
+                top: area.y * view.zoom,
+                width: area.width * view.zoom,
+                height: area.height * view.zoom,
+              }}
+            />
+          </div>
+        )}
       </section>
       <aside>
         <fieldset disabled={isDrawing}>
@@ -353,7 +553,13 @@ export function Workspace({ editor, size, onError }: Props) {
             {layers
               .map((entry, index) => (
                 <div key={entry.id}>
-                  <button aria-pressed={layer === index} onClick={() => setLayer(index)} title={entry.name}>
+                  <button
+                    aria-pressed={layer === index}
+                    onClick={() => {
+                      if (finish()) setLayer(index);
+                    }}
+                    title={entry.name}
+                  >
                     {entry.name}
                   </button>
                   <button
@@ -405,11 +611,16 @@ export function Workspace({ editor, size, onError }: Props) {
         </fieldset>
       </aside>
       <footer>
+        {area?.floating && <span>Enter to apply · Esc to cancel</span>}
         <span ref={pixel} aria-label="Pixel" />
         <span aria-label="Zoom">{view.zoom}×</span>
       </footer>
     </div>
   );
+}
+
+function isTransform(action: RegionAction) {
+  return action === 'flipX' || action === 'flipY' || action === 'rotateRight';
 }
 
 function reveal(list: HTMLElement | null, index: number) {

@@ -201,3 +201,129 @@ it('REQ-010 and REQ-031 reject invalid layer positions and RGBA bytes without ch
     editor.free();
   }
 });
+
+it('REQ-004 floats a copied block beyond the image and redraws only changed pixels until one commit', () => {
+  const e = new WasmEditor('Test', 4, 1, PALETTE);
+  try {
+    e.begin(0, 'pencil', 1, 0, 1);
+    e.commit();
+    e.takeDirty();
+    e.selection(0, 'copy', 0, 0, 2, 1);
+    e.paste(0, -1, 0);
+    expect(e.takeDirty()).toEqual(new Uint32Array([0, 0, 1, 1]));
+    e.moveTo(2, 0);
+    expect(e.takeDirty()).toEqual(new Uint32Array([0, 0, 4, 1]));
+    expect(e.rgba(3, 0, 1, 1)).toEqual(PALETTE.slice(4));
+    expect(e.revision()).toBe(1n);
+    e.commit();
+    expect(e.pick(3, 0)).toBe(1);
+    e.undo();
+    expect(e.pick(3, 0)).toBe(0);
+  } finally {
+    e.free();
+  }
+});
+
+it('REQ-004 transforms the full floating selection before clipping and restores both ends on undo', () => {
+  const e = new WasmEditor('Test', 4, 2, PALETTE);
+  try {
+    e.begin(0, 'pencil', 0, 0, 1);
+    e.commit();
+    e.selection(0, 'float', 0, 0, 2, 1);
+    e.transform('flipX');
+    e.moveTo(-1, 0);
+    e.transform('rotateRight');
+    expect(e.bounds()).toEqual(new Int32Array([-1, 0, 1, 2]));
+    e.moveTo(3, 0);
+    expect(e.rgba(3, 1, 1, 1)).toEqual(PALETTE.slice(4));
+    e.transform('flipY');
+    e.commit();
+    expect([e.pick(0, 0), e.pick(3, 0)]).toEqual([0, 1]);
+    e.undo();
+    expect([e.pick(0, 0), e.pick(3, 0)]).toEqual([1, 0]);
+  } finally {
+    e.free();
+  }
+});
+
+it('REQ-004 preserves the clipboard and project when cut is rejected and replaces it on success', () => {
+  const e = new WasmEditor('Test', 2, 1, PALETTE);
+  try {
+    e.begin(0, 'pencil', 0, 0, 1);
+    e.commit();
+    e.selection(0, 'copy', 0, 0, 1, 1);
+    for (const [action, name] of [
+      ['lock', 'LayerLocked'],
+      ['visibility', 'LayerHidden'],
+    ]) {
+      e.layer(0, action);
+      e.selection(0, 'copy', 0, 0, 1, 1);
+      const before = snapshot(e);
+      for (const op of ['cut', 'clear', 'float'])
+        expect(() => e.selection(0, op, 1, 0, 1, 1)).toThrow(expect.objectContaining({ name }));
+      expect(() => e.paste(0, 1, 0)).toThrow(expect.objectContaining({ name }));
+      expect(snapshot(e)).toEqual(before);
+      e.layer(0, action);
+    }
+    e.paste(0, 1, 0);
+    e.commit();
+    expect(e.pick(1, 0)).toBe(1);
+    e.selection(0, 'clear', 1, 0, 1, 1);
+    e.selection(0, 'cut', 0, 0, 1, 1);
+    expect(e.pick(0, 0)).toBe(0);
+    e.paste(0, 1, 0);
+    e.commit();
+    expect(e.pick(1, 0)).toBe(1);
+  } finally {
+    e.free();
+  }
+});
+
+it('REQ-004 checks unsigned source rectangles and signed origins before replacing a preview', () => {
+  const e = new WasmEditor('Test', 2, 1, PALETTE);
+  try {
+    e.begin(0, 'pencil', 0, 0, 1);
+    e.commit();
+    e.selection(0, 'copy', 0, 0, 1, 1);
+    e.paste(0, 1, 0);
+    const before = snapshot(e);
+    for (const bad of [NaN, 0.5, -(2 ** 31) - 1, 2 ** 31, Infinity]) {
+      expect(() => e.moveTo(bad, 0)).toThrow(expect.objectContaining({ name: 'InvalidNumber' }));
+      expect(() => e.paste(0, 0, bad)).toThrow(expect.objectContaining({ name: 'InvalidNumber' }));
+    }
+    for (const bad of [NaN, -1, 0.5, 2 ** 32]) {
+      expect(() => e.selection(0, 'copy', bad, 0, 1, 1)).toThrow(expect.objectContaining({ name: 'InvalidNumber' }));
+      expect(() => e.pick(0, bad)).toThrow(expect.objectContaining({ name: 'InvalidNumber' }));
+    }
+    expect(() => e.selection(0, 'copy', 0, 0, 0, 1)).toThrow(expect.objectContaining({ name: 'InvalidDimensions' }));
+    expect(() => e.selection(0, 'float', 1, 0, 2, 1)).toThrow(expect.objectContaining({ name: 'OutsideImage' }));
+    expect(snapshot(e)).toEqual(before);
+    expect(e.bounds()).toEqual(new Int32Array([1, 0, 1, 1]));
+    expect(e.rgba(1, 0, 1, 1)).toEqual(PALETTE.slice(4));
+    e.moveTo(-(2 ** 31), 2 ** 31 - 1);
+    e.cancel();
+    expect(e.pick(1, 0)).toBe(0);
+  } finally {
+    e.free();
+  }
+});
+
+it('REQ-004 rejects the whole paste even when the undone palette entry would be clipped', () => {
+  const e = new WasmEditor('Test', 2, 1, PALETTE);
+  try {
+    e.begin(0, 'pencil', 0, 0, 1);
+    e.commit();
+    e.appendColor(1, 2, 3, 255);
+    e.begin(0, 'pencil', 1, 0, 2);
+    e.commit();
+    e.selection(0, 'copy', 0, 0, 2, 1);
+    e.undo();
+    e.undo();
+    const before = snapshot(e);
+    expect(() => e.paste(0, 1, 0)).toThrow(expect.objectContaining({ name: 'IndexOutsidePalette' }));
+    expect(snapshot(e)).toEqual(before);
+    expect(e.rgba(1, 0, 1, 1)).toEqual(new Uint8Array(4));
+  } finally {
+    e.free();
+  }
+});

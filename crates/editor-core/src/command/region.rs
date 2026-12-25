@@ -106,7 +106,11 @@ impl Block {
         }
     }
 
-    fn height(&self) -> u32 {
+    pub const fn width(&self) -> u32 {
+        self.width
+    }
+
+    pub fn height(&self) -> u32 {
         self.pixels.len() as u32 / self.width
     }
 }
@@ -276,10 +280,12 @@ mod tests {
         let (mut e, rect, mut block) = pattern();
         let before = e.project.clone();
         let history = e.history.clone();
-        let first = e.preview(0, Region::Move(rect, (-2, 0), &block)).expect("partially clipped");
+        e.preview(0, Region::Move(rect, (-2, 0), &block)).expect("partially clipped");
+        let first = e.rgba(e.project().rect()).expect("preview pixels");
         assert_eq!(first, [[3; 4], [0; 4], [0; 4], [5; 4], [0; 4], [0; 4], [6; 4], [6; 4], [6; 4]].concat(), "negative destination");
         block.transform(Transform::RotateRight);
-        let second = e.preview(0, Region::Move(rect, (0, 0), &block)).expect("rotate full copy");
+        e.preview(0, Region::Move(rect, (0, 0), &block)).expect("rotate full copy");
+        let second = e.rgba(e.project().rect()).expect("preview pixels");
         assert_eq!(second, [[4; 4], [1; 4], [0; 4], [0; 4], [2; 4], [0; 4], [5; 4], [3; 4], [6; 4]].concat(), "recomputed from the full block");
         assert_eq!(e.project(), &before, "only committed pixels");
         assert_eq!(e.history, history, "no preview history");
@@ -359,7 +365,8 @@ mod tests {
             assert_eq!(e.commit().revision, 3, "no change at {at:?}");
             assert_eq!(e.history, history, "keep redo at {at:?}");
         }
-        assert_eq!(e.preview(0, Region::Move(rect, (i32::MAX, i32::MIN), &block)), Ok(vec![0; 4]), "clear only");
+        e.preview(0, Region::Move(rect, (i32::MAX, i32::MIN), &block)).expect("move");
+        assert_eq!(e.rgba(e.project().rect()), Ok(vec![0; 4]), "clear only");
         assert_eq!(e.commit().revision, 4, "one removal");
         assert_eq!(e.project().pixels(0).expect("row"), [0], "cleared");
         e.undo().expect("undo removal");
@@ -416,7 +423,8 @@ mod tests {
         e.apply(Edit::Draw(1, &[Command::point((0, 0), 2)])).expect("translucent top");
         let rect = Rect { x: 0, y: 0, width: 1, height: 1 };
         let block = e.project().copy(1, rect).expect("top pixel");
-        let image = e.preview(1, Region::Move(rect, (1, 0), &block)).expect("move on top");
+        e.preview(1, Region::Move(rect, (1, 0), &block)).expect("move on top");
+        let image = e.rgba(e.project().rect()).expect("preview pixels");
         assert_eq!(image, [10, 20, 30, 255, 60, 70, 80, 255], "visible composite");
         e.commit();
         assert_eq!(e.project().pixels(0).expect("bottom"), [1, 1], "untouched");

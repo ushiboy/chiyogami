@@ -36,6 +36,11 @@ function button(name: string) {
   return screen.getByRole('button', { name });
 }
 
+function selectionPosition() {
+  const { left, top } = screen.getByLabelText('Selection').style;
+  return [left, top];
+}
+
 function layerOrder() {
   return screen.getAllByRole('button', { name: /^Layer \d/ }).map((entry) => entry.textContent);
 }
@@ -630,4 +635,186 @@ it('REQ-010 keeps focus after Enter renames a layer and follows undo and redo in
   expect(field).toHaveProperty('value', 'Layer 1');
   fireEvent.click(button('Redo'));
   expect(field).toHaveProperty('value', 'Sky');
+});
+
+it('REQ-007 picks a visible pixel on a locked layer without adding history', async () => {
+  const { canvas } = await workspace();
+  fireEvent.click(button('Color 2'));
+  fireEvent.pointerDown(canvas, { pointerId: 1, button: 0, clientX: 15, clientY: 25 });
+  fireEvent.pointerUp(canvas, { pointerId: 1, clientX: 15, clientY: 25 });
+  fireEvent.click(button('Locked — Layer 1'));
+  fireEvent.click(button('Color 1'));
+  fireEvent.keyDown(document, { key: 'o' });
+  fireEvent.pointerDown(canvas, { pointerId: 2, button: 0, clientX: 15, clientY: 25 });
+  expect(button('Color 2').getAttribute('aria-pressed')).toBe('true');
+  fireEvent.click(button('Undo'));
+  expect(button('Locked — Layer 1').getAttribute('aria-pressed')).toBe('false');
+});
+
+it('REQ-004 and REQ-009 show a clipped reverse selection at the current zoom without history', async () => {
+  const { canvas } = await workspace();
+  fireEvent.keyDown(document, { key: 'r' });
+  fireEvent.pointerDown(canvas, { pointerId: 1, button: 0, clientX: 35, clientY: 35 });
+  fireEvent.pointerUp(canvas, { pointerId: 1, clientX: -5, clientY: 0 });
+  const box = screen.getByLabelText('Selection');
+  expect([box.style.width, box.style.height]).toEqual(['48px', '32px']);
+  fireEvent.keyDown(document, { key: '1' });
+  expect(box.style.width).toBe('3px');
+  fireEvent.keyDown(document, { key: 'a', ctrlKey: true });
+  expect(box.style.height).toBe('32px');
+  fireEvent.keyDown(document, { key: 'Escape' });
+  expect(screen.queryByLabelText('Selection')).toBeNull();
+  expect(button('Undo')).toHaveProperty('disabled', true);
+});
+
+it('REQ-004 cuts one pixel, pastes it at the selection, nudges it and commits once', async () => {
+  const { canvas, draw } = await workspace();
+  const point = { pointerId: 1, button: 0, clientX: 15, clientY: 25 };
+  fireEvent.pointerDown(canvas, point);
+  fireEvent.pointerUp(canvas, point);
+  fireEvent.click(button('Select'));
+  fireEvent.pointerDown(canvas, point);
+  fireEvent.pointerUp(canvas, point);
+  expect(button('Paste')).toHaveProperty('disabled', true);
+  fireEvent.keyDown(document, { key: 'x', metaKey: true });
+  expect(draw).toHaveBeenLastCalledWith(expect.objectContaining({ data: new Uint8ClampedArray(4) }), 0, 0);
+  fireEvent.keyDown(document, { key: 'v', ctrlKey: true });
+  fireEvent.keyDown(document, { key: 'ArrowRight' });
+  fireEvent.keyDown(document, { key: 'Enter' });
+  expect(screen.queryByLabelText('Selection')).toBeNull();
+  fireEvent.click(button('Undo'));
+  expect(draw).toHaveBeenLastCalledWith(expect.objectContaining({ data: new Uint8ClampedArray(4) }), 1, 0);
+  fireEvent.click(button('Undo'));
+  expect(draw).toHaveBeenLastCalledWith(
+    expect.objectContaining({ data: new Uint8ClampedArray([24, 24, 24, 255]) }),
+    0,
+    0,
+  );
+});
+
+it('REQ-004 moves the original rectangle beyond the canvas, transforms it and restores it on Escape or Undo', async () => {
+  const { canvas, draw } = await workspace();
+  const point = { pointerId: 1, button: 0, clientX: 15, clientY: 25 };
+  fireEvent.pointerDown(canvas, point);
+  fireEvent.pointerUp(canvas, point);
+  fireEvent.click(button('Select'));
+  fireEvent.pointerDown(canvas, point);
+  fireEvent.pointerUp(canvas, { ...point, clientX: 25 });
+  fireEvent.pointerDown(canvas, point);
+  fireEvent.pointerMove(canvas, { ...point, clientX: 5 });
+  fireEvent.pointerUp(canvas, { ...point, clientX: 5 });
+  expect(screen.getByLabelText('Selection').style.left).toBe('-16px');
+  fireEvent.click(button('Flip horizontal'));
+  fireEvent.click(button('Rotate'));
+  fireEvent.click(button('Flip vertical'));
+  expect(screen.getByLabelText('Selection').style.height).toBe('32px');
+  fireEvent.click(button('Undo'));
+  expect(screen.queryByLabelText('Selection')).toBeNull();
+  expect(button('Undo')).toHaveProperty('disabled', false);
+  fireEvent.keyDown(document, { key: 'a', ctrlKey: true });
+  fireEvent.click(button('Copy'));
+  fireEvent.click(button('Paste'));
+  fireEvent.keyDown(document, { key: 'ArrowRight' });
+  fireEvent.keyDown(document, { key: 'Escape' });
+  expect(draw).toHaveBeenLastCalledWith(expect.objectContaining({ data: new Uint8ClampedArray(4) }), 1, 0);
+  expect(screen.queryByLabelText('Selection')).toBeNull();
+});
+
+it('REQ-004 commits before switching tools or layers and blocks the next action on a failed commit', async () => {
+  const { canvas } = await workspace();
+  const point = { pointerId: 1, button: 0, clientX: 15, clientY: 25 };
+  fireEvent.pointerDown(canvas, point);
+  fireEvent.pointerUp(canvas, point);
+  fireEvent.click(button('Add layer'));
+  fireEvent.click(button('Layer 1'));
+  fireEvent.keyDown(document, { key: 'a', ctrlKey: true });
+  fireEvent.click(button('Flip horizontal'));
+  const commit = vi.spyOn(core.WasmEditor.prototype, 'commit').mockImplementationOnce(() => {
+    throw new Error('Commit rejected');
+  });
+  fireEvent.click(button('Layer 2'));
+  expect(screen.getByRole('alert').textContent).toContain('Commit rejected');
+  expect(button('Layer 1').getAttribute('aria-pressed')).toBe('true');
+  expect(screen.getByLabelText('Selection')).toBeDefined();
+  fireEvent.click(button('Layer 2'));
+  expect(screen.queryByLabelText('Selection')).toBeNull();
+  fireEvent.keyDown(document, { key: 'a', ctrlKey: true });
+  fireEvent.click(button('Rotate'));
+  fireEvent.keyDown(document, { key: 'n' });
+  expect(commit).toHaveBeenCalledTimes(3);
+  expect(button('Pencil').getAttribute('aria-pressed')).toBe('true');
+  expect(screen.queryByLabelText('Selection')).toBeNull();
+});
+
+it('REQ-004 keeps native editing, page copy and IME shortcuts out of region actions', async () => {
+  const { canvas } = await workspace();
+  fireEvent.keyDown(document, { key: 'a', ctrlKey: true });
+  const name = screen.getByLabelText('Layer name');
+  name.focus();
+  for (const key of ['a', 'c', 'v', 'x', 'Delete'])
+    expect(fireEvent.keyDown(name, { key, ctrlKey: key !== 'Delete' })).toBe(true);
+  name.blur();
+  const selection = document.getSelection();
+  selection?.selectAllChildren(button('Copy'));
+  expect(fireEvent.keyDown(document, { key: 'c', ctrlKey: true })).toBe(true);
+  selection?.removeAllRanges();
+  fireEvent.compositionStart(name);
+  expect(fireEvent.keyDown(document, { key: 'c', ctrlKey: true })).toBe(true);
+  fireEvent.compositionEnd(name);
+  expect(button('Paste')).toHaveProperty('disabled', true);
+  fireEvent.keyDown(document, { key: 'c', ctrlKey: true });
+  fireEvent.keyDown(document, { key: 'v', metaKey: true });
+  fireEvent.keyDown(document, { key: 'ArrowLeft' });
+  fireEvent.pointerDown(canvas, { pointerId: 1, button: 0, clientX: 325, clientY: 25 });
+  expect(screen.queryByLabelText('Selection')).toBeNull();
+  expect(button('Undo')).toHaveProperty('disabled', true);
+});
+
+it('REQ-004 leaves a click inside a selection available for copy until the pointer actually moves', async () => {
+  const { canvas } = await workspace();
+  fireEvent.keyDown(document, { key: 'a', ctrlKey: true });
+  const point = { pointerId: 1, button: 0, clientX: 15, clientY: 25 };
+  fireEvent.pointerDown(canvas, point);
+  fireEvent.pointerUp(canvas, point);
+  expect(button('Copy')).toHaveProperty('disabled', false);
+  fireEvent.click(button('Locked — Layer 1'));
+  fireEvent.pointerDown(canvas, point);
+  fireEvent.pointerMove(canvas, { ...point, clientX: 25 });
+  fireEvent.pointerUp(canvas, { ...point, clientX: 25 });
+  expect(screen.getByRole('alert').textContent).toMatch(/locked/);
+  expect(screen.getByLabelText('Selection').style.left).toBe('0px');
+  fireEvent.click(button('Copy'));
+  expect(button('Paste')).toHaveProperty('disabled', false);
+});
+
+it('REQ-004 leaves Enter to the focused button while a selection floats', async () => {
+  await workspace();
+  fireEvent.keyDown(document, { key: 'a', ctrlKey: true });
+  fireEvent.click(button('Rotate'));
+  const rotate = button('Rotate');
+  rotate.focus();
+  expect(fireEvent.keyDown(rotate, { key: 'Enter' })).toBe(true);
+  expect(screen.getByLabelText('Selection')).toBeDefined();
+  rotate.blur();
+  expect(fireEvent.keyDown(document, { key: 'Enter' })).toBe(false);
+  expect(screen.queryByLabelText('Selection')).toBeNull();
+});
+
+it('REQ-004 and REQ-009 center an invisible paste in the visible image and preserve visible placement', async () => {
+  const { canvas } = await viewport();
+  const start = { pointerId: 1, button: 0, clientX: 125, clientY: 105 };
+  fireEvent.click(button('Select'));
+  fireEvent.pointerDown(canvas, start);
+  fireEvent.pointerUp(canvas, { ...start, clientX: 141, clientY: 121 });
+  fireEvent.click(button('Copy'));
+  fireEvent.click(button('Paste'));
+  expect(selectionPosition()).toEqual(['16px', '0px']);
+  fireEvent.keyDown(document, { key: 'ArrowUp' });
+  fireEvent.keyDown(document, { key: 'ArrowUp' });
+  fireEvent.click(button('Paste'));
+  expect(selectionPosition()).toEqual(['240px', '240px']);
+  fireEvent.keyDown(document, { key: 'Escape' });
+  fireEvent.keyDown(document, { key: '+' });
+  fireEvent.click(button('Paste'));
+  expect(selectionPosition()).toEqual(['360px', '360px']);
 });
