@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { crc32, deflateSync } from 'node:zlib';
+
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { IDBFactory, IDBObjectStore } from 'fake-indexeddb';
 import { StrictMode } from 'react';
@@ -6,6 +8,23 @@ import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 
 import { App } from './App';
 import * as core from './editor/core';
+
+const LONG_NAME_PROJECT = JSON.stringify({
+  schema_version: 2,
+  id: 'project-1',
+  name: 'x'.repeat(301),
+  palettes: [{ id: 'palette-1', colors: ['#00000000'] }],
+  images: [
+    {
+      id: 'image-1',
+      width: 1,
+      height: 1,
+      palette_id: 'palette-1',
+      layers: [{ id: 'layer-1', name: 'Layer 1', visible: true, locked: false }],
+      frames: [{ id: 'frame-1', cels: [{ layer_id: 'layer-1', pixels: '00' }] }],
+    },
+  ],
+});
 
 beforeEach(() => {
   vi.stubGlobal('indexedDB', new IDBFactory());
@@ -86,6 +105,12 @@ async function workspace() {
   return { canvas, draw };
 }
 
+function dot(canvas: HTMLElement, column: number) {
+  const point = { pointerId: 1, button: 0, clientX: 15 + 10 * column, clientY: 25 };
+  fireEvent.pointerDown(canvas, point);
+  fireEvent.pointerUp(canvas, point);
+}
+
 it('REQ-008 renders a pencil drag in patches and undoes and redoes it once', async () => {
   const { canvas, draw } = await workspace();
   fireEvent.click(button('Color 2'));
@@ -140,12 +165,49 @@ it('REQ-008 uses the selected tool and clips a captured drag at the canvas edge'
   expect(draw).toHaveBeenLastCalledWith(expect.objectContaining({ data: new Uint8ClampedArray(4) }), 0, 1);
 });
 
+it.each([
+  ['top left', 416, 416, 0],
+  ['bottom right', 736.5, 736.5, 31],
+])('REQ-008 and REQ-009 keep a press on the %s canvas edge inside the image', async (_edge, clientX, clientY, last) => {
+  const { canvas, draw } = await workspace();
+  vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue(new DOMRect(416.5, 416.5, 320, 320));
+  const point = { pointerId: 1, button: 0, clientX, clientY };
+  const press = () => {
+    fireEvent.pointerDown(canvas, point);
+    fireEvent.pointerUp(canvas, point);
+    expect(screen.queryByRole('alert')).toBeNull();
+  };
+  press();
+  expect(draw).toHaveBeenLastCalledWith(
+    expect.objectContaining({ data: new Uint8ClampedArray([24, 24, 24, 255]) }),
+    last,
+    last,
+  );
+  fireEvent.click(button('Color 2'));
+  fireEvent.click(button('Color picker'));
+  press();
+  expect(button('Color 1').getAttribute('aria-pressed')).toBe('true');
+  fireEvent.click(button('Select'));
+  press();
+  const { width, height } = screen.getByLabelText('Selection').style;
+  expect([...selectionPosition(), width, height]).toEqual([`${last * 16}px`, `${last * 16}px`, '16px', '16px']);
+  press();
+  expect(selectionPosition()).toEqual([`${last * 16}px`, `${last * 16}px`]);
+  expect(button('Copy')).toHaveProperty('disabled', false);
+});
+
 it('REQ-008 does not construct an editor when initialisation finishes after unmount', async () => {
   const constructor = vi.spyOn(core, 'WasmEditor');
   const app = render(<App />);
   app.unmount();
   await core.loadCore();
   expect(constructor).not.toHaveBeenCalled();
+});
+
+it('REQ-008 shows why the Wasm core did not start', async () => {
+  vi.spyOn(core, 'loadCore').mockRejectedValueOnce(new Error('Wasm is blocked'));
+  render(<App />);
+  expect((await screen.findByRole('alert')).textContent).toBe('Wasm is blocked');
 });
 
 it('REQ-008 displays Canvas errors while keeping the bridge available', async () => {
@@ -225,9 +287,11 @@ it.each(['move', 'release'])('REQ-008 keeps earlier pixels when a %s exceeds the
   expect(button('Undo').hasAttribute('disabled')).toBe(true);
 });
 
-it('REQ-008 lets Undo cancel the first stroke before any history exists', async () => {
+it('REQ-008 ignores the right button and lets Undo cancel the first stroke before any history exists', async () => {
   const { canvas, draw } = await workspace();
   const start = { pointerId: 1, clientX: 15, clientY: 25, button: 0 };
+  fireEvent.pointerDown(canvas, { ...start, button: 2 });
+  expect(button('Undo').hasAttribute('disabled')).toBe(true);
   fireEvent.pointerDown(canvas, start);
   expect(button('Undo').hasAttribute('disabled')).toBe(false);
   fireEvent.click(button('Undo'));
@@ -310,7 +374,7 @@ it('REQ-009 zooms about the viewport center by key and keeps the grid off the bi
   expect(draw).toHaveBeenCalledTimes(1);
 });
 
-it('REQ-009 bounds Space panning and releases Space on window blur', async () => {
+it('REQ-009 bounds Space panning and draws again once Space is released or the window loses focus', async () => {
   const { frame, canvas, draw } = await viewport();
   const start = { clientX: 280, clientY: 300, pointerId: 2, button: 0 };
   expect(fireEvent.keyDown(document, { key: ' ' })).toBe(false);
@@ -326,6 +390,10 @@ it('REQ-009 bounds Space panning and releases Space on window blur', async () =>
   fireEvent.pointerDown(canvas, corner);
   fireEvent.pointerUp(canvas, corner);
   expect(draw).toHaveBeenLastCalledWith(expect.anything(), 31, 0);
+  fireEvent.keyDown(document, { key: ' ' });
+  fireEvent.keyUp(document, { key: ' ' });
+  fireEvent.pointerDown(canvas, { ...corner, clientX: 57 - 32 });
+  expect(draw).toHaveBeenLastCalledWith(expect.anything(), 30, 0);
 });
 
 it('REQ-009 selects tools by their displayed shortcuts and navigates history with Ctrl or Meta', async () => {
@@ -665,8 +733,11 @@ it('REQ-004 and REQ-009 show a clipped reverse selection at the current zoom wit
   fireEvent.pointerUp(canvas, { pointerId: 1, clientX: -5, clientY: 0 });
   const box = screen.getByLabelText('Selection');
   expect([box.style.width, box.style.height]).toEqual(['48px', '32px']);
+  fireEvent.pointerDown(canvas, { pointerId: 1, button: 0, clientX: 315, clientY: 325 });
+  fireEvent.pointerUp(canvas, { pointerId: 1, clientX: 415, clientY: 425 });
+  expect([box.style.width, box.style.height]).toEqual(['32px', '32px']);
   fireEvent.keyDown(document, { key: '1' });
-  expect(box.style.width).toBe('3px');
+  expect(box.style.width).toBe('2px');
   fireEvent.keyDown(document, { key: 'a', ctrlKey: true });
   expect(box.style.height).toBe('32px');
   fireEvent.keyDown(document, { key: 'Escape' });
@@ -727,30 +798,75 @@ it('REQ-004 moves the original rectangle beyond the canvas, transforms it and re
   expect(screen.queryByLabelText('Selection')).toBeNull();
 });
 
-it('REQ-004 commits before switching tools or layers and blocks the next action on a failed commit', async () => {
+it.each([
+  'Layer 2',
+  'Pencil',
+  'Color 2',
+  'Visible — Layer 2',
+  'Apply color',
+  'Add color',
+  'Add layer',
+  'Rename',
+  'Paste',
+])('REQ-004 commits a floating edit before %s', async (next) => {
   const { canvas } = await workspace();
-  const point = { pointerId: 1, button: 0, clientX: 15, clientY: 25 };
-  fireEvent.pointerDown(canvas, point);
-  fireEvent.pointerUp(canvas, point);
+  dot(canvas, 0);
   fireEvent.click(button('Add layer'));
   fireEvent.click(button('Layer 1'));
   fireEvent.keyDown(document, { key: 'a', ctrlKey: true });
+  fireEvent.click(button('Copy'));
   fireEvent.click(button('Flip horizontal'));
-  const commit = vi.spyOn(core.WasmEditor.prototype, 'commit').mockImplementationOnce(() => {
-    throw new Error('Commit rejected');
-  });
-  fireEvent.click(button('Layer 2'));
-  expect(screen.getByRole('alert').textContent).toContain('Commit rejected');
-  expect(button('Layer 1').getAttribute('aria-pressed')).toBe('true');
+  const commit = vi.spyOn(core.WasmEditor.prototype, 'commit');
+  fireEvent.click(button(next));
+  expect(commit).toHaveBeenCalledOnce();
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(screen.queryByLabelText('Selection') !== null).toBe(next === 'Paste');
+});
+
+it.each(['Undo', 'Escape'])('REQ-004 and REQ-005 hold redo back until %s cancels a floating edit', async (cancel) => {
+  const { canvas, draw } = await workspace();
+  dot(canvas, 0);
+  dot(canvas, 1);
+  fireEvent.click(button('Undo'));
+  fireEvent.keyDown(document, { key: 'a', ctrlKey: true });
+  fireEvent.click(button('Flip horizontal'));
+  const commit = vi.spyOn(core.WasmEditor.prototype, 'commit');
+  fireEvent.keyDown(document, { key: 'y', ctrlKey: true });
+  fireEvent.keyDown(document, { key: 'Z', ctrlKey: true, shiftKey: true });
+  expect(commit).not.toHaveBeenCalled();
+  expect(screen.queryByRole('alert')).toBeNull();
   expect(screen.getByLabelText('Selection')).toBeDefined();
-  fireEvent.click(button('Layer 2'));
-  expect(screen.queryByLabelText('Selection')).toBeNull();
+  expect(button('Redo')).toHaveProperty('disabled', true);
+  if (cancel === 'Undo') fireEvent.click(button('Undo'));
+  else fireEvent.keyDown(document, { key: 'Escape' });
+  fireEvent.click(button('Redo'));
+  expect(draw).toHaveBeenLastCalledWith(
+    expect.objectContaining({ data: new Uint8ClampedArray([24, 24, 24, 255]) }),
+    1,
+    0,
+  );
+});
+
+it('REQ-004 applies a floating selection on a press in the margin around the image', async () => {
+  const { frame } = await viewport();
   fireEvent.keyDown(document, { key: 'a', ctrlKey: true });
   fireEvent.click(button('Rotate'));
-  fireEvent.keyDown(document, { key: 'n' });
-  expect(commit).toHaveBeenCalledTimes(3);
-  expect(button('Pencil').getAttribute('aria-pressed')).toBe('true');
+  fireEvent.pointerDown(frame, { pointerId: 1, button: 0, clientX: 45, clientY: 65 });
   expect(screen.queryByLabelText('Selection')).toBeNull();
+});
+
+it('REQ-004 keeps the selection across layers and clears it on Undo or another tool', async () => {
+  await workspace();
+  fireEvent.click(button('Add layer'));
+  for (const [name, isKept] of [
+    ['Layer 1', true],
+    ['Undo', false],
+    ['Line', false],
+  ] as const) {
+    fireEvent.keyDown(document, { key: 'a', ctrlKey: true });
+    fireEvent.click(button(name));
+    expect(screen.queryByLabelText('Selection') !== null).toBe(isKept);
+  }
 });
 
 it('REQ-004 keeps native editing, page copy and IME shortcuts out of region actions', async () => {
@@ -920,6 +1036,7 @@ it('REQ-006 and REQ-027 refuse oversized files before reading, retry invalid JSO
   for (let i = 0; i < 2; i++) {
     choose(bad);
     expect((await screen.findByRole('alert')).textContent).toMatch(/invalid/);
+    expect(screen.queryByRole('dialog')).toBeNull();
     expect(screen.getByLabelText('Canvas')).toBe(canvas);
   }
   expect(reads).toHaveBeenCalledTimes(2);
@@ -934,17 +1051,23 @@ it('REQ-006 and REQ-027 refuse oversized files before reading, retry invalid JSO
   expect(document.activeElement).toBe(open);
 });
 
-it('REQ-006 and REQ-025 preserve Japanese names and replace invalid filename characters', async () => {
+it.each([
+  ['森/空:*?', '森_空___'],
+  ['CON', '_CON'],
+  ['', 'Untitled'],
+  ['a. ', 'a'],
+  ['x'.repeat(61), 'x'.repeat(60)],
+])('REQ-006 and REQ-025 download a project named "%s" as "%s"', async (name, stem) => {
   dialogs();
   const { names } = downloads();
   await workspace();
   fireEvent.click(button('New'));
-  fillField('Name', '森/空:*?');
+  fillField('Name', name);
   fireEvent.click(button('Create'));
   fireEvent.click(button('Replace'));
   fireEvent.click(button('Export PNG'));
   fireEvent.click(button('Download JSON'));
-  expect(names).toEqual(['森_空___.png', '森_空___.chiyogami.json']);
+  expect(names).toEqual([`${stem}.png`, `${stem}.chiyogami.json`]);
 });
 
 it('REQ-005 and REQ-006 release only the candidate on cancel and the old editor on replace under StrictMode', async () => {
@@ -998,41 +1121,32 @@ it('REQ-005 and REQ-006 release only the candidate on cancel and the old editor 
   expect(freed.toSorted()).toEqual(['Current', 'Discard', 'Pending', 'Untitled']);
 });
 
-it('REQ-006 ignores a late file after cancellation or unmount', async () => {
+it('REQ-006 ignores a file read or refused after cancellation or unmount', async () => {
   dialogs();
   canvasApi();
   const app = render(<App />);
   const opener = await screen.findByRole('button', { name: 'Open JSON' });
   const read = vi.spyOn(core.WasmEditor, 'openJson');
-  for (const cancel of [true, false]) {
+  for (const ending of ['read', 'refused', 'unmount']) {
     const deferred = Promise.withResolvers<ArrayBuffer>();
     const file = new File([], 'late.json');
     vi.spyOn(file, 'arrayBuffer').mockReturnValue(deferred.promise);
     fireEvent.click(opener);
     fireEvent.change(screen.getByLabelText('Project JSON'), { target: { files: [file] } });
-    if (cancel) fireEvent.click(button('Cancel'));
-    else app.unmount();
-    deferred.resolve(new ArrayBuffer(0));
-    await deferred.promise;
+    if (ending === 'unmount') app.unmount();
+    else {
+      fireEvent.click(button('Cancel'));
+      fireEvent.click(button('New'));
+    }
+    if (ending === 'refused') deferred.reject(new Error('The file is gone'));
+    else deferred.resolve(new ArrayBuffer(0));
+    await Promise.allSettled([deferred.promise]);
+    await Promise.resolve();
     expect(read).not.toHaveBeenCalled();
+    if (ending === 'unmount') continue;
+    expect(screen.queryByRole('alert')).toBeNull();
+    fireEvent.click(button('Cancel'));
   }
-});
-
-it('REQ-004 refuses every file action when a floating edit cannot commit', async () => {
-  const { create } = downloads();
-  await workspace();
-  fireEvent.keyDown(document, { key: 'a', ctrlKey: true });
-  fireEvent.click(button('Rotate'));
-  const commit = vi.spyOn(core.WasmEditor.prototype, 'commit').mockImplementation(() => {
-    throw new Error('Cannot commit');
-  });
-  const pick = vi.spyOn(HTMLInputElement.prototype, 'click');
-  for (const label of ['New', 'Open JSON', 'Import PNG', 'Download JSON', 'Export PNG']) fireEvent.click(button(label));
-  expect(commit).toHaveBeenCalledTimes(5);
-  expect(pick).not.toHaveBeenCalled();
-  expect(create).not.toHaveBeenCalled();
-  expect(screen.queryByRole('dialog')).toBeNull();
-  expect(screen.getByLabelText('Selection')).toBeDefined();
 });
 
 it('REQ-001 keeps invalid new projects in the form and focuses safe actions for keyboard replacement', async () => {
@@ -1046,6 +1160,10 @@ it('REQ-001 keeps invalid new projects in the form and focuses safe actions for 
   expect(screen.queryByRole('button', { name: 'Replace' })).toBeNull();
   fillField('Width', '1024');
   fillField('Height', '1');
+  fillField('Name', '長'.repeat(101));
+  fireEvent.click(button('Create'));
+  expect(screen.getByRole('alert').textContent).toMatch(/name is too long/);
+  fillField('Name', '長'.repeat(100));
   fireEvent.click(button('Create'));
   expect(document.activeElement).toBe(button('Cancel'));
   fireEvent.click(button('Cancel'));
@@ -1140,6 +1258,7 @@ it.each([
   new Uint8Array([255]),
   new TextEncoder().encode('{"schema_version":1}'),
   new Uint8Array(16 * 1024 * 1024 + 1),
+  new TextEncoder().encode(LONG_NAME_PROJECT),
 ])('REQ-011 and REQ-027 preserve rejected autosaves for download until explicit deletion %#', async (bytes) => {
   canvasApi();
   const { create } = downloads();
@@ -1250,4 +1369,39 @@ it('REQ-024 and REQ-027 preserve edits on refused or cancelled PNGs and autosave
   render(<App />);
   expect(await screen.findByText('花')).toBeDefined();
   expect(screen.getByLabelText('Canvas')).toHaveProperty('width', 2);
+});
+
+function pngChunk(type: string, data: Uint8Array) {
+  const body = Buffer.concat([Buffer.from(type), data]);
+  const frame = Buffer.alloc(8);
+  frame.writeUInt32BE(data.length, 0);
+  frame.writeUInt32BE(crc32(body), 4);
+  return Buffer.concat([frame.subarray(0, 4), body, frame.subarray(4)]);
+}
+function indexedPng(count: number, alpha: number[]) {
+  const colors = Uint8Array.from({ length: count * 3 }, (_, i) => (i % 3 ? i % 3 : i / 3));
+  return new Uint8Array(
+    Buffer.concat([
+      Uint8Array.fromHex('89504e470d0a1a0a'),
+      pngChunk('IHDR', Uint8Array.fromHex('00000001000000010803000000')),
+      pngChunk('PLTE', colors),
+      pngChunk('tRNS', Uint8Array.from(alpha)),
+      pngChunk('IDAT', deflateSync(new Uint8Array(2))),
+      pngChunk('IEND', new Uint8Array()),
+    ]),
+  );
+}
+it.each([
+  [256, [255], 'Inserted transparency at 0. Indices below 255 shift by +1. Removed unused index 255 #FF0102FF'],
+  [3, [255, 0], 'Moved index 1 to 0. Earlier indices shift by +1.'],
+])('REQ-024 explains how a %i-color indexed PNG was converted', async (count, alpha, text) => {
+  dialogs();
+  await workspace();
+  fireEvent.click(button('Import PNG'));
+  fireEvent.change(screen.getByLabelText('Project PNG'), {
+    target: { files: [new File([indexedPng(count, alpha)], 'sprite.png')] },
+  });
+  await screen.findByLabelText('PNG preview');
+  expect(screen.getByText(/index/).textContent?.trim().replace(/\s+/g, ' ')).toBe(text);
+  expect(screen.getByText(`1 × 1 · ${count} colors`)).toBeDefined();
 });

@@ -1,4 +1,4 @@
-import init, { celToRgba, WasmEditor } from '../wasm/editor_wasm';
+import init, { WasmEditor } from '../wasm/editor_wasm';
 
 export { init as loadCore, WasmEditor };
 export { celToPng } from '../wasm/editor_wasm';
@@ -8,10 +8,6 @@ interface Layer {
   name: string;
   visible: boolean;
   locked: boolean;
-}
-
-export function renderCel(pixels: Uint8Array, palette: Uint8Array): Uint8ClampedArray<ArrayBuffer> {
-  return new Uint8ClampedArray(celToRgba(pixels, palette));
 }
 
 export function snapshot(editor: WasmEditor) {

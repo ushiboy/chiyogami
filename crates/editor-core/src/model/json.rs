@@ -55,7 +55,8 @@ impl Project {
         }
         let cels = &mut image.frame.cels;
         for (i, layer) in image.layers.iter().enumerate() {
-            if super::Layer::validate_name(&layer.name).is_err() || image.layers[..i].iter().any(|other| other.id == layer.id) {
+            super::Layer::validate_name(&layer.name).map_err(|error| if error == EditorError::InvalidLayerName { EditorError::InvalidJson } else { error })?;
+            if image.layers[..i].iter().any(|other| other.id == layer.id) {
                 return Err(EditorError::InvalidJson);
             }
             let offset = cels[i..].iter().position(|cel| cel.layer_id == layer.id).ok_or(EditorError::InvalidReference)?;

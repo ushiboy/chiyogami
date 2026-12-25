@@ -43,20 +43,21 @@ enum PixelEdit<'a> {
 }
 
 impl PixelEdit<'_> {
-    fn check(self, project: &Project, mut remaining: usize) -> Result<(), EditorError> {
+    fn check(self, project: &Project) -> Result<(), EditorError> {
         match self {
             Self::Draw(commands) => {
                 if commands.len() > LIMITS.batch_commands {
                     return Err(EditorError::ResourceLimit);
                 }
+                let mut remaining = LIMITS.batch_pixel_visits;
                 for &command in commands {
                     let visits = command.checked_pixel_visits(project)?;
                     remaining = remaining_visits(remaining, visits)?;
                 }
+                Ok(())
             }
-            Self::Region(region) => region.check(project, remaining)?,
+            Self::Region(region) => region.check(project),
         }
-        Ok(())
     }
 }
 
@@ -289,7 +290,7 @@ impl Editor {
         if !layer.visible {
             return Err(EditorError::LayerHidden);
         }
-        edit.check(&self.project, LIMITS.batch_pixel_visits)?;
+        edit.check(&self.project)?;
         let count = self.project.pixel_count();
         let touched = vec![0; count.div_ceil(PIXELS_PER_WORD)];
         let mut batch = Batch { index, project: &mut self.project, touched, changes: Vec::new() };
@@ -547,6 +548,12 @@ mod tests {
 
     pub(super) fn blank_editor(width: u32, height: u32) -> Editor {
         Editor::new(Project::new("Star", width, height, &[[0; 4], [255; 4]]).expect("a two-color project"))
+    }
+
+    fn editor_with_json_room(bytes: usize, colors: &[[u8; 4]]) -> Editor {
+        let small = Project::new("Star", 1, 1, colors).expect("a small project").to_json().expect("measure");
+        let filler = "x".repeat(16 * 1024 * 1024 - bytes - small.len());
+        Editor::new(Project::from_json(&small.replacen("project-1", &format!("project-1{filler}"), 1)).expect("IDs are arbitrary strings"))
     }
 
     pub(super) fn assert_rejected(editor: &mut Editor, edit: Edit<'_>, error: EditorError) {
@@ -810,9 +817,7 @@ mod tests {
 
     #[test]
     fn req_010_oversized_layer_edits_preserve_the_project_revision_undo_and_redo() {
-        let overhead = blank_editor(1, 1).project.to_json().expect("measure").len();
-        let name = "x".repeat(16 * 1024 * 1024 - overhead + "Star".len());
-        let mut e = Editor::new(Project::new(&name, 1, 1, &[[0; 4], [255; 4]]).expect("exact limit"));
+        let mut e = editor_with_json_room(0, &[[0; 4], [255; 4]]);
         e.apply(Edit::Draw(0, &[Command::point((0, 0), 1)])).expect("draw");
         e.apply(Edit::Draw(0, &[Command::point((0, 0), 0)])).expect("erase");
         e.undo().expect("keep redo");
@@ -829,20 +834,25 @@ mod tests {
     #[test]
     fn req_005_mixed_history_fits_exactly_and_evicts_the_oldest_batch_one_byte_over() {
         let fixed = 64 + size_of::<LayerChange>();
+        let add = fixed + 2 * "layer-2".len() + "Layer 2".len() + 3;
         let name = "星";
         let rename = fixed + "Layer 2".len() + name.len();
         let delete = fixed + 2 * "layer-2".len() + name.len() + 3;
         for excess in [0, 1] {
             let mut e = blank_editor(3, 1);
+            e.history = History::new(add + 72 + rename + delete - excess);
             e.apply(Edit::Layer(0, LayerEdit::AddAbove)).expect("add");
-            e.history = History::new(72 + rename + delete - excess);
             e.apply(Edit::Draw(1, &[Command::point((0, 0), 1)])).expect("one pixel");
+            for visible in [false, true] {
+                e.apply(Edit::Layer(1, LayerEdit::Visible(visible))).expect("a pair of toggles costs nothing");
+            }
             e.apply(Edit::Layer(1, LayerEdit::Rename(name))).expect("rename");
             e.apply(Edit::Layer(1, LayerEdit::Delete)).expect("delete");
             e.undo().expect("restore layer");
             assert_eq!(e.project.pixels(1), Some([1, 0, 0].as_slice()), "deleted pixels survive");
             e.undo().expect("undo rename");
-            assert_eq!(e.undo().is_ok(), excess == 0, "only the exact fit retains the drawing");
+            e.undo().expect("undo drawing");
+            assert_eq!(e.undo().is_ok(), excess == 0, "only the exact fit retains the addition");
         }
     }
 
@@ -871,10 +881,9 @@ mod tests {
 
     #[test]
     fn req_031_appending_a_color_checks_the_exact_json_size_before_committing() {
-        let overhead = Project::new("", 1, 1, &[[0; 4]; 3]).expect("three entries").to_json().expect("measure").len();
+        let entry = r##","#03030303""##.len();
         for extra in [0, 1] {
-            let name = "x".repeat(16 * 1024 * 1024 - overhead + extra);
-            let mut editor = Editor::new(Project::new(&name, 1, 1, &[[0; 4]; 2]).expect("two colors fit"));
+            let mut editor = editor_with_json_room(entry - extra, &[[0; 4]; 2]);
             editor.apply(Edit::SetColor(1, [1; 4])).expect("edit");
             editor.apply(Edit::SetColor(1, [2; 4])).expect("another edit");
             editor.undo().expect("leave redo");
@@ -959,6 +968,9 @@ mod tests {
             e.take_dirty();
             e.drag((3, 2)).expect("reshape");
             assert_eq!(e.take_dirty(), Some(e.project.rect()), "clear previous outline");
+            e.drag((0, 0)).expect("shrink");
+            assert_eq!(e.take_dirty(), Some(e.project.rect()), "repaint everything the longer shape covered");
+            e.drag((3, 2)).expect("reshape again");
             e.commit();
             assert_eq!(e.project().pixels(0).expect("layer"), expected, "{tool:?}");
         }
@@ -973,6 +985,7 @@ mod tests {
         let history = e.history.clone();
         let before = e.project.clone();
         e.begin(0, Tool::Pencil, (1, 0), 1).expect("start");
+        assert_eq!(e.begin(0, Tool::Fill, (0, 0), 0), Err(EditorError::PreviewActive), "one stroke at a time");
         assert_eq!(e.drag((i32::MAX, i32::MIN)), Err(EditorError::ResourceLimit), "bounded work");
         assert_eq!(e.rgba(e.project.rect()).expect("preview"), [255; 8], "unchanged preview");
         assert_eq!(e.rgba(Rect { x: u32::MAX, y: 0, width: 2, height: 1 }), Err(EditorError::OutsideImage), "checked before indexing");
@@ -980,6 +993,21 @@ mod tests {
         assert_eq!(e.project, before, "no changes");
         assert_eq!(e.history, history, "history unchanged");
         assert_eq!(e.revision(), 3, "revision unchanged");
+    }
+
+    #[test]
+    fn req_008_limits_visits_over_a_whole_pencil_stroke_but_per_line_or_rectangle() {
+        let limit = 8_388_608;
+        for (tool, longest, next) in
+            [(Tool::Pencil, vec![limit / 2 - 2, 0], 1), (Tool::Line, vec![limit - 1, 0, limit - 1], limit), (Tool::Rectangle, vec![limit - 1], limit)]
+        {
+            let mut e = blank_editor(2, 1);
+            e.begin(0, tool, (0, 0), 1).expect("start");
+            for x in longest {
+                e.drag((x, 0)).expect("within the limit");
+            }
+            assert_eq!(e.drag((next, 0)), Err(EditorError::ResourceLimit), "{tool:?} is one visit over");
+        }
     }
 
     #[test]

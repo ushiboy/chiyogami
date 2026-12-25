@@ -1,7 +1,7 @@
 import { Fragment, useRef, useState, useLayoutEffect, type RefObject, type FormEvent } from 'react';
 
-import { messageOf } from './bridge/connectBridge';
 import { paint, WasmEditor } from './editor/core';
+import { messageOf } from './messageOf';
 
 const COLORS = [
   '00000000',
@@ -22,11 +22,11 @@ const COLORS = [
   '92400eff',
 ];
 export const DEFAULTS = { name: 'Untitled', width: 32, height: 32, colors: COLORS };
-type Preview = { editor: WasmEditor; colors: number; change: string; removed: string | undefined };
+type Preview = { editor: WasmEditor; change: string; removed: string | undefined };
 interface Props {
   replace: (next: WasmEditor) => void;
   editor: WasmEditor;
-  prepare: RefObject<(() => boolean) | null>;
+  prepare: RefObject<((action: () => void) => void) | null>;
   onError: (message: string) => void;
 }
 export function Files({ editor, prepare, onError, replace }: Props) {
@@ -91,11 +91,10 @@ export function Files({ editor, prepare, onError, replace }: Props) {
       const data = new Uint8Array(bytes);
       if (format.type === 'PNG') {
         const result = WasmEditor.importPng(file.name.replace(/\.png$/i, '') || DEFAULTS.name, data);
-        const colors = result.colors(),
-          change = result.change(),
+        const change = result.change(),
           removed = result.removed();
         candidate.current = result.intoEditor();
-        setMode({ name: candidate.current.name(), png: { editor: candidate.current, colors, change, removed } });
+        setMode({ name: candidate.current.name(), png: { editor: candidate.current, change, removed } });
       } else {
         candidate.current = WasmEditor.openJson(data);
         setMode({ name: candidate.current.name() });
@@ -124,39 +123,39 @@ export function Files({ editor, prepare, onError, replace }: Props) {
     }
   }
   function download(format: 'json' | 'png') {
-    if (!prepare.current?.()) return;
-    try {
-      const bytes = editor[format]();
-      const blob = new Blob([new Uint8Array(bytes)], { type: format === 'json' ? 'application/json' : 'image/png' });
-      downloadBlob(blob, fileStem(name) + (format === 'json' ? '.chiyogami.json' : '.png'));
+    prepare.current?.(() => {
+      try {
+        const bytes = editor[format]();
+        const blob = new Blob([new Uint8Array(bytes)], { type: format === 'json' ? 'application/json' : 'image/png' });
+        downloadBlob(blob, fileStem(name) + (format === 'json' ? '.chiyogami.json' : '.png'));
+        onError('');
+      } catch (error) {
+        onError(messageOf(error));
+      }
+    });
+  }
+  function start(button: HTMLButtonElement, action: () => void) {
+    prepare.current?.(() => {
+      opener.current = button;
       onError('');
-    } catch (error) {
-      onError(messageOf(error));
-    }
+      action();
+    });
   }
   return (
     <>
       <button
-        onClick={(event) => {
-          if (!prepare.current?.()) return;
-          opener.current = event.currentTarget;
-          setMode('new');
-          onError('');
-          dialog.current?.showModal();
-        }}
+        onClick={(event) =>
+          start(event.currentTarget, () => {
+            setMode('new');
+            dialog.current?.showModal();
+          })
+        }
       >
         New
       </button>
       {formats.map((format) => (
         <Fragment key={format.type}>
-          <button
-            onClick={(event) => {
-              if (!prepare.current?.()) return;
-              opener.current = event.currentTarget;
-              onError('');
-              format.input.current?.click();
-            }}
-          >
+          <button onClick={(event) => start(event.currentTarget, () => format.input.current?.click())}>
             {format.label}
           </button>
           <input
@@ -234,9 +233,10 @@ export function Files({ editor, prepare, onError, replace }: Props) {
   );
 }
 
-function PngPreview({ editor, colors, change, removed }: Preview) {
+function PngPreview({ editor, change, removed }: Preview) {
   const width = editor.width(),
-    height = editor.height();
+    height = editor.height(),
+    colors = editor.colors().length / 4;
   const scale = Math.min(320 / width, 160 / height);
   const canvas = useRef<HTMLCanvasElement>(null);
   useLayoutEffect(() => {

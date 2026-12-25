@@ -156,6 +156,7 @@ it('REQ-011 rate limits further edits after quota failure and reopens after a da
   vi.advanceTimersByTime(500);
   await vi.waitFor(() => expect(status.kind).toBe('failed'));
   edit();
+  expect(status).toEqual({ kind: 'failed', reason: 'Quota' });
   vi.advanceTimersByTime(4999);
   expect(calls).toHaveBeenCalledOnce();
   vi.advanceTimersByTime(1);
@@ -175,7 +176,7 @@ it('REQ-011 rate limits further edits after quota failure and reopens after a da
   expect(calls).toHaveBeenCalledTimes(3);
 });
 
-it('REQ-011 leaves the replacement on disk when a successful older write finishes after the switch', async () => {
+it('REQ-011 saves a second replacement made while the first is being written', async () => {
   const put = IDBObjectStore.prototype.put;
   vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementationOnce(function (this: IDBObjectStore, ...args) {
     const request = put.apply(this, args);
@@ -187,8 +188,7 @@ it('REQ-011 leaves the replacement on disk when a successful older write finishe
     });
     return request;
   });
-  edit();
-  vi.advanceTimersByTime(500);
+  save.attach(editor, 'replace');
   await vi.waitFor(() => expect(status).toEqual({ kind: 'saved', revision: 0n }));
   const restored = await save.restore();
   try {
@@ -216,3 +216,23 @@ it('REQ-011 does not retry immediately when an edit overlaps a failing transacti
   vi.advanceTimersByTime(500);
   await vi.waitFor(() => expect(status).toEqual({ kind: 'saved', revision: 2n }));
 });
+
+it.each(['edit', 'replacement'])(
+  'REQ-011 reports a database that fails to open and saves an %s on Retry',
+  async (kind) => {
+    const open = indexedDB.open.bind(indexedDB);
+    vi.spyOn(indexedDB, 'open').mockImplementationOnce((name) => {
+      const request = open(name);
+      request.addEventListener('upgradeneeded', () => queueMicrotask(() => request.transaction?.abort()));
+      return request;
+    });
+    void save.restore();
+    await vi.waitFor(() => expect(status.kind).toBe('unavailable'));
+    expect(warned()).toBe(false);
+    if (kind === 'edit') edit();
+    else save.attach(editor, 'replace');
+    expect(warned()).toBe(true);
+    await save.retry();
+    expect(status).toEqual({ kind: 'saved', revision: editor.revision() });
+  },
+);

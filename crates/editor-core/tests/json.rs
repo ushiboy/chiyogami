@@ -3,8 +3,8 @@
 use editor_core::{Command, Edit, Editor, EditorError, LayerEdit, Project};
 use serde_json::{Value, json};
 
-fn documented_example(version: usize) -> &'static str {
-    let block = include_str!("../../../docs/file-format.md").split("```json\n").nth(version).expect("the JSON example");
+fn documented_example() -> &'static str {
+    let block = include_str!("../../../docs/file-format.md").split("```json\n").nth(1).expect("the JSON example");
     block.split_once("\n```").expect("the end of the example").0
 }
 
@@ -13,19 +13,14 @@ fn parse(text: &str) -> Value {
 }
 
 fn modified(path: &str, value: Value) -> String {
-    let mut document = parse(documented_example(2));
+    let mut document = parse(documented_example());
     *document.pointer_mut(path).expect("an existing field") = value;
     document.to_string()
 }
 
 #[test]
-fn req_006_rejects_a_version_one_project_as_unsupported() {
-    assert_eq!(Project::from_json(documented_example(1)), Err(EditorError::UnsupportedFormat), "the P1 example is no longer supported");
-}
-
-#[test]
 fn req_006_the_documented_json_v2_example_round_trips_without_losing_data() {
-    let project = Project::from_json(documented_example(2)).expect("load the documented example");
+    let project = Project::from_json(documented_example()).expect("load the documented example");
     assert_eq!(project.pixels(0).expect("first layer"), [2, 0, 1, 1, 2, 0], "the example's row-major indices");
     assert_eq!(project.colors(), [[0; 4], [51, 68, 85, 255], [170, 187, 204, 128]], "all RGBA bytes");
     let json = project.to_json().expect("save the example");
@@ -36,7 +31,7 @@ fn req_006_the_documented_json_v2_example_round_trips_without_losing_data() {
         r#""frames":[{"id":"frame-1","cels":[{"layer_id":"layer-1","pixels":"020001010200"}]}]}]}"#,
     );
     assert_eq!(json, compact, "the documented order and compact encoding are stable");
-    assert_eq!(parse(&json), parse(documented_example(2)), "every field agrees with the published format");
+    assert_eq!(parse(&json), parse(documented_example()), "every field agrees with the published format");
     assert_eq!(Project::from_json(&json).expect("load again"), project, "the entire project survives");
 }
 
@@ -57,8 +52,8 @@ fn json_colors_require_a_hash_and_exactly_eight_hex_digits() {
 }
 
 #[test]
-fn loading_json_rejects_unsupported_schema_versions() {
-    for version in [0, 3, 99_999_999_999_i128, i128::from(u64::MAX), -1] {
+fn req_006_rejects_version_one_and_other_unsupported_schema_versions() {
+    for version in [0, 1, 3, 99_999_999_999_i128, i128::from(u64::MAX), -1] {
         let json = modified("/schema_version", json!(version));
         assert_eq!(Project::from_json(&json), Err(EditorError::UnsupportedFormat), "version {version} is unsupported");
     }
@@ -66,7 +61,7 @@ fn loading_json_rejects_unsupported_schema_versions() {
 
 #[test]
 fn a_new_schema_version_takes_precedence_over_unknown_fields() {
-    let mut document = parse(documented_example(2));
+    let mut document = parse(documented_example());
     document["schema_version"] = json!(3);
     document["new_field"] = json!(true);
     assert_eq!(Project::from_json(&document.to_string()), Err(EditorError::UnsupportedFormat), "v3 need not conform to v2");
@@ -75,7 +70,7 @@ fn a_new_schema_version_takes_precedence_over_unknown_fields() {
 #[test]
 fn loading_json_rejects_unknown_fields_at_every_level() {
     for path in ["", "/palettes/0", "/images/0", "/images/0/layers/0", "/images/0/frames/0", "/images/0/frames/0/cels/0"] {
-        let mut document = parse(documented_example(2));
+        let mut document = parse(documented_example());
         document.pointer_mut(path).expect("an object in the example")["unexpected"] = json!(0);
         assert_eq!(Project::from_json(&document.to_string()), Err(EditorError::InvalidJson), "unexpected field at {path}");
     }
@@ -139,7 +134,7 @@ fn loading_json_rejects_dangling_palette_and_layer_references() {
 
 #[test]
 fn oversized_json_is_rejected_before_parsing() {
-    let mut text = documented_example(2).to_owned();
+    let mut text = documented_example().to_owned();
     text.push_str(&" ".repeat(16 * 1024 * 1024 - text.len()));
     Project::from_json(&text).expect("exactly 16 MiB is allowed");
     text.push('!');
@@ -148,7 +143,7 @@ fn oversized_json_is_rejected_before_parsing() {
 
 #[test]
 fn json_objects_cannot_be_replaced_by_positional_arrays() {
-    let document = parse(documented_example(2));
+    let document = parse(documented_example());
     let array = json!([2, "project-1", "星", document["palettes"], document["images"]]);
     assert_eq!(Project::from_json(&array.to_string()), Err(EditorError::InvalidJson), "project keys are mandatory");
     let layer = modified("/images/0/layers/0", json!(["layer-1", "Layer 1", true, false]));
@@ -157,7 +152,7 @@ fn json_objects_cannot_be_replaced_by_positional_arrays() {
 
 #[test]
 fn loading_json_rejects_duplicate_ids_and_missing_or_extra_objects() {
-    let document = parse(documented_example(2));
+    let document = parse(documented_example());
     for path in ["/palettes", "/images", "/images/0/layers", "/images/0/frames", "/images/0/frames/0/cels"] {
         let entry = &document.pointer(path).expect("a collection")[0];
         for invalid in [json!([]), json!([entry, entry])] {
@@ -168,7 +163,7 @@ fn loading_json_rejects_duplicate_ids_and_missing_or_extra_objects() {
 
 #[test]
 fn req_027_a_failed_json_load_leaves_the_active_project_revision_and_history_intact() {
-    let mut editor = Editor::new(Project::from_json(documented_example(2)).expect("a project"));
+    let mut editor = Editor::new(Project::from_json(documented_example()).expect("a project"));
     editor.apply(Edit::Draw(0, &[Command::point((0, 0), 0)])).expect("an edit to undo");
     editor.apply(Edit::Draw(0, &[Command::point((0, 1), 0)])).expect("an edit to redo");
     editor.undo().expect("leave both history directions available");
@@ -197,7 +192,7 @@ fn req_027_a_failed_json_load_leaves_the_active_project_revision_and_history_int
 
 #[test]
 fn loading_json_preserves_existing_string_ids_and_references() {
-    let custom = documented_example(2)
+    let custom = documented_example()
         .replace("palette-1", "sky")
         .replace("layer-1", "星空")
         .replace("frame-1", "frame-91")
@@ -211,8 +206,8 @@ fn loading_json_preserves_existing_string_ids_and_references() {
 #[test]
 fn req_006_json_v2_requires_one_integer_schema_version() {
     for text in [
-        documented_example(2).replace("\"schema_version\": 2,", ""),
-        documented_example(2).replace("\"schema_version\": 2,", "\"schema_version\": 2, \"schema_version\": 2,"),
+        documented_example().replace("\"schema_version\": 2,", ""),
+        documented_example().replace("\"schema_version\": 2,", "\"schema_version\": 2, \"schema_version\": 2,"),
         modified("/schema_version", json!("1")),
         modified("/schema_version", json!(1.0)),
     ] {
@@ -221,37 +216,36 @@ fn req_006_json_v2_requires_one_integer_schema_version() {
 }
 
 #[test]
-fn req_027_a_name_alone_cannot_use_the_entire_json_budget() {
-    let mut name = "星".repeat(16 * 1024 * 1024 / 3);
-    name.push('x');
-    assert_eq!(Project::new(&name, 1, 1, &[[0; 4]]).err(), Some(EditorError::ResourceLimit), "the document also needs space for the image");
-    name.push('x');
-    assert_eq!(Project::new(&name, 1, 1, &[[0; 4]]).err(), Some(EditorError::ResourceLimit), "one extra byte is rejected before copying");
+fn req_027_project_and_layer_names_hold_300_utf8_bytes_and_one_more_is_refused_everywhere() {
+    for longest in ["x".repeat(300), "星".repeat(100), "\0".repeat(300)] {
+        let mut editor = Editor::new(Project::new(&longest, 1, 1, &[[0; 4]]).expect("the longest project name"));
+        editor.apply(Edit::Layer(0, LayerEdit::Rename(&longest))).expect("the longest layer name");
+        let json = editor.project().to_json().expect("save");
+        assert_eq!(Project::from_json(&json).as_ref(), Ok(editor.project()), "both names reload");
+
+        let long = longest + "x";
+        assert_eq!(Project::new(&long, 1, 1, &[[0; 4]]), Err(EditorError::NameTooLong), "creation");
+        let before = editor.change_set();
+        assert_eq!(editor.apply(Edit::Layer(0, LayerEdit::Rename(&long))), Err(EditorError::NameTooLong), "renaming");
+        assert_eq!(editor.change_set(), before, "a refused name is not an edit");
+        for path in ["/name", "/images/0/layers/0/name"] {
+            assert_eq!(Project::from_json(&modified(path, json!(long))), Err(EditorError::NameTooLong), "loading {path}");
+        }
+    }
+    assert!(EditorError::NameTooLong.to_string().contains("name is too long"), "the user learns which input to shorten");
 }
 
 #[test]
-fn req_027_accepts_a_project_at_the_json_limit_but_rejects_one_more_byte_at_creation() {
-    let create = |name: &str| Project::new(name, 1, 1, &[[0; 4]; 256]);
-    let overhead = create("").expect("a small project").to_json().expect("empty name").len();
-    let mut name = "x".repeat(16 * 1024 * 1024 - overhead);
-    let project = create(&name).expect("the exact limit is allowed");
-    let json = project.to_json().expect("exactly 16 MiB");
-    assert_eq!(json.len(), 16 * 1024 * 1024, "the document fills the byte budget");
-    assert_eq!(Project::from_json(&json).as_ref(), Ok(&project), "the entire document reloads");
-    let mut editor = Editor::new(project);
+fn req_027_a_document_that_fills_the_json_budget_stays_editable_and_reloads() {
+    let small = Project::new("", 1, 1, &[[0; 4]; 256]).expect("a small project").to_json().expect("save");
+    let filler = "x".repeat(16 * 1024 * 1024 - small.len());
+    let json = small.replacen("project-1", &format!("project-1{filler}"), 1);
+    let mut editor = Editor::new(Project::from_json(&json).expect("exactly 16 MiB is allowed"));
     editor.apply(Edit::Draw(0, &[Command::point((0, 0), 255)])).expect("an edit at the limit");
     let edited = editor.project().to_json().expect("the edited image still fits");
-    assert_eq!(edited.len(), json.len(), "pixel changes preserve size");
+    assert_eq!(edited.len(), 16 * 1024 * 1024, "pixel changes preserve size");
     assert!(edited.contains(r#""pixels":"FF""#), "the highest index uses two uppercase digits");
     assert_eq!(Project::from_json(&edited).as_ref(), Ok(editor.project()), "the edited image reloads");
-    name.push('x');
-    assert_eq!(create(&name).err(), Some(EditorError::ResourceLimit), "one extra byte cannot be saved");
-}
-
-#[test]
-fn req_027_rejects_a_new_project_whose_escaped_json_exceeds_the_limit() {
-    let name = "\0".repeat(3 * 1024 * 1024);
-    assert_eq!(Project::new(&name, 1, 1, &[[0; 4]]).err(), Some(EditorError::ResourceLimit), "escaped bytes count toward the JSON limit");
 }
 
 #[test]
@@ -269,7 +263,7 @@ fn a_json_round_trip_preserves_the_edited_projects_logical_data() {
 
 #[test]
 fn req_010_pairs_each_layer_with_its_cel_by_id_instead_of_array_position() {
-    let mut doc = parse(documented_example(2));
+    let mut doc = parse(documented_example());
     let image = &mut doc["images"][0];
     image["layers"].as_array_mut().expect("layers").push(json!({"id":"sky","name":"Layer 1","visible":false,"locked":true}));
     let cels = image["frames"][0]["cels"].as_array_mut().expect("cels");
@@ -300,7 +294,7 @@ fn req_010_pairs_each_layer_with_its_cel_by_id_instead_of_array_position() {
 
 #[test]
 fn req_010_reserves_only_exact_generated_ids_and_keeps_them_reserved_after_deletion() {
-    let custom = documented_example(2).replace("layer-1", "layer-01");
+    let custom = documented_example().replace("layer-1", "layer-01");
     let mut editor = Editor::new(Project::from_json(&custom).expect("custom ID"));
     editor.apply(Edit::Layer(0, LayerEdit::AddAbove)).expect("first generated ID");
     let mut saved = parse(&editor.project().to_json().expect("save"));

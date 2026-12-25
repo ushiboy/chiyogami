@@ -76,7 +76,7 @@ fn req_027_png_size_and_dimensions_are_checked_before_image_data() {
     }
     let bytes = image((1024, 1024), Rgba, Sixteen, &[], &[], &vec![0; 8 * 1024 * 1024]);
     assert_eq!(Project::from_png("", &bytes).unwrap().0.colors(), &[[0; 4]]);
-    assert_eq!(Project::from_png(&"x".repeat(limit), &bytes), Err(EditorError::ResourceLimit));
+    assert_eq!(Project::from_png(&"x".repeat(301), &bytes), Err(EditorError::NameTooLong), "a long file name is refused, not cut");
 }
 
 #[test]
@@ -136,15 +136,21 @@ fn req_024_adam7_reassembles_packed_rows() {
 }
 
 #[test]
+fn req_027_palette_chunks_with_too_many_entries_are_refused() {
+    for (depth, palette, alpha) in [(One, &[1; 9][..], &[][..]), (Eight, &[1; 3], &[255, 0])] {
+        let png = image((1, 1), Indexed, depth, palette, alpha, &[0]);
+        assert_eq!(Project::from_png("", &png), Err(EditorError::InvalidPng), "{depth:?}");
+    }
+}
+
+#[test]
 fn req_027_truncation_and_corruption_do_not_panic() {
     for input in [ADAM7, &image((1, 1), Indexed, Eight, &[1, 2, 3], &[0], &[0])] {
         for i in 0..input.len() {
             assert!(Project::from_png("", &input[..i]).is_err(), "cut at {i}");
             let mut changed = input.to_vec();
             changed[i] ^= 1;
-            if let Ok((p, _)) = Project::from_png("", &changed) {
-                assert_eq!(Project::from_json(&p.to_json().unwrap()).unwrap(), p);
-            }
+            assert!(Project::from_png("", &changed).is_err(), "one bit changed at {i}");
         }
     }
     let mut missing = ADAM7.to_vec();
@@ -152,7 +158,5 @@ fn req_027_truncation_and_corruption_do_not_panic() {
     assert!(Project::from_png("", &missing).is_err());
     let mut extra = ADAM7.to_vec();
     extra.splice(79..79, ADAM7[51..79].iter().copied());
-    if let Ok((p, _)) = Project::from_png("", &extra) {
-        assert_eq!(p.pixels(0).unwrap(), [2, 1, 2, 1, 2, 1]);
-    }
+    assert_eq!(Project::from_png("", &extra).unwrap().0.pixels(0).unwrap(), [2, 1, 2, 1, 2, 1], "a second copy of the pixels is ignored");
 }

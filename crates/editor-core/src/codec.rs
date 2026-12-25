@@ -1,10 +1,7 @@
 use crate::model::{LIMITS, pixel_count, validate_pixels};
-use crate::{EditorError, Project, cel_to_rgba};
+use crate::{EditorError, Project, render::cel_to_rgba};
 use png::Transformations;
 use std::{collections::HashMap, io::Cursor};
-
-const DECODER_BYTES: usize = 16 * 1024 * 1024;
-const PNG_BYTES: usize = 16 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PngPalette {
@@ -23,7 +20,7 @@ impl From<png::DecodingError> for EditorError {
 
 impl Project {
     pub fn check_png_size_bytes(bytes: usize) -> Result<(), EditorError> {
-        if bytes > PNG_BYTES { Err(EditorError::PngTooLarge) } else { Ok(()) }
+        if bytes > LIMITS.png_bytes { Err(EditorError::PngTooLarge) } else { Ok(()) }
     }
 
     pub fn from_png(name: &str, data: &[u8]) -> Result<(Self, PngPalette), EditorError> {
@@ -34,7 +31,7 @@ impl Project {
         options.set_ignore_adler32(false);
         options.set_skip_ancillary_crc_failures(false);
         let mut decoder = png::Decoder::new_with_options(Cursor::new(data), options);
-        decoder.set_limits(png::Limits { bytes: DECODER_BYTES });
+        decoder.set_limits(png::Limits { bytes: LIMITS.png_decoder_bytes });
         let header = decoder.read_header_info()?;
         let (width, height) = header.size();
         let count = pixel_count(width, height).map_err(|_| EditorError::PngDimensions)?;

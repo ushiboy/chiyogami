@@ -1,10 +1,10 @@
 import { useCallback, useRef, useLayoutEffect, useState } from 'react';
 
 import { BridgeConnection } from './bridge/BridgeConnection';
-import { messageOf } from './bridge/connectBridge';
 import { Autosave, type SaveState } from './editor/autosave';
 import { loadCore, WasmEditor } from './editor/core';
 import { downloadBlob, Files, DEFAULTS } from './Files';
+import { messageOf } from './messageOf';
 import { registerEditorTools } from './webmcp/tools';
 import { Workspace } from './Workspace';
 
@@ -18,7 +18,7 @@ const SAVE_LABELS = {
 };
 
 export function App() {
-  const prepare = useRef<() => boolean>(null);
+  const prepare = useRef<(action: () => void) => void>(null);
   const [status, setStatus] = useState<SaveState>();
   const [session, setSession] = useState<{ editor: WasmEditor; id: number; save: Autosave }>();
   const editor = session?.editor;
@@ -136,13 +136,6 @@ function saveLabel(state?: SaveState) {
 function recoveryBlob(raw: unknown) {
   if (raw instanceof Blob) return raw;
   if (raw instanceof ArrayBuffer || typeof raw === 'string') return new Blob([raw]);
-  if (ArrayBuffer.isView(raw)) {
-    const bytes = new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength);
-    return new Blob([
-      bytes.buffer instanceof ArrayBuffer
-        ? new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength)
-        : bytes.slice(),
-    ]);
-  }
+  if (ArrayBuffer.isView(raw)) return new Blob([new Uint8Array(raw.buffer, raw.byteOffset, raw.byteLength).slice()]);
   return new Blob([JSON.stringify(raw)]);
 }

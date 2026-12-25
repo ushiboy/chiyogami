@@ -1,4 +1,4 @@
-import { messageOf } from '../bridge/connectBridge';
+import { messageOf } from '../messageOf';
 import { WasmEditor } from './core';
 
 const IDLE_MS = 500;
@@ -58,7 +58,7 @@ export class Autosave {
   async restore() {
     let records: unknown[];
     try {
-      records = await transaction('read');
+      records = await transaction('readonly', (store) => store.getAll('latest', 1));
     } catch (error) {
       if (!this.listeners.signal.aborted)
         this.publish({
@@ -86,7 +86,6 @@ export class Autosave {
     try {
       if (!ArrayBuffer.isView(bytes) || Object.prototype.toString.call(bytes) !== '[object Uint8Array]')
         throw new Error('Invalid saved project');
-      WasmEditor.checkJsonSize(bytes.byteLength);
       return WasmEditor.openJson(new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength));
     } catch (error) {
       this.publish({ kind: 'recovery', reason: messageOf(error), raw: bytes, dirty: false });
@@ -97,7 +96,7 @@ export class Autosave {
     if (this.state.kind !== 'recovery' || this.writing) return;
     this.writing = true;
     try {
-      await transaction('delete');
+      await transaction('readwrite', (store) => store.delete('latest'));
       if (!this.editor) return;
       this.publish({ kind: this.state.dirty ? 'dirty' : 'empty' });
     } catch (error) {
@@ -160,7 +159,8 @@ export class Autosave {
     const revision = this.revision;
     this.publish({ kind: 'saving' });
     try {
-      await transaction(editor.json());
+      const json = editor.json();
+      await transaction('readwrite', (store) => store.put(json, 'latest'));
       if (editor === this.editor && revision === this.revision) this.publish({ kind: 'saved', revision });
     } catch (error) {
       if (editor === this.editor) {
@@ -175,21 +175,18 @@ export class Autosave {
   };
 }
 
-function transaction(data: Uint8Array | 'read' | 'delete') {
-  return new Promise<unknown[]>((resolve, reject) => {
+function transaction<T>(mode: IDBTransactionMode, start: (store: IDBObjectStore) => IDBRequest<T>) {
+  return new Promise<T>((resolve, reject) => {
     const request = indexedDB.open('chiyogami:' + location.pathname.replace(/\/(?:index\.html)?$/u, ''));
     request.addEventListener('upgradeneeded', () => request.result.createObjectStore('projects'));
     request.addEventListener('error', () => reject(request.error));
     request.addEventListener('success', () => {
       const db = request.result;
       try {
-        const tx = db.transaction('projects', data === 'read' ? 'readonly' : 'readwrite');
-        const store = tx.objectStore('projects');
-        const read = data === 'read' ? store.getAll('latest', 1) : undefined;
-        tx.addEventListener('complete', () => resolve(read?.result ?? []));
+        const tx = db.transaction('projects', mode);
+        const started = start(tx.objectStore('projects'));
+        tx.addEventListener('complete', () => resolve(started.result));
         tx.addEventListener('abort', () => reject(tx.error ?? new Error('Transaction aborted')));
-        if (data === 'delete') store.delete('latest');
-        else if (data !== 'read') store.put(data, 'latest');
       } catch (error) {
         reject(error);
       } finally {

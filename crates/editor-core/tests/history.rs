@@ -227,6 +227,15 @@ fn req_005_consecutive_toggles_of_the_same_layer_attribute_cancel_only_their_his
         e.undo().expect("undo drawing");
         assert_eq!(e.project().pixels(0), Some([0; 3].as_slice()), "no empty toggle remains");
         assert_eq!(e.undo(), Err(EditorError::HistoryEmpty), "only the drawing was recorded");
+        e.redo().expect("draw again");
+        e.apply(Edit::Layer(0, toggle(!initial))).expect("toggle");
+        e.undo().expect("leave the toggle in redo");
+        let repeated = e.apply(Edit::Layer(0, toggle(!initial))).expect("the same toggle again");
+        assert!(!repeated.can_redo, "it replaces redo instead of merging with it");
+        e.undo().expect("undo the new toggle");
+        assert_eq!(e.project(), &before, "the flag is back");
+        e.undo().expect("undo drawing");
+        assert_eq!(e.project().pixels(0), Some([0; 3].as_slice()), "the drawing is still a separate step");
     }
 }
 

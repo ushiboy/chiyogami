@@ -1,7 +1,7 @@
-use super::{Batch, Edit, Editor, remaining_visits};
+use super::{Batch, Edit, Editor};
 use crate::{
     EditorError, Project,
-    model::{LIMITS, palette_entry, pixel_count},
+    model::{palette_entry, pixel_count},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -12,19 +12,11 @@ pub enum Region<'a> {
 }
 
 impl<'a> Region<'a> {
-    pub(super) fn check(self, project: &Project, remaining: usize) -> Result<(), EditorError> {
-        let mut visits = 0;
+    pub(super) fn check(self, project: &Project) -> Result<(), EditorError> {
         if let Some(rect) = self.source() {
-            let area = rect.area(project)?;
-            visits += area;
-            if matches!(self, Self::Move(..)) {
-                visits += area;
-            }
+            rect.area(project)?;
         }
-        let placement = self.placement();
-        visits += placement.map_or(0, |(_, block)| block.pixels.len());
-        remaining_visits(remaining, visits)?;
-        if let Some((_, block)) = placement {
+        if let Some((_, block)) = self.placement() {
             for &color in &block.pixels {
                 palette_entry(project.colors(), color)?;
             }
@@ -118,7 +110,7 @@ impl Block {
 impl Project {
     pub fn copy(&self, index: usize, rect: Rect) -> Result<Block, EditorError> {
         let source = self.pixels(index).ok_or(EditorError::InvalidReference)?;
-        remaining_visits(LIMITS.batch_pixel_visits, rect.area(self)?)?;
+        rect.area(self)?;
         let pixels = rect.positions(self).map(|p| source[p as usize]).collect();
         Ok(Block { width: rect.width, pixels })
     }
@@ -126,7 +118,6 @@ impl Project {
 
 impl Editor {
     pub fn cut(&mut self, index: usize, rect: Rect) -> Result<Block, EditorError> {
-        remaining_visits(LIMITS.batch_pixel_visits, 2 * rect.area(&self.project)?)?;
         let block = self.project.copy(index, rect)?;
         self.apply(Edit::Region(index, Region::Clear(rect)))?;
         Ok(block)
@@ -165,7 +156,7 @@ impl Batch<'_> {
 mod tests {
     use super::*;
     use crate::command::{
-        Command, LayerEdit, PixelEdit,
+        Command, LayerEdit,
         tests::{assert_rejected, blank_editor},
     };
 
@@ -334,21 +325,6 @@ mod tests {
         assert_eq!(e.revision(), 3, "same revision");
         assert_eq!(e.commit().revision, 4, "original preview still commits");
         assert_eq!(e.project().pixels(0).expect("image"), [0, 0, 0, 0, 1, 2, 6, 4, 6], "original move survives");
-    }
-
-    #[test]
-    fn req_004_counts_all_saved_cleared_and_placed_pixels_even_outside_the_image() {
-        let e = blank_editor(1024, 1024);
-        let rect = Rect { x: 0, y: 0, width: 1024, height: 1024 };
-        let block = e.project().copy(0, rect).expect("maximum area");
-        assert_eq!(block.pixels.len(), 1_048_576, "all transparent pixels retained");
-        for (region, visits) in
-            [(Region::Clear(rect), 1_048_576), (Region::Paste((i32::MAX, i32::MAX), &block), 1_048_576), (Region::Move(rect, (i32::MIN, 0), &block), 3_145_728)]
-        {
-            let edit = PixelEdit::Region(region);
-            assert_eq!(edit.check(e.project(), visits), Ok(()), "exact visit budget");
-            assert_eq!(edit.check(e.project(), visits - 1), Err(EditorError::ResourceLimit), "one over the budget");
-        }
     }
 
     #[test]

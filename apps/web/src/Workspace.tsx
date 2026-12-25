@@ -8,9 +8,9 @@ import {
   type PointerEvent,
 } from 'react';
 
-import { messageOf } from './bridge/connectBridge';
 import { paint, snapshot, type WasmEditor } from './editor/core';
 import { imageCoordinate, INITIAL_VIEW, initialView, moveView, pasteOrigin, zoomAt } from './editor/viewport';
+import { messageOf } from './messageOf';
 
 const TOOLS = [
   ['pencil', 'Pencil', 'N'],
@@ -47,7 +47,7 @@ type LayerAction = 'add' | 'delete' | 'up' | 'down' | 'visibility' | 'lock';
 interface Props {
   onRevision: (revision: bigint) => void;
   editor: WasmEditor;
-  prepare: Ref<() => boolean>;
+  prepare: Ref<(action: () => void) => void>;
   onError: (message: string) => void;
 }
 export function Workspace({ onRevision, editor, prepare, onError }: Props) {
@@ -60,6 +60,7 @@ export function Workspace({ onRevision, editor, prepare, onError }: Props) {
   useLayoutEffect(() => onRevision(state.revision), [onRevision, state.revision]);
   const [layer, setLayer] = useState(0);
   const canUndo = !!area?.floating || isDrawing || state.canUndo;
+  const canRedo = !area?.floating && state.canRedo;
   const { layers, colors } = state;
   const [color, setColor] = useState(colors.length > 1 ? 1 : 0);
   const rgb = useRef<HTMLInputElement>(null);
@@ -176,10 +177,10 @@ export function Workspace({ onRevision, editor, prepare, onError }: Props) {
   });
   const space = useRef(false);
   function selectTool(name: Tool) {
-    if (!active.current && finish()) {
-      setTool(name);
-      if (name !== 'select') setArea(undefined);
-    }
+    if (active.current) return;
+    settle();
+    setTool(name);
+    if (name !== 'select') setArea(undefined);
   }
   const keyDown = useEffectEvent((event: KeyboardEvent) => {
     if (event.altKey || event.isComposing || typing(event.target)) return;
@@ -195,7 +196,7 @@ export function Workspace({ onRevision, editor, prepare, onError }: Props) {
         if (delta || event.key === 'Enter') {
           event.preventDefault();
           if (delta) move(area.x + delta[0], area.y + delta[1]);
-          else change('commit');
+          else commit();
           return;
         }
       }
@@ -213,15 +214,14 @@ export function Workspace({ onRevision, editor, prepare, onError }: Props) {
     if (modifier) {
       if (shortcut === 'A' && !active.current) {
         event.preventDefault();
-        if (!finish()) return;
-        setTool('select');
+        selectTool('select');
         setArea({ x: 0, y: 0, ...size });
         return;
       }
       const action = shortcut === 'Z' ? 'undo' : shortcut === 'Y' || shortcut === 'Shift+Z' ? 'redo' : undefined;
       if (!action) return;
       event.preventDefault();
-      if (action === 'undo' ? canUndo : state.canRedo) change(action);
+      if (action === 'undo' ? canUndo : canRedo) change(action);
       return;
     }
     if (event.key === 'Escape') return cancel();
@@ -300,7 +300,8 @@ export function Workspace({ onRevision, editor, prepare, onError }: Props) {
     if (active.current || composing.current) return;
     try {
       if (action === 'paste') {
-        if (!copySize || !frame.current || !canvas.current || !finish()) return;
+        if (!copySize || !frame.current || !canvas.current) return;
+        settle();
         const origin = pasteOrigin(
           frame.current.getBoundingClientRect(),
           canvas.current.getBoundingClientRect(),
@@ -328,39 +329,42 @@ export function Workspace({ onRevision, editor, prepare, onError }: Props) {
     }
   }
 
-  useImperativeHandle(prepare, () => () => !active.current && finish());
-  function finish() {
-    if (!area?.floating) return true;
-    try {
-      editor.commit();
-      setArea(undefined);
-      setState(snapshot(editor));
-      onError('');
-      return true;
-    } catch (error) {
-      onError(messageOf(error));
-      return false;
-    }
+  useImperativeHandle(prepare, () => (action) => {
+    if (active.current) return;
+    settle();
+    action();
+  });
+  function settle() {
+    if (area?.floating) commit();
+  }
+  function commit() {
+    editor.commit();
+    setArea(undefined);
+    setState(snapshot(editor));
+    refresh();
+    onError('');
+  }
+  function release() {
+    active.current = null;
+    setDrawing(false);
   }
 
-  function change(action: 'commit' | 'undo' | 'redo' | LayerAction | 'set' | 'append' | 'rename', targetLayer = layer) {
+  function change(action: 'undo' | 'redo' | LayerAction | 'set' | 'append' | 'rename', targetLayer = layer) {
     if (action === 'undo' && area?.floating) return cancel();
-    if (action === 'commit') {
-      active.current = null;
-      setDrawing(false);
-    } else if (active.current) {
+    if (active.current) {
       if (action === 'undo' || action === 'redo') cancel();
       return;
     }
-    if (area?.floating && (!finish() || action === 'commit')) return;
+    settle();
     try {
       if (action === 'set' || action === 'append') applyColor(action);
       else if (action === 'rename') {
         if (composing.current || !nameInput.current) return;
         editor.rename(layer, nameInput.current.value);
-      } else if (action === 'commit' || action === 'undo' || action === 'redo') editor[action]();
-      else editor.layer(targetLayer, action);
-      if (action === 'undo' || action === 'redo' || action === 'commit') setArea(undefined);
+      } else if (action === 'undo' || action === 'redo') {
+        editor[action]();
+        setArea(undefined);
+      } else editor.layer(targetLayer, action);
       const next = snapshot(editor);
       const retained = next.layers.findIndex((entry) => entry.id === selected.id);
       setLayer(action === 'add' ? layer + 1 : retained < 0 ? Math.max(0, layer - 1) : retained);
@@ -408,15 +412,17 @@ export function Workspace({ onRevision, editor, prepare, onError }: Props) {
       return;
     }
     if (down && ((!area?.floating && target !== surface) || event.button !== 0)) return;
-    const { x, y } = cursor.current;
+    const isCanvasPress = down && target === surface;
+    const x = isCanvasPress ? clamp(cursor.current.x, size.width) : cursor.current.x;
+    const y = isCanvasPress ? clamp(cursor.current.y, size.height) : cursor.current.y;
     try {
       if (tool === 'select') {
         if (!stroke) {
           const inside = area && x >= area.x && x < area.x + area.width && y >= area.y && y < area.y + area.height;
-          if (area?.floating && !inside) return change('commit');
+          if (area?.floating && !inside) return commit();
           target.setPointerCapture(id);
           active.current = inside
-            ? { kind: 'move', target, pointer: id, x: x - area.x, y: y - area.y }
+            ? { kind: 'move', target, pointer: id, x: cursor.current.x - area.x, y: cursor.current.y - area.y }
             : { kind: 'select', target, pointer: id, x, y };
           setDrawing(true);
           if (inside) return;
@@ -425,8 +431,8 @@ export function Workspace({ onRevision, editor, prepare, onError }: Props) {
           if (area && (x - stroke.x !== area.x || y - stroke.y !== area.y)) move(x - stroke.x, y - stroke.y);
         } else {
           const start = stroke ?? { x, y };
-          const endX = Math.max(0, Math.min(size.width - 1, x));
-          const endY = Math.max(0, Math.min(size.height - 1, y));
+          const endX = clamp(x, size.width);
+          const endY = clamp(y, size.height);
           setArea({
             x: Math.min(start.x, endX),
             y: Math.min(start.y, endY),
@@ -434,10 +440,7 @@ export function Workspace({ onRevision, editor, prepare, onError }: Props) {
             height: Math.abs(start.y - endY) + 1,
           });
         }
-        if (event.type === 'pointerup') {
-          active.current = null;
-          setDrawing(false);
-        }
+        if (event.type === 'pointerup') release();
         return;
       }
       if (!stroke && tool === 'picker') {
@@ -449,16 +452,20 @@ export function Workspace({ onRevision, editor, prepare, onError }: Props) {
         target.setPointerCapture(id);
         active.current = { kind: 'draw', target, pointer: id, x, y };
         editor.begin(layer, tool, x, y, color);
-        if (tool === 'fill') return change('commit');
         setDrawing(true);
       } else {
         editor.drag(x - stroke.x, y - stroke.y);
       }
-      if (event.type === 'pointerup') change('commit');
-      else refresh();
+      if (event.type === 'pointerup' || tool === 'fill') {
+        release();
+        commit();
+      } else refresh();
     } catch (error) {
       if (stroke && error instanceof Error && error.name === 'ResourceLimit') {
-        if (event.type === 'pointerup') change('commit');
+        if (event.type === 'pointerup') {
+          release();
+          commit();
+        }
       } else if (active.current) cancel();
       onError(messageOf(error));
     }
@@ -478,7 +485,7 @@ export function Workspace({ onRevision, editor, prepare, onError }: Props) {
           <button disabled={!canUndo} onClick={() => change('undo')}>
             Undo
           </button>
-          <button disabled={!state.canRedo} onClick={() => change('redo')}>
+          <button disabled={!canRedo} onClick={() => change('redo')}>
             Redo
           </button>
         </div>
@@ -508,7 +515,8 @@ export function Workspace({ onRevision, editor, prepare, onError }: Props) {
                 aria-pressed={color === index}
                 style={{ backgroundColor: '#' + entry }}
                 onClick={() => {
-                  if (finish()) setColor(index);
+                  settle();
+                  setColor(index);
                 }}
               />
             ))}
@@ -577,7 +585,8 @@ export function Workspace({ onRevision, editor, prepare, onError }: Props) {
                   <button
                     aria-pressed={layer === index}
                     onClick={() => {
-                      if (finish()) setLayer(index);
+                      settle();
+                      setLayer(index);
                     }}
                     title={entry.name}
                   >
@@ -642,6 +651,10 @@ export function Workspace({ onRevision, editor, prepare, onError }: Props) {
 
 function isTransform(action: RegionAction) {
   return action === 'flipX' || action === 'flipY' || action === 'rotateRight';
+}
+
+function clamp(position: number, length: number) {
+  return Math.max(0, Math.min(length - 1, position));
 }
 
 function reveal(list: HTMLElement | null, index: number) {

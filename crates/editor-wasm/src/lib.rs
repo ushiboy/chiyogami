@@ -2,13 +2,6 @@ use editor_core::{Block, Edit, Editor, EditorError, LayerEdit, PngPalette, Proje
 use js_sys::Error;
 use wasm_bindgen::prelude::*;
 
-/// Turns a cel's palette indices into RGBA bytes. `palette` holds four RGBA bytes per entry.
-/// Throws for empty or oversized pixel buffers, invalid palette entries or indices, or a palette outside 1 to 256 colors.
-#[wasm_bindgen(js_name = celToRgba)]
-pub fn cel_to_rgba(pixels: &[u8], palette: &[u8]) -> Result<Vec<u8>, JsError> {
-    editor_core::cel_to_rgba(pixels, palette_entries(palette)?).map_err(JsError::from)
-}
-
 /// Encodes a cel `width` pixels wide as an RGBA PNG. `palette` holds four RGBA bytes per entry.
 /// Throws for zero width, incomplete or empty rows, invalid palette data or indices, or exceeded image limits.
 #[wasm_bindgen(js_name = celToPng)]
@@ -30,9 +23,6 @@ pub struct PngImport {
 }
 #[wasm_bindgen]
 impl PngImport {
-    pub fn colors(&self) -> usize {
-        self.project.colors().len()
-    }
     pub fn change(&self) -> String {
         match self.palette {
             PngPalette::Created => "Colors in order of first appearance, with transparency at 0.".into(),
@@ -64,8 +54,9 @@ impl WasmEditor {
         if !palette.is_instance_of::<js_sys::Uint8Array>() {
             return Err(error(EditorError::InvalidPalette));
         }
-        let project = Project::new(name, number(width)?, number(height)?, palette_entries(&palette.to_vec()).map_err(|_| error(EditorError::InvalidPalette))?)
-            .map_err(error)?;
+        let project =
+            Project::new(name, integer(width)?, integer(height)?, palette_entries(&palette.to_vec()).map_err(|_| error(EditorError::InvalidPalette))?)
+                .map_err(error)?;
         Ok(Self::from(project))
     }
 
@@ -91,7 +82,7 @@ impl WasmEditor {
         if bytes > f64::from(u32::MAX) {
             return Err(error(EditorError::PngTooLarge));
         }
-        Project::check_png_size_bytes(number(bytes)? as usize).map_err(error)
+        Project::check_png_size_bytes(integer(bytes)?).map_err(error)
     }
     #[wasm_bindgen(js_name=importPng)]
     pub fn import_png(name: &str, bytes: &js_sys::Uint8Array) -> Result<PngImport, Error> {
@@ -101,7 +92,7 @@ impl WasmEditor {
     }
     #[wasm_bindgen(js_name=checkJsonSize)]
     pub fn check_json_size(bytes: f64) -> Result<(), Error> {
-        Project::check_json_size_bytes(number(bytes)? as usize).map_err(error)
+        Project::check_json_size_bytes(integer(bytes)?).map_err(error)
     }
 
     #[wasm_bindgen(js_name=openJson)]
@@ -113,7 +104,7 @@ impl WasmEditor {
     }
 
     pub fn selection(&mut self, index: f64, action: &str, x: f64, y: f64, width: f64, height: f64) -> Result<(), Error> {
-        let index = number(index)? as usize;
+        let index: usize = integer(index)?;
         let source = rect(x, y, width, height)?;
         match action {
             "float" => {
@@ -131,15 +122,15 @@ impl WasmEditor {
     }
 
     pub fn paste(&mut self, index: f64, x: f64, y: f64) -> Result<(), Error> {
-        let index = number(index)? as usize;
+        let index: usize = integer(index)?;
         let block = self.clipboard.clone().ok_or_else(|| error(EditorError::InvalidReference))?;
-        self.floating = Some(Floating::start(&mut self.editor, index, None, block, (offset(x)?, offset(y)?))?);
+        self.floating = Some(Floating::start(&mut self.editor, index, None, block, (integer(x)?, integer(y)?))?);
         Ok(())
     }
 
     #[wasm_bindgen(js_name=moveTo)]
     pub fn move_to(&mut self, x: f64, y: f64) -> Result<(), Error> {
-        self.floating.as_mut().ok_or_else(|| error(EditorError::InvalidReference))?.place(&mut self.editor, (offset(x)?, offset(y)?))
+        self.floating.as_mut().ok_or_else(|| error(EditorError::InvalidReference))?.place(&mut self.editor, (integer(x)?, integer(y)?))
     }
 
     pub fn bounds(&self) -> Result<Vec<i32>, Error> {
@@ -161,7 +152,7 @@ impl WasmEditor {
     }
 
     pub fn pick(&self, x: f64, y: f64) -> Result<u8, Error> {
-        self.editor.project().pick((number(x)?, number(y)?)).map_err(error)
+        self.editor.project().pick((integer(x)?, integer(y)?)).map_err(error)
     }
 
     pub fn colors(&self) -> Vec<u8> {
@@ -170,7 +161,7 @@ impl WasmEditor {
 
     #[wasm_bindgen(js_name=setColor)]
     pub fn set_color(&mut self, index: f64, r: f64, g: f64, b: f64, a: f64) -> Result<(), Error> {
-        self.editor.apply(Edit::SetColor(byte(index)?, rgba(r, g, b, a)?)).map(|_| ()).map_err(error)
+        self.editor.apply(Edit::SetColor(integer(index)?, rgba(r, g, b, a)?)).map(|_| ()).map_err(error)
     }
 
     #[wasm_bindgen(js_name=appendColor)]
@@ -183,11 +174,11 @@ impl WasmEditor {
     }
 
     pub fn rename(&mut self, index: f64, name: &str) -> Result<(), Error> {
-        self.editor.apply(Edit::Layer(number(index)? as usize, LayerEdit::Rename(name))).map(|_| ()).map_err(error)
+        self.editor.apply(Edit::Layer(integer(index)?, LayerEdit::Rename(name))).map(|_| ()).map_err(error)
     }
 
     pub fn layer(&mut self, index: f64, action: &str) -> Result<(), Error> {
-        let index = number(index)? as usize;
+        let index: usize = integer(index)?;
         let layer = self.editor.project().layers().get(index).ok_or_else(|| error(EditorError::InvalidReference))?;
         let edit = match action {
             "up" => LayerEdit::Reorder(index + 1),
@@ -210,11 +201,11 @@ impl WasmEditor {
             "fill" => Tool::Fill,
             _ => return Err(Error::new("unknown tool")),
         };
-        self.editor.begin(number(layer)? as usize, tool, (number(x)?, number(y)?), byte(color)?).map_err(error)
+        self.editor.begin(integer(layer)?, tool, (integer(x)?, integer(y)?), integer(color)?).map_err(error)
     }
 
     pub fn drag(&mut self, dx: f64, dy: f64) -> Result<(), Error> {
-        self.editor.drag((offset(dx)?, offset(dy)?)).map_err(error)
+        self.editor.drag((integer(dx)?, integer(dy)?)).map_err(error)
     }
 
     pub fn cancel(&mut self) {
@@ -290,7 +281,7 @@ impl Floating {
 }
 
 fn rect(x: f64, y: f64, width: f64, height: f64) -> Result<Rect, Error> {
-    Ok(Rect { x: number(x)?, y: number(y)?, width: number(width)?, height: number(height)? })
+    Ok(Rect { x: integer(x)?, y: integer(y)?, width: integer(width)?, height: integer(height)? })
 }
 
 fn error(e: EditorError) -> Error {
@@ -299,30 +290,15 @@ fn error(e: EditorError) -> Error {
     error
 }
 
-fn number(value: f64) -> Result<u32, Error> {
-    if !(0.0..=f64::from(u32::MAX)).contains(&value) || value.fract() != 0.0 {
-        return Err(invalid_number());
-    }
-    Ok(value as u32)
-}
-
 fn rgba(r: f64, g: f64, b: f64, a: f64) -> Result<[u8; 4], Error> {
-    Ok([byte(r)?, byte(g)?, byte(b)?, byte(a)?])
+    Ok([integer(r)?, integer(g)?, integer(b)?, integer(a)?])
 }
 
-fn byte(value: f64) -> Result<u8, Error> {
-    u8::try_from(number(value)?).map_err(|_| invalid_number())
-}
-
-fn invalid_number() -> Error {
-    let error = Error::new("Expected an integer in range");
-    error.set_name("InvalidNumber");
-    error
-}
-
-fn offset(value: f64) -> Result<i32, Error> {
-    if !(f64::from(i32::MIN)..=f64::from(i32::MAX)).contains(&value) || value.fract() != 0.0 {
-        return Err(invalid_number());
-    }
-    Ok(value as i32)
+fn integer<T: TryFrom<i64>>(value: f64) -> Result<T, Error> {
+    let whole = (value.fract() == 0.0).then_some(value as i64);
+    whole.and_then(|whole| T::try_from(whole).ok()).ok_or_else(|| {
+        let error = Error::new("Expected an integer in range");
+        error.set_name("InvalidNumber");
+        error
+    })
 }

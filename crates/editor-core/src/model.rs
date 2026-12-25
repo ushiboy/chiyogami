@@ -12,7 +12,10 @@ pub(crate) const LIMITS: Limits = Limits {
     batch_pixel_visits: 8_388_608,
     history_bytes: 64 * 1024 * 1024,
     history_batch_overhead_bytes: 64,
+    name_bytes: 300,
     json_bytes: 16 * 1024 * 1024,
+    png_bytes: 16 * 1024 * 1024,
+    png_decoder_bytes: 16 * 1024 * 1024,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -31,9 +34,7 @@ impl Project {
         let (layer, cel) = Layer::blank(1, count);
         let frame = Frame { id: FrameId("frame-1".into()), cels: vec![cel] };
         let image = Image { id: ImageId("image-1".into()), width, height, palette_id: palette.id.clone(), layers: vec![layer], frame };
-        let project = Self { id: ProjectId("project-1".into()), name: name.to_owned(), palette, image };
-        project.check_json_size()?;
-        Ok(project)
+        Ok(Self { id: ProjectId("project-1".into()), name: name.to_owned(), palette, image })
     }
 
     pub fn name(&self) -> &str {
@@ -95,6 +96,7 @@ pub enum EditorError {
     LayerLocked,
     LayerHidden,
     InvalidLayerName,
+    NameTooLong,
     LastLayer,
     InvalidDimensions,
     InvalidJson,
@@ -121,6 +123,7 @@ impl std::fmt::Display for EditorError {
             Self::LayerLocked => "the layer is locked",
             Self::LayerHidden => "the layer is hidden",
             Self::InvalidLayerName => "a layer name needs non-whitespace text",
+            Self::NameTooLong => return write!(f, "the name is too long (at most {} UTF-8 bytes)", LIMITS.name_bytes),
             Self::LastLayer => "the last layer cannot be removed",
             Self::InvalidDimensions => "width and height must be positive and pixels must fill rows of the given width",
             Self::InvalidJson => "the project JSON is invalid",
@@ -154,7 +157,10 @@ pub(crate) struct Limits {
     pub(crate) batch_pixel_visits: usize,
     pub(crate) history_bytes: usize,
     pub(crate) history_batch_overhead_bytes: usize,
+    name_bytes: usize,
     json_bytes: usize,
+    pub(crate) png_bytes: usize,
+    pub(crate) png_decoder_bytes: usize,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -196,9 +202,7 @@ impl Layer {
     }
 
     pub(crate) fn validate_name(name: &str) -> Result<(), EditorError> {
-        if name.len() > LIMITS.json_bytes {
-            return Err(EditorError::ResourceLimit);
-        }
+        check_name_size(name)?;
         if name.trim().is_empty() {
             return Err(EditorError::InvalidLayerName);
         }
@@ -262,18 +266,10 @@ pub(crate) fn pixel_count(width: u32, height: u32) -> Result<usize, EditorError>
 }
 
 pub(crate) fn validate_pixels(width: u32, height: u32, pixels: &[u8]) -> Result<(), EditorError> {
-    validate_pixel_count(pixels)?;
-    if pixel_count(width, height)? != pixels.len() {
-        return Err(EditorError::InvalidDimensions);
-    }
-    Ok(())
-}
-
-pub(crate) fn validate_pixel_count(pixels: &[u8]) -> Result<(), EditorError> {
     if pixels.len() > LIMITS.pixels {
         return Err(EditorError::ResourceLimit);
     }
-    if pixels.is_empty() {
+    if pixels.is_empty() || pixel_count(width, height)? != pixels.len() {
         return Err(EditorError::InvalidDimensions);
     }
     Ok(())
@@ -290,12 +286,17 @@ pub(crate) fn validate_palette(colors: &[[u8; 4]]) -> Result<(), EditorError> {
 }
 
 fn validate_project(name: &str, colors: &[[u8; 4]]) -> Result<(), EditorError> {
-    if name.len() > LIMITS.json_bytes {
-        return Err(EditorError::ResourceLimit);
-    }
+    check_name_size(name)?;
     validate_palette(colors)?;
     if colors[0][3] != 0 {
         return Err(EditorError::InvalidPalette);
+    }
+    Ok(())
+}
+
+fn check_name_size(name: &str) -> Result<(), EditorError> {
+    if name.len() > LIMITS.name_bytes {
+        return Err(EditorError::NameTooLong);
     }
     Ok(())
 }

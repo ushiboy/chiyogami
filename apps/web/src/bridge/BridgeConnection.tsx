@@ -1,7 +1,8 @@
 import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 
+import { messageOf } from '../messageOf';
 import { EDITOR_TOOLS } from '../webmcp/tools';
-import { connectBridge, messageOf } from './connectBridge';
+import { connectBridge } from './connectBridge';
 
 const STORED_CODE_KEY = 'chiyogami.bridgeCode';
 const NOT_CONNECTED = () => {};
