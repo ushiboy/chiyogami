@@ -45,17 +45,19 @@ type Area = { x: number; y: number; width: number; height: number; floating?: tr
 type LayerAction = 'add' | 'delete' | 'up' | 'down' | 'visibility' | 'lock';
 
 interface Props {
+  onRevision: (revision: bigint) => void;
   editor: WasmEditor;
   prepare: Ref<() => boolean>;
   onError: (message: string) => void;
 }
-export function Workspace({ editor, prepare, onError }: Props) {
+export function Workspace({ onRevision, editor, prepare, onError }: Props) {
   const [size] = useState(() => ({ width: editor.width(), height: editor.height() }));
   const [tool, setTool] = useState<Tool>('pencil');
   const [area, setArea] = useState<Area>();
   const [copySize, setCopySize] = useState<Pick<Area, 'width' | 'height'>>();
   const [isDrawing, setDrawing] = useState(false);
   const [state, setState] = useState(() => snapshot(editor));
+  useLayoutEffect(() => onRevision(state.revision), [onRevision, state.revision]);
   const [layer, setLayer] = useState(0);
   const canUndo = !!area?.floating || isDrawing || state.canUndo;
   const { layers, colors } = state;

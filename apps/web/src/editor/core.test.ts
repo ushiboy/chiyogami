@@ -394,3 +394,24 @@ it('REQ-006 and REQ-025 round-trip boundary sizes and export the last pixel', ()
     }
   }
 });
+
+it('REQ-011 serializes only committed pixels during a stroke and a floating move without disturbing either preview', () => {
+  const e = new WasmEditor('Test', 2, 1, PALETTE);
+  try {
+    const empty = e.json();
+    e.begin(0, 'pencil', 0, 0, 1);
+    expect(e.json()).toEqual(empty);
+    expect(e.revision()).toBe(0n);
+    e.commit();
+    const drawn = e.json();
+    expect(drawn).not.toEqual(empty);
+    e.selection(0, 'float', 0, 0, 1, 1);
+    e.moveTo(1, 0);
+    expect(e.json()).toEqual(drawn);
+    expect(e.revision()).toBe(1n);
+    e.commit();
+    expect(e.pick(1, 0)).toBe(1);
+  } finally {
+    e.free();
+  }
+});

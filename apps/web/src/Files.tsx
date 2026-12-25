@@ -102,15 +102,7 @@ export function Files({ editor, prepare, onError, replace }: Props) {
     try {
       const bytes = editor[format]();
       const blob = new Blob([new Uint8Array(bytes)], { type: format === 'json' ? 'application/json' : 'image/png' });
-      const link = document.createElement('a');
-      link.download = fileStem(name) + (format === 'json' ? '.chiyogami.json' : '.png');
-      const url = URL.createObjectURL(blob);
-      try {
-        link.href = url;
-        link.click();
-      } finally {
-        setTimeout(() => URL.revokeObjectURL(url), 0);
-      }
+      downloadBlob(blob, fileStem(name) + (format === 'json' ? '.chiyogami.json' : '.png'));
       onError('');
     } catch (error) {
       onError(messageOf(error));
@@ -220,4 +212,16 @@ function fileStem(name: string) {
       .trim()
       .replace(/[. ]+$/u, '') || DEFAULTS.name;
   return /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i.test(stem) ? '_' + stem : stem;
+}
+
+export function downloadBlob(blob: Blob, filename: string) {
+  const link = document.createElement('a');
+  link.download = filename;
+  const url = URL.createObjectURL(blob);
+  try {
+    link.href = url;
+    link.click();
+  } finally {
+    setTimeout(() => URL.revokeObjectURL(url), 0);
+  }
 }

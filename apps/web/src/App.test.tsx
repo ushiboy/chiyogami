@@ -1,10 +1,15 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { IDBFactory, IDBObjectStore } from 'fake-indexeddb';
 import { StrictMode } from 'react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 
 import { App } from './App';
 import * as core from './editor/core';
+
+beforeEach(() => {
+  vi.stubGlobal('indexedDB', new IDBFactory());
+});
 
 afterEach(() => {
   Reflect.deleteProperty(HTMLDialogElement.prototype, 'showModal');
@@ -1099,4 +1104,112 @@ it('REQ-009 fits each newly mounted project once and preserves manual zoom on re
   fireEvent.click(button('Replace'));
   expect(screen.getByLabelText('Zoom').textContent).toBe('2×');
   expect(screen.getByLabelText('Canvas').style.height).toBe('480px');
+});
+
+it('REQ-011 restores the last completed edit without undo history and saves an unedited replacement', async () => {
+  dialogs();
+  canvasApi();
+  const app = render(
+    <StrictMode>
+      <App />
+    </StrictMode>,
+  );
+  await screen.findByLabelText('Canvas');
+  expect(screen.getByText('Not saved yet')).toBeDefined();
+  fireEvent.click(button('Add layer'));
+  expect(screen.getByRole('status').textContent).toBe('Unsaved');
+  fireEvent(window, new Event('pagehide'));
+  await screen.findByText('Saved · revision 1');
+  app.unmount();
+  const restored = render(<App />);
+  await screen.findByText('Saved · revision 0');
+  expect(button('Layer 2')).toBeDefined();
+  expect(button('Undo')).toHaveProperty('disabled', true);
+  fireEvent.click(button('New'));
+  fillField('Name', 'New scene');
+  fireEvent.click(button('Create'));
+  fireEvent.click(button('Replace'));
+  await screen.findByText('Saved · revision 0');
+  restored.unmount();
+  render(<App />);
+  await screen.findByText('New scene');
+  expect(screen.queryByRole('button', { name: 'Layer 2' })).toBeNull();
+});
+
+it.each([
+  new Uint8Array([255]),
+  new TextEncoder().encode('{"schema_version":1}'),
+  new Uint8Array(16 * 1024 * 1024 + 1),
+])('REQ-011 and REQ-027 preserve rejected autosaves for download until explicit deletion %#', async (bytes) => {
+  canvasApi();
+  const { create } = downloads();
+  const put = IDBObjectStore.prototype.put;
+  const calls = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementationOnce(function (
+    this: IDBObjectStore,
+    _data,
+    key,
+  ) {
+    return put.call(this, bytes, key);
+  });
+  const app = render(<App />);
+  await screen.findByLabelText('Canvas');
+  fireEvent.click(button('Add layer'));
+  fireEvent(window, new Event('pagehide'));
+  await screen.findByText('Saved · revision 1');
+  app.unmount();
+  const recovery = render(<App />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Download saved data' }));
+  expect(screen.getByRole('status').textContent).toBe("Can't open saved data");
+  const file = create.mock.calls[0][0];
+  expect(file.size).toBe(bytes.length);
+  expect(new Uint8Array(await file.arrayBuffer()).every((value, index) => value === bytes[index])).toBe(true);
+  fireEvent(window, new Event('pagehide'));
+  expect(calls).toHaveBeenCalledOnce();
+  recovery.unmount();
+  const retry = render(<App />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Delete saved data and start fresh' }));
+  await screen.findByText('Not saved yet');
+  retry.unmount();
+  render(<App />);
+  await screen.findByText('Not saved yet');
+  expect(calls).toHaveBeenCalledOnce();
+});
+
+it('REQ-011 keeps editing after a read failure and never overwrites unknown data on retry', async () => {
+  canvasApi();
+  const put = vi.spyOn(IDBObjectStore.prototype, 'put');
+  const first = render(<App />);
+  await screen.findByLabelText('Canvas');
+  fireEvent.click(button('Add layer'));
+  fireEvent(window, new Event('pagehide'));
+  await screen.findByText('Saved · revision 1');
+  first.unmount();
+  vi.spyOn(indexedDB, 'open').mockImplementationOnce(() => {
+    throw new Error('Database access denied');
+  });
+  render(<App />);
+  await screen.findByText('Database access denied');
+  expect(screen.getByRole('status').textContent).toBe('Storage unavailable');
+  fireEvent.click(button('Add layer'));
+  fireEvent(window, new Event('pagehide'));
+  expect(put).toHaveBeenCalledOnce();
+  fireEvent.click(button('Retry'));
+  await screen.findByRole('button', { name: 'Download saved data' });
+  expect(put).toHaveBeenCalledOnce();
+  expect(button('Undo')).toHaveProperty('disabled', false);
+  fireEvent.click(button('Delete saved data and keep current edits'));
+  await screen.findByText('Saved · revision 1');
+  expect(put).toHaveBeenCalledTimes(2);
+});
+it('REQ-011 shows a failed write and allows retry without another edit', async () => {
+  await workspace();
+  vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementationOnce(() => {
+    throw new DOMException('Full storage', 'QuotaExceededError');
+  });
+  fireEvent.click(button('Add layer'));
+  fireEvent(window, new Event('pagehide'));
+  await screen.findByText('QuotaExceededError: Full storage');
+  expect(screen.getByRole('status').textContent).toBe('Save failed');
+  fireEvent.click(button('Retry'));
+  await screen.findByText('Saved · revision 1');
 });

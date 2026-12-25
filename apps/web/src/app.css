@@ -12,6 +12,7 @@ body {
   gap: 8px;
 }
 header {
+  overflow-x: auto;
   background: white;
   padding: 12px 24px;
   border-bottom: 1px solid #bfc1c7;
@@ -25,10 +26,10 @@ h1 {
 }
 .workspace {
   display: grid;
-  grid-template-columns: 232px minmax(0, 1fr) 168px;
+  grid-template-columns: var(--tools-width) minmax(0, 1fr) var(--layers-width);
   grid-template-rows: minmax(0, 1fr) auto;
-  gap: 24px;
-  padding: 24px;
+  gap: var(--workspace-gap);
+  padding: var(--workspace-gap);
 }
 aside,
 fieldset,
@@ -178,16 +179,25 @@ footer {
   font-variant-numeric: tabular-nums;
 }
 
+main > [role='alert'] {
+  max-height: 25dvh;
+  overflow: auto;
+}
 main {
+  --tools-width: 232px;
+  --layers-width: 168px;
+  --workspace-gap: 24px;
+  position: relative;
   height: 100dvh;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr);
 }
 header,
 header > form {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
+  white-space: nowrap;
   gap: 12px;
 }
 header > form input {
@@ -204,10 +214,10 @@ kbd {
   font-size: 11px;
 }
 @media (max-width: 950px) {
-  .workspace {
-    grid-template-columns: 202px minmax(0, 1fr) 156px;
-    gap: 12px;
-    padding: 12px;
+  main {
+    --tools-width: 202px;
+    --layers-width: 156px;
+    --workspace-gap: 12px;
   }
 }
 
@@ -235,14 +245,49 @@ kbd {
   grid-column: 1/-1;
 }
 
+header > [role='status'] {
+  flex: 0 0 12rem;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+header > [role='status'],
 header > strong {
-  min-width: 0;
-  flex: 1;
-  white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.save-error {
+  position: absolute;
+  grid-row: 2;
+  top: 4px;
+  left: calc(var(--tools-width) + 2 * var(--workspace-gap));
+  right: calc(var(--layers-width) + 2 * var(--workspace-gap));
+  max-height: 25%;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px;
+  overflow: auto;
+  background: #fff0eb;
+  color: #832011;
+}
+.save-error span {
+  flex: 1 1 12rem;
+  min-width: 0;
+  max-height: 4.5em;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.save-error button {
+  max-width: 100%;
+}
+header > strong {
+  min-width: 0;
+  flex: 1;
+}
 dialog {
+  white-space: normal;
   width: 360px;
   padding: 24px;
   border: 1px solid #babdc3;
