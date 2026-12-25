@@ -9,7 +9,7 @@ import {
 } from 'react';
 
 import { messageOf } from './bridge/connectBridge';
-import { snapshot, type WasmEditor } from './editor/core';
+import { paint, snapshot, type WasmEditor } from './editor/core';
 import { imageCoordinate, INITIAL_VIEW, initialView, moveView, pasteOrigin, zoomAt } from './editor/viewport';
 
 const TOOLS = [
@@ -651,24 +651,6 @@ function reveal(list: HTMLElement | null, index: number) {
   const { top, bottom } = item.getBoundingClientRect();
   if (top < bounds.top) list.scrollTop += top - bounds.top;
   else if (bottom > bounds.bottom) list.scrollTop += bottom - bounds.bottom;
-}
-
-function paint(
-  canvas: HTMLCanvasElement | null,
-  editor: WasmEditor,
-  x: number,
-  y: number,
-  width: number,
-  height: number,
-) {
-  const context = canvas?.getContext('2d');
-  if (!context) throw new Error('Canvas rendering is unavailable');
-  const pixels = editor.rgba(x, y, width, height);
-  const data =
-    pixels.buffer instanceof ArrayBuffer
-      ? new Uint8ClampedArray(pixels.buffer, pixels.byteOffset, pixels.length)
-      : new Uint8ClampedArray(pixels);
-  context.putImageData(new ImageData(data, width), x, y);
 }
 
 function isInput(target: EventTarget | null) {

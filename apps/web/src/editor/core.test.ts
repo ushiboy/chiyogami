@@ -415,3 +415,11 @@ it('REQ-011 serializes only committed pixels during a stroke and a floating move
     e.free();
   }
 });
+it('REQ-027 checks PNG lengths before Wasm integer conversion and before decoding', () => {
+  const limit = 16 * 1024 * 1024;
+  WasmEditor.checkPngSize(limit);
+  for (const size of [-1, NaN, 0.5, limit + 1, 2 ** 32]) {
+    expect(() => WasmEditor.checkPngSize(size)).toThrow();
+  }
+  expect(() => WasmEditor.importPng('', new Uint8Array(limit + 1))).toThrow(/too large/);
+});

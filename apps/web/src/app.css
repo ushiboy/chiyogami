@@ -198,10 +198,13 @@ header > form {
   display: flex;
   align-items: center;
   white-space: nowrap;
-  gap: 12px;
+  gap: 8px;
 }
 header > form input {
-  max-width: 40vw;
+  width: 6rem;
+}
+header > p {
+  margin: 0;
 }
 .tools button {
   padding: 4px;
@@ -246,7 +249,7 @@ kbd {
 }
 
 header > [role='status'] {
-  flex: 0 0 12rem;
+  flex: 0 0 10rem;
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
@@ -294,6 +297,18 @@ dialog {
   border-radius: 8px;
   color: inherit;
   overflow-wrap: anywhere;
+}
+dialog canvas {
+  display: block;
+  margin: auto;
+  cursor: default;
+}
+.swatch {
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  border: 1px solid currentColor;
+  vertical-align: middle;
 }
 dialog::backdrop {
   background: #17243966;

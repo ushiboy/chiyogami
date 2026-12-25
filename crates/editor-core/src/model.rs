@@ -106,6 +106,12 @@ pub enum EditorError {
     PreviewActive,
     HistoryEmpty,
     ResourceLimit,
+    InvalidPng,
+    TooManyColors,
+    PaletteFull,
+    PngTooLarge,
+    PngDimensions,
+    AnimatedPng,
     PngEncoding,
 }
 
@@ -126,6 +132,12 @@ impl std::fmt::Display for EditorError {
             Self::PreviewActive => "commit or cancel the current preview first",
             Self::HistoryEmpty => "there is no edit to undo or redo in that direction",
             Self::ResourceLimit => "the input exceeds a resource limit",
+            Self::InvalidPng => "the PNG is corrupt or incomplete",
+            Self::TooManyColors => "too many colors for the project palette",
+            Self::PaletteFull => "all 256 palette entries are used, leaving no room for transparency",
+            Self::PngTooLarge => "the PNG file is too large",
+            Self::PngDimensions => "the PNG dimensions exceed the image limit",
+            Self::AnimatedPng => "animated PNG is unsupported",
             Self::PngEncoding => "the image could not be encoded as PNG",
         })
     }

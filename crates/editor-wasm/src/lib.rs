@@ -1,4 +1,4 @@
-use editor_core::{Block, Edit, Editor, EditorError, LayerEdit, Project, Rect, Region, Tool, Transform};
+use editor_core::{Block, Edit, Editor, EditorError, LayerEdit, PngPalette, Project, Rect, Region, Tool, Transform};
 use js_sys::Error;
 use wasm_bindgen::prelude::*;
 
@@ -23,6 +23,33 @@ fn palette_entries(palette: &[u8]) -> Result<&[[u8; 4]], JsError> {
     }
 }
 
+#[wasm_bindgen]
+pub struct PngImport {
+    project: Project,
+    palette: PngPalette,
+}
+#[wasm_bindgen]
+impl PngImport {
+    pub fn colors(&self) -> usize {
+        self.project.colors().len()
+    }
+    pub fn change(&self) -> String {
+        match self.palette {
+            PngPalette::Created => "Colors in order of first appearance, with transparency at 0.".into(),
+            PngPalette::Kept => "Palette indices unchanged.".into(),
+            PngPalette::Moved(i) => format!("Moved index {i} to 0. Earlier indices shift by +1."),
+            PngPalette::Shifted => "Inserted transparency at 0. All indices shift by +1.".into(),
+            PngPalette::Removed(i, _) => format!("Inserted transparency at 0. Indices below {i} shift by +1. Removed unused index {i}"),
+        }
+    }
+    pub fn removed(&self) -> Option<String> {
+        if let PngPalette::Removed(_, [r, g, b, a]) = self.palette { Some(format!("#{r:02X}{g:02X}{b:02X}{a:02X}")) } else { None }
+    }
+    #[wasm_bindgen(js_name=intoEditor)]
+    pub fn into_editor(self) -> WasmEditor {
+        WasmEditor::from(self.project)
+    }
+}
 #[wasm_bindgen]
 pub struct WasmEditor {
     editor: Editor,
@@ -59,6 +86,19 @@ impl WasmEditor {
         self.editor.project().to_json().map(String::into_bytes).map_err(error)
     }
 
+    #[wasm_bindgen(js_name=checkPngSize)]
+    pub fn check_png_size(bytes: f64) -> Result<(), Error> {
+        if bytes > f64::from(u32::MAX) {
+            return Err(error(EditorError::PngTooLarge));
+        }
+        Project::check_png_size_bytes(number(bytes)? as usize).map_err(error)
+    }
+    #[wasm_bindgen(js_name=importPng)]
+    pub fn import_png(name: &str, bytes: &js_sys::Uint8Array) -> Result<PngImport, Error> {
+        Project::check_png_size_bytes(bytes.length() as usize).map_err(error)?;
+        let (project, palette) = Project::from_png(name, &bytes.to_vec()).map_err(error)?;
+        Ok(PngImport { project, palette })
+    }
     #[wasm_bindgen(js_name=checkJsonSize)]
     pub fn check_json_size(bytes: f64) -> Result<(), Error> {
         Project::check_json_size_bytes(number(bytes)? as usize).map_err(error)

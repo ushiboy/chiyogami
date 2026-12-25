@@ -30,3 +30,21 @@ export function snapshot(editor: WasmEditor) {
   const colors = editor.colors().toHex().match(/.{8}/g) ?? [];
   return { colors, revision: editor.revision(), canUndo: editor.canUndo(), canRedo: editor.canRedo(), layers };
 }
+
+export function paint(
+  canvas: HTMLCanvasElement | null,
+  editor: WasmEditor,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+) {
+  const context = canvas?.getContext('2d');
+  if (!context) throw new Error('Canvas rendering is unavailable');
+  const pixels = editor.rgba(x, y, width, height);
+  const data =
+    pixels.buffer instanceof ArrayBuffer
+      ? new Uint8ClampedArray(pixels.buffer, pixels.byteOffset, pixels.length)
+      : new Uint8ClampedArray(pixels);
+  context.putImageData(new ImageData(data, width), x, y);
+}

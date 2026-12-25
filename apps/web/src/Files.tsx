@@ -1,7 +1,7 @@
-import { useRef, useState, useLayoutEffect, type RefObject, type FormEvent } from 'react';
+import { Fragment, useRef, useState, useLayoutEffect, type RefObject, type FormEvent } from 'react';
 
 import { messageOf } from './bridge/connectBridge';
-import { WasmEditor } from './editor/core';
+import { paint, WasmEditor } from './editor/core';
 
 const COLORS = [
   '00000000',
@@ -22,6 +22,7 @@ const COLORS = [
   '92400eff',
 ];
 export const DEFAULTS = { name: 'Untitled', width: 32, height: 32, colors: COLORS };
+type Preview = { editor: WasmEditor; colors: number; change: string; removed: string | undefined };
 interface Props {
   replace: (next: WasmEditor) => void;
   editor: WasmEditor;
@@ -30,14 +31,29 @@ interface Props {
 }
 export function Files({ editor, prepare, onError, replace }: Props) {
   const name = editor.name();
-  const input = useRef<HTMLInputElement>(null);
+  const formats = [
+    {
+      label: 'Open JSON',
+      type: 'JSON',
+      accept: '.json,application/json',
+      input: useRef<HTMLInputElement>(null),
+      check: WasmEditor.checkJsonSize,
+    },
+    {
+      label: 'Import PNG',
+      type: 'PNG',
+      accept: '.png,image/png',
+      input: useRef<HTMLInputElement>(null),
+      check: WasmEditor.checkPngSize,
+    },
+  ] as const;
   const request = useRef(0);
   const nameInput = useRef<HTMLInputElement>(null);
   const cancel = useRef<HTMLButtonElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   const opener = useRef<HTMLButtonElement | null>(null);
   const candidate = useRef<WasmEditor | null>(null);
-  const [mode, setMode] = useState<'new' | { name: string } | 'reading'>();
+  const [mode, setMode] = useState<'new' | { name: string; png?: Preview } | 'Reading JSON' | 'Reading PNG'>();
   const [issue, setIssue] = useState('');
   useLayoutEffect(() => {
     if (mode === 'new') nameInput.current?.focus();
@@ -64,16 +80,26 @@ export function Files({ editor, prepare, onError, replace }: Props) {
     setIssue('');
     opener.current?.focus();
   }
-  async function open(file: File) {
+  async function open(file: File, format: (typeof formats)[number]) {
     const id = ++request.current;
     try {
-      WasmEditor.checkJsonSize(file.size);
-      setMode('reading');
+      format.check(file.size);
+      setMode(`Reading ${format.type}`);
       dialog.current?.showModal();
       const bytes = await file.arrayBuffer();
       if (id !== request.current) return;
-      candidate.current = WasmEditor.openJson(new Uint8Array(bytes));
-      setMode({ name: candidate.current.name() });
+      const data = new Uint8Array(bytes);
+      if (format.type === 'PNG') {
+        const result = WasmEditor.importPng(file.name.replace(/\.png$/i, '') || DEFAULTS.name, data);
+        const colors = result.colors(),
+          change = result.change(),
+          removed = result.removed();
+        candidate.current = result.intoEditor();
+        setMode({ name: candidate.current.name(), png: { editor: candidate.current, colors, change, removed } });
+      } else {
+        candidate.current = WasmEditor.openJson(data);
+        setMode({ name: candidate.current.name() });
+      }
     } catch (error) {
       if (id !== request.current) return;
       close();
@@ -121,37 +147,41 @@ export function Files({ editor, prepare, onError, replace }: Props) {
       >
         New
       </button>
-      <button
-        onClick={(event) => {
-          if (!prepare.current?.()) return;
-          opener.current = event.currentTarget;
-          onError('');
-          input.current?.click();
-        }}
-      >
-        Open JSON
-      </button>
-      <input
-        hidden
-        type="file"
-        aria-label="Project JSON"
-        accept=".json,application/json"
-        ref={input}
-        onChange={(event) => {
-          const file = event.currentTarget.files?.[0];
-          event.currentTarget.value = '';
-          if (file) void open(file);
-        }}
-      />
+      {formats.map((format) => (
+        <Fragment key={format.type}>
+          <button
+            onClick={(event) => {
+              if (!prepare.current?.()) return;
+              opener.current = event.currentTarget;
+              onError('');
+              format.input.current?.click();
+            }}
+          >
+            {format.label}
+          </button>
+          <input
+            hidden
+            type="file"
+            aria-label={`Project ${format.type}`}
+            accept={format.accept}
+            ref={format.input}
+            onChange={(event) => {
+              const file = event.currentTarget.files?.[0];
+              event.currentTarget.value = '';
+              if (file) void open(file, format);
+            }}
+          />
+        </Fragment>
+      ))}
       <dialog
         ref={dialog}
-        aria-label={mode === 'reading' ? 'Reading JSON' : typeof mode === 'object' ? 'Replace project' : 'New project'}
+        aria-label={typeof mode === 'object' ? 'Replace project' : mode === 'new' ? 'New project' : mode}
         onCancel={(event) => {
           event.preventDefault();
           close();
         }}
       >
-        {mode === 'reading' && <p>Reading JSON…</p>}
+        {typeof mode === 'string' && mode !== 'new' && <p>{mode}…</p>}
         {mode === 'new' && (
           <form onSubmit={create}>
             <h2>New project</h2>
@@ -183,6 +213,7 @@ export function Files({ editor, prepare, onError, replace }: Props) {
               <dt>New project</dt>
               <dd dir="auto">{mode.name || '(unnamed)'}</dd>
             </dl>
+            {mode.png && <PngPreview {...mode.png} />}
             <p>
               Replacing the current project can’t be undone. Download JSON saves the current project without replacing
               it.
@@ -203,6 +234,40 @@ export function Files({ editor, prepare, onError, replace }: Props) {
   );
 }
 
+function PngPreview({ editor, colors, change, removed }: Preview) {
+  const width = editor.width(),
+    height = editor.height();
+  const scale = Math.min(320 / width, 160 / height);
+  const canvas = useRef<HTMLCanvasElement>(null);
+  useLayoutEffect(() => {
+    paint(canvas.current, editor, 0, 0, width, height);
+  }, [editor, width, height]);
+  return (
+    <>
+      <canvas
+        ref={canvas}
+        aria-label="PNG preview"
+        style={{
+          width: Math.max(1, width * scale),
+          height: Math.max(1, height * scale),
+        }}
+        width={width}
+        height={height}
+      />
+      <p>
+        {width} × {height} · {colors} {colors === 1 ? 'color' : 'colors'}
+      </p>
+      <p>
+        {change}{' '}
+        {removed && (
+          <>
+            <span className="swatch" style={{ backgroundColor: removed }} /> {removed}
+          </>
+        )}
+      </p>
+    </>
+  );
+}
 function fileStem(name: string) {
   const stem =
     Array.from(name.slice(0, 122))

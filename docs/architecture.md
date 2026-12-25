@@ -42,7 +42,7 @@ coreはDOM、OSファイルI/O、ネットワーク、MCPに依存しない。I/
 
 採用済み：wasm-bindgen 0.2.130、wasm-pack 0.15.1（`--target web`、出力は `apps/web/src/wasm`、コミットしない）。webは生成されたESモジュールを `apps/web/src/editor/core.ts` から初期化して呼び、Viteにwasm用プラグインは追加しない。ビルド結果のwasmは静的アセットとして配信される。
 
-serde（MCPの引数とcoreのJSON v2）、serde_json（JSONの読み書き）、png 0.18.1（coreのPNG書き出し）、base64 0.23.1（MCPの画像コンテンツ）。webのTypeScriptは `Uint8Array.prototype.toBase64` を使うため lib を ES2026 にしている。`toBase64` はページのツール（WebMCPとブリッジ）の中だけで使っており、P2の対象ブラウザは[要件](requirements.md#非機能要件)を参照。Vite、pnpm、Vitestはリポジトリ作成時から使用。WebMCPの型は webmcp-types 0.2.1。IndexedDBのテストには開発用依存の fake-indexeddb 6.2.9 を使う。テストでは @w3c/webmcp-polyfill 0.2.2 を jsdom 上で使う（本番には含めない。happy-dom はポリフィルが前提とする `Document.prototype.defaultView` がないため使えない）。MCPはrmcp 3.16.0（既定featureを外し `macros`・`server`・`transport-io` のみ。chronoはRUSTSEC-2026-0543のため入れない）とtokioのシングルスレッドランタイム。テストはrmcpのクライアント（`client`・`transport-child-process`）でビルド済みバイナリを子プロセスとして起動する。ブリッジはtokio-tungstenite 0.30.0（WebSocket）、futures-util 0.3.34、getrandom 0.4.4（トークン）。webのブリッジのテストは ws 8 を偽のchiyogami-mcpとしてnode環境で使い、画面のテストは @testing-library/react 16 を使う（jsdom 31 のWebSocketは内部のundiciとjsdomのEventが合わず動かないため、画面のテストでは接続をモックする）。
+serde（MCPの引数とcoreのJSON v2）、serde_json（JSONの読み書き）、png 0.18.1（coreのPNG入出力）、base64 0.23.1（MCPの画像コンテンツ）。webのTypeScriptは `Uint8Array.prototype.toBase64` を使うため lib を ES2026 にしている。`toBase64` はページのツール（WebMCPとブリッジ）の中だけで使っており、P2の対象ブラウザは[要件](requirements.md#非機能要件)を参照。Vite、pnpm、Vitestはリポジトリ作成時から使用。WebMCPの型は webmcp-types 0.2.1。IndexedDBのテストには開発用依存の fake-indexeddb 6.2.9 を使う。テストでは @w3c/webmcp-polyfill 0.2.2 を jsdom 上で使う（本番には含めない。happy-dom はポリフィルが前提とする `Document.prototype.defaultView` がないため使えない）。MCPはrmcp 3.16.0（既定featureを外し `macros`・`server`・`transport-io` のみ。chronoはRUSTSEC-2026-0543のため入れない）とtokioのシングルスレッドランタイム。テストはrmcpのクライアント（`client`・`transport-child-process`）でビルド済みバイナリを子プロセスとして起動する。ブリッジはtokio-tungstenite 0.30.0（WebSocket）、futures-util 0.3.34、getrandom 0.4.4（トークン）。webのブリッジのテストは ws 8 を偽のchiyogami-mcpとしてnode環境で使い、画面のテストは @testing-library/react 16 を使う（jsdom 31 のWebSocketは内部のundiciとjsdomのEventが合わず動かないため、画面のテストでは接続をモックする）。
 
 ## P2の実装方針（編集セッション・描画・レイヤー・パレット・ファイル操作は実装済み）
 
@@ -50,7 +50,7 @@ serde（MCPの引数とcoreのJSON v2）、serde_json（JSONの読み書き）�
 
 矩形の座標と寸法は画面側で保持する。コピーと浮動中の画素番号は `WasmEditor` 内の別々の `Block` が所有し、移動・変形時にクリップボードを変えない。画面には浮動中の原点と寸法だけを返す。確定・取消で浮動内容を、エディタの解放で両方を破棄する。
 
-ファイル操作は Workspace のポインター操作が終わってから受け付け、浮いた内容を確定できた場合だけ進む。Files は検証済みの候補を保持し、取消・画面破棄時に解放する。JSON読込には通し番号を付け、取消・破棄後に完了した読込から候補を作らない。Replace で候補の所有権を App に移し、作品ごとのキーで Workspace を作り直す。切替時に旧エディタを解放し、初回作成・置換から表示までに破棄された場合は待機中のエディタも解放する。ブリッジとWebMCP登録は作品の切替をまたいで維持する。
+ファイル操作は Workspace のポインター操作が終わってから受け付け、浮いた内容を確定できた場合だけ進む。Files は検証済みの候補を保持し、取消・画面破棄時に解放する。PNGはcoreが新規作品とパレット番号の変換結果を返す。Wasmで変換内容を取得した後に候補のエディタへ所有権を移し、編集画面と同じ描画処理で見本を表示する。JSON・PNG読込には通し番号を付け、取消・破棄後に完了した読込から候補を作らない。Replace で候補の所有権を App に移し、作品ごとのキーで Workspace を作り直す。切替時に旧エディタを解放し、初回作成・置換から表示までに破棄された場合は待機中のエディタも解放する。ブリッジとWebMCP登録は作品の切替をまたいで維持する。
 
 REQ-011では App が初期化時に[保存データ](file-format.md)を読み、Workspace がスナップショットの revision を Autosave に通知する。Autosave がタイマー、保存状態、ページの非表示・終了通知と書込み順序を管理する。JSON化は保存開始時に同期的に行い、IndexedDBにはそのバイト列を渡す。接続は操作ごとに開き、トランザクションを開始したら閉じるよう要求する。完了通知で作品と revision が一致した場合だけ保存済みとし、書込み中に作品や revision が変われば最新の状態を続けて書く。破棄時は通知を解除してタイマーを止め、遅れて届いた結果からエディタを使わない。
 
@@ -60,4 +60,4 @@ REQ-011では App が初期化時に[保存データ](file-format.md)を読み�
 
 Viteのbaseを相対指定し、静的配信のサブパスからJSとWasmを解決する。P0のWebMCP登録・ブリッジ・preview_celを維持し、接続なしで編集できるようにする。新しいツール契約はP3で扱う。
 
-PNG入力は既存のpngを使う。Playwrightは開発用に追加し、採用版は導入時に互換性を確認して固定する。CLIのclapは後続の候補。
+Playwrightは開発用に追加し、採用版は導入時に互換性を確認して固定する。CLIのclapは後続の候補。
