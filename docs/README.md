@@ -1,6 +1,6 @@
 # 開発資料インデックス
 
-プロジェクト名は chiyogami。P0の技術検証とP1のコア基盤が完了した。各フェーズの結果と残る課題は [roadmap](roadmap.md)、確定事項と未決事項は [decisions](decisions.md) にまとめる。作業の進め方は [AGENTS.md](../AGENTS.md) にある。
+プロジェクト名は chiyogami。P0の技術検証、P1のコア基盤、P2の基本Webエディタが完了した。各フェーズの結果と残る課題は [roadmap](roadmap.md)、確定事項と未決事項は [decisions](decisions.md) にまとめる。作業の進め方は [AGENTS.md](../AGENTS.md) にある。
 
 | 資料 | 内容 |
 |---|---|

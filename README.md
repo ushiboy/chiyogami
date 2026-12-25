@@ -2,7 +2,7 @@
 
 A 2D graphics editor for retro-style game assets (sprites, tilesets, animations, backgrounds and tilemaps), designed for people and external AI agents.
 
-The [Rust core (P1)](docs/roadmap.md#p1-コア基盤) is complete, and the [web editor (P2)](docs/roadmap.md#p2-基本webエディタ) is implemented and under review. In the browser you can draw with a shared palette, edit layers and selections, undo and redo, import and export PNGs, and save projects as JSON. The latest project is autosaved in the browser. The [UI design](docs/ui-design.md) (Japanese) describes the screen, shortcuts and file actions.
+The [Rust core (P1)](docs/roadmap.md#p1-コア基盤) and the [web editor (P2)](docs/roadmap.md#p2-基本webエディタ) are complete. In the browser you can draw with a shared palette, edit layers and selections, undo and redo, import and export PNGs, and save projects as JSON. The latest project is autosaved in the browser. The [UI design](docs/ui-design.md) (Japanese) describes the screen, shortcuts and file actions.
 
 The MCP server (stdio) and the page (WebMCP) offer PNG previews. Editing through them and the CLI are planned for P3.
 
