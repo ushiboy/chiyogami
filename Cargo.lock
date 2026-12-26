@@ -237,11 +237,13 @@ version = "0.0.1"
 dependencies = [
  "base64",
  "editor-core",
+ "editor-files",
  "futures-util",
  "getrandom",
  "rmcp",
  "serde",
  "serde_json",
+ "tempfile",
  "tokio",
  "tokio-tungstenite",
 ]

@@ -1,9 +1,13 @@
 mod bridge;
+mod folder;
 mod session;
 mod tools;
 
+use std::{error::Error, ffi::OsString, path::Path};
+
 use base64::{Engine, engine::general_purpose::STANDARD};
 use bridge::Bridge;
+use folder::Folder;
 use rmcp::{
     ErrorData, RoleServer, ServerHandler, ServiceExt,
     handler::server::{router::tool::ToolRouter, tool::ToolCallContext, wrapper::Parameters},
@@ -22,11 +26,11 @@ use tokio::sync::{Mutex, OnceCell};
 use tools::{Kind, PageTool, Request, definitions};
 
 const CONNECT_BROWSER: &str = "connect_browser";
-const INSTRUCTIONS: &str = "Draws retro game art in palette colors. Start with create_project, or with get_project if one is open. \
+const INSTRUCTIONS: &str = "Draws retro game art in palette colors. Start with create_project or open_project, or with get_project if a project is open. \
     Pixels are palette indices, and index 0 is transparent. Coordinates start at [0, 0] in the top-left corner; x grows to the right and y downwards. \
-    Every answer has the revision; pass the latest one as expected_revision to edit, undo or redo. One edit call is one undo step. \
-    Look at the result with preview_image.";
-const USAGE: &str = "usage: chiyogami-mcp [--allow-origin ORIGIN]...";
+    Every answer has the revision; pass the latest one as expected_revision to edit, undo, redo or save. One edit call is one undo step. \
+    Look at the result with preview_image. The project is only in memory until save_project writes it to a file.";
+const USAGE: &str = "usage: chiyogami-mcp [--dir DIRECTORY] [--allow-origin ORIGIN]...";
 
 struct EditorServer {
     cel_tools: ToolRouter<Self>,
@@ -38,8 +42,9 @@ struct EditorServer {
 
 #[tool_router]
 impl EditorServer {
-    fn new(allowed_origins: Vec<String>) -> serde_json::Result<Self> {
-        Ok(Self { cel_tools: Self::tool_router(), tools: definitions()?, allowed_origins, bridge: OnceCell::new(), session: Mutex::default() })
+    fn new(allowed_origins: Vec<String>, folder: Option<Folder>) -> serde_json::Result<Self> {
+        let session = Mutex::new(Session::new(folder));
+        Ok(Self { cel_tools: Self::tool_router(), tools: definitions()?, allowed_origins, bridge: OnceCell::new(), session })
     }
 
     #[tool(description = "Draw a cel as a PNG image to look at")]
@@ -60,7 +65,7 @@ impl EditorServer {
             Ok(Request::Page(PageTool::ConnectBrowser {})) => return Ok(self.connect_browser().await),
             Ok(Request::Read(read)) => session.read(read),
             Ok(Request::Change { expected_revision, change }) => session.change(&expected_revision, change),
-            Ok(Request::File(tool)) => session.open(tool, getrandom::u32().map_err(|error| ErrorData::internal_error(error.to_string(), None))?),
+            Ok(Request::Open(tool)) => session.open(tool, getrandom::u32().map_err(|error| ErrorData::internal_error(error.to_string(), None))?),
             Err(rejection) => Err(rejection.into()),
         };
         match answer {
@@ -110,18 +115,31 @@ struct PreviewCelRequest {
 }
 
 #[tokio::main(flavor = "current_thread")]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    EditorServer::new(allowed_origins(std::env::args().skip(1))?)?.serve(stdio()).await?.waiting().await?;
+async fn main() -> Result<(), Box<dyn Error>> {
+    let Options { allowed_origins, folder } = Options::parse(std::env::args_os().skip(1))?;
+    EditorServer::new(allowed_origins, folder)?.serve(stdio()).await?.waiting().await?;
     Ok(())
 }
 
-fn allowed_origins(mut arguments: impl Iterator<Item = String>) -> Result<Vec<String>, &'static str> {
-    let mut origins = Vec::new();
-    while let Some(flag) = arguments.next() {
-        match (flag.as_str(), arguments.next()) {
-            ("--allow-origin", Some(origin)) => origins.push(origin),
-            _ => return Err(USAGE),
+#[derive(Default)]
+struct Options {
+    allowed_origins: Vec<String>,
+    folder: Option<Folder>,
+}
+
+impl Options {
+    fn parse(mut arguments: impl Iterator<Item = OsString>) -> Result<Self, Box<dyn Error>> {
+        let mut options = Self::default();
+        while let Some(flag) = arguments.next() {
+            let value = arguments.next().ok_or(USAGE)?;
+            match flag.to_str() {
+                Some("--allow-origin") => options.allowed_origins.push(value.into_string().map_err(|_| USAGE)?),
+                Some("--dir") if options.folder.is_none() => {
+                    options.folder = Some(Folder::new(Path::new(&value)).map_err(|error| format!("--dir {}: {error}", value.display()))?);
+                }
+                _ => return Err(USAGE.into()),
+            }
         }
+        Ok(options)
     }
-    Ok(origins)
 }

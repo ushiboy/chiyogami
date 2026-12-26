@@ -1,10 +1,10 @@
 # AI連携設計
 
-「P3で作る」と書いた章には、まだ実装していないものがある。実装済みなのは、CLIと、MCPの独立編集のうち作成・読み取り・編集・Undo・Redo。作品を開く・保存するツールと `--dir`、ページの読み取り、接続中の拒否はまだない。受入条件と上限の値は[要件](requirements.md#p3の受入条件と上限)に、選んだ理由は[決定事項](decisions.md#p3の決定事項未実装)にある。
+「P3で作る」と書いた章には、まだ実装していないものがある。実装済みなのは、CLIと、MCPの独立編集。ページの読み取りと、接続中の拒否はまだない。受入条件と上限の値は[要件](requirements.md#p3の受入条件と上限)に、選んだ理由は[決定事項](decisions.md#p3の決定事項未実装)にある。
 
 ## 2つの編集モード
 
-独立編集（CLIは実装済み、MCPは開く・保存を除いて実装済み）：chiyogami-mcp（stdio）またはCLIがローカルの作品を開き、Rustコアで操作し、明示保存する。ブラウザとはファイルで受け渡す。
+独立編集（実装済み）：chiyogami-mcp（stdio）またはCLIがローカルの作品を開き、Rustコアで操作し、明示保存する。ブラウザとはファイルで受け渡す。
 
 ページとの接続：WebMCPまたはchiyogami-mcpのブリッジで、ブラウザが開いている作品を扱う。P3では読み取りだけを作り、外部からの編集を画面に反映する共同編集はP5で作る。外部AIがWebMCPに直接対応することは前提にしない。
 
@@ -14,7 +14,7 @@
 
 ## ツール（P3で作る）
 
-`open_project` と `save_project` を除いて、chiyogami-mcpに実装済み。
+すべてchiyogami-mcpに実装済み。
 
 | ツール | 引数（`?` は省略可） | readOnly | destructive |
 |---|---|---|---|
@@ -72,11 +72,11 @@ revisionは `7f3a91c2-12` のような1つの文字列とし、作品を作成�
 
 | ツール | 成功の結果 |
 |---|---|
-| `get_project`、`create_project`、`open_project` | revision、保存先（ファイルのツールと一緒に作る）、未保存の有無 `unsaved_changes`、名前、寸法、パレット、下から順の層、次の層ID、Undo・Redoの可否 |
+| `get_project`、`create_project`、`open_project` | revision、保存先 `path`（`--dir` からの相対パス。まだなければnull）、未保存の有無 `unsaved_changes`、名前、寸法、パレット、下から順の層、次の層ID、Undo・Redoの可否 |
 | `get_pixels` | revisionと `rows` |
 | `preview_image` | PNG画像と、revision・範囲・倍率 |
 | 編集、`undo`、`redo` | revisionとUndo・Redoの可否。`add_layer` は新しい層のID `layer_id`、`add_color` は新しい番号 `color_index` も返す |
-| `save_project` | revisionと保存先 |
+| `save_project` | revision（保存では変わらない）と保存先 `path` |
 
 保存先と未保存の有無は、ファイルを扱うMCPが足す。ページにはファイルがないため足さない。残りはcoreが返す。
 
@@ -88,7 +88,7 @@ revisionは `7f3a91c2-12` のような1つの文字列とし、作品を作成�
 {"error":"LayerLocked","message":"the layer is locked","revision":"7f3a91c2-4"}
 ```
 
-`error` は種別、`message` は理由と次にすること、`revision` は作品が開いているときの今の値。種別は[coreのもの](editor-core.md#エラー)に、次の表のものを加える。`FileAccess` と `FileExists` は `editor-files` にあり、CLIが使っている。`NoProject` と `UnsavedChanges` はchiyogami-mcpにある。`PageConnected` と `FileChanged` はまだない。
+`error` は種別、`message` は理由と次にすること、`revision` は作品が開いているときの今の値。種別は[coreのもの](editor-core.md#エラー)に、次の表のものを加える。`PageConnected` のほかは実装済み。
 
 | 種別 | 返す条件 |
 |---|---|
@@ -102,9 +102,9 @@ MCPは `isError: true` で返し、知らないツール名だけをJSON-RPCの�
 
 ### 作品とファイル
 
-同時に開く作品は1つ。最後の保存または開いた時から編集していれば未保存とみなし（Undoで元に戻しても未保存のまま）、`create_project` と `open_project` を拒否する。`discard_changes: true` で捨てる。開くことに失敗したら今の作品を残す。複数の案は、別の名前で保存してファイルに分ける。作品を選ぶ引数は設けず、必要になったら省略可能な引数として足す。
+同時に開く作品は1つ。最後の保存または開いた時から編集していれば未保存とみなし（Undoで元に戻しても未保存のまま）、`create_project` と `open_project` を拒否する。`discard_changes: true` で捨てる。この指定と `overwrite: true` は、利用者が失ってよいと認めたときだけ使うよう、ツールの説明と拒否の文に書く。開くことに失敗したら今の作品を残す。複数の案は、別の名前で保存してファイルに分ける。作品を選ぶ引数は設けず、必要になったら省略可能な引数として足す。
 
-開く・保存する場所は、`chiyogami-mcp --dir <ディレクトリ>` で1つだけ許可する。指定がなければ開く・保存を拒否し、作成・編集・プレビューだけを使える。保存の規則は[ファイル形式](file-format.md#mcpとcliの保存)に置く。
+開く・保存する場所は、`chiyogami-mcp --dir <ディレクトリ>` で1つだけ許可する。起動時に、ないディレクトリ、ディレクトリでないもの、2回以上の指定は、理由を標準エラーに出して起動しない。指定がなければ開く・保存を拒否し、作成・編集・プレビューだけを使える。保存の規則は[ファイル形式](file-format.md#mcpとcliの保存)に置く。
 
 ### プレビュー
 
@@ -150,9 +150,7 @@ WebMCPが使えなくても、画面の編集と独立編集は動く。
 
 ## 安全性
 
-実装済み：接続コードを貼る操作（接続許可）、chiyogami-mcpの起動ごとのトークン、127.0.0.1での待ち受け、Origin検証（ループバックのhttpと `--allow-origin` で渡したもの）、ページの切断ボタン、MCPの編集での[操作の上限](requirements.md#p3の受入条件と上限)とrevisionの照合。
-
-P3で作る：保存でのrevisionの照合、`--dir` によるファイルの制限、明示指定のない上書きの拒否。任意のコードを実行するツールは公開しない。
+実装済み：接続コードを貼る操作（接続許可）、chiyogami-mcpの起動ごとのトークン、127.0.0.1での待ち受け、Origin検証（ループバックのhttpと `--allow-origin` で渡したもの）、ページの切断ボタン、MCPの編集での[操作の上限](requirements.md#p3の受入条件と上限)とrevisionの照合（保存を含む）、`--dir` によるファイルの制限、明示指定のない上書きの拒否。任意のコードを実行するツールは公開しない。
 
 ## CLI（REQ-015）
 

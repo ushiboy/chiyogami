@@ -9,6 +9,7 @@ flowchart TD
  WASM --> Core[editor-core]
  CLI[editor-cli] --> Core
  CLI --> Files[editor-files]
+ MCP --> Files
  MCP[editor-mcp independent mode] --> Core
  Files --> Core
  Session --> IDB[IndexedDB]
@@ -47,7 +48,7 @@ docs/
 | cli | 引数の解析、検証・パッチ適用・PNG出力、結果のJSONと終了コード |
 | web | React、Canvas 2D、入力、IndexedDB、WebMCP登録 |
 
-`editor-files` は、作品ファイルの読み込みと[壊れにくい保存](file-format.md#mcpとcliの保存)を担い、coreに依存する。cliが使い、mcpも独立編集を作るときに使う。coreはOSのファイルを扱わず、mcpとcliに同じ処理を書かないために分ける。`--dir` の指定と開いている作品の保持は、P3で作るmcpが担う。
+`editor-files` は、作品ファイルの読み込みと[壊れにくい保存](file-format.md#mcpとcliの保存)を担い、coreに依存する。cliとmcpが使う。coreはOSのファイルを扱わず、mcpとcliに同じ処理を書かないために分ける。`--dir` の中かどうかの判断と、開いている作品の保持は、mcpが担う。
 
 coreはDOM、OSファイルI/O、ネットワーク、MCPに依存しない。I/Oはアダプターで行う。Reactは編集データを二重管理せず、revisionと表示用スナップショットを購読する。Canvasは最近傍拡大を使用する。Wasm境界は領域単位のバッファ転送を基本とする。
 

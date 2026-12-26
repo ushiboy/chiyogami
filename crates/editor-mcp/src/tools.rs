@@ -18,13 +18,18 @@ pub enum Kind {
     Read,
     Edit,
     History,
-    File,
+    Save,
+    Open,
     Page,
 }
 
 impl Kind {
     const fn needs_revision(self) -> bool {
-        matches!(self, Self::Edit | Self::History)
+        matches!(self, Self::Edit | Self::History | Self::Save)
+    }
+
+    const fn can_lose_work(self) -> bool {
+        matches!(self, Self::Save | Self::Open)
     }
 }
 
@@ -39,7 +44,20 @@ pub enum HistoryTool {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
-pub enum FileTool {
+pub enum SaveTool {
+    /// Save the open project as a file in the directory the server was started with (--dir). Undo still works afterwards, and the revision stays the same.
+    SaveProject {
+        /// File name or path inside that directory, ending in .chiyogami.json. If omitted, the file the project was opened from or last saved to; required for a project that has none yet
+        path: Option<String>,
+        /// true replaces another existing file, or one changed outside since it was opened or last saved. Only when the user agrees to lose what is in it
+        #[serde(default)]
+        overwrite: bool,
+    },
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+pub enum OpenTool {
     /// Create a project with one empty layer, layer-1, and open it in place of the open one. Answers like get_project. Only one project is open at a time.
     CreateProject {
         /// Name of the project, up to 300 bytes
@@ -52,7 +70,15 @@ pub enum FileTool {
         #[serde(deserialize_with = "editor_core::deserialize_colors")]
         #[schemars(with = "Vec<String>")]
         palette: Vec<[u8; 4]>,
-        /// true throws away the unsaved changes of the open project; without it they make the call fail
+        /// true throws away the unsaved changes of the open project; without it they make the call fail. Only when the user agrees to lose them
+        #[serde(default)]
+        discard_changes: bool,
+    },
+    /// Open a project file from the directory the server was started with (--dir), in place of the open project. Answers like get_project. Undo cannot go back to before opening.
+    OpenProject {
+        /// File name or path inside that directory, ending in .chiyogami.json
+        path: String,
+        /// true throws away the unsaved changes of the open project; without it they make the call fail. Only when the user agrees to lose them
         #[serde(default)]
         discard_changes: bool,
     },
@@ -70,7 +96,8 @@ pub fn definitions() -> serde_json::Result<Vec<(Kind, Tool)>> {
     let mut tools: Vec<_> = reads.into_iter().map(|tool| (Kind::Read, tool)).collect();
     tools.extend(generated::<Operation>(Kind::Edit));
     tools.extend(generated::<HistoryTool>(Kind::History));
-    tools.extend(generated::<FileTool>(Kind::File));
+    tools.extend(generated::<SaveTool>(Kind::Save));
+    tools.extend(generated::<OpenTool>(Kind::Open));
     tools.extend(generated::<PageTool>(Kind::Page));
     Ok(tools)
 }
@@ -78,25 +105,35 @@ pub fn definitions() -> serde_json::Result<Vec<(Kind, Tool)>> {
 pub enum Request {
     Read(Read),
     Change { expected_revision: String, change: Change },
-    File(FileTool),
+    Open(OpenTool),
     Page(PageTool),
 }
 
 pub enum Change {
     Edit(Operation),
     History(HistoryTool),
+    Save(SaveTool),
 }
 
 impl Request {
-    pub fn parse(kind: Kind, tool: &str, mut arguments: JsonObject) -> Result<Self, Rejection> {
+    pub fn parse(kind: Kind, tool: &str, arguments: JsonObject) -> Result<Self, Rejection> {
         Ok(match kind {
             Kind::Read => Self::Read(parse(tool, arguments)?),
-            Kind::Edit => Self::Change { expected_revision: take_revision(&mut arguments)?, change: Change::Edit(parse(tool, arguments)?) },
-            Kind::History => Self::Change { expected_revision: take_revision(&mut arguments)?, change: Change::History(parse(tool, arguments)?) },
-            Kind::File => Self::File(parse(tool, arguments)?),
+            Kind::Edit => Self::change(tool, arguments, Change::Edit)?,
+            Kind::History => Self::change(tool, arguments, Change::History)?,
+            Kind::Save => Self::change(tool, arguments, Change::Save)?,
+            Kind::Open => Self::Open(parse(tool, arguments)?),
             Kind::Page => Self::Page(parse(tool, arguments)?),
         })
     }
+
+    fn change<T: DeserializeOwned>(tool: &str, mut arguments: JsonObject, change: fn(T) -> Change) -> Result<Self, Rejection> {
+        Ok(Self::Change { expected_revision: take_revision(&mut arguments)?, change: change(parse(tool, arguments)?) })
+    }
+}
+
+pub fn invalid_input(message: String) -> Rejection {
+    Rejection { message, ..EditorError::InvalidInput.into() }
 }
 
 fn parse<T: DeserializeOwned>(tool: &str, mut arguments: JsonObject) -> Result<T, Rejection> {
@@ -111,10 +148,6 @@ fn take_revision(arguments: &mut JsonObject) -> Result<String, Rejection> {
         Some(Value::String(revision)) => Ok(revision),
         _ => Err(invalid_input(format!("{REVISION} must be a string, the revision in the latest answer"))),
     }
-}
-
-fn invalid_input(message: String) -> Rejection {
-    Rejection { message, ..EditorError::InvalidInput.into() }
 }
 
 fn generated<T: JsonSchema>(kind: Kind) -> Vec<(Kind, Tool)> {
@@ -140,6 +173,6 @@ fn tool(kind: Kind, variant: Value) -> Option<Tool> {
     if kind.needs_revision() {
         properties.insert(REVISION.into(), json!({"type": "string", "description": REVISION_NOTE}));
     }
-    let hints = ToolAnnotations::new().read_only(false).destructive(kind == Kind::File).open_world(false);
+    let hints = ToolAnnotations::new().read_only(false).destructive(kind.can_lose_work()).open_world(false);
     Some(Tool::new(name, description, Arc::new(schema)).with_annotations(hints))
 }

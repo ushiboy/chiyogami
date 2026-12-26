@@ -1,20 +1,34 @@
+use std::{
+    hash::{BuildHasher, BuildHasherDefault, DefaultHasher},
+    path::{Path, PathBuf},
+};
+
 use editor_core::{Editor, EditorError, EditorState, LayerId, Operation, Project, Read, Reading, Rejection};
+use editor_files::{Existing, Failure, FileErrorKind, parse_project, read_file, write};
 use serde::Serialize;
 
-use crate::tools::{Change, FileTool, HistoryTool};
+use crate::{
+    folder::{Folder, Place, access},
+    tools::{Change, HistoryTool, OpenTool, SaveTool, invalid_input},
+};
 
-#[derive(Default)]
 pub struct Session {
-    editor: Option<Editor>,
+    folder: Option<Folder>,
+    opened: Option<Opened>,
 }
 
 impl Session {
+    pub const fn new(folder: Option<Folder>) -> Self {
+        Self { folder, opened: None }
+    }
+
     pub fn read(&mut self, read: Read) -> Result<Answer, Reason> {
-        answer(self.editor()?, read)
+        opened(&mut self.opened)?.read(read)
     }
 
     pub fn change(&mut self, revision: &str, change: Change) -> Result<Answer, Reason> {
-        let editor = self.editor()?;
+        let opened = opened(&mut self.opened)?;
+        let editor = &mut opened.editor;
         editor.expect_revision(revision)?;
         let layer_id = matches!(change, Change::Edit(Operation::AddLayer { .. })).then(|| editor.next_layer_id());
         let color_index = matches!(change, Change::Edit(Operation::AddColor { .. })).then(|| editor.project().colors().len());
@@ -22,29 +36,95 @@ impl Session {
             Change::Edit(operation) => operation.apply(editor)?,
             Change::History(HistoryTool::Undo {}) => editor.undo()?,
             Change::History(HistoryTool::Redo {}) => editor.redo()?,
+            Change::Save(SaveTool::SaveProject { path, overwrite }) => return opened.save(allowed(self.folder.as_ref())?, path, overwrite),
         };
         Ok(Answer::Changed { state: editor.state(), layer_id, color_index })
     }
 
     /// `session_number` is a new random number that tells the revisions of the opened project from those of every other one.
-    pub fn open(&mut self, tool: FileTool, session_number: u32) -> Result<Answer, Reason> {
-        let FileTool::CreateProject { name, width, height, palette, discard_changes } = tool;
-        if !discard_changes && self.editor.as_ref().is_some_and(has_unsaved_changes) {
+    pub fn open(&mut self, tool: OpenTool, session_number: u32) -> Result<Answer, Reason> {
+        let (OpenTool::CreateProject { discard_changes, .. } | OpenTool::OpenProject { discard_changes, .. }) = tool;
+        if !discard_changes && self.opened.as_ref().is_some_and(Opened::has_unsaved_changes) {
             return Err(Reason::Session {
                 error: SessionError::UnsavedChanges,
-                message: "the open project has unsaved changes; pass discard_changes: true only if they may be lost",
+                message: "the open project has unsaved changes; save them with save_project, or pass discard_changes: true only if the user agrees to lose them",
             });
         }
-        let editor = Editor::with_session(Project::new(&name, width, height, &palette)?, session_number);
-        answer(self.editor.insert(editor), Read::GetProject {})
+        let (project, file) = match tool {
+            OpenTool::CreateProject { name, width, height, palette, .. } => (Project::new(&name, width, height, &palette)?, None),
+            OpenTool::OpenProject { path, .. } => {
+                let place = allowed(self.folder.as_ref())?.find(Path::new(&path))?;
+                if !place.exists {
+                    return Err(access(format!("{path} does not exist; use the path of an existing file")).into());
+                }
+                let contents = read_file(&place.path)?;
+                (parse_project(&contents, &place.name)?, Some(OwnFile::new(place, &contents)))
+            }
+        };
+        let editor = Editor::with_session(project, session_number);
+        self.opened.insert(Opened { saved_revision: editor.revision(), editor, file }).read(Read::GetProject {})
     }
 
     pub fn refusal(&self, reason: Reason) -> Refusal {
-        Refusal { reason, revision: self.editor.as_ref().map(Editor::revision_token) }
+        Refusal { reason, revision: self.opened.as_ref().map(|opened| opened.editor.revision_token()) }
+    }
+}
+
+struct Opened {
+    editor: Editor,
+    saved_revision: u64,
+    file: Option<OwnFile>,
+}
+
+impl Opened {
+    const fn has_unsaved_changes(&self) -> bool {
+        self.editor.revision() != self.saved_revision
     }
 
-    fn editor(&mut self) -> Result<&mut Editor, Reason> {
-        self.editor.as_mut().ok_or(Reason::Session { error: SessionError::NoProject, message: "no project is open; create one with create_project" })
+    fn read(&self, read: Read) -> Result<Answer, Reason> {
+        Ok(match self.editor.read(read)? {
+            project @ Reading::Project { .. } => {
+                Answer::Project { project, path: self.file.as_ref().map(|file| shown(&file.name)), unsaved_changes: self.has_unsaved_changes() }
+            }
+            reading => Answer::Reading(reading),
+        })
+    }
+
+    fn save(&mut self, folder: &Folder, path: Option<String>, overwrite: bool) -> Result<Answer, Reason> {
+        let asked = path.map(PathBuf::from).or_else(|| self.file.as_ref().map(|file| file.name.clone()));
+        let asked = asked.ok_or_else(|| invalid_input("the project has no file yet; pass path, such as hero.chiyogami.json".into()))?;
+        let place = folder.find(&asked)?;
+        let own = self.file.as_ref().filter(|file| place.exists && file.name == place.name);
+        let existing = match own {
+            _ if overwrite => Existing::Replace,
+            Some(file) if file.is_unchanged(&place) => Existing::Replace,
+            Some(_) => return Err(taken(FileErrorKind::FileChanged, &place.name, "was changed outside since it was opened or last saved").into()),
+            None => Existing::Refuse,
+        };
+        let contents = self.editor.project().to_json()?;
+        write(&place.path, contents.as_bytes(), existing).map_err(|failure| match failure {
+            Failure::File { error: error @ FileErrorKind::FileExists, .. } => taken(error, &place.name, "already exists"),
+            other => other,
+        })?;
+        let path = shown(&place.name);
+        self.file = Some(OwnFile::new(place, contents.as_bytes()));
+        self.saved_revision = self.editor.revision();
+        Ok(Answer::Saved { revision: self.editor.revision_token(), path })
+    }
+}
+
+struct OwnFile {
+    name: PathBuf,
+    digest: u64,
+}
+
+impl OwnFile {
+    fn new(place: Place, contents: &[u8]) -> Self {
+        Self { name: place.name, digest: digest(contents) }
+    }
+
+    fn is_unchanged(&self, place: &Place) -> bool {
+        read_file(&place.path).is_ok_and(|contents| digest(&contents) == self.digest)
     }
 }
 
@@ -54,6 +134,7 @@ pub enum Answer {
     Project {
         #[serde(flatten)]
         project: Reading,
+        path: Option<String>,
         unsaved_changes: bool,
     },
     Reading(Reading),
@@ -64,6 +145,10 @@ pub enum Answer {
         layer_id: Option<LayerId>,
         #[serde(skip_serializing_if = "Option::is_none")]
         color_index: Option<usize>,
+    },
+    Saved {
+        revision: String,
+        path: String,
     },
 }
 
@@ -87,19 +172,25 @@ pub struct Refusal {
 #[derive(Serialize)]
 #[serde(untagged)]
 pub enum Reason {
-    Core(Rejection),
+    Shared(Failure),
     Session { error: SessionError, message: &'static str },
+}
+
+impl From<Failure> for Reason {
+    fn from(failure: Failure) -> Self {
+        Self::Shared(failure)
+    }
 }
 
 impl From<Rejection> for Reason {
     fn from(rejection: Rejection) -> Self {
-        Self::Core(rejection)
+        Self::Shared(rejection.into())
     }
 }
 
 impl From<EditorError> for Reason {
     fn from(error: EditorError) -> Self {
-        Self::Core(error.into())
+        Self::Shared(error.into())
     }
 }
 
@@ -109,13 +200,25 @@ pub enum SessionError {
     UnsavedChanges,
 }
 
-fn answer(editor: &Editor, read: Read) -> Result<Answer, Reason> {
-    Ok(match editor.read(read)? {
-        project @ Reading::Project { .. } => Answer::Project { project, unsaved_changes: has_unsaved_changes(editor) },
-        reading => Answer::Reading(reading),
-    })
+fn opened(opened: &mut Option<Opened>) -> Result<&mut Opened, Reason> {
+    opened
+        .as_mut()
+        .ok_or(Reason::Session { error: SessionError::NoProject, message: "no project is open; create one with create_project or open one with open_project" })
 }
 
-const fn has_unsaved_changes(editor: &Editor) -> bool {
-    editor.revision() > 0
+fn allowed(folder: Option<&Folder>) -> Result<&Folder, Failure> {
+    folder.ok_or_else(|| access("files are not available; ask the user to start chiyogami-mcp with --dir and the directory that may be used".into()))
+}
+
+fn taken(error: FileErrorKind, name: &Path, reason: &str) -> Failure {
+    let message = format!("{} {reason}; save to another path, or pass overwrite: true only if the user agrees to lose what is in the file", shown(name));
+    Failure::File { error, message }
+}
+
+fn shown(name: &Path) -> String {
+    name.display().to_string()
+}
+
+fn digest(contents: &[u8]) -> u64 {
+    BuildHasherDefault::<DefaultHasher>::default().hash_one(contents)
 }

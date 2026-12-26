@@ -1,21 +1,20 @@
 #![cfg(test)]
 
+#[path = "common/calls.rs"]
+mod calls;
 mod common;
 
 use base64::{Engine, engine::general_purpose::STANDARD};
+use calls::{at_revision, call, edit, failure, new_project, success, text};
 use common::{Client, connect, within};
 use rmcp::{
     ServiceError,
-    model::{CallToolRequestParams, CallToolResult, Tool},
+    model::{CallToolRequestParams, Tool},
 };
 use serde_json::{Value, json};
 
 const CODEX_DEFINITION_BYTES: usize = 5_000;
-const WITHOUT_PROJECT: [&str; 3] = ["connect_browser", "create_project", "preview_cel"];
-
-fn new_project() -> Value {
-    json!({"name": "Star", "width": 3, "height": 2, "palette": ["#00000000", "#334455FF"]})
-}
+const WITHOUT_PROJECT: [&str; 4] = ["connect_browser", "create_project", "open_project", "preview_cel"];
 
 fn example(tool: &str) -> Value {
     match tool {
@@ -23,6 +22,7 @@ fn example(tool: &str) -> Value {
         "get_pixels" => json!({"layer": "layer-1", "x": 0, "y": 0, "width": 3, "height": 2}),
         "preview_image" => json!({"scale": 2}),
         "create_project" => new_project(),
+        "open_project" | "save_project" => json!({"path": "star.chiyogami.json"}),
         "set_pixels" => json!({"layer": "layer-1", "x": 1, "y": 0, "rows": ["01..", "..01"]}),
         "draw_line" => json!({"layer": "layer-1", "from": [0, 1], "to": [2, 1], "color": 1}),
         "draw_rectangle" => json!({"layer": "layer-1", "from": [0, 0], "to": [2, 1], "color": 1}),
@@ -35,41 +35,6 @@ fn example(tool: &str) -> Value {
         "add_color" => json!({"rgba": "#FF0000FF"}),
         _ => panic!("give an example of the arguments of {tool}, so that it is checked too"),
     }
-}
-
-async fn call(client: &Client, tool: &str, arguments: &Value) -> CallToolResult {
-    let arguments = arguments.as_object().expect("an object").clone();
-    let result = within(client.call_tool(CallToolRequestParams::new(tool.to_owned()).with_arguments(arguments))).await.expect("a known tool");
-    assert_eq!(result.structured_content, None, "{tool} answers with content alone");
-    result
-}
-
-fn text(result: &CallToolResult) -> Value {
-    serde_json::from_str(&result.content.last().and_then(|block| block.as_text()).expect("a text").text).expect("JSON")
-}
-
-async fn success(client: &Client, tool: &str, arguments: &Value) -> Value {
-    let result = call(client, tool, arguments).await;
-    assert_eq!((result.is_error, result.content.len()), (Some(false), 1), "{tool} succeeds: {result:?}");
-    text(&result)
-}
-
-async fn failure(client: &Client, tool: &str, arguments: &Value) -> Value {
-    let result = call(client, tool, arguments).await;
-    assert_eq!((result.is_error, result.content.len()), (Some(true), 1), "{tool} is refused: {arguments}");
-    let error = text(&result);
-    assert!(error["message"].as_str().is_some_and(|message| !message.is_empty()), "{tool} gives a reason: {error}");
-    error
-}
-
-fn at_revision(mut arguments: Value, revision: &Value) -> Value {
-    arguments["expected_revision"] = revision.clone();
-    arguments
-}
-
-async fn edit(client: &Client, tool: &str, arguments: Value) -> Value {
-    let revision = &success(client, "get_project", &json!({})).await["revision"];
-    success(client, tool, &at_revision(arguments, revision)).await
 }
 
 async fn state(client: &Client) -> (Value, Value) {
@@ -135,9 +100,10 @@ async fn req_012_added_layers_and_colors_are_named_in_the_answer() {
 
 #[tokio::test]
 async fn req_028_every_changing_tool_refuses_revisions_that_are_not_the_current_one() {
-    let client = connect(&[]).await;
+    let folder = tempfile::tempdir().expect("a temporary directory");
+    let client = connect(&["--dir", folder.path().to_str().expect("UTF-8")]).await;
     let changes: Vec<_> = tools(&client).await.into_iter().filter(is_change).collect();
-    assert_eq!(changes.len(), 12, "ten edits, undo and redo");
+    assert_eq!(changes.len(), 13, "ten edits, undo, redo and save");
     for tool in changes {
         let name = tool.name.as_ref();
         let other_session = project_with_undo_and_redo(&client).await.0["revision"].clone();
@@ -151,6 +117,7 @@ async fn req_028_every_changing_tool_refuses_revisions_that_are_not_the_current_
             let error = failure(&client, name, &at_revision(example(name), stale)).await;
             assert_eq!((&error["error"], &error["revision"]), (&json!("RevisionConflict"), current), "{name} at {stale}");
             assert_eq!(state(&client).await, before, "{name} at {stale} changes nothing");
+            assert_eq!(folder.path().read_dir().expect("list").count(), 0, "{name} at {stale} writes nothing");
         }
         for absent in [example(name), at_revision(example(name), &json!(4)), at_revision(example(name), &Value::Null)] {
             let error = failure(&client, name, &absent).await;
@@ -159,7 +126,7 @@ async fn req_028_every_changing_tool_refuses_revisions_that_are_not_the_current_
             assert_eq!(state(&client).await, before, "{name} without a revision changes nothing");
         }
         let accepted = success(&client, name, &at_revision(example(name), current)).await;
-        assert_ne!(&accepted["revision"], current, "{name} works at the current revision");
+        assert_eq!(&accepted["revision"] == current, name == "save_project", "{name} works at the current revision, and only saving keeps it");
     }
 }
 
@@ -178,7 +145,7 @@ async fn req_028_of_two_edits_sent_with_one_revision_only_one_is_made() {
 async fn req_012_every_project_tool_says_when_no_project_is_open() {
     let client = connect(&[]).await;
     let tools: Vec<_> = tools(&client).await.into_iter().filter(|tool| !WITHOUT_PROJECT.contains(&tool.name.as_ref())).collect();
-    assert_eq!(tools.len(), 15, "three reads, ten edits, undo and redo");
+    assert_eq!(tools.len(), 16, "three reads, ten edits, undo, redo and save");
     for tool in &tools {
         let mut arguments = example(&tool.name);
         if is_change(tool) {
@@ -227,7 +194,7 @@ async fn req_012_arguments_that_do_not_match_the_definition_change_nothing() {
         if is_change(tool) {
             valid = at_revision(valid, &before.0["revision"]);
         }
-        if tool.name == "create_project" {
+        if ["create_project", "open_project"].contains(&tool.name.as_ref()) {
             valid["discard_changes"] = true.into();
         }
         let mut wrong = vec![];
@@ -310,7 +277,7 @@ async fn req_012_the_tool_list_states_what_each_tool_changes_and_stays_small() {
         "connect_browser",
     ];
     expected.extend(edits.map(|name| (name.to_owned(), Some(false), Some(false), Some(false))));
-    expected.push(("create_project".to_owned(), Some(false), Some(true), Some(false)));
+    expected.extend(["create_project", "open_project", "save_project"].map(|name| (name.to_owned(), Some(false), Some(true), Some(false))));
     expected.sort();
     let mut listed: Vec<_> = tools.iter().filter(|tool| tool.name != "preview_cel").map(hints).collect();
     listed.sort();

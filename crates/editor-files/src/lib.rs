@@ -61,10 +61,16 @@ impl From<EditorError> for Failure {
 pub enum FileErrorKind {
     FileAccess,
     FileExists,
+    FileChanged,
 }
 
 pub fn read_project(path: &Path) -> Result<Project, Failure> {
-    Project::from_json(read_file(path)?).map_err(|error| Failure::in_input(path.display(), error))
+    parse_project(&read_file(path)?, path)
+}
+
+/// `path` tells people which file failed.
+pub fn parse_project(contents: &[u8], path: &Path) -> Result<Project, Failure> {
+    Project::from_json(contents).map_err(|error| Failure::in_input(path.display(), error))
 }
 
 pub fn read_file(path: &Path) -> Result<Vec<u8>, Failure> {

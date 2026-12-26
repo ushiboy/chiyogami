@@ -4,7 +4,7 @@ A 2D graphics editor for retro-style game assets (sprites, tilesets, animations,
 
 The [Rust core (P1)](docs/roadmap.md#p1-コア基盤) and the [web editor (P2)](docs/roadmap.md#p2-基本webエディタ) are complete. In the browser you can draw with a shared palette, edit layers and selections, undo and redo, import and export PNGs, and save projects as JSON. The latest project is autosaved in the browser. The [UI design](docs/ui-design.md) (Japanese) describes the screen, shortcuts and file actions.
 
-The MCP server (stdio) creates, reads, edits and previews a project in memory; opening and saving files through it is planned for P3. The page (WebMCP) offers PNG previews. The command-line tool checks projects, applies patches and exports PNGs.
+The MCP server (stdio) creates, opens, edits, previews and saves projects. The page (WebMCP) offers PNG previews. The command-line tool checks projects, applies patches and exports PNGs.
 
 The requirements and the design are in [docs/](docs/README.md) (Japanese). [AGENTS.md](AGENTS.md) is how to work on the code, for people and agents alike.
 
@@ -43,7 +43,14 @@ pnpm install
 
 `pnpm build:wasm` builds `crates/editor-wasm` with wasm-pack into the generated directory `apps/web/src/wasm`. The `dev`, `build`, `test:web` and `lint:web` scripts run it first.
 
-`cargo run -p editor-mcp` starts the MCP server on stdio. To use it with an MCP client, run `cargo build -p editor-mcp` and configure the client to launch `target/debug/chiyogami-mcp`. See [AI integration](docs/ai-integration.md) for the browser connection.
+`cargo run -p editor-mcp` starts the MCP server on stdio. To use it with an MCP client, run `cargo build -p editor-mcp` and configure the client to launch `target/debug/chiyogami-mcp --dir <directory>`. It opens and saves only `.chiyogami.json` files inside that directory; without `--dir`, projects stay in memory. For example, with Claude Code and Codex CLI:
+
+```bash
+claude mcp add chiyogami -- /path/to/chiyogami-mcp --dir /path/to/projects
+codex mcp add chiyogami -- /path/to/chiyogami-mcp --dir /path/to/projects
+```
+
+See [AI integration](docs/ai-integration.md) for the browser connection.
 
 `cargo build -p editor-cli` builds the command-line tool as `target/debug/chiyogami`. It prints one line of JSON and refuses to replace a file without `--force`. See [the CLI contract](docs/ai-integration.md#clireq-015) for the patch format and exit codes.
 
