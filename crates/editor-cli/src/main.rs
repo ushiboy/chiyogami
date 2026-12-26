@@ -40,7 +40,7 @@ impl Command {
             Self::Validate { project } => Ok(Success::Valid(Editor::new(read_project(&project)?).summary())),
             Self::Apply { project, patch, destination } => {
                 let project = read_project(&project)?;
-                let patch = if patch == Path::new(STANDARD_INPUT) { read(io::stdin().lock(), "standard input") } else { read_file(&patch) }?;
+                let patch = if patch == Path::new(STANDARD_INPUT) { read(io::stdin().lock(), "standard input") } else { read_file(&patch, patch.display()) }?;
                 destination.write(project.apply_patch(patch)?.to_json()?.as_bytes())
             }
             Self::Export { project, destination } => destination.write(&read_project(&project)?.to_png()?),
@@ -61,7 +61,7 @@ struct Destination {
 impl Destination {
     fn write(&self, contents: &[u8]) -> Result<Success, Failure> {
         let existing = if self.force { Existing::Replace } else { Existing::Refuse };
-        write(&self.output, contents, existing).map_err(|failure| match failure {
+        write(&self.output, self.output.display(), contents, existing).map_err(|failure| match failure {
             Failure::File { error: error @ FileErrorKind::FileExists, message } => {
                 Failure::File { error, message: format!("{message}; pass --force to replace it") }
             }

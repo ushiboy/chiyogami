@@ -10,6 +10,10 @@ pub type Client = RunningService<RoleClient, ()>;
 pub async fn connect(arguments: &[&str]) -> Client {
     let mut command = Command::new(env!("CARGO_BIN_EXE_chiyogami-mcp"));
     command.args(arguments);
+    connect_to(command).await
+}
+
+pub async fn connect_to(command: Command) -> Client {
     let transport = TokioChildProcess::new(command).expect("spawn the server");
     within(().serve(transport)).await.expect("initialize over stdio")
 }

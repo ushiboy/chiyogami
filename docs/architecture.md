@@ -50,7 +50,7 @@ docs/
 
 `editor-files` は、作品ファイルの読み込みと[壊れにくい保存](file-format.md#mcpとcliの保存)を担い、coreに依存する。cliとmcpが使う。coreはOSのファイルを扱わず、mcpとcliに同じ処理を書かないために分ける。`--dir` の中かどうかの判断と、開いている作品の保持は、mcpが担う。
 
-coreはDOM、OSファイルI/O、ネットワーク、MCPに依存しない。I/Oはアダプターで行う。Reactは編集データを二重管理せず、revisionと表示用スナップショットを購読する。Canvasは最近傍拡大を使用する。Wasm境界は領域単位のバッファ転送を基本とする。
+coreはDOM、OSファイルI/O、ネットワークに依存せず、MCPの通信・サーバー・SDKを知らない。MCPとページが共用する[読み取りツールの定義](ai-integration.md#操作の定義は1つ)は持つ。I/Oはアダプターで行う。Reactは編集データを二重管理せず、revisionと表示用スナップショットを購読する。Canvasは最近傍拡大を使用する。Wasm境界は領域単位のバッファ転送を基本とする。
 
 採用済み：wasm-bindgen 0.2.130、wasm-pack 0.15.1（`--target web`、出力は `apps/web/src/wasm`、コミットしない）。webは生成されたESモジュールを `apps/web/src/editor/core.ts` から初期化して呼び、Viteにwasm用プラグインは追加しない。ビルド結果のwasmは静的アセットとして配信される。
 

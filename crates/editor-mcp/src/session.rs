@@ -57,8 +57,8 @@ impl Session {
                 if !place.exists {
                     return Err(access(format!("{path} does not exist; use the path of an existing file")).into());
                 }
-                let contents = read_file(&place.path)?;
-                (parse_project(&contents, &place.name)?, Some(OwnFile::new(place, &contents)))
+                let contents = read_file(&place.path, place.name.display())?;
+                (parse_project(&contents, place.name.display())?, Some(OwnFile::new(place, &contents)))
             }
         };
         let editor = Editor::with_session(project, session_number);
@@ -96,7 +96,7 @@ impl Opened {
 
     fn save(&mut self, folder: &Folder, path: Option<String>, overwrite: bool) -> Result<Answer, Reason> {
         let asked = path.map(PathBuf::from).or_else(|| self.file.as_ref().map(|file| file.name.clone()));
-        let asked = asked.ok_or_else(|| Rejection::invalid_input("the project has no file yet; pass path, such as hero.chiyogami.json".into()))?;
+        let asked = asked.ok_or_else(|| Rejection::new(EditorError::InvalidInput, "the project has no file yet; pass path, such as hero.chiyogami.json"))?;
         let place = folder.find(&asked)?;
         let own = self.file.as_ref().filter(|file| place.exists && file.name == place.name);
         let existing = match own {
@@ -106,7 +106,7 @@ impl Opened {
             None => Existing::Refuse,
         };
         let contents = self.editor.project().to_json()?;
-        write(&place.path, contents.as_bytes(), existing).map_err(|failure| match failure {
+        write(&place.path, place.name.display(), contents.as_bytes(), existing).map_err(|failure| match failure {
             Failure::File { error: error @ FileErrorKind::FileExists, .. } => taken(error, &place.name, "already exists"),
             other => other,
         })?;
@@ -128,7 +128,7 @@ impl OwnFile {
     }
 
     fn is_unchanged(&self, place: &Place) -> bool {
-        read_file(&place.path).is_ok_and(|contents| digest(&contents) == self.digest)
+        read_file(&place.path, place.name.display()).is_ok_and(|contents| digest(&contents) == self.digest)
     }
 }
 

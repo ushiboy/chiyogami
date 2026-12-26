@@ -2,13 +2,13 @@
   {
     "name": "get_project",
     "description": "Read the open project: revision, name, size, palette, layers from bottom to top, next_layer_id (the ID the next added layer gets), and whether undo and redo are possible. Call it first, and again when a revision is refused.",
-    "annotations": { "readOnlyHint": true, "openWorldHint": false },
+    "annotations": { "readOnlyHint": true, "openWorldHint": false, "untrustedContentHint": true },
     "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false }
   },
   {
     "name": "get_pixels",
     "description": "Read the exact palette index of every pixel in an area of one layer, at most 10000 pixels (100x100) at once. Each row is one string with two hex digits per pixel; 00 is transparent. set_pixels takes rows in the same form.",
-    "annotations": { "readOnlyHint": true, "openWorldHint": false },
+    "annotations": { "readOnlyHint": true, "openWorldHint": false, "untrustedContentHint": true },
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -25,7 +25,7 @@
   {
     "name": "preview_image",
     "description": "Look at the visible layers as an enlarged PNG. A gray checkerboard marks transparency and is not part of the image: each transparent pixel shows two grays, while a painted pixel is one plain color. At scale 1 gray paint and transparency cannot be told apart, and low scales are easy to misread; preview a smaller area at a larger scale, or check the indices with get_pixels.",
-    "annotations": { "readOnlyHint": true, "openWorldHint": false },
+    "annotations": { "readOnlyHint": true, "openWorldHint": false, "untrustedContentHint": true },
     "inputSchema": {
       "type": "object",
       "properties": {

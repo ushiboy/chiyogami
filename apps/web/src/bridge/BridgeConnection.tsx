@@ -64,6 +64,7 @@ export function BridgeConnection({ tools }: Props) {
   }
 
   function stop() {
+    sessionStorage.removeItem(STORED_CODE_KEY);
     setConnection({ kind: 'disconnected' });
     disconnectCurrent.current();
   }

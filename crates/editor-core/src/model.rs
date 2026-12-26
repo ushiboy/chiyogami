@@ -248,6 +248,7 @@ struct ProjectId(String);
 struct PaletteId(String);
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct ImageId(String);
+/// Layer ID from get_project, such as layer-1
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 pub struct LayerId(pub(crate) String);

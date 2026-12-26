@@ -109,6 +109,9 @@ fn req_012_refuses_unknown_missing_and_mistyped_arguments() {
         r#"{"op":"draw_line","layer":"layer-1","from":[-1,0],"to":[1,1],"color":1}"#,
         r#"{"op":"draw_line","layer":"layer-1","from":[0,0],"to":[1,1],"color":256}"#,
         r#"{"op":"draw_circle","layer":"layer-1"}"#,
+        r#"{"op":{"draw_circle":null},"layer":"layer-1"}"#,
+        r#"{"op":"copy_region","layer":"layer-1","x":0,"y":0,"width":1,"height":1,"to":[0,0],"transform":{"flip_x":null}}"#,
+        r#"{"op":"copy_region","layer":"layer-1","x":0,"y":0,"width":1,"height":1,"to":[0,0],"transform":"flip"}"#,
         r#"{"layer":"layer-1"}"#,
     ] {
         assert!(serde_json::from_str::<Operation>(json).is_err(), "{json} is refused");
@@ -165,7 +168,7 @@ fn req_012_copy_region_flips_in_place_as_one_undo_step() {
 fn req_012_copy_region_keeps_pixels_under_zero_and_clips_at_the_edges() {
     for (options, expected) in [
         (r#""to":[2,0]"#, [1, 0, 1, 3, 2]),
-        (r#""to":[2,0],"erase_source":true"#, [0, 0, 1, 3, 2]),
+        (r#""to":[2,0],"transform":null,"erase_source":true"#, [0, 0, 1, 3, 2]),
         (r#""to":[2,0],"transform":"flip_x""#, [1, 0, 3, 1, 2]),
         (r#""to":[-1,0],"transform":"flip_x""#, [1, 0, 3, 3, 2]),
         (r#""to":[4,0]"#, [1, 0, 3, 3, 1]),

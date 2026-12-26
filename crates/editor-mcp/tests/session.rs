@@ -172,15 +172,18 @@ async fn req_028_editing_while_a_page_is_connected_is_refused_and_continues_afte
     let unknown = within(client.call_tool(CallToolRequestParams::new("format_disk"))).await;
     assert!(matches!(unknown, Err(ServiceError::McpError(_))), "still a protocol error: {unknown:?}");
 
-    let (answer, nothing) = (json!({"revision": PAGE_REVISION}).to_string(), json!({}));
-    let page_side = async {
-        let request = next_call(&mut page).await;
-        send(&mut page, json!({"type": "done", "id": request["id"], "value": {"content": [{"type": "text", "text": answer}], "isError": false}})).await;
-        request
-    };
-    let (read, request) = tokio::join!(success(&client, "get_project", &nothing), page_side);
-    assert_eq!((&request["name"], &request["id"]), (&json!("get_project"), &json!(1)), "the first call the page ever got");
-    assert_eq!(read["revision"], PAGE_REVISION, "the project of the page");
+    let answer = json!({"revision": PAGE_REVISION}).to_string();
+    for (id, tool) in (1..).zip(tools.iter().filter(|tool| is_read_only(tool))) {
+        let page_side = async {
+            let request = next_call(&mut page).await;
+            send(&mut page, json!({"type": "done", "id": request["id"], "value": {"content": [{"type": "text", "text": answer}], "isError": false}})).await;
+            request
+        };
+        let arguments = example(&tool.name);
+        let (read, request) = within(async { tokio::join!(success(&client, &tool.name, &arguments), page_side) }).await;
+        assert_eq!((request["name"].as_str(), &request["id"]), (Some(tool.name.as_ref()), &json!(id)), "the page gets the reads and nothing else");
+        assert_eq!(read["revision"], PAGE_REVISION, "the project of the page");
+    }
 
     page.close(None).await.expect("the page closes");
     until_the_server_answers_itself(&client).await;
@@ -190,6 +193,24 @@ async fn req_028_editing_while_a_page_is_connected_is_refused_and_continues_afte
     let error = failure(&client, "flood_fill", &fill(&json!(PAGE_REVISION))).await;
     assert_eq!((&error["error"], &error["revision"]), (&json!("RevisionConflict"), &before.0["revision"]), "a revision of the page does not fit here");
     success(&client, "flood_fill", &fill(&before.0["revision"])).await;
+}
+
+#[tokio::test]
+async fn req_028_a_read_the_page_leaves_unanswered_fails_when_the_page_closes() {
+    let client = connect(&[]).await;
+    success(&client, "create_project", &new_project()).await;
+    let before = state(&client).await;
+    let mut page = open_page_from_dev_server(&client).await;
+    let page_side = async {
+        next_call(&mut page).await;
+        assert_eq!(failure(&client, "undo", &json!({})).await["error"], "PageConnected", "refused at once while the page is still busy");
+        page.close(None).await.expect("the page closes");
+    };
+    let arguments = example("get_pixels");
+    let (unanswered, ()) = tokio::join!(call(&client, "get_pixels", &arguments), page_side);
+    let reason = unanswered.content[0].as_text().map(|text| text.text.as_str());
+    assert_eq!((unanswered.is_error, reason), (Some(true), Some("the page did not answer")), "the server does not answer for the page with its own project");
+    assert_eq!(state(&client).await, before, "the next reads come from the server's own project");
 }
 
 #[tokio::test]
@@ -204,7 +225,8 @@ async fn req_028_edits_sent_as_a_page_connects_and_leaves_are_made_once_or_refus
         let ((first, second, third), ()) = tokio::join!(edits, visit);
         until_the_server_answers_itself(&client).await;
 
-        let made = [&first, &second, &third].into_iter().filter(|result| result.is_error == Some(false)).map(text).collect::<Vec<_>>();
+        let (made, refused): (Vec<_>, Vec<_>) = [&first, &second, &third].into_iter().map(text).partition(|answer| answer.get("error").is_none());
+        assert!(refused.iter().all(|answer| answer["error"] == "PageConnected" || answer["error"] == "RevisionConflict"), "{refused:?}");
         let after = success(&client, "get_project", &json!({})).await["revision"].clone();
         assert!(made.len() <= 1, "one revision allows one edit");
         assert_eq!(&after, made.first().map_or(&before, |answer| &answer["revision"]), "only what was reported as made is there");
@@ -379,7 +401,46 @@ async fn req_012_the_tool_list_states_what_each_tool_changes_and_stays_small() {
         for (argument, schema) in tool.input_schema.get("properties").and_then(Value::as_object).into_iter().flatten() {
             assert!(schema["description"].as_str().is_some_and(|text| !text.is_empty()), "{} explains {argument}", tool.name);
         }
+        let revision_type = tool.input_schema["properties"].get("expected_revision").map(|schema| &schema["type"]);
+        assert_eq!(revision_type, is_change(tool).then_some(&json!("string")), "{} takes the revision as the answers write it", tool.name);
         let is_required = tool.input_schema.get("required").and_then(Value::as_array).is_some_and(|names| names.contains(&json!("expected_revision")));
         assert_eq!(is_required, is_change(tool), "{} asks for a revision only to change the project", tool.name);
+    }
+}
+
+#[tokio::test]
+async fn req_027_the_limits_in_the_descriptions_are_the_ones_that_are_kept() {
+    let client = connect(&[]).await;
+    let tools = tools(&client).await;
+    let create = |field: &str, value: Value| {
+        let mut arguments = new_project();
+        arguments[field] = value;
+        arguments["discard_changes"] = true.into();
+        arguments
+    };
+    let colors = |count: usize| json!(vec!["#00000000"; count]);
+    success(&client, "create_project", &json!({"name": "Star", "width": 137, "height": 100, "palette": colors(255)})).await;
+    let area = |width: u32, height: u32| json!({"layer": "layer-1", "x": 0, "y": 0, "width": width, "height": height});
+    let block = |width: usize, height: usize| json!({"layer": "layer-1", "x": 0, "y": 0, "rows": vec!["01".repeat(width); height]});
+    let rename = |bytes: usize| json!({"layer": "layer-1", "change": {"name": "a".repeat(bytes)}});
+    let color = json!({"rgba": "#FFFFFFFF"});
+    for (tool, limit, within_limit, over_limit) in [
+        ("preview_image", "at most 1024 pixels on each side", json!({"width": 1, "height": 1, "scale": 1024}), json!({"width": 1, "height": 1, "scale": 1025})),
+        ("get_pixels", "at most 10000 pixels", area(100, 100), area(137, 73)),
+        ("set_pixels", "up to 10000 pixels", block(100, 100), block(137, 73)),
+        ("update_layer", "up to 300 bytes", rename(300), rename(301)),
+        ("add_color", "up to 256 colors", color.clone(), color),
+        ("create_project", "up to 300 bytes", create("name", "a".repeat(300).into()), create("name", "a".repeat(301).into())),
+        ("create_project", "1 to 256 colors", create("palette", colors(256)), create("palette", colors(257))),
+        ("create_project", "Width of the image in pixels, 1 to 1024", create("width", 1024.into()), create("width", 1025.into())),
+        ("create_project", "Height of the image in pixels, 1 to 1024", create("height", 1024.into()), create("height", 1025.into())),
+    ] {
+        let definition = tools.iter().find(|listed| listed.name == tool).expect("a listed tool");
+        assert!(serde_json::to_string(definition).expect("JSON").contains(limit), "{tool} states {limit}");
+        for (arguments, is_error) in [(within_limit, false), (over_limit, true)] {
+            let revision = success(&client, "get_project", &json!({})).await["revision"].clone();
+            let arguments = if is_change(definition) { at_revision(arguments, &revision) } else { arguments };
+            assert_eq!(call(&client, tool, &arguments).await.is_error, Some(is_error), "{tool} keeps {limit}");
+        }
     }
 }

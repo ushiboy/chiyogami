@@ -80,12 +80,12 @@ async fn req_028_saving_over_a_file_changed_outside_is_refused_and_keeps_it() {
     fs::write(&file, stored("Star")).expect("write");
     success(&client, "open_project", &json!({"path": STAR})).await;
     draw(&client, 0).await;
-    fs::write(&file, stored("Changed outside")).expect("write");
+    fs::write(&file, stored("Moon")).expect("write");
     for arguments in [json!({}), json!({"path": STAR}), json!({"overwrite": false})] {
         let error = refused(&client, "save_project", arguments).await;
         assert_eq!(error["error"], "FileChanged", "{error}");
         assert!(["another path", "overwrite: true", "user"].iter().all(|way| message(&error).contains(way)), "what to do next: {error}");
-        assert_eq!(fs::read_to_string(&file).expect("read"), stored("Changed outside"), "the outside change is kept");
+        assert_eq!(fs::read_to_string(&file).expect("read"), stored("Moon"), "the outside change of the same length is kept");
     }
     save(&client, json!({"overwrite": true})).await;
     assert_eq!(read_project(&file).expect("a project").name(), "Star", "replaced on request");
@@ -120,9 +120,14 @@ async fn req_012_a_project_written_by_other_tools_opens() {
     let (folder, client) = folder_and_client().await;
     let compact = stored("Browser");
     let spaced = serde_json::to_string_pretty(&serde_json::from_str::<Value>(&compact).expect("JSON")).expect("JSON");
-    for contents in [compact, spaced] {
-        fs::write(folder.path().join(STAR), contents).expect("write");
-        assert_eq!(success(&client, "open_project", &json!({"path": STAR})).await["name"], "Browser", "opened");
+    let mut other = json!("00000000-0");
+    for (name, contents) in [("compact.chiyogami.json", compact), ("spaced.chiyogami.json", spaced)] {
+        fs::write(folder.path().join(name), contents).expect("write");
+        let opened = success(&client, "open_project", &json!({"path": name})).await;
+        assert_eq!(opened["name"], "Browser", "opened");
+        let stale = failure(&client, "undo", &json!({"expected_revision": other})).await;
+        assert_eq!((&stale["error"], &stale["revision"]), (&json!("RevisionConflict"), &opened["revision"]), "a revision of the file opened before");
+        other = opened["revision"].clone();
         draw(&client, 0).await;
         save(&client, json!({})).await;
     }
@@ -197,7 +202,7 @@ async fn req_028_a_file_that_cannot_be_opened_keeps_the_open_project() {
     {
         let refusal = refused(&client, "open_project", json!({"path": format!("{name}.chiyogami.json"), "discard_changes": true})).await;
         assert_eq!(refusal["error"], error, "{name}: {refusal}");
-        assert!(message(&refusal).contains(name), "the file is named: {refusal}");
+        assert!(message(&refusal).starts_with(&format!("{name}.chiyogami.json")), "the file is named as in the answers: {refusal}");
     }
 }
 
@@ -262,7 +267,12 @@ fn forced(tool: &str, path: &str) -> Value {
 
 #[cfg(unix)]
 mod unix {
-    use std::{collections::HashSet, os::unix::fs::symlink, path::PathBuf};
+    use std::{
+        collections::HashSet,
+        fs::Permissions,
+        os::unix::fs::{PermissionsExt, symlink},
+        path::PathBuf,
+    };
 
     use super::*;
 
@@ -314,6 +324,22 @@ mod unix {
         assert_eq!([names(&at("allowed")), names(&at("outside")), names(&at("allowed-too"))], before, "nothing is created");
         assert_eq!(fs::read_to_string(at("outside/secret.chiyogami.json")).expect("read"), stored("Secret"), "nothing is replaced");
         assert_eq!(fs::read_to_string(at("outside/broken.chiyogami.json")).expect("read"), "secret text", "nothing is replaced");
+    }
+
+    #[tokio::test]
+    async fn req_028_a_file_without_permission_is_named_without_the_place_of_the_directory() {
+        let (folder, client) = folder_and_client().await;
+        let file = folder.path().join(STAR);
+        fs::write(&file, stored("Star")).expect("write");
+        create(&client).await;
+        for (tool, path, protected) in [("open_project", &file, 0o000), ("save_project", &file, 0o444), ("save_project", &folder.path().to_owned(), 0o555)] {
+            fs::set_permissions(path, Permissions::from_mode(protected)).expect("protect");
+            let error = refused(&client, tool, forced(tool, STAR)).await;
+            fs::set_permissions(path, Permissions::from_mode(0o755)).expect("unprotect");
+            assert_eq!(error["error"], "FileAccess", "{tool}: {error}");
+            assert!(message(&error).starts_with(&format!("{STAR}: ")), "the file is named as in the answers: {error}");
+            assert!(!error.to_string().contains(folder.path().to_str().expect("UTF-8")), "the directory is not: {error}");
+        }
     }
 
     #[tokio::test]

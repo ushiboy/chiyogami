@@ -10,6 +10,6 @@ mod summary;
 pub use codec::PngPalette;
 pub use command::{Block, ChangeSet, Command, Edit, Editor, LayerEdit, Rect, Region, Tool, Transform};
 pub use model::{EditorError, Layer, LayerId, Project, json::colors::deserialize as deserialize_colors};
-pub use operation::{LayerProperty, Operation, Refusal, Rejection, parse_call};
+pub use operation::{Operation, Refusal, Rejection, parse_call};
 pub use read::{READ_TOOLS, Read, Reading};
 pub use summary::{EditorState, ProjectSummary};

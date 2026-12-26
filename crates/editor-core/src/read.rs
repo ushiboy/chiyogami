@@ -56,8 +56,13 @@ impl Editor {
             Read::GetPixels { layer, x, y, width, height } => {
                 let layer = project.pixels(project.layer_position(&layer)?).ok_or(EditorError::InvalidReference)?;
                 let rect = Rect { x, y, width: width.get(), height: height.get() };
-                if rect.area(project)? > LIMITS.batch_commands {
-                    return Err(too_large(format!("at most {} pixels can be read at once; read a smaller area", LIMITS.batch_commands)));
+                match rect.area(project) {
+                    Ok(pixels) if pixels <= LIMITS.batch_commands => {}
+                    Ok(_) | Err(EditorError::ResourceLimit) => {
+                        let message = format!("at most {} pixels can be read at once; read a smaller area", LIMITS.batch_commands);
+                        return Err(Rejection::new(EditorError::ResourceLimit, message));
+                    }
+                    Err(error) => return Err(error.into()),
                 }
                 let columns = x as usize..(x + rect.width) as usize;
                 let rows = layer.chunks(project.width() as usize).skip(y as usize).take(rect.height as usize);
@@ -67,14 +72,20 @@ impl Editor {
                 let (x, width) = span(x, width, project.width());
                 let (y, height) = span(y, height, project.height());
                 let rect = Rect { x, y, width, height };
-                rect.area(project)?;
+                rect.area(project).map_err(|error| match error {
+                    EditorError::ResourceLimit => {
+                        Rejection::new(error, format!("a preview is at most {} pixels on each side; preview a smaller area", LIMITS.preview_side_px))
+                    }
+                    _ => error.into(),
+                })?;
                 let largest = LIMITS.preview_side_px / width.max(height);
                 let scale = scale.map_or(largest, NonZeroU32::get);
                 if scale > largest {
-                    return Err(too_large(format!(
+                    let message = format!(
                         "a preview is at most {} pixels on each side, so this area allows a scale up to {largest}; lower the scale or preview a smaller area",
                         LIMITS.preview_side_px
-                    )));
+                    );
+                    return Err(Rejection::new(EditorError::ResourceLimit, message));
                 }
                 Ok(Reading::Image { png: project.preview_png(rect, scale)?, revision, x, y, width, height, scale })
             }
@@ -85,8 +96,4 @@ impl Editor {
 fn span(start: Option<u32>, length: Option<NonZeroU32>, side: u32) -> (u32, u32) {
     let start = start.unwrap_or(0);
     (start, length.map_or(side.saturating_sub(start).max(1), NonZeroU32::get))
-}
-
-fn too_large(message: String) -> Rejection {
-    Rejection { message, ..EditorError::ResourceLimit.into() }
 }

@@ -2,7 +2,7 @@ use serde::Serialize;
 
 use crate::{ChangeSet, Editor, Layer, LayerId, model::json::colors};
 
-/// What a caller needs to know before editing a project. The layers run from the bottom up.
+/// The layers run from the bottom up.
 #[derive(Debug, Serialize)]
 pub struct ProjectSummary {
     name: String,

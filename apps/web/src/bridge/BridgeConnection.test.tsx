@@ -60,18 +60,20 @@ describe('BridgeConnection', () => {
     expect(screen.getByText(/^Connected to chiyogami-mcp/)).toBeDefined();
   });
 
-  it('disconnects on request and forgets the code', () => {
+  it('disconnects on request and forgets the code, even if the page reloads before the connection has closed', () => {
     const bridge = connectedWith(CODE);
-    render(<BridgeConnection tools={TOOLS} />);
+    const { unmount } = render(<BridgeConnection tools={TOOLS} />);
     pasteAndConnect(CODE);
     bridge.open();
 
     fireEvent.click(screen.getByRole('button', { name: 'Disconnect' }));
-    bridge.close();
-
     expect(bridge.disconnect).toHaveBeenCalled();
+    unmount();
+    bridge.close();
+    render(<BridgeConnection tools={TOOLS} />);
+
     expect(screen.getByRole('button', { name: 'Connect' })).toBeDefined();
-    expect(sessionStorage.getItem(STORED_CODE_KEY)).toBeNull();
+    expect(connectBridge).toHaveBeenCalledOnce();
   });
 
   it('shows that chiyogami-mcp went away and forgets its code', () => {

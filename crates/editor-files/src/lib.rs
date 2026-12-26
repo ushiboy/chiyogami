@@ -27,7 +27,7 @@ pub enum Failure {
 
 impl Failure {
     fn in_input(name: impl fmt::Display, error: EditorError) -> Self {
-        Self::Core(Rejection { message: format!("{name}: {error}"), ..error.into() })
+        Self::Core(Rejection::new(error, format!("{name}: {error}")))
     }
 
     fn access(name: impl fmt::Display, error: io::Error) -> Self {
@@ -65,20 +65,19 @@ pub enum FileErrorKind {
 }
 
 pub fn read_project(path: &Path) -> Result<Project, Failure> {
-    parse_project(&read_file(path)?, path)
+    parse_project(&read_file(path, path.display())?, path.display())
 }
 
-/// `path` tells people which file failed.
-pub fn parse_project(contents: &[u8], path: &Path) -> Result<Project, Failure> {
-    Project::from_json(contents).map_err(|error| Failure::in_input(path.display(), error))
+/// `name` tells people which input failed, here and in the functions below.
+pub fn parse_project(contents: &[u8], name: impl fmt::Display) -> Result<Project, Failure> {
+    Project::from_json(contents).map_err(|error| Failure::in_input(name, error))
 }
 
-pub fn read_file(path: &Path) -> Result<Vec<u8>, Failure> {
-    let name = path.display();
+pub fn read_file(path: &Path, name: impl fmt::Display) -> Result<Vec<u8>, Failure> {
     read(File::open(path).map_err(|error| Failure::access(&name, error))?, name)
 }
 
-/// Stops soon after the byte limit of a project file, so an input without an end is refused too. `name` tells people which input failed.
+/// Stops soon after the byte limit of a project file, so an input without an end is refused too.
 pub fn read(mut input: impl Read, name: impl fmt::Display) -> Result<Vec<u8>, Failure> {
     let mut bytes = Vec::new();
     while input.by_ref().take(CHUNK_BYTES).read_to_end(&mut bytes).map_err(|error| Failure::access(&name, error))? > 0 {
@@ -88,10 +87,10 @@ pub fn read(mut input: impl Read, name: impl fmt::Display) -> Result<Vec<u8>, Fa
 }
 
 /// Puts complete contents under `path` or leaves what was there. A replaced file keeps its permissions, and links to it stay links.
-pub fn write(path: &Path, contents: &[u8], existing: Existing) -> Result<(), Failure> {
+pub fn write(path: &Path, name: impl fmt::Display, contents: &[u8], existing: Existing) -> Result<(), Failure> {
     put(path, contents, existing).map_err(|error| match error.kind() {
-        ErrorKind::AlreadyExists => Failure::File { error: FileErrorKind::FileExists, message: format!("{} already exists", path.display()) },
-        _ => Failure::access(path.display(), error),
+        ErrorKind::AlreadyExists => Failure::File { error: FileErrorKind::FileExists, message: format!("{name} already exists") },
+        _ => Failure::access(name, error),
     })
 }
 
@@ -113,8 +112,9 @@ fn put(path: &Path, contents: &[u8], existing: Existing) -> io::Result<()> {
 
 fn complete_beside(target: &Path, contents: &[u8], permissions: Option<Permissions>) -> io::Result<NamedTempFile> {
     let directory = target.parent().filter(|parent| !parent.as_os_str().is_empty()).unwrap_or(Path::new("."));
-    let mut file = if permissions.is_none() { with_default_permissions() } else { tempfile::Builder::new() }.tempfile_in(directory)?;
-    file.write_all(contents)?;
+    let builder = if permissions.is_none() { with_default_permissions() } else { tempfile::Builder::new() };
+    let mut file = builder.tempfile_in(directory).map_err(|error| io::Error::from(error.kind()))?;
+    file.as_file_mut().write_all(contents)?;
     if let Some(permissions) = permissions {
         file.as_file().set_permissions(permissions)?;
     }

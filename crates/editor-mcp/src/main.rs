@@ -19,11 +19,11 @@ use rmcp::{
 };
 use session::{Reason, Session};
 use tokio::sync::{Mutex, OnceCell};
-use tools::{Kind, PageTool, Request, definitions, is_read_only};
+use tools::{Kind, PageTool, Request, definitions};
 
 const INSTRUCTIONS: &str = "Draws retro game art in palette colors. Start with create_project or open_project, or with get_project if a project is open. \
     Pixels are palette indices, and index 0 is transparent. Coordinates start at [0, 0] in the top-left corner; x grows to the right and y downwards. \
-    Every answer has the revision; pass the latest one as expected_revision to edit, undo, redo or save. One edit call is one undo step. \
+    Every answer has the revision; pass the latest one as expected_revision to edit, undo, redo or save. One edit call is at most one undo step. \
     Look at the result with preview_image. The project is only in memory until save_project writes it to a file.";
 const USAGE: &str = "usage: chiyogami-mcp [--dir DIRECTORY] [--allow-origin ORIGIN]...";
 
@@ -49,7 +49,7 @@ impl EditorServer {
 
     async fn run(&self, kind: Kind, tool: &Tool, arguments: JsonObject) -> Result<CallToolResult, ErrorData> {
         let mut session = self.session.lock().await;
-        let is_refused = kind != Kind::Page && !is_read_only(tool) && self.bridge.get().is_some_and(Bridge::has_page);
+        let is_refused = !matches!(kind, Kind::Read | Kind::Page) && self.bridge.get().is_some_and(Bridge::has_page);
         let answer = match Request::parse(kind, &tool.name, arguments) {
             _ if is_refused => Err(Reason::PAGE_CONNECTED),
             Ok(Request::Page(PageTool::ConnectBrowser {})) => return Ok(self.connect_browser().await),
@@ -82,7 +82,7 @@ impl ServerHandler for EditorServer {
     async fn call_tool(&self, request: CallToolRequestParams, _context: RequestContext<RoleServer>) -> Result<CallToolResponse, ErrorData> {
         let (kind, tool) = self.tools.iter().find(|(_, tool)| tool.name == request.name).ok_or(ErrorData::invalid_params("tool not found", None))?;
         let arguments = request.arguments.unwrap_or_default();
-        if is_read_only(tool)
+        if *kind == Kind::Read
             && let Some(bridge) = self.bridge.get()
             && let Some(result) = bridge.call(&tool.name, &arguments).await
         {

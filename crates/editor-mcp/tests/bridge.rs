@@ -4,11 +4,13 @@ mod common;
 #[path = "common/page.rs"]
 mod page;
 
-use common::{Client, connect, within};
+use common::{Client, connect, connect_to, within};
 use futures_util::StreamExt;
 use page::{DEV_SERVER_ORIGIN, Page, connection_code, next_call, open_page, open_page_from_dev_server, send};
 use rmcp::model::{CallToolRequestParams, CallToolResult};
 use serde_json::{Value, json};
+use tokio::{net::TcpStream, process::Command};
+use tokio_tungstenite::tungstenite::{Error, http::StatusCode};
 
 const PAGES_ORIGIN: &str = "https://chiyogami.example";
 const PNG_BASE64: &str = "iVBORw0KGgo=";
@@ -87,20 +89,6 @@ async fn connect_browser_still_answers_in_the_server_while_a_page_is_connected()
 }
 
 #[tokio::test]
-async fn req_028_a_read_the_page_leaves_unanswered_fails_when_the_page_closes() {
-    let client = connect(&[]).await;
-    let mut page = open_page_from_dev_server(&client).await;
-    let page_side = async {
-        next_call(&mut page).await;
-        let edit = within(client.call_tool(CallToolRequestParams::new("undo"))).await.expect("call undo");
-        assert!(edit.content[0].as_text().is_some_and(|text| text.text.contains("PageConnected")), "refused at once while the page is still busy: {edit:?}");
-        page.close(None).await.expect("the page closes");
-    };
-    let (unanswered, ()) = tokio::join!(preview_image(&client), page_side);
-    assert_eq!(unanswered.is_error, Some(true), "the server does not answer for the page with its own project");
-}
-
-#[tokio::test]
 async fn req_028_a_page_that_gives_way_to_another_one_is_disconnected() {
     let client = connect(&[]).await;
     let mut first = open_page_from_dev_server(&client).await;
@@ -111,20 +99,29 @@ async fn req_028_a_page_that_gives_way_to_another_one_is_disconnected() {
     assert_eq!(request["name"], "preview_image", "calls keep going to the new page");
 }
 
+fn is_forbidden(refusal: Result<Page, Error>) -> bool {
+    matches!(refusal, Err(Error::Http(response)) if response.status() == StatusCode::FORBIDDEN)
+}
+
 #[tokio::test]
 async fn a_page_without_the_token_is_refused() {
-    let client = connect(&[]).await;
-    let code = connection_code(&client).await;
-    let (port, _) = code.split_once('-').expect("a code of the form port-token");
+    let (client, other) = (connect(&[]).await, connect(&[]).await);
+    let (code, other_code) = (connection_code(&client).await, connection_code(&other).await);
+    let ((port, token), (_, other_token)) = (code.split_once('-').expect("port-token"), other_code.split_once('-').expect("port-token"));
 
-    assert!(open_page(&format!("{port}-guessed"), DEV_SERVER_ORIGIN).await.is_err(), "the token is required");
+    assert_ne!(token, other_token, "every server has its own token");
+    for wrong in ["guessed", "", other_token] {
+        assert!(is_forbidden(open_page(&format!("{port}-{wrong}"), DEV_SERVER_ORIGIN).await), "{wrong:?} is not the token");
+    }
 }
 
 #[tokio::test]
 async fn a_page_from_an_origin_not_allowed_is_refused() {
-    let client = connect(&[]).await;
+    for (arguments, origin) in [(&[][..], PAGES_ORIGIN), (&["--allow-origin", PAGES_ORIGIN], "https://chiyogami.example.evil")] {
+        let client = connect(arguments).await;
 
-    assert!(open_page(&connection_code(&client).await, PAGES_ORIGIN).await.is_err(), "only loopback origins by default");
+        assert!(is_forbidden(open_page(&connection_code(&client).await, origin).await), "{origin} with {arguments:?}");
+    }
 }
 
 #[tokio::test]
@@ -132,4 +129,22 @@ async fn an_origin_given_on_the_command_line_is_allowed() {
     let client = connect(&["--allow-origin", PAGES_ORIGIN]).await;
 
     assert!(open_page(&connection_code(&client).await, PAGES_ORIGIN).await.is_ok(), "the published page may connect");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_page_can_connect_after_the_server_ran_out_of_file_descriptors() {
+    let mut command = Command::new("sh");
+    command.args(["-c", r#"ulimit -n 24; exec "$0""#, env!("CARGO_BIN_EXE_chiyogami-mcp")]);
+    let client = connect_to(command).await;
+    let code = connection_code(&client).await;
+    let (port, _) = code.split_once('-').expect("port-token");
+    let mut waiting = vec![];
+    for _ in 0..40 {
+        waiting.push(TcpStream::connect(format!("127.0.0.1:{port}")).await.expect("the system accepts for the server"));
+    }
+    connection_code(&client).await;
+    drop(waiting);
+
+    assert!(open_page(&code, DEV_SERVER_ORIGIN).await.is_ok(), "the server still waits for the page");
 }

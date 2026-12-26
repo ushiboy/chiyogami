@@ -127,10 +127,16 @@ fn req_016_refuses_previews_outside_the_image_or_over_the_size_limit() {
     for arguments in [json!({"x": 40}), json!({"y": 30}), json!({"x": 33, "width": 8}), json!({"height": 31}), json!({"x": u32::MAX, "width": 1})] {
         assert_eq!(refusal(&editor, "preview_image", arguments.clone()).0, EditorError::OutsideImage, "{arguments}");
     }
-    for arguments in [json!({"scale": 26}), json!({"width": 2, "height": 2, "scale": 513}), json!({"width": 1, "height": 1, "scale": u32::MAX})] {
+    for arguments in [
+        json!({"scale": 26}),
+        json!({"width": 2, "height": 2, "scale": 513}),
+        json!({"width": 1, "height": 1, "scale": u32::MAX}),
+        json!({"width": 1025}),
+        json!({"y": 1, "height": 1025, "scale": 1}),
+    ] {
         let (error, message) = refusal(&editor, "preview_image", arguments.clone());
         assert_eq!(error, EditorError::ResourceLimit, "{arguments}");
-        assert!(message.contains("1024"), "the limit is named: {message}");
+        assert!(message.contains("1024") && message.contains("smaller area"), "the limit and the way out: {message}");
     }
     for arguments in [json!({"scale": 0}), json!({"width": 0}), json!({"height": 0}), json!({"x": -1}), json!({"scale": 1.5}), json!({"zoom": 2})] {
         let mut call = arguments.clone();
@@ -148,11 +154,11 @@ fn req_016_a_preview_of_the_largest_image_keeps_its_size() {
 
 #[test]
 fn req_016_pixels_are_read_as_rows_that_set_pixels_writes_back() {
-    let mut editor = editor(3, 2, &[0, 1, 2, 2, 1, 0]);
-    let area = json!({"layer": "layer-1", "x": 1, "y": 0, "width": 2, "height": 2});
+    let mut editor = editor(3, 3, &[0, 1, 2, 2, 1, 0, 1, 2, 2]);
+    let area = json!({"layer": "layer-1", "x": 1, "y": 1, "width": 2, "height": 2});
     let result = answer(&editor, "get_pixels", area);
-    assert_eq!(result, json!({"revision": "7f3a91c2-1", "rows": ["0102", "0100"]}), "two hex digits per pixel");
-    let write = json!({"op": "set_pixels", "layer": "layer-1", "x": 1, "y": 0, "rows": result["rows"]});
+    assert_eq!(result, json!({"revision": "7f3a91c2-1", "rows": ["0100", "0202"]}), "two hex digits per pixel");
+    let write = json!({"op": "set_pixels", "layer": "layer-1", "x": 1, "y": 1, "rows": result["rows"]});
     let unchanged = serde_json::from_value::<Operation>(write).expect("an operation").apply(&mut editor).expect("write back");
     assert_eq!(unchanged.revision, 1, "nothing changes");
 }
@@ -170,8 +176,11 @@ fn req_016_refuses_unknown_layers_and_areas_too_large_to_write_back() {
     let editor = editor(137, 101, &[]);
     let area = |width: u32, height: u32| json!({"layer": "layer-1", "x": 0, "y": 0, "width": width, "height": height});
     assert_eq!(answer(&editor, "get_pixels", area(100, 100))["rows"].as_array().map(Vec::len), Some(100), "exactly 10,000 pixels");
-    let (error, message) = refusal(&editor, "get_pixels", area(137, 73));
-    assert_eq!((error, message.contains("10000")), (EditorError::ResourceLimit, true), "10,001 pixels: {message}");
+    for (width, height) in [(137, 73), (1025, 1), (1, 1025)] {
+        let (error, message) = refusal(&editor, "get_pixels", area(width, height));
+        assert_eq!(error, EditorError::ResourceLimit, "{width}x{height} pixels");
+        assert!(message.contains("10000") && message.contains("smaller area"), "the limit and the way out: {message}");
+    }
     assert_eq!(refusal(&editor, "get_pixels", area(1, 102)).0, EditorError::OutsideImage, "below the image");
     let (error, message) = refusal(&editor, "get_pixels", json!({"layer": "sky", "x": 0, "y": 0, "width": 1, "height": 1}));
     assert_eq!((error, message.contains("\"sky\"")), (EditorError::InvalidReference, true), "the unknown ID is named: {message}");
@@ -234,7 +243,7 @@ fn req_016_the_tool_definitions_match_the_arguments_that_are_accepted() {
     let written: Vec<_> = tools
         .iter()
         .map(|tool| {
-            assert_eq!(tool["annotations"], json!({"readOnlyHint": true, "openWorldHint": false}), "{}", tool["name"]);
+            assert_eq!(tool["annotations"], json!({"readOnlyHint": true, "openWorldHint": false, "untrustedContentHint": true}), "{}", tool["name"]);
             assert!(tool["description"].as_str().is_some_and(|text| !text.is_empty()), "{} is described", tool["name"]);
             for (name, property) in tool["inputSchema"]["properties"].as_object().expect("properties") {
                 assert!(property["description"].as_str().is_some_and(|text| !text.is_empty()), "{name} is described");

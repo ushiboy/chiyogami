@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use editor_core::{Operation, READ_TOOLS, Read, Rejection, parse_call};
+use editor_core::{EditorError, Operation, READ_TOOLS, Read, Rejection, parse_call};
 use rmcp::{
     model::{JsonObject, Tool, ToolAnnotations},
     schemars::{self, JsonSchema, generate::SchemaSettings},
@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 const TAG: &str = "op";
 const REVISION: &str = "expected_revision";
 const REVISION_NOTE: &str = "The revision in the latest answer. If the project has changed since then, the call is refused, nothing changes and the refusal gives the current revision; look at the project again before you retry";
-const UNDO_NOTE: &str = "One call is one undo step, or none if nothing changes.";
+const UNDO_NOTE: &str = "One call is at most one undo step, and none if nothing changes.";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -36,7 +36,7 @@ impl Kind {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum HistoryTool {
-    /// Take back the latest edit call that is not undone yet, with everything it changed.
+    /// Take back the latest step of the history. That is one edit call with everything it changed, or a run of update_layer calls on visible or locked of one layer.
     Undo {},
     /// Make the step undone last again. Possible until the next edit.
     Redo {},
@@ -102,10 +102,6 @@ pub fn definitions() -> serde_json::Result<Vec<(Kind, Tool)>> {
     Ok(tools)
 }
 
-pub fn is_read_only(tool: &Tool) -> bool {
-    tool.annotations.as_ref().and_then(|hints| hints.read_only_hint) == Some(true)
-}
-
 pub enum Request {
     Read(Read),
     Change { expected_revision: String, change: Change },
@@ -139,7 +135,7 @@ impl Request {
 fn take_revision(arguments: &mut JsonObject) -> Result<String, Rejection> {
     match arguments.remove(REVISION) {
         Some(Value::String(revision)) => Ok(revision),
-        _ => Err(Rejection::invalid_input(format!("{REVISION} must be a string, the revision in the latest answer"))),
+        _ => Err(Rejection::new(EditorError::InvalidInput, format!("{REVISION} must be a string, the revision in the latest answer"))),
     }
 }
 

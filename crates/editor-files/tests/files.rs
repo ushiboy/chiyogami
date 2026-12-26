@@ -33,15 +33,11 @@ fn kind<T: std::fmt::Debug>(result: Result<T, Failure>) -> String {
 fn req_015_an_existing_file_is_replaced_only_on_request() {
     let directory = directory();
     let path = directory.path().join("a");
-    write(&path, b"first", Existing::Refuse).expect("a new file");
-    let refused = write(&path, b"second", Existing::Refuse).expect_err("a taken name");
-    assert_eq!(
-        serde_json::to_string(&refused).expect("JSON"),
-        format!(r#"{{"error":"FileExists","message":"{} already exists"}}"#, path.display()),
-        "the reason"
-    );
+    write(&path, "a file", b"first", Existing::Refuse).expect("a new file");
+    let refused = write(&path, "a file", b"second", Existing::Refuse).expect_err("a taken name");
+    assert_eq!(serde_json::to_string(&refused).expect("JSON"), r#"{"error":"FileExists","message":"a file already exists"}"#, "the reason");
     assert_eq!(fs::read(&path).expect("read"), b"first", "the file is kept");
-    write(&path, b"second", Existing::Replace).expect("a replacement");
+    write(&path, "a file", b"second", Existing::Replace).expect("a replacement");
     assert_eq!((fs::read(&path).expect("read"), names(directory.path())), (b"second".to_vec(), vec!["a".into()]), "only the new contents remain");
 }
 
@@ -57,7 +53,7 @@ fn req_015_of_many_writers_of_one_new_name_only_the_first_succeeds() {
                     let (path, start) = (&path, &start);
                     scope.spawn(move || {
                         start.wait();
-                        write(path, &[writer], Existing::Refuse)
+                        write(path, "a file", &[writer], Existing::Refuse)
                     })
                 })
                 .collect();
@@ -76,7 +72,7 @@ fn req_015_refuses_a_directory_and_a_missing_parent_without_leaving_files() {
     fs::create_dir(directory.path().join("folder")).expect("a folder");
     for existing in [Existing::Refuse, Existing::Replace] {
         for name in ["folder", "missing/a", ".", "new/"] {
-            assert_eq!(kind(write(&directory.path().join(name), b"x", existing)), "FileAccess", "{name}");
+            assert_eq!(kind(write(&directory.path().join(name), "a file", b"x", existing)), "FileAccess", "{name}");
         }
     }
     assert_eq!(names(directory.path()), ["folder"], "nothing is created");
@@ -112,8 +108,8 @@ fn req_027_reading_a_project_names_the_file_in_every_failure() {
         assert!(failure.to_string().starts_with(&format!("{}: ", path.display())), "{failure}");
         assert_eq!(kind::<()>(Err(failure)), error, "{name}");
     }
-    assert_eq!(kind(read_file(&directory.path().join("absent"))), "FileAccess", "a missing file");
-    assert_eq!(kind(read_file(directory.path())), "FileAccess", "a directory");
+    assert_eq!(kind(read_file(&directory.path().join("absent"), "a file")), "FileAccess", "a missing file");
+    assert_eq!(kind(read_file(directory.path(), "a file")), "FileAccess", "a directory");
 }
 
 #[cfg(unix)]
@@ -139,8 +135,8 @@ mod unix {
         fs::write(at("real/a"), "first").expect("write");
         symlink("real/a", at("near")).expect("a link");
         symlink("near", at("far")).expect("a link to a link");
-        assert_eq!(kind(write(&at("far"), b"second", Existing::Refuse)), "FileExists", "a link is an existing name");
-        write(&at("far"), b"second", Existing::Replace).expect("replace the target");
+        assert_eq!(kind(write(&at("far"), "a file", b"second", Existing::Refuse)), "FileExists", "a link is an existing name");
+        write(&at("far"), "a file", b"second", Existing::Replace).expect("replace the target");
         assert_eq!(fs::read(at("real/a")).expect("read"), b"second", "the target is replaced");
         assert_eq!([at("far"), at("near")].map(|link| fs::read_link(link).expect("still a link")), ["near".into(), "real/a".into()] as [std::path::PathBuf; 2]);
         assert_eq!((names(directory.path()), names(&at("real"))), (vec!["far".into(), "near".into(), "real".into()], vec!["a".into()]), "no temporary files");
@@ -153,8 +149,8 @@ mod unix {
         symlink("absent", at("dangling")).expect("a link");
         symlink("circle", at("circle")).expect("a link");
         for name in ["dangling", "circle"] {
-            assert_eq!(kind(write(&at(name), b"x", Existing::Refuse)), "FileExists", "{name} takes the name");
-            assert_eq!(kind(write(&at(name), b"x", Existing::Replace)), "FileAccess", "{name} has no file to replace");
+            assert_eq!(kind(write(&at(name), "a file", b"x", Existing::Refuse)), "FileExists", "{name} takes the name");
+            assert_eq!(kind(write(&at(name), "a file", b"x", Existing::Replace)), "FileAccess", "{name} has no file to replace");
         }
         assert_eq!(names(directory.path()), ["circle", "dangling"], "nothing is created");
     }
@@ -164,11 +160,11 @@ mod unix {
         let directory = directory();
         let at = |name: &str| directory.path().join(name);
         fs::write(at("usual"), "").expect("a file made by the standard library");
-        write(&at("new"), b"x", Existing::Refuse).expect("a new file");
+        write(&at("new"), "a file", b"x", Existing::Refuse).expect("a new file");
         assert_eq!(mode(&at("new")), mode(&at("usual")), "the umask decides");
         for permissions in [0o600, 0o664, 0o755] {
             fs::set_permissions(at("new"), Permissions::from_mode(permissions)).expect("set");
-            write(&at("new"), b"y", Existing::Replace).expect("a replacement");
+            write(&at("new"), "a file", b"y", Existing::Replace).expect("a replacement");
             assert_eq!(mode(&at("new")), permissions, "kept");
         }
     }
@@ -182,7 +178,7 @@ mod unix {
         fs::write(&file, "first").expect("write");
         for (path, writable, protected) in [(&file, 0o644, 0o444), (&folder, 0o755, 0o555)] {
             fs::set_permissions(path, Permissions::from_mode(protected)).expect("protect");
-            let result = write(&file, b"second", Existing::Replace);
+            let result = write(&file, "a file", b"second", Existing::Replace);
             fs::set_permissions(path, Permissions::from_mode(writable)).expect("unprotect");
             assert_eq!(kind(result), "FileAccess", "{}", path.display());
         }
@@ -196,9 +192,9 @@ mod unix {
         assert!(Command::new("mkfifo").arg(&pipe).status().expect("mkfifo").success(), "a named pipe");
         for path in [&pipe, Path::new("/dev/null")] {
             for existing in [Existing::Refuse, Existing::Replace] {
-                assert_eq!(kind(write(path, b"x", existing)), "FileAccess", "{}", path.display());
+                assert_eq!(kind(write(path, "a file", b"x", existing)), "FileAccess", "{}", path.display());
             }
         }
-        assert_eq!(kind(read_file(Path::new("/dev/zero"))), "ResourceLimit", "a file without an end");
+        assert_eq!(kind(read_file(Path::new("/dev/zero"), "a file")), "ResourceLimit", "a file without an end");
     }
 }

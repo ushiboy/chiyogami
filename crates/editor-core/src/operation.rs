@@ -23,7 +23,6 @@ use crate::{
 pub enum Operation {
     /// Write a block of pixels on one layer, up to 10000 pixels (100x100) in one call. Best for anything detailed.
     SetPixels {
-        /// Layer ID from get_project, such as layer-1
         layer: LayerId,
         /// Left edge of the block; 0 is the leftmost column
         x: u32,
@@ -36,7 +35,6 @@ pub enum Operation {
     },
     /// Draw a line one pixel wide, both ends included. Equal ends draw a single pixel.
     DrawLine {
-        /// Layer ID from get_project, such as layer-1
         layer: LayerId,
         /// One end as [x, y]; [0, 0] is the top-left pixel
         from: [u32; 2],
@@ -47,7 +45,6 @@ pub enum Operation {
     },
     /// Draw a rectangle, both corners included: its outline one pixel wide, or the whole area when filled.
     DrawRectangle {
-        /// Layer ID from get_project, such as layer-1
         layer: LayerId,
         /// One corner as [x, y]; [0, 0] is the top-left pixel
         from: [u32; 2],
@@ -61,16 +58,14 @@ pub enum Operation {
     },
     /// Recolor the pixel at a point and all pixels of the same index joined to it up, down, left or right. Only this layer is looked at.
     FloodFill {
-        /// Layer ID from get_project, such as layer-1
         layer: LayerId,
         /// Starting point as [x, y]; [0, 0] is the top-left pixel
         at: [u32; 2],
         /// Palette index; 0 erases to transparent
         color: u8,
     },
-    /// Copy an area to another place on the same layer, flipped or rotated if wanted. Transparent source pixels leave the destination as it is, and parts outside the image are cut off. With erase_source it becomes a move, and with `to` at the source's own top-left corner it flips or rotates in place.
+    /// Copy an area to another place on the same layer, flipped or rotated if wanted. Source pixels of index 0 leave the destination as it is; every other index is copied, even one whose color is fully transparent. Parts outside the image are cut off. With erase_source it becomes a move, and with `to` at the source's own top-left corner it flips or rotates in place.
     CopyRegion {
-        /// Layer ID from get_project, such as layer-1
         layer: LayerId,
         /// Left edge of the source; 0 is the leftmost column
         x: u32,
@@ -94,13 +89,9 @@ pub enum Operation {
         above: LayerId,
     },
     /// Delete a layer with its pixels. A locked layer and the last layer cannot be deleted.
-    DeleteLayer {
-        /// Layer ID from get_project, such as layer-1
-        layer: LayerId,
-    },
-    /// Change one property of a layer: name, visible, locked or position. Hidden and locked layers refuse drawing. Changing visible, or locked, of the same layer several times in a row makes a single undo step.
+    DeleteLayer { layer: LayerId },
+    /// Change one property of a layer: name, visible, locked or position. Hidden and locked layers refuse drawing. Changing visible, or locked, of the same layer several times in a row counts as one step, and as none once it is back as it was; undo then takes back the edit before.
     UpdateLayer {
-        /// Layer ID from get_project, such as layer-1
         layer: LayerId,
         /// Exactly one property with its new value, such as {"visible": false}
         #[serde(deserialize_with = "one_property")]
@@ -177,7 +168,7 @@ impl Operation {
             _ => None,
         };
         editor.apply(edit).map_err(|error| match position_hint {
-            Some(message) if error == EditorError::InvalidReference => Rejection { message, ..error.into() },
+            Some(message) if error == EditorError::InvalidReference => Rejection::new(error, message),
             _ => error.into(),
         })
     }
@@ -199,10 +190,10 @@ impl Project {
     }
 
     pub(crate) fn layer_position(&self, id: &LayerId) -> Result<usize, Rejection> {
-        self.layers().iter().position(|layer| layer.id == *id).ok_or_else(|| Rejection {
-            message: format!("no layer has the ID {:?}; use an ID from the project's layer list", id.0),
-            ..EditorError::InvalidReference.into()
-        })
+        self.layers()
+            .iter()
+            .position(|layer| layer.id == *id)
+            .ok_or_else(|| Rejection::new(EditorError::InvalidReference, format!("no layer has the ID {:?}; use an ID from the project's layer list", id.0)))
     }
 }
 
@@ -216,20 +207,20 @@ pub struct Rejection {
 }
 
 impl Rejection {
-    pub fn invalid_input(message: String) -> Self {
-        Self { message, ..EditorError::InvalidInput.into() }
+    pub fn new(error: EditorError, message: impl Into<String>) -> Self {
+        Self { error, message: message.into(), operation: None }
     }
 }
 
 impl From<EditorError> for Rejection {
     fn from(error: EditorError) -> Self {
-        Self { operation: None, error, message: error.to_string() }
+        Self::new(error, error.to_string())
     }
 }
 
 impl From<serde_json::Error> for Rejection {
     fn from(error: serde_json::Error) -> Self {
-        Self::invalid_input(error.to_string())
+        Self::new(EditorError::InvalidInput, error.to_string())
     }
 }
 
@@ -277,7 +268,7 @@ impl LayerProperty {
 /// Reads the arguments of a call to `tool` as the enum whose `op` holds the names of the tools.
 pub fn parse_call<T: DeserializeOwned>(tool: &str, mut arguments: Map<String, Value>) -> Result<T, Rejection> {
     if arguments.insert("op".into(), tool.into()).is_some() {
-        return Err(Rejection::invalid_input("unknown field `op`".into()));
+        return Err(Rejection::new(EditorError::InvalidInput, "unknown field `op`"));
     }
     Ok(serde_json::from_value(arguments.into())?)
 }

@@ -1,4 +1,4 @@
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer, de::IntoDeserializer};
 
 use super::{Batch, Edit, Editor};
 use crate::{
@@ -81,11 +81,18 @@ pub struct Block {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
-#[serde(rename_all = "snake_case")]
+#[serde(rename_all = "snake_case", remote = "Self")]
 pub enum Transform {
     FlipX,
     FlipY,
     RotateRight,
+}
+
+/// Takes the name alone. The derived form, which `remote` keeps as an inherent function, would take `{"flip_x": null}` as well.
+impl<'de> Deserialize<'de> for Transform {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Self::deserialize(String::deserialize(deserializer)?.into_deserializer())
+    }
 }
 
 impl Block {

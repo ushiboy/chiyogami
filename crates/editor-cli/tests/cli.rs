@@ -124,16 +124,20 @@ fn req_015_apply_writes_the_patched_project_from_a_file_or_standard_input() {
 #[test]
 fn req_015_a_failed_patch_writes_no_output_file_and_exits_with_one() {
     let directory = workspace();
+    let before = fs::read(directory.path().join(PROJECT)).expect("read");
     let missing = r#"{"op":"delete_layer","layer":"layer-7"}"#;
     for (operations, expected) in [
         (patch(&[FILL, missing]), json!(["InvalidReference", 1])),
         (patch(&[FILL, FILL, r#"{"op":"flood_fill"}"#]), json!(["InvalidInput", 2])),
         (b"{".to_vec(), json!(["InvalidInput", null])),
     ] {
-        let output = run_with_input(directory.path(), &["apply", PROJECT, "--patch", "-", "--output", "out"], &operations);
-        let result = failure(&output);
-        assert_eq!(json!([result["error"], result["operation"]]), expected, "{}", String::from_utf8_lossy(&operations));
-        assert_eq!(names(&directory), [PROJECT], "no output and no temporary file");
+        for destination in [&["out"][..], &[PROJECT, "--force"]] {
+            let output = run_with_input(directory.path(), &[&["apply", PROJECT, "--patch", "-", "--output"], destination].concat(), &operations);
+            let result = failure(&output);
+            assert_eq!(json!([result["error"], result["operation"]]), expected, "{}", String::from_utf8_lossy(&operations));
+            assert_eq!(names(&directory), [PROJECT], "no output and no temporary file");
+            assert_eq!(fs::read(directory.path().join(PROJECT)).expect("read"), before, "the input is kept even when it is the output");
+        }
     }
 }
 

@@ -11,7 +11,7 @@ use serde_json::Value;
 use tokio::{
     net::{TcpListener, TcpStream},
     sync::{mpsc, oneshot},
-    time::timeout,
+    time::{sleep, timeout},
 };
 use tokio_tungstenite::{
     WebSocketStream, accept_hdr_async,
@@ -23,6 +23,7 @@ use tokio_tungstenite::{
 };
 
 const PAGE_ANSWER_TIMEOUT: Duration = Duration::from_secs(30);
+const ACCEPT_RETRY_DELAY: Duration = Duration::from_millis(100);
 const LOOPBACK_ORIGIN_PREFIXES: [&str; 2] = ["http://localhost:", "http://127.0.0.1:"];
 
 pub struct Bridge {
@@ -65,8 +66,11 @@ impl Bridge {
         let page = Arc::new(Mutex::new(None));
         let doorway = Arc::new(Doorway { token, allowed_origins, page: Arc::clone(&page) });
         tokio::spawn(async move {
-            while let Ok((stream, _)) = listener.accept().await {
-                tokio::spawn(Arc::clone(&doorway).serve(stream));
+            loop {
+                match listener.accept().await {
+                    Ok((stream, _)) => drop(tokio::spawn(Arc::clone(&doorway).serve(stream))),
+                    Err(_) => sleep(ACCEPT_RETRY_DELAY).await,
+                }
             }
         });
         Ok(Self { code, page })
@@ -194,7 +198,8 @@ mod tests {
         tokio::time::pause();
         let asked = tokio::time::Instant::now();
         let unanswered = bridge.call("get_project", &input).await.expect("a page is connected");
-        assert!(asked.elapsed() < Duration::from_secs(60), "before the client gives up on the server");
+        let waited_ms = asked.elapsed().as_millis();
+        assert!((30_000..30_100).contains(&waited_ms), "after 30 seconds, before the client gives up on the server: {waited_ms}");
         tokio::time::resume();
         assert_eq!(unanswered.is_error, Some(true), "it gives up");
         assert!(bridge.has_page(), "the page may still answer the next call");
