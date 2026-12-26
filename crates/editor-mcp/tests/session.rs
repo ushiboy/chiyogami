@@ -21,18 +21,21 @@ const PNG_IN_THE_PAGE: &str =
     "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAECAYAAACzzX7wAAAANklEQVR4nIXMOw0AMBACUNKcI0TVQi1UAqLQ1M/QpMMl9xYWICQtHCRvoI+JX0Mh3tJ2WigfNgNHB9hM0gMeAAAAAElFTkSuQmCC";
 const WITHOUT_PROJECT: [&str; 3] = ["connect_browser", "create_project", "open_project"];
 
-fn example(tool: &str, layer: &Value) -> Value {
+fn example(tool: &str, project: &Value) -> Value {
+    let (frame, layer) = (&project["frames"][0]["id"], bottom(project));
     match tool {
         "get_project" | "undo" | "redo" | "connect_browser" => json!({}),
-        "get_pixels" => json!({"layer": layer, "x": 0, "y": 0, "width": 3, "height": 2}),
-        "preview_image" => json!({"scale": 2}),
+        "get_pixels" => json!({"frame": frame, "layer": layer, "x": 0, "y": 0, "width": 3, "height": 2}),
+        "preview_image" => json!({"frame": frame, "scale": 2}),
         "create_project" => new_project(),
         "open_project" | "save_project" => json!({"path": "star.chiyogami.json"}),
-        "set_pixels" => json!({"layer": layer, "x": 1, "y": 0, "rows": ["01..", "..01"]}),
-        "draw_line" => json!({"layer": layer, "from": [0, 1], "to": [2, 1], "color": 1}),
-        "draw_rectangle" => json!({"layer": layer, "from": [0, 0], "to": [2, 1], "color": 1}),
-        "flood_fill" => json!({"layer": layer, "at": [2, 1], "color": 1}),
-        "copy_region" => json!({"layer": layer, "x": 0, "y": 0, "width": 1, "height": 1, "to": [2, 1]}),
+        "set_pixels" => json!({"frame": frame, "layer": layer, "x": 1, "y": 0, "rows": ["01..", "..01"]}),
+        "draw_line" => json!({"frame": frame, "layer": layer, "from": [0, 1], "to": [2, 1], "color": 1}),
+        "draw_rectangle" => json!({"frame": frame, "layer": layer, "from": [0, 0], "to": [2, 1], "color": 1}),
+        "flood_fill" => json!({"frame": frame, "layer": layer, "at": [2, 1], "color": 1}),
+        "copy_region" => json!({"frame": frame, "layer": layer, "x": 0, "y": 0, "width": 1, "height": 1, "to": [2, 1]}),
+        "add_frame" => json!({"after": frame, "duplicate": true}),
+        "delete_frame" => json!({"frame": frame}),
         "add_layer" => json!({"above": layer}),
         "delete_layer" => json!({"layer": layer}),
         "update_layer" => json!({"layer": layer, "change": {"name": "Sky"}}),
@@ -44,7 +47,7 @@ fn example(tool: &str, layer: &Value) -> Value {
 
 async fn state(client: &Client) -> (Value, Value) {
     let project = success(client, "get_project", &json!({})).await;
-    let pixels = success(client, "get_pixels", &example("get_pixels", bottom(&project))).await;
+    let pixels = success(client, "get_pixels", &example("get_pixels", &project)).await;
     (project, pixels)
 }
 
@@ -53,9 +56,10 @@ async fn project_with_undo_and_redo(client: &Client) -> (Value, Value) {
     create["discard_changes"] = true.into();
     let created = success(client, "create_project", &create).await;
     let layer = bottom(&created);
-    edit(client, "add_layer", example("add_layer", layer)).await;
-    edit(client, "draw_line", json!({"layer": layer, "from": [0, 0], "to": [0, 0], "color": 1})).await;
-    edit(client, "draw_line", json!({"layer": layer, "from": [1, 1], "to": [1, 1], "color": 1})).await;
+    edit(client, "add_layer", example("add_layer", &created)).await;
+    edit(client, "add_frame", example("add_frame", &created)).await;
+    edit(client, "draw_line", json!({"frame": created["frames"][0]["id"], "layer": layer, "from": [0, 0], "to": [0, 0], "color": 1})).await;
+    edit(client, "draw_line", json!({"frame": created["frames"][0]["id"], "layer": layer, "from": [1, 1], "to": [1, 1], "color": 1})).await;
     edit(client, "undo", json!({})).await;
     let state = state(client).await;
     assert_eq!((&state.0["can_undo"], &state.0["can_redo"]), (&json!(true), &json!(true)), "both directions are possible");
@@ -132,8 +136,9 @@ async fn req_012_only_successful_additions_end_the_answer_with_the_new_id_or_ind
     let mut revision = created["revision"].clone();
     for (tool, args, added, redo) in [
         ("add_layer", json!({"above":layer,"id":id}), format!(r#","layer_id":"{id}""#), false),
-        ("add_color", example("add_color", layer), String::from(r#","color_index":2"#), false),
-        ("add_color", example("add_color", layer), String::from(r#","color_index":3"#), false),
+        ("add_color", example("add_color", &created), String::from(r#","color_index":2"#), false),
+        ("add_color", example("add_color", &created), String::from(r#","color_index":3"#), false),
+        ("add_frame", json!({"after":created["frames"][0]["id"],"id":id}), format!(r#","frame_id":"{id}""#), false),
         ("undo", json!({}), String::new(), true),
         ("redo", json!({}), String::new(), false),
     ] {
@@ -155,29 +160,29 @@ async fn req_028_every_changing_tool_refuses_revisions_that_are_not_the_current_
     let folder = tempfile::tempdir().expect("a temporary directory");
     let client = connect(&["--dir", folder.path().to_str().expect("UTF-8")]).await;
     let changes: Vec<_> = tools(&client).await.into_iter().filter(is_change).collect();
-    assert_eq!(changes.len(), 13, "ten edits, undo, redo and save");
+    assert_eq!(changes.len(), 15, "twelve edits, undo, redo and save");
     for tool in changes {
         let name = tool.name.as_ref();
         let other_session = project_with_undo_and_redo(&client).await.0["revision"].clone();
         let before = project_with_undo_and_redo(&client).await;
-        let (current, layer) = (&before.0["revision"], bottom(&before.0));
+        let current = &before.0["revision"];
         let number = |revision: &Value| revision.as_str().and_then(|text| text.split_once('-')).expect("session-number").1.to_owned();
         assert_eq!(number(&other_session), number(current), "both sessions are at the same number");
-        let earlier = json!(current.as_str().expect("a revision").replace("-4", "-3"));
+        let earlier = json!(current.as_str().expect("a revision").replace("-5", "-4"));
         assert_ne!(&earlier, current, "an earlier revision");
-        for stale in [&earlier, &other_session, &json!("4"), &json!("")] {
-            let error = failure(&client, name, &at_revision(example(name, layer), stale)).await;
+        for stale in [&earlier, &other_session, &json!("5"), &json!("")] {
+            let error = failure(&client, name, &at_revision(example(name, &before.0), stale)).await;
             assert_eq!((&error["error"], &error["revision"]), (&json!("RevisionConflict"), current), "{name} at {stale}");
             assert_eq!(state(&client).await, before, "{name} at {stale} changes nothing");
             assert_eq!(folder.path().read_dir().expect("list").count(), 0, "{name} at {stale} writes nothing");
         }
-        for absent in [example(name, layer), at_revision(example(name, layer), &json!(4)), at_revision(example(name, layer), &Value::Null)] {
+        for absent in [example(name, &before.0), at_revision(example(name, &before.0), &json!(4)), at_revision(example(name, &before.0), &Value::Null)] {
             let error = failure(&client, name, &absent).await;
             assert_eq!(error["error"], "InvalidInput", "{name} needs a revision: {error}");
             assert!(error["message"].as_str().is_some_and(|message| message.contains("expected_revision")), "the argument is named: {error}");
             assert_eq!(state(&client).await, before, "{name} without a revision changes nothing");
         }
-        let accepted = success(&client, name, &at_revision(example(name, layer), current)).await;
+        let accepted = success(&client, name, &at_revision(example(name, &before.0), current)).await;
         assert_eq!(&accepted["revision"] == current, name == "save_project", "{name} works at the current revision, and only saving keeps it");
     }
 }
@@ -191,16 +196,15 @@ async fn req_028_editing_while_a_page_is_connected_is_refused_and_continues_afte
     edit(&client, "save_project", json!({"path": "star.chiyogami.json"})).await;
     edit(&client, "undo", json!({})).await;
     let before = state(&client).await;
-    let layer = bottom(&before.0);
     let file = folder.path().join("star.chiyogami.json");
     let saved = std::fs::read(&file).expect("the saved project");
     let mut page = open_page_from_dev_server(&client).await;
 
     let tools = tools(&client).await;
     let refused: Vec<_> = tools.iter().filter(|tool| !is_read_only(tool) && tool.name != "connect_browser").collect();
-    assert_eq!(refused.len(), 15, "ten edits, undo, redo, save, create and open");
+    assert_eq!(refused.len(), 17, "twelve edits, undo, redo, save, create and open");
     for tool in refused {
-        let mut possible = example(&tool.name, layer);
+        let mut possible = example(&tool.name, &before.0);
         possible[if is_change(tool) { "expected_revision" } else { "discard_changes" }] =
             if is_change(tool) { before.0["revision"].clone() } else { true.into() };
         for arguments in [possible, json!({})] {
@@ -219,7 +223,7 @@ async fn req_028_editing_while_a_page_is_connected_is_refused_and_continues_afte
             send(&mut page, json!({"type": "done", "id": request["id"], "value": {"content": [{"type": "text", "text": answer}], "isError": false}})).await;
             request
         };
-        let arguments = example(&tool.name, layer);
+        let arguments = example(&tool.name, &before.0);
         let (read, request) = within(async { tokio::join!(success(&client, &tool.name, &arguments), page_side) }).await;
         assert_eq!((request["name"].as_str(), &request["id"]), (Some(tool.name.as_ref()), &json!(id)), "the page gets the reads and nothing else");
         assert_eq!(read["revision"], PAGE_REVISION, "the project of the page");
@@ -229,7 +233,7 @@ async fn req_028_editing_while_a_page_is_connected_is_refused_and_continues_afte
     until_the_server_answers_itself(&client).await;
     assert_eq!(state(&client).await, before, "the project, its history and its unsaved change are still there");
     assert_eq!((std::fs::read(&file).expect("the file"), folder.path().read_dir().expect("list").count()), (saved, 1), "no file was touched");
-    let fill = |revision: &Value| at_revision(example("flood_fill", layer), revision);
+    let fill = |revision: &Value| at_revision(example("flood_fill", &before.0), revision);
     let error = failure(&client, "flood_fill", &fill(&json!(PAGE_REVISION))).await;
     assert_eq!((&error["error"], &error["revision"]), (&json!("RevisionConflict"), &before.0["revision"]), "a revision of the page does not fit here");
     success(&client, "flood_fill", &fill(&before.0["revision"])).await;
@@ -246,7 +250,7 @@ async fn req_028_a_read_the_page_leaves_unanswered_fails_when_the_page_closes() 
         assert_eq!(failure(&client, "undo", &json!({})).await["error"], "PageConnected", "refused at once while the page is still busy");
         page.close(None).await.expect("the page closes");
     };
-    let arguments = example("get_pixels", bottom(&before.0));
+    let arguments = example("get_pixels", &before.0);
     let (unanswered, ()) = tokio::join!(call(&client, "get_pixels", &arguments), page_side);
     let reason = unanswered.content[0].as_text().map(|text| text.text.as_str());
     assert_eq!((unanswered.is_error, reason), (Some(true), Some("the page did not answer")), "the server does not answer for the page with its own project");
@@ -288,9 +292,10 @@ async fn req_028_of_two_edits_sent_with_one_revision_only_one_is_made() {
 async fn req_012_every_project_tool_says_when_no_project_is_open() {
     let client = connect(&[]).await;
     let tools: Vec<_> = tools(&client).await.into_iter().filter(|tool| !WITHOUT_PROJECT.contains(&tool.name.as_ref())).collect();
-    assert_eq!(tools.len(), 16, "three reads, ten edits, undo, redo and save");
+    assert_eq!(tools.len(), 18, "three reads, twelve edits, undo, redo and save");
     for tool in &tools {
-        let mut arguments = example(&tool.name, &json!("5b0f7a52-3c1e-4f0a-9a57-0c5d1f0e6b11"));
+        let id = json!("5b0f7a52-3c1e-4f0a-9a57-0c5d1f0e6b11");
+        let mut arguments = example(&tool.name, &json!({"layers": [{"id": id}], "frames": [{"id": id}]}));
         if is_change(tool) {
             arguments = at_revision(arguments, &json!("00000000-0"));
         }
@@ -314,7 +319,7 @@ async fn req_028_creating_a_project_keeps_unsaved_changes_unless_told_to_discard
     };
     let replaced = success(&client, "create_project", &create("Second", 3, None)).await;
     assert_eq!(replaced["name"], "Second", "an untouched project is replaced");
-    edit(&client, "flood_fill", example("flood_fill", bottom(&replaced))).await;
+    edit(&client, "flood_fill", example("flood_fill", &replaced)).await;
     let before = state(&client).await;
     for discard in [None, Some(false)] {
         let error = failure(&client, "create_project", &create("Third", 3, discard)).await;
@@ -333,7 +338,7 @@ async fn req_012_arguments_that_do_not_match_the_definition_change_nothing() {
     let client = connect(&[]).await;
     let before = project_with_undo_and_redo(&client).await;
     for tool in &tools(&client).await {
-        let mut valid = example(&tool.name, bottom(&before.0));
+        let mut valid = example(&tool.name, &before.0);
         if is_change(tool) {
             valid = at_revision(valid, &before.0["revision"]);
         }
@@ -419,6 +424,8 @@ async fn req_012_the_tool_list_states_what_each_tool_changes_and_stays_small() {
         "draw_rectangle",
         "flood_fill",
         "copy_region",
+        "add_frame",
+        "delete_frame",
         "add_layer",
         "delete_layer",
         "update_layer",
@@ -440,7 +447,7 @@ async fn req_012_the_tool_list_states_what_each_tool_changes_and_stays_small() {
         assert_eq!(tool.input_schema.get("additionalProperties"), Some(&json!(false)), "{} refuses unknown arguments", tool.name);
         for (argument, schema) in tool.input_schema.get("properties").and_then(Value::as_object).into_iter().flatten() {
             assert!(schema["description"].as_str().is_some_and(|text| !text.is_empty()), "{} explains {argument}", tool.name);
-            let is_id = ["frame", "layer", "above", "id"].contains(&argument.as_str());
+            let is_id = ["frame", "layer", "above", "after", "id"].contains(&argument.as_str());
             assert_eq!(schema.get("format") == Some(&json!("uuid")), is_id, "{} announces a UUID for an ID, {argument}", tool.name);
         }
         let revision_type = tool.input_schema["properties"].get("expected_revision").map(|schema| &schema["type"]);

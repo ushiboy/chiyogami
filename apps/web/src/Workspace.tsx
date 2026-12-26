@@ -7,9 +7,18 @@ import {
   useState,
   type PointerEvent,
 } from 'react';
+import { flushSync } from 'react-dom';
 
 import { paint, snapshot, type WasmEditor } from './editor/core';
-import { imageCoordinate, INITIAL_VIEW, initialView, moveView, pasteOrigin, zoomAt } from './editor/viewport';
+import {
+  imageCoordinate,
+  INITIAL_VIEW,
+  initialView,
+  moveView,
+  pasteOrigin,
+  resizeView,
+  zoomAt,
+} from './editor/viewport';
 import { messageOf } from './messageOf';
 
 const TOOLS = [
@@ -43,6 +52,8 @@ type Tool = (typeof TOOLS)[number][0];
 type Area = { x: number; y: number; width: number; height: number; floating?: true };
 
 type LayerAction = 'add' | 'delete' | 'up' | 'down' | 'visibility' | 'lock';
+type FrameAction = 'addFrame' | 'duplicateFrame' | 'deleteFrame';
+type Change = 'undo' | 'redo' | LayerAction | FrameAction | 'set' | 'append' | 'rename';
 
 export type Prepare = (action: (frame: number) => void) => void;
 
@@ -137,7 +148,17 @@ export function Workspace({ onRevision, editor, prepare, onError }: Props) {
     if (pixel.current.textContent !== label) pixel.current.textContent = label;
   }
   useLayoutEffect(() => {
-    if (viewport.current) setView(initialView(viewport.current.getBoundingClientRect(), size));
+    const target = viewport.current;
+    if (!target) return;
+    let before = target.getBoundingClientRect();
+    setView(initialView(before, size));
+    const observer = new ResizeObserver(() => {
+      const after = target.getBoundingClientRect();
+      flushSync(() => setView((current) => resizeView(before, after, size, current)));
+      before = after;
+    });
+    observer.observe(target);
+    return () => observer.disconnect();
   }, [size]);
 
   const updatePixel = useEffectEvent(() => locate(cursor.current.clientX, cursor.current.clientY));
@@ -210,9 +231,7 @@ export function Workspace({ onRevision, editor, prepare, onError }: Props) {
     locate(event.clientX, event.clientY);
     zoom(-Math.sign(event.deltaY), event.clientX, event.clientY);
   });
-  const resize = useEffectEvent(() => {
-    if (viewport.current) setView(moveView(viewport.current.getBoundingClientRect(), size, view.zoom, view.x, view.y));
-  });
+  const hasFrameList = frames.length > 1;
   const space = useRef(false);
   function selectTool(name: Tool) {
     if (active.current) return;
@@ -229,7 +248,7 @@ export function Workspace({ onRevision, editor, prepare, onError }: Props) {
       return;
     const modifier = event.ctrlKey || event.metaKey;
     if (!active.current && !event.shiftKey) {
-      if (!modifier && frames.length > 1 && (event.key === ',' || event.key === '.')) {
+      if (!modifier && hasFrameList && (event.key === ',' || event.key === '.')) {
         event.preventDefault();
         chooseFrame(frame + (event.key === ',' ? -1 : 1));
         return;
@@ -304,7 +323,6 @@ export function Workspace({ onRevision, editor, prepare, onError }: Props) {
       { signal },
     );
     window.addEventListener('blur', resetInput, { signal });
-    window.addEventListener('resize', resize, { signal });
     window.addEventListener('scroll', updatePixel, { capture: true, signal });
     return () => controller.abort();
   }, []);
@@ -397,28 +415,31 @@ export function Workspace({ onRevision, editor, prepare, onError }: Props) {
     setDrawing(false);
   }
 
-  function change(action: 'undo' | 'redo' | LayerAction | 'set' | 'append' | 'rename', targetLayer = layer) {
+  function change(action: Change, targetLayer = layer) {
     if (action === 'undo' && area?.floating) return cancel();
     if (active.current) {
       if (action === 'undo' || action === 'redo') cancel();
       return;
     }
-    settle();
     try {
-      let restored: number | undefined;
+      settle();
+      let shown: number | undefined;
       if (action === 'set' || action === 'append') applyColor(action);
       else if (action === 'rename') {
         if (composing.current || !nameInput.current) return;
         editor.rename(layer, nameInput.current.value);
       } else if (action === 'undo' || action === 'redo') {
-        restored = editor[action]();
+        shown = editor[action]();
         setArea(undefined);
+      } else if (action === 'addFrame' || action === 'duplicateFrame' || action === 'deleteFrame') {
+        editor.frame(frameId, action);
+        if (action !== 'deleteFrame') shown = frame + 1;
       } else editor.layer(targetLayer, action);
       const next = snapshot(editor);
       const nextId =
-        restored === undefined
+        shown === undefined
           ? (frames.findLast((id, index) => index <= frame && next.frames.includes(id)) ?? next.frames[0])
-          : next.frames[restored];
+          : next.frames[shown];
       if (nextId !== frameId) {
         setFrameId(nextId);
         setArea(undefined);
@@ -432,11 +453,15 @@ export function Workspace({ onRevision, editor, prepare, onError }: Props) {
       onError('');
     } catch (error) {
       const message = messageOf(error);
+      const additions: Partial<Record<Change, string>> = {
+        add: `layer (${layers.length} present)`,
+        append: `color (${colors.length} present)`,
+        addFrame: `frame (${frames.length} present)`,
+        duplicateFrame: `frame (${frames.length} present)`,
+      };
       if ((action === 'set' || action === 'append') && error instanceof Error && error.name === 'InvalidNumber') {
         onError(`Alpha (0–255) — ${message}`);
-      } else if (action === 'add') onError(`Cannot add another layer (${layers.length} present) — ${message}`);
-      else if (action === 'append') onError(`Cannot add another color (${colors.length} present) — ${message}`);
-      else onError(message);
+      } else onError(additions[action] ? `Cannot add another ${additions[action]} — ${message}` : message);
     }
   }
 
@@ -703,7 +728,7 @@ export function Workspace({ onRevision, editor, prepare, onError }: Props) {
         <span>
           {frame + 1} of {frames.length}
         </span>
-        {frames.length > 1 && (
+        {hasFrameList && (
           <>
             <button
               aria-label="Previous frame"
@@ -735,6 +760,11 @@ export function Workspace({ onRevision, editor, prepare, onError }: Props) {
             </div>
           </>
         )}
+        <fieldset disabled={isDrawing}>
+          <button onClick={() => change('addFrame')}>Add frame</button>
+          <button onClick={() => change('duplicateFrame')}>Duplicate</button>
+          {hasFrameList && <button onClick={() => change('deleteFrame')}>Delete frame</button>}
+        </fieldset>
       </section>
       <footer>
         {area?.floating && <span>Enter to apply · Esc to cancel</span>}

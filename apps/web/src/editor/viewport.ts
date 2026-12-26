@@ -6,13 +6,17 @@ export function imageCoordinate(client: number, start: number, extent: number, s
 }
 
 type Size = { width: number; height: number };
+type View = typeof INITIAL_VIEW;
 export function initialView(frame: Size, size: Size) {
   if (!frame.width || !frame.height) return INITIAL_VIEW;
   const zoom =
-    LEVELS.findLast(
-      (level) => level <= INITIAL_VIEW.zoom && size.width * level <= frame.width && size.height * level <= frame.height,
-    ) ?? LEVELS[0];
+    LEVELS.findLast((level) => level <= INITIAL_VIEW.zoom && isWhole(frame, size, { ...INITIAL_VIEW, zoom: level })) ??
+    LEVELS[0];
   return { ...INITIAL_VIEW, zoom };
+}
+
+export function resizeView(before: Size, after: DOMRect, size: Size, view: View) {
+  return isWhole(before, size, view) ? initialView(after, size) : moveView(after, size, view.zoom, view.x, view.y);
 }
 
 export function moveView(frame: DOMRect, size: Size, zoom: number, x: number, y: number) {
@@ -58,6 +62,9 @@ export function pasteOrigin(
   return [center(left, right, block.width, size.width), center(top, bottom, block.height, size.height)];
 }
 
+function isWhole(frame: Size, size: Size, { zoom, x, y }: View) {
+  return size.width * zoom + 2 * Math.abs(x) <= frame.width && size.height * zoom + 2 * Math.abs(y) <= frame.height;
+}
 function limit(length: number, value: number, extent: number) {
   const max = (length + extent) / 2 - Math.min(16, length / 2, extent / 2);
   return Math.max(-max, Math.min(max, value));

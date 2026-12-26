@@ -116,7 +116,11 @@ fn req_015_validate_refuses_missing_broken_and_oversized_projects() {
 #[test]
 fn req_015_apply_writes_the_patched_project_from_a_file_or_standard_input() {
     let directory = workspace();
-    let operations = patch(&[r#"{"op":"add_layer","above":"layer-1","id":"layer-2"}"#, r#"{"op":"flood_fill","layer":"layer-2","at":[0,0],"color":1}"#]);
+    let operations = patch(&[
+        r#"{"op":"add_layer","above":"layer-1","id":"layer-2"}"#,
+        r#"{"op":"add_frame","after":"frame-1","id":"frame-2"}"#,
+        r#"{"op":"flood_fill","frame":"frame-2","layer":"layer-2","at":[0,0],"color":1}"#,
+    ]);
     fs::write(directory.path().join("patch.json"), &operations).expect("write");
     let expected = project(2, 1).apply_patch(&operations).expect("a valid patch").to_json().expect("save");
     let from_file = run(directory.path(), &["apply", PROJECT, "--patch", "patch.json", "--output", "file"]);

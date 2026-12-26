@@ -6,7 +6,7 @@ use serde::{
 };
 use serde_json::ser::{CompactFormatter, Formatter, Serializer};
 
-use super::{EditorError, Image, LIMITS, Palette, Project, ProjectId};
+use super::{Cel, EditorError, Image, LIMITS, Palette, Project, ProjectId};
 
 pub(super) const SCHEMA_VERSION: i128 = 3;
 
@@ -101,12 +101,14 @@ impl Project {
     }
 
     pub(crate) fn check_json_size(&mut self) -> Result<(), EditorError> {
-        let detached: Vec<_> = self.image.all_cels_mut().map(|cel| std::mem::take(&mut cel.pixels)).collect();
-        let hex_digits = 2 * detached.iter().map(Vec::len).sum::<usize>();
-        let room = LIMITS.json_bytes.checked_sub(hex_digits).ok_or(EditorError::ResourceLimit);
-        let result = room.and_then(|room| self.write_json(io::sink(), room));
-        for (cel, pixels) in self.image.all_cels_mut().zip(detached) {
-            cel.pixels = pixels;
+        let blank: Vec<_> = self.image.layers.iter().map(|layer| Cel { layer_id: layer.id, pixels: Vec::new() }).collect();
+        let headers = serde_json::to_string(&blank).map_err(|_| EditorError::ResourceLimit)?.len() - "[]".len();
+        let frame_cels = headers + 2 * blank.len() * self.image.pixel_count();
+        let room = LIMITS.json_bytes.checked_sub(self.image.frames.len() * frame_cels).ok_or(EditorError::ResourceLimit)?;
+        let detached: Vec<_> = self.image.frames.iter_mut().map(|frame| std::mem::take(&mut frame.cels)).collect();
+        let result = self.write_json(io::sink(), room);
+        for (frame, cels) in self.image.frames.iter_mut().zip(detached) {
+            frame.cels = cels;
         }
         result
     }
@@ -337,28 +339,30 @@ mod tests {
     #[test]
     fn req_006_the_size_check_agrees_with_the_written_bytes_around_the_limit() {
         let names = ["Star", "\"\\\u{1}\n\0\u{7f}", "星と\u{2028}", "🌟é"];
-        let mut project = Project::new(&names.concat(), 5, 3, &[[0; 4], [255; 4]]).expect("a project");
-        for number in 2..=LIMITS.layers {
-            let (mut layer, cels) = project.image.blank_layer(None);
-            layer.name = names[number % names.len()].into();
-            layer.locked = number % 3 == 0;
-            project.image.insert(number - 1, (layer, cels));
-        }
-        let first = project.image.frames[0].clone();
-        for duration_ms in [1, 99, 100, 9_999, 60_000] {
-            project.image.frames.push(Frame { id: FrameId(uuid::Uuid::new_v4()), duration_ms, ..first.clone() });
-        }
-        for name in names {
-            project.image.ranges.push(FrameRange { name: name.into(), from: first.id, to: project.image.frames[3].id });
-        }
-        let room = LIMITS.json_bytes - project.to_json().expect("measure").len();
-        let name = project.name.clone();
-        for (filler, expected) in [(room - 1, Ok(LIMITS.json_bytes - 1)), (room, Ok(LIMITS.json_bytes)), (room + 1, Err(EditorError::ResourceLimit))] {
-            project.name = format!("{name}{}", "x".repeat(filler));
-            let before = project.clone();
-            assert_eq!(project.to_json().map(|json| json.len()), expected, "the written bytes");
-            assert_eq!(project.check_json_size(), expected.map(|_| ()), "the check without writing pixels");
-            assert_eq!(project, before, "checking leaves the project as it was");
+        for (layers, frames) in [(1, 1), (1, LIMITS.frames), (LIMITS.layers, 1), (LIMITS.layers, 6), (LIMITS.layers, LIMITS.frames)] {
+            let mut project = Project::new(&names.concat(), 5, 3, &[[0; 4], [255; 4]]).expect("a project");
+            for number in 2..=layers {
+                let (mut layer, cels) = project.image.blank_layer(None);
+                layer.name = names[number % names.len()].into();
+                layer.locked = number % 3 == 0;
+                project.image.insert(number - 1, (layer, cels));
+            }
+            let first = project.image.frames[0].clone();
+            for duration_ms in [1, 99, 100, 9_999, 60_000].into_iter().cycle().take(frames - 1) {
+                project.image.frames.push(Frame { id: FrameId(uuid::Uuid::new_v4()), duration_ms, ..first.clone() });
+            }
+            for name in names {
+                project.image.ranges.push(FrameRange { name: name.into(), from: first.id, to: project.image.frames[frames / 2].id });
+            }
+            let room = LIMITS.json_bytes - project.to_json().expect("measure").len();
+            let name = project.name.clone();
+            for (filler, expected) in [(room - 1, Ok(LIMITS.json_bytes - 1)), (room, Ok(LIMITS.json_bytes)), (room + 1, Err(EditorError::ResourceLimit))] {
+                project.name = format!("{name}{}", "x".repeat(filler));
+                let before = project.clone();
+                assert_eq!(project.to_json().map(|json| json.len()), expected, "the written bytes");
+                assert_eq!(project.check_json_size(), expected.map(|_| ()), "the check without writing pixels");
+                assert_eq!(project, before, "checking leaves the project as it was");
+            }
         }
     }
 }

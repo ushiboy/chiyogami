@@ -7,7 +7,7 @@ use serde::{
 use serde_json::{Map, Value, value::RawValue};
 
 use crate::{
-    CelPosition, ChangeSet, Command, Edit, Editor, EditorError, FrameId, LayerEdit, LayerId, Project, Rect, Region, Transform,
+    CelPosition, ChangeSet, Command, Edit, Editor, EditorError, FrameEdit, FrameId, LayerEdit, LayerId, Project, Rect, Region, Transform,
     command::remaining_visits,
     model::{
         LIMITS,
@@ -89,6 +89,21 @@ pub enum Operation {
         #[serde(default)]
         erase_source: bool,
     },
+    /// Add a frame directly after another one: an empty one shown for 100 ms, or with duplicate a copy to change on its own.
+    AddFrame {
+        /// ID of the frame before the new one, and the one to copy
+        after: FrameId,
+        /// true copies the pixels of every layer and the duration; the new frame is empty if omitted
+        #[serde(default)]
+        duplicate: bool,
+        /// UUID for the new frame, not used by any other frame; a random one if omitted. The answer gives it as frame_id
+        id: Option<FrameId>,
+    },
+    /// Delete a frame with its pixels on every layer. The only frame, a frame at either end of a named range, and any frame while a layer is locked cannot be deleted.
+    DeleteFrame {
+        /// ID of the frame
+        frame: FrameId,
+    },
     /// Add an empty, visible layer directly above another one.
     AddLayer {
         /// ID of the layer below the new one
@@ -166,6 +181,8 @@ impl Operation {
                 }
                 Edit::Region(cel, if erase_source { Region::Move(source, to.into(), &block) } else { Region::Paste(to.into(), &block) })
             }
+            Self::AddFrame { after, duplicate, id } => Edit::Frame(project.frame_position(Some(after))?, FrameEdit::AddAfter { id, duplicate }),
+            Self::DeleteFrame { frame } => Edit::Frame(project.frame_position(Some(frame))?, FrameEdit::Delete),
             Self::AddLayer { above, id } => Edit::Layer(project.layer_position(above)?, LayerEdit::AddAbove(id)),
             Self::DeleteLayer { layer } => Edit::Layer(project.layer_position(layer)?, LayerEdit::Delete),
             Self::UpdateLayer { layer, change } => {
@@ -176,13 +193,26 @@ impl Operation {
             Self::AddColor { rgba } => Edit::AppendColor(rgba),
         };
         let top = project.layers().len() - 1;
-        let reference_hint = match edit {
-            Edit::Layer(_, LayerEdit::Reorder(to)) => Some(format!("position {to} is out of range; use 0 (bottom) to {top} (top)")),
-            Edit::Layer(_, LayerEdit::AddAbove(Some(LayerId(id)))) => Some(format!("a layer already has the ID \"{id}\"; leave id out or use a new UUID")),
+        let hint = match edit {
+            Edit::Layer(_, LayerEdit::Reorder(to)) => {
+                Some((EditorError::InvalidReference, format!("position {to} is out of range; use 0 (bottom) to {top} (top)")))
+            }
+            Edit::Layer(_, LayerEdit::AddAbove(Some(LayerId(id)))) => Some(taken_id("layer", &id)),
+            Edit::Frame(_, FrameEdit::AddAfter { id: Some(id), .. }) => Some(taken_id("frame", &id)),
+            Edit::Frame(index, FrameEdit::Delete) => {
+                let locked = quoted(project.image.locked_layers().map(|layer| &layer.name));
+                let ranges = quoted(project.image.ranges_ending_at(project.image.frames[index].id).map(|range| &range.name));
+                Some(if locked.is_empty() {
+                    let message = format!("the frame is at an end of a named range ({ranges}); change the ends of that range or delete it first");
+                    (EditorError::InvalidReference, message)
+                } else {
+                    (EditorError::LayerLocked, format!("a frame cannot be deleted while a layer is locked ({locked}); unlock it first"))
+                })
+            }
             _ => None,
         };
-        editor.apply_with_visits(edit).map_err(|error| match reference_hint {
-            Some(message) if error == EditorError::InvalidReference => Rejection::new(error, message),
+        editor.apply_with_visits(edit).map_err(|error| match hint {
+            Some((expected, message)) if error == expected => Rejection::new(error, message),
             _ => error.into(),
         })
     }
@@ -310,6 +340,14 @@ fn apply_json(operation: &RawValue, editor: &mut Editor, remaining: usize) -> Re
 
 fn operations<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<&'de RawValue>, D::Error> {
     deserializer.deserialize_seq(Entries(LIMITS.batch_commands, PhantomData))
+}
+
+fn taken_id(kind: &str, id: &impl std::fmt::Display) -> (EditorError, String) {
+    (EditorError::InvalidReference, format!("a {kind} already has the ID \"{id}\"; leave id out or use a new UUID"))
+}
+
+fn quoted<'a>(names: impl Iterator<Item = &'a String>) -> String {
+    names.map(|name| format!("\"{name}\"")).collect::<Vec<_>>().join(", ")
 }
 
 fn spanning(a: [u32; 2], b: [u32; 2]) -> Rect {

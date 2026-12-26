@@ -44,13 +44,12 @@ impl CelPosition {
 
 impl Project {
     pub fn new(name: &str, width: u32, height: u32, colors: &[[u8; 4]]) -> Result<Self, EditorError> {
-        pixel_count(width, height)?;
+        let pixels = pixel_count(width, height)?;
         validate_project(name, colors)?;
         let palette = Palette { id: PaletteId(Uuid::new_v4()), colors: colors.to_vec() };
-        let frame = Frame { id: FrameId(Uuid::new_v4()), duration_ms: DEFAULT_DURATION_MS, cels: Vec::new() };
-        let id = ImageId(Uuid::new_v4());
-        let mut image = Image { id, width, height, palette_id: palette.id, layers: Vec::new(), frames: vec![frame], ranges: Vec::new() };
-        image.insert(0, image.blank_layer(None));
+        let layers = vec![Layer::new(None, &[])];
+        let frames = vec![Frame::blank(&layers, pixels)];
+        let image = Image { id: ImageId(Uuid::new_v4()), width, height, palette_id: palette.id, layers, frames, ranges: Vec::new() };
         Ok(Self { id: ProjectId(Uuid::new_v4()), name: name.to_owned(), palette, image })
     }
 
@@ -103,6 +102,7 @@ pub enum EditorError {
     InvalidLayerName,
     NameTooLong,
     LastLayer,
+    LastFrame,
     InvalidDimensions,
     InvalidJson,
     InvalidReference,
@@ -132,6 +132,7 @@ impl std::fmt::Display for EditorError {
             Self::InvalidLayerName => "a layer name needs non-whitespace text",
             Self::NameTooLong => return write!(f, "the name is too long (at most {} UTF-8 bytes)", LIMITS.name_bytes),
             Self::LastLayer => "the last layer cannot be removed",
+            Self::LastFrame => "the only frame cannot be removed",
             Self::InvalidDimensions => "width and height must be positive and pixels must fill rows of the given width",
             Self::InvalidJson => "the project JSON is invalid",
             Self::InvalidReference => "a project reference is invalid",
@@ -165,7 +166,7 @@ pub(crate) struct Limits {
     pub(crate) pixels: usize,
     pub(crate) palette_entries: usize,
     pub(crate) layers: usize,
-    frames: usize,
+    pub(crate) frames: usize,
     ranges: usize,
     duration_ms: std::ops::RangeInclusive<u32>,
     pub(crate) batch_commands: usize,
@@ -216,6 +217,14 @@ impl Image {
         layer.name.len() + self.frames.len() * self.pixel_count() + (self.frames.len() - 1) * size_of::<Cel>()
     }
 
+    pub(crate) fn locked_layers(&self) -> impl Iterator<Item = &Layer> {
+        self.layers.iter().filter(|layer| layer.locked)
+    }
+
+    pub(crate) fn ranges_ending_at(&self, frame: FrameId) -> impl Iterator<Item = &FrameRange> {
+        self.ranges.iter().filter(move |range| [range.from, range.to].contains(&frame))
+    }
+
     pub(crate) fn pixels_mut(&mut self, index: CelPosition) -> &mut [u8] {
         &mut self.frames[index.frame].cels[index.layer].pixels
     }
@@ -223,10 +232,6 @@ impl Image {
     pub(crate) fn visible_cels(&self, frame: usize) -> Result<impl DoubleEndedIterator<Item = (usize, &[u8])>, EditorError> {
         let frame = self.frames.get(frame).ok_or(EditorError::InvalidReference)?;
         Ok(self.layers.iter().zip(&frame.cels).enumerate().filter(|(_, (layer, _))| layer.visible).map(|(i, (_, cel))| (i, cel.pixels.as_slice())))
-    }
-
-    fn all_cels_mut(&mut self) -> impl Iterator<Item = &mut Cel> {
-        self.frames.iter_mut().flat_map(|frame| &mut frame.cels)
     }
 
     fn remove(&mut self, index: usize) -> (Layer, Vec<Cel>) {
@@ -286,10 +291,21 @@ pub(crate) struct Frame {
     cels: Vec<Cel>,
 }
 
+impl Frame {
+    pub(crate) fn blank(layers: &[Layer], pixel_count: usize) -> Self {
+        let cels = layers.iter().map(|layer| Cel { layer_id: layer.id, pixels: vec![0; pixel_count] }).collect();
+        Self { id: FrameId::random(), duration_ms: DEFAULT_DURATION_MS, cels }
+    }
+
+    pub(crate) fn payload(&self) -> usize {
+        self.cels.iter().map(|cel| size_of::<Cel>() + cel.pixels.len()).sum()
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct FrameRange {
-    name: String,
+    pub(crate) name: String,
     from: FrameId,
     to: FrameId,
 }
@@ -316,6 +332,12 @@ pub struct LayerId(pub(crate) Uuid);
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[cfg_attr(feature = "schemars", schemars(description = "Frame ID from get_project. Required for multiple frames."))]
 pub struct FrameId(Uuid);
+
+impl FrameId {
+    pub(crate) fn random() -> Self {
+        Self(Uuid::new_v4())
+    }
+}
 
 impl std::fmt::Display for FrameId {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -384,6 +406,7 @@ fn check_name_size(name: &str) -> Result<(), EditorError> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum StructureChange {
     Layer { index: usize, change: Box<LayerChange>, payload: usize },
+    Frame { index: usize, stored: Option<Box<Frame>>, payload: usize },
     Color(u8, [u8; 4]),
     Append(Option<[u8; 4]>),
 }
@@ -401,6 +424,7 @@ pub(crate) enum LayerChange {
 #[serde(rename_all = "snake_case")]
 pub enum Added {
     LayerId(LayerId),
+    FrameId(FrameId),
     ColorIndex(usize),
 }
 
@@ -417,6 +441,15 @@ impl StructureChange {
             }
             Self::Color(index, color) => std::mem::swap(color, &mut project.palette.colors[usize::from(*index)]),
             Self::Layer { index, change, .. } => return change.swap(&mut project.image, index),
+            Self::Frame { index, stored, .. } => {
+                let frames = &mut project.image.frames;
+                if let Some(frame) = stored.take() {
+                    let id = frame.id;
+                    frames.insert(*index, *frame);
+                    return Some(Added::FrameId(id));
+                }
+                *stored = Some(Box::new(frames.remove(*index)));
+            }
         }
         None
     }

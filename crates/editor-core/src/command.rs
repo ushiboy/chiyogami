@@ -3,21 +3,22 @@ mod region;
 use std::collections::HashMap;
 
 use crate::{
-    Added, CelPosition, EditorError, Layer, LayerId, Project,
+    Added, CelPosition, EditorError, FrameId, Layer, LayerId, Project,
     history::{Direction, History, PixelChange, Record},
-    model::{LIMITS, LayerChange, StructureChange, palette_entry},
+    model::{Frame, LIMITS, LayerChange, StructureChange, palette_entry},
 };
 pub use region::{Block, Rect, Region, Transform};
 
 const PIXELS_PER_WORD: usize = u64::BITS as usize;
 
-/// Layer positions start at zero at the bottom of the image.
+/// Layer positions start at zero at the bottom of the image, and frame positions at zero for the first one played.
 pub enum Edit<'a> {
     SetColor(u8, [u8; 4]),
     AppendColor([u8; 4]),
     Region(CelPosition, Region<'a>),
     Draw(CelPosition, &'a [Command]),
     Layer(usize, LayerEdit<'a>),
+    Frame(usize, FrameEdit),
 }
 
 impl Project {
@@ -69,6 +70,12 @@ pub enum LayerEdit<'a> {
     AddAbove(Option<LayerId>),
     Delete,
     Reorder(usize),
+}
+
+/// `AddAfter` takes the ID of the new frame, or `None` for a random one, and copies the given frame when `duplicate`.
+pub enum FrameEdit {
+    AddAfter { id: Option<FrameId>, duplicate: bool },
+    Delete,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -175,6 +182,7 @@ impl Editor {
         let change = match edit {
             Edit::Draw(index, commands) => return self.edit_pixels(index, PixelEdit::Draw(commands)),
             Edit::Region(index, region) => return self.edit_pixels(index, PixelEdit::Region(region)),
+            Edit::Frame(index, op) => return self.edit_frame(index, op),
             Edit::Layer(index, op) => self.edit_layer(index, op),
             Edit::AppendColor(color) => {
                 if self.project.colors().len() == LIMITS.palette_entries {
@@ -289,7 +297,8 @@ impl Editor {
     }
 
     /// Undoes or redoes one edit, or cancels the preview when undoing during one. Also returns the position of the frame whose pixels
-    /// changed: `None` for an edit to the layers or the palette, which all frames share, and for a cancelled preview.
+    /// changed: `None` for an added or deleted frame, for an edit to the layers or the palette, which all frames share, and for a cancelled
+    /// preview.
     pub fn step(&mut self, direction: Direction) -> Result<(ChangeSet, Option<usize>), EditorError> {
         if direction == Direction::Undo && self.preview.is_some() {
             self.cancel();
@@ -410,6 +419,37 @@ impl Editor {
             }
         };
         self.commit_structure(StructureChange::Layer { index, change: Box::new(change), payload })
+    }
+
+    fn edit_frame(&mut self, index: usize, op: FrameEdit) -> Result<(ChangeSet, usize), EditorError> {
+        let image = &self.project.image;
+        let frame = image.frames.get(index).ok_or(EditorError::InvalidReference)?;
+        let payload = frame.payload();
+        let (index, stored, visits) = match op {
+            FrameEdit::AddAfter { id, duplicate } => {
+                if image.frames.iter().any(|other| Some(other.id) == id) {
+                    return Err(EditorError::InvalidReference);
+                }
+                if image.frames.len() == LIMITS.frames {
+                    return Err(EditorError::ResourceLimit);
+                }
+                let layers = self.project.layers();
+                let mut added = if duplicate { frame.clone() } else { Frame::blank(layers, image.pixel_count()) };
+                added.id = id.unwrap_or_else(FrameId::random);
+                (index + 1, Some(Box::new(added)), layers.len() * image.pixel_count())
+            }
+            FrameEdit::Delete => {
+                if image.frames.len() == 1 {
+                    return Err(EditorError::LastFrame);
+                }
+                image.locked_layers().try_for_each(Layer::require_unlocked)?;
+                if image.ranges_ending_at(frame.id).next().is_some() {
+                    return Err(EditorError::InvalidReference);
+                }
+                (index, None, 0)
+            }
+        };
+        Ok((self.commit_structure(StructureChange::Frame { index, stored, payload })?, visits))
     }
 
     fn commit_structure(&mut self, mut change: StructureChange) -> Result<ChangeSet, EditorError> {
@@ -898,6 +938,32 @@ mod tests {
             e.undo().expect("undo rename");
             e.undo().expect("undo drawing");
             assert_eq!(e.undo().is_ok(), excess == 0, "only the exact fit retains the addition");
+        }
+    }
+
+    #[test]
+    fn req_017_frames_in_the_history_cost_their_cels_and_pixels_and_evict_the_oldest_first() {
+        let cel = size_of::<crate::model::Cel>() + 3;
+        let frame = 64 + size_of::<crate::model::Frame>() + 2 * cel;
+        for excess in [0, 1] {
+            let mut e = blank_editor(3, 1);
+            e.apply(Edit::Layer(0, LayerEdit::AddAbove(None))).expect("two layers");
+            e.history = History::new(3 * frame - excess);
+            e.apply(Edit::Frame(0, FrameEdit::AddAfter { id: None, duplicate: false })).expect("an empty frame");
+            e.apply(Edit::Frame(0, FrameEdit::AddAfter { id: None, duplicate: true })).expect("a copy");
+            e.apply(Edit::Frame(1, FrameEdit::Delete)).expect("delete");
+            e.undo().expect("restore the copy");
+            e.undo().expect("remove the copy");
+            assert_eq!(e.undo().is_ok(), excess == 0, "only the exact fit retains the first addition");
+        }
+    }
+
+    #[test]
+    fn req_017_frame_edits_wait_for_the_preview_to_end() {
+        let mut e = blank_editor(1, 1);
+        e.begin(CelPosition::FIRST, Tool::Pencil, (0, 0), 1).expect("preview");
+        for edit in [FrameEdit::AddAfter { id: None, duplicate: true }, FrameEdit::Delete] {
+            assert_eq!(e.apply(Edit::Frame(0, edit)), Err(EditorError::PreviewActive));
         }
     }
 

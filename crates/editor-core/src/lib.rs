@@ -8,7 +8,7 @@ mod render;
 mod summary;
 
 pub use codec::PngPalette;
-pub use command::{Block, ChangeSet, Command, Edit, Editor, LayerEdit, Rect, Region, Tool, Transform};
+pub use command::{Block, ChangeSet, Command, Edit, Editor, FrameEdit, LayerEdit, Rect, Region, Tool, Transform};
 pub use history::Direction;
 pub use model::{Added, CelPosition, EditorError, FrameId, Layer, LayerId, Project, json::colors::deserialize as deserialize_colors};
 pub use operation::{Operation, Refusal, Rejection, parse_call};

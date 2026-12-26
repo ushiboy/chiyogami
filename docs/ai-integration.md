@@ -22,6 +22,8 @@ P3で、CLI、MCPの独立編集、ページの読み取り、接続中の拒否
 | `draw_rectangle` | frame?, layer, from, to, color, filled? | false | false |
 | `flood_fill` | frame?, layer, at, color | false | false |
 | `copy_region` | frame?, layer, x, y, width, height, to, transform?, erase_source? | false | false |
+| `add_frame` | after, duplicate?, id? | false | false |
+| `delete_frame` | frame | false | false |
 | `add_layer` | above, id? | false | false |
 | `delete_layer` | layer | false | false |
 | `update_layer` | layer, change | false | false |
@@ -36,7 +38,7 @@ P3で、CLI、MCPの独立編集、ページの読み取り、接続中の拒否
 - `set_pixels` から `redo` までと `save_project` は、ほかに `expected_revision` を必須とする。
 - openWorldHintはすべてfalse。編集のdestructiveがfalseなのは、[履歴の上限](requirements.md#非機能要件)まではUndoで戻せるため。
 - 知らない引数は無視せず拒否する。引数の誤りは、作品を開いていなくても先に `InvalidInput` を返す。ただし、ページの接続中の拒否（`PageConnected`）は引数より先に決める。ページは、作品を開いていない切替中だけ、引数の誤りより先に `NoProject` を返す。
-- [コマとシート](#p4のコマとシート未実装)をP4で加える。マップのツールは未決。
+- 残りの[コマとシート](#p4のコマとシート未実装)のツールをP4で加える。マップのツールは未決。
 
 ### 引数の形
 
@@ -49,10 +51,11 @@ P3で、CLI、MCPの独立編集、ページの読み取り、接続中の拒否
 - `copy_region` は同じコマの同じ層の中で複製し、0番だけが配置先を残す（0番以外は完全透明の色でも複製する）。`transform` は `flip_x`、`flip_y`、`rotate_right` のどれか。`erase_source: true` で移動になり、`to` を元の左上にするとその場で反転・回転する。
 - `change` は `{"name":…}`、`{"visible":…}`、`{"locked":…}`、`{"position":…}` のどれか1つ。`position` は最下層を0とする移動後の位置。
 - `add_layer` は、指定した層のすぐ上に空の層を足す。
+- `add_frame` は、`after` のコマの直後に空のコマを足し、`duplicate: true` ならそのコマを複製する。`id` を省くと自動で付く。`delete_frame` は `frame` を必ず指定する。拒否する場合は[コマの追加と削除](editor-core.md#コマの追加と削除req-017)にある。
 
 ### 操作の定義は1つ
 
-`set_pixels` から `add_color` までの10種類は、coreの1つの型 [`Operation`](editor-core.md#jsonの操作req-012015)（実装済み）で定義する。MCPのツールの名前・説明・引数の定義は、この型と型に付けた英語の説明から起動時に生成し、共通の `expected_revision` と、1回の呼び出しが最大で1回のUndoになることの説明だけを足す。`tools/list` のツール配列は空白なしのJSONで19,962バイト。最も大きい定義は `copy_region` の2,173バイトで、Codex CLIが削る5,000バイトに届かない（2026-12-26）。CLIのパッチも同じ型を読む。
+`set_pixels` から `add_color` までの12種類は、coreの1つの型 [`Operation`](editor-core.md#jsonの操作req-012015)（実装済み）で定義する。MCPのツールの名前・説明・引数の定義は、この型と型に付けた英語の説明から起動時に生成し、共通の `expected_revision` と、1回の呼び出しが最大で1回のUndoになることの説明だけを足す。`tools/list` のツール配列は空白なしのJSONで21,864バイト。最も大きい定義は `copy_region` の2,173バイトで、Codex CLIが削る5,000バイトに届かない（2026-12-26）。CLIのパッチも同じ型を読む。
 
 読み取り3つの名前・説明・引数の定義は、coreの1つのJSON（`crates/editor-core/src/read_tools.json`、実装済み）とする。MCPはそのまま使い、ページはWasmの `readTools()` から受け取るため、TypeScriptに同じ定義を書かない。引数を解釈する型 [`Read`](editor-core.md#作品の読み取りreq-016) とJSONが一致することはcoreのテストで確かめる。
 
@@ -73,7 +76,7 @@ revisionは `7f3a91c2-12` のような1つの文字列とし、作品を作成�
 | `get_project`、`create_project`、`open_project` | revision、保存先 `path`（`--dir` からの相対パス。まだなければnull）、未保存の有無 `unsaved_changes`、名前、寸法、パレット、下から順の層、コマ順の `frames`（各コマの `id` と `duration_ms`）、[名前付き範囲](data-model.md#コマと範囲req-017)の `ranges`（`name` と両端のコマのID `from`・`to`）、Undo・Redoの可否 |
 | `get_pixels` | revisionと `rows` |
 | `preview_image` | PNG画像と、revision・範囲・倍率 |
-| 編集、`undo`、`redo` | revisionとUndo・Redoの可否。[coreの適用結果](editor-core.md#p1の編集単位req-001003005027)に追加があれば、`add_layer` は新しい層のID `layer_id`、`add_color` は新しい番号 `color_index` も返す |
+| 編集、`undo`、`redo` | revisionとUndo・Redoの可否。[coreの適用結果](editor-core.md#p1の編集単位req-001003005027)に追加があれば、`add_layer` は新しい層のID `layer_id`、`add_frame` は新しいコマのID `frame_id`、`add_color` は新しい番号 `color_index` も返す |
 | `save_project` | revision（保存では変わらない）と保存先 `path` |
 
 保存先と未保存の有無は、ファイルを扱うMCPが足す。ページにはファイルがないため足さない。残りはcoreが返す。
@@ -182,9 +185,9 @@ chiyogami export   <PROJECT> [--frame UUID] --output <FILE.png> [--force]
 {"operations":[{"op":"add_layer","above":"e3a8447a-d4c1-4dbb-bd57-2d0acce10ac4","id":"84a3ed87-a6c9-4b91-991f-aa967e1946c8"},{"op":"flood_fill","layer":"84a3ed87-a6c9-4b91-991f-aa967e1946c8","at":[0,0],"color":1}]}
 ```
 
-操作は順に適用し、後の操作は前の結果を使える。足した層に続けて描くときは、パッチを書く側がUUIDを決めて `id` に渡し、後の操作で使う。`id` を省くと自動で付く。1つでも失敗したら出力ファイルを書かず、エラーに0から数えた番号 `operation` を加える。途中までの変更は、履歴で戻すのではなく、使い捨ての `Editor` ごと捨てる。
+操作は順に適用し、後の操作は前の結果を使える。足した層やコマに続けて描くときは、パッチを書く側がUUIDを決めて `id` に渡し、後の操作で使う。`id` を省くと自動で付く。1つでも失敗したら出力ファイルを書かず、エラーに0から数えた番号 `operation` を加える。途中までの変更は、履歴で戻すのではなく、使い捨ての `Editor` ごと捨てる。
 
-読み取りと適用は[core](editor-core.md#パッチreq-015)が行う。[パッチ全体の上限](requirements.md#p3の受入条件と上限)は、適用しながら訪問数を足して検査する。線・矩形・塗りつぶしは[描画の推定訪問数](editor-core.md#描画)、`set_pixels` は画素数、塗った矩形は面積、`copy_region` は元と先の面積の和とする。層とパレットの操作は件数だけを数える。
+読み取りと適用は[core](editor-core.md#パッチreq-015)が行う。[パッチ全体の上限](requirements.md#p3の受入条件と上限)は、適用しながら訪問数を足して検査する。線・矩形・塗りつぶしは[描画の推定訪問数](editor-core.md#描画)、`set_pixels` は画素数、塗った矩形は面積、`copy_region` は元と先の面積の和、`add_frame` は作った全層の画素数とする。コマの削除、層とパレットの操作は件数だけを数える。
 
 ## P4のコマとシート（未実装）
 
@@ -192,13 +195,11 @@ chiyogami export   <PROJECT> [--frame UUID] --output <FILE.png> [--force]
 
 `preview_image` だけは `"frame":"all"` で全コマを指定できる。同じ矩形を切り出して[シートの配置](file-format.md#シートの配置と座標json)で折り返し、各コマのID、位置、表示時間と、市松模様を敷いた一覧画像を返す。[プレビューの上限](requirements.md#p3の受入条件と上限)に入らなければ範囲を狭めるかコマを選ぶよう促す。
 
-次の編集をMCPとパッチで共用する。[編集規則](editor-core.md#p4のコマ編集未実装)に従い、MCPは従来どおり `expected_revision` を必須とする。
+次の編集をMCPとパッチで共用する。[編集規則](editor-core.md#p4の残りのコマ編集未実装)に従い、MCPは従来どおり `expected_revision` を必須とする。
 
 | 操作 | 引数 |
 |---|---|
-| `add_frame` | `after` の直後に追加。`duplicate: true` ならそのコマを複製する。新しい `id` は省略可。MCPは `frame_id` を返す |
 | `update_frame` | `frame` と、`change` に `position`（先頭を0とする移動後の位置）か `duration_ms` の一方 |
-| `delete_frame` | `frame` |
 | `set_range` | `name`、両端のコマID `from`、`to`。既存の範囲を直すときは `previous_name` で変更前の名前を指定する |
 | `delete_range` | `name` |
 

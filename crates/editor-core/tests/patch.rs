@@ -56,6 +56,7 @@ fn req_015_a_failing_third_operation_reports_its_number_and_returns_no_project()
         (r#"{"op":"delete_layer","layer":"layer-1"}"#, EditorError::LastLayer, "last layer"),
         (r#"{"op":"delete_layer","layer":"layer-9"}"#, EditorError::InvalidReference, r#"no layer has the ID "layer-9""#),
         (r#"{"op":"add_layer","above":"layer-1","id":"layer-1"}"#, EditorError::InvalidReference, r#"a layer already has the ID "layer-1""#),
+        (r#"{"op":"delete_frame","frame":"frame-1"}"#, EditorError::LastFrame, "only frame"),
         (r#"{"op":"add_layer","above":"layer-1","id":"sky"}"#, EditorError::InvalidInput, "UUID"),
         (r#"{"op":"draw_line","layer":"layer-1","colour":1}"#, EditorError::InvalidInput, "unknown field `colour`"),
         (r#"{"op":"draw_line","layer":"layer-1","from":[0,0],"to":[1,0],"color":1,"color":1}"#, EditorError::InvalidInput, "duplicate field `color`"),
@@ -92,6 +93,29 @@ fn req_028_a_patch_adds_up_the_pixel_visits_of_its_operations() {
         let next = operations.len();
         operations.push(POINT);
         assert_eq!(refusal(blank(1024, 1024).apply_patch(patch(&operations))), (Some(next), EditorError::ResourceLimit), "one more visit is refused");
+    }
+}
+
+#[test]
+fn req_017_a_patch_draws_on_the_frame_it_added() {
+    let patched = blank(2, 1)
+        .apply_patch(patch(&[
+            r#"{"op":"draw_line","layer":"layer-1","from":[0,0],"to":[0,0],"color":1}"#,
+            r#"{"op":"add_frame","after":"frame-1","duplicate":true,"id":"frame-2"}"#,
+            r#"{"op":"draw_line","frame":"frame-2","layer":"layer-1","from":[1,0],"to":[1,0],"color":1}"#,
+        ]))
+        .expect("a valid patch");
+    assert_eq!([0, 1].map(|frame| patched.pixels(CelPosition { frame, layer: 0 })), [Some(&[1, 0][..]), Some(&[1, 1][..])]);
+}
+
+#[test]
+fn req_028_an_added_frame_counts_the_pixels_of_all_its_layers_toward_a_patch() {
+    let delete = r#"{"op":"delete_frame","frame":"frame-2"}"#;
+    for add in [r#"{"op":"add_frame","after":"frame-1","id":"frame-2"}"#, r#"{"op":"add_frame","after":"frame-1","id":"frame-2","duplicate":true}"#] {
+        let mut operations = [vec![r#"{"op":"add_layer","above":"layer-1"}"#], [add, delete].repeat(4)].concat();
+        assert!(blank(1024, 1024).apply_patch(patch(&operations)).is_ok(), "exactly 8,388,608 visits, none of them for the deletions");
+        operations.push(POINT);
+        assert_eq!(refusal(blank(1024, 1024).apply_patch(patch(&operations))), (Some(9), EditorError::ResourceLimit), "one more visit is refused");
     }
 }
 

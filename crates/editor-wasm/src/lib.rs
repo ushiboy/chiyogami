@@ -1,6 +1,6 @@
 use editor_core::{
-    Block, CelPosition, Direction, Edit, Editor, EditorError, LayerEdit, PngPalette, Project, READ_TOOLS, Reading, Rect, Refusal, Region, Rejection, Tool,
-    Transform, parse_call,
+    Block, CelPosition, Direction, Edit, Editor, EditorError, LayerEdit, Operation, PngPalette, Project, READ_TOOLS, Reading, Rect, Refusal, Region, Rejection,
+    Tool, Transform, parse_call,
 };
 use js_sys::Error;
 use wasm_bindgen::prelude::*;
@@ -205,6 +205,17 @@ impl WasmEditor {
         self.editor.apply(Edit::Layer(index, edit)).map(|_| ()).map_err(error)
     }
 
+    pub fn frame(&mut self, id: &str, action: &str) -> Result<(), Error> {
+        let frame = id.parse().map_err(|_| error(EditorError::InvalidReference))?;
+        let operation = match action {
+            "addFrame" => Operation::AddFrame { after: frame, duplicate: false, id: None },
+            "duplicateFrame" => Operation::AddFrame { after: frame, duplicate: true, id: None },
+            "deleteFrame" => Operation::DeleteFrame { frame },
+            _ => return Err(Error::new("unknown frame action")),
+        };
+        operation.apply(&mut self.editor).map(|_| ()).map_err(error)
+    }
+
     pub fn begin(&mut self, frame: f64, layer: f64, tool: &str, x: f64, y: f64, color: f64) -> Result<(), Error> {
         let tool = match tool {
             "pencil" => Tool::Pencil,
@@ -309,9 +320,10 @@ fn rect(x: f64, y: f64, width: f64, height: f64) -> Result<Rect, Error> {
     Ok(Rect { x: integer(x)?, y: integer(y)?, width: integer(width)?, height: integer(height)? })
 }
 
-fn error(e: EditorError) -> Error {
-    let error = Error::new(&e.to_string());
-    error.set_name(&format!("{e:?}"));
+fn error(reason: impl Into<Rejection>) -> Error {
+    let Rejection { error: kind, message, .. } = reason.into();
+    let error = Error::new(&message);
+    error.set_name(&format!("{kind:?}"));
     error
 }
 

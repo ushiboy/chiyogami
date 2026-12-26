@@ -197,6 +197,13 @@ canvas {
   overflow-x: auto;
   padding: 6px;
 }
+.frames > fieldset {
+  flex-direction: row;
+  margin-left: auto;
+}
+.frame-list + fieldset {
+  flex-basis: 100%;
+}
 .frame-list button {
   flex: none;
   width: 58px;

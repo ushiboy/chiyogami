@@ -1,0 +1,239 @@
+#![cfg(test)]
+
+#[path = "common/ids.rs"]
+mod ids;
+
+use editor_core::{Added, ChangeSet, Direction, Editor, EditorError, Operation, Project, Rejection};
+use ids::{known_ids, known_project};
+use serde_json::{Value, json};
+
+const COLORS: [[u8; 4]; 4] = [[0; 4], [255; 4], [128; 4], [64; 4]];
+const TWO_LAYERS: &str = r#"{"op":"add_layer","above":"layer-1","id":"layer-2"}"#;
+const SECOND: &str = r#"{"op":"add_frame","after":"frame-1","id":"frame-2"}"#;
+const COPY: &str = r#"{"op":"add_frame","after":"frame-1","duplicate":true,"id":"frame-2"}"#;
+const DELETE_FIRST: &str = r#"{"op":"delete_frame","frame":"frame-1"}"#;
+
+fn editor(width: u32, height: u32) -> Editor {
+    Editor::new(known_project(&Project::new("Walk", width, height, &COLORS).expect("a four-color project")))
+}
+
+fn answer(editor: &mut Editor, json: &str) -> Result<ChangeSet, Rejection> {
+    serde_json::from_str::<Operation>(&known_ids(json)).expect("a well-formed operation").apply(editor)
+}
+
+fn apply(editor: &mut Editor, json: &str) -> ChangeSet {
+    answer(editor, json).expect(json)
+}
+
+fn image(editor: &Editor) -> Value {
+    let mut document: Value = serde_json::from_str(&editor.project().to_json().expect("save")).expect("JSON");
+    document["images"][0].take()
+}
+
+fn frames(editor: &Editor) -> Vec<(String, u64, Vec<String>)> {
+    let text = |value: &Value| value.as_str().expect("a string").to_owned();
+    let cels = |frame: &Value| frame["cels"].as_array().expect("cels").iter().map(|cel| text(&cel["pixels"])).collect();
+    image(editor)["frames"]
+        .as_array()
+        .expect("frames")
+        .iter()
+        .map(|frame| (text(&frame["id"]), frame["duration_ms"].as_u64().expect("a duration"), cels(frame)))
+        .collect()
+}
+
+fn frame(name: &str, duration_ms: u64, cels: &[&str]) -> (String, u64, Vec<String>) {
+    (known_ids(name), duration_ms, cels.iter().map(|&pixels| pixels.to_owned()).collect())
+}
+
+fn changed(editor: &Editor, change: impl FnOnce(&mut Value)) -> Editor {
+    let mut document: Value = serde_json::from_str(&editor.project().to_json().expect("save")).expect("JSON");
+    change(&mut document["images"][0]);
+    Editor::new(Project::from_json(document.to_string()).expect("a valid change"))
+}
+
+fn assert_refused(editor: &mut Editor, json: &str, error: EditorError, reasons: &[&str]) {
+    let before = (editor.project().clone(), editor.change_set());
+    assert!(before.1.can_undo && before.1.can_redo, "both directions of the history are in use");
+    let rejection = answer(editor, json).expect_err(json);
+    assert_eq!(rejection.error, error, "{json}: {}", rejection.message);
+    for reason in reasons {
+        assert!(rejection.message.contains(&known_ids(reason)), "{reason} is missing: {}", rejection.message);
+    }
+    assert_eq!((editor.project(), editor.change_set()), (&before.0, before.1), "{json} changes nothing");
+    editor.redo().expect("the redo still works");
+    editor.undo().expect("and so does the undo");
+    assert_eq!(editor.project(), &before.0, "{json} leaves the history as it was");
+}
+
+fn leave_an_undo_and_a_redo(editor: &mut Editor) {
+    for rgba in ["#11111111", "#22222222"] {
+        apply(editor, &json!({"op":"add_color","rgba":rgba}).to_string());
+    }
+    editor.undo().expect("leave a redo");
+}
+
+#[test]
+fn req_017_an_added_frame_is_empty_and_follows_the_given_one() {
+    let mut editor = editor(2, 1);
+    apply(&mut editor, TWO_LAYERS);
+    apply(&mut editor, r#"{"op":"flood_fill","layer":"layer-2","at":[0,0],"color":2}"#);
+    let mut editor = changed(&editor, |image| image["frames"][0]["duration_ms"] = 80.into());
+    let change = apply(&mut editor, SECOND);
+    let added = frames(&editor);
+    assert_eq!(added, [frame("frame-1", 80, &["0000", "0202"]), frame("frame-2", 100, &["0000", "0000"])]);
+    assert_eq!(json!(change.added), json!({"frame_id": known_ids("frame-2")}), "the answer names the new frame");
+    let Some(Added::FrameId(between)) = apply(&mut editor, r#"{"op":"add_frame","after":"frame-1"}"#).added else { panic!("a new ID") };
+    assert_eq!(editor.project().frame_ids().nth(1), Some(between), "a chosen ID for the frame directly after the first");
+    editor.undo().expect("take back the third frame");
+    assert_eq!(frames(&editor), added);
+    editor.undo().expect("take back the second frame");
+    assert_eq!(frames(&editor), added[..1]);
+    editor.redo().expect("add it again");
+    assert_eq!(frames(&editor), added, "with the same ID");
+}
+
+#[test]
+fn req_017_a_duplicate_copies_every_layer_and_stays_independent_after_undo_and_redo() {
+    let mut editor = editor(2, 1);
+    apply(&mut editor, TWO_LAYERS);
+    apply(&mut editor, r#"{"op":"flood_fill","layer":"layer-1","at":[0,0],"color":1}"#);
+    apply(&mut editor, r#"{"op":"flood_fill","layer":"layer-2","at":[0,0],"color":2}"#);
+    apply(&mut editor, r#"{"op":"update_layer","layer":"layer-1","change":{"locked":true}}"#);
+    apply(&mut editor, r#"{"op":"update_layer","layer":"layer-2","change":{"visible":false}}"#);
+    let mut editor = changed(&editor, |image| image["frames"][0]["duration_ms"] = 80.into());
+    apply(&mut editor, COPY);
+    let copied = [frame("frame-1", 80, &["0101", "0202"]), frame("frame-2", 80, &["0101", "0202"])];
+    assert_eq!(frames(&editor), copied, "the time and the pixels of the locked and the hidden layer");
+    apply(&mut editor, r#"{"op":"update_layer","layer":"layer-2","change":{"visible":true}}"#);
+    let point = |name: &str| format!(r#"{{"op":"draw_line","frame":"{name}","layer":"layer-2","from":[0,0],"to":[0,0],"color":3}}"#);
+    apply(&mut editor, &point("frame-2"));
+    let drawn = [frame("frame-1", 80, &["0101", "0202"]), frame("frame-2", 80, &["0101", "0302"])];
+    assert_eq!(frames(&editor), drawn, "only the copy changes");
+    for _ in 0..3 {
+        editor.undo().expect("back to one frame");
+    }
+    assert_eq!(frames(&editor), drawn[..1]);
+    for _ in 0..3 {
+        editor.redo().expect("forward again");
+    }
+    assert_eq!(frames(&editor), drawn);
+    editor.undo().expect("the copy as it was made");
+    apply(&mut editor, &point("frame-1"));
+    assert_eq!(frames(&editor), [frame("frame-1", 80, &["0101", "0302"]), copied[1].clone()], "only the original changes");
+}
+
+#[test]
+fn req_017_history_restores_every_cel_across_mixed_frame_layer_and_pixel_edits() {
+    let mut editor = editor(2, 1);
+    let mut states = vec![editor.project().clone()];
+    for operation in [
+        r#"{"op":"draw_line","layer":"layer-1","from":[0,0],"to":[0,0],"color":1}"#,
+        COPY,
+        r#"{"op":"draw_line","frame":"frame-2","layer":"layer-1","from":[1,0],"to":[1,0],"color":2}"#,
+        TWO_LAYERS,
+        r#"{"op":"flood_fill","frame":"frame-1","layer":"layer-2","at":[0,0],"color":3}"#,
+        r#"{"op":"add_frame","after":"frame-1"}"#,
+        r#"{"op":"update_layer","layer":"layer-2","change":{"position":0}}"#,
+        DELETE_FIRST,
+        r#"{"op":"delete_layer","layer":"layer-1"}"#,
+        r#"{"op":"add_frame","after":"frame-2","duplicate":true}"#,
+        r#"{"op":"flood_fill","frame":"frame-2","layer":"layer-2","at":[0,0],"color":1}"#,
+    ] {
+        apply(&mut editor, operation);
+        states.push(editor.project().clone());
+    }
+    for state in states.iter().rev().skip(1) {
+        editor.undo().expect("undo");
+        assert_eq!(editor.project(), state);
+    }
+    for state in &states[1..] {
+        editor.redo().expect("redo");
+        assert_eq!(editor.project(), state);
+    }
+}
+
+#[test]
+fn req_017_frames_added_or_deleted_inside_a_range_keep_its_ends() {
+    let mut editor = editor(1, 1);
+    apply(&mut editor, SECOND);
+    let ranges = json!([{"name": "walk", "from": known_ids("frame-1"), "to": known_ids("frame-2")}]);
+    let mut editor = changed(&editor, |image| image["ranges"] = ranges.clone());
+    let between = apply(&mut editor, r#"{"op":"add_frame","after":"frame-1"}"#).added.expect("a frame between the ends");
+    apply(&mut editor, r#"{"op":"add_frame","after":"frame-2","duplicate":true}"#);
+    assert_eq!(image(&editor)["ranges"], ranges, "neither addition moves an end or copies the range");
+    apply(&mut editor, &json!({"op": "delete_frame", "frame": json!(between)["frame_id"]}).to_string());
+    assert_eq!(image(&editor)["ranges"], ranges);
+    let saved = editor.project().to_json().expect("save");
+    assert_eq!(Project::from_json(&saved).as_ref(), Ok(editor.project()), "it opens again");
+}
+
+#[test]
+fn req_017_a_refused_deletion_says_what_to_fix_and_changes_nothing() {
+    let mut single = editor(1, 1);
+    leave_an_undo_and_a_redo(&mut single);
+    assert_refused(&mut single, DELETE_FIRST, EditorError::LastFrame, &["only frame"]);
+
+    let mut editor = editor(1, 1);
+    apply(&mut editor, TWO_LAYERS);
+    apply(&mut editor, SECOND);
+    let mut locked = changed(&editor, |image| {
+        image["layers"][0]["locked"] = true.into();
+        image["layers"][1]["visible"] = false.into();
+    });
+    leave_an_undo_and_a_redo(&mut locked);
+    assert_refused(&mut locked, DELETE_FIRST, EditorError::LayerLocked, &["\"Layer 1\"", "unlock"]);
+
+    let mut ranged = changed(&editor, |image| {
+        let (first, second) = (known_ids("frame-1"), known_ids("frame-2"));
+        image["ranges"] = json!([
+            {"name": "both", "from": first, "to": second}, {"name": "start", "from": first, "to": first}, {"name": "end", "from": second, "to": second},
+        ]);
+    });
+    leave_an_undo_and_a_redo(&mut ranged);
+    assert_refused(&mut ranged, DELETE_FIRST, EditorError::InvalidReference, &["\"both\", \"start\"", "range"]);
+    let rejection = answer(&mut ranged, DELETE_FIRST).expect_err("an end of two ranges");
+    assert!(!rejection.message.contains("\"end\""), "a range that does not end here is not named: {}", rejection.message);
+}
+
+#[test]
+fn req_017_an_unknown_frame_or_a_repeated_id_is_refused_and_named() {
+    let mut editor = editor(1, 1);
+    apply(&mut editor, SECOND);
+    leave_an_undo_and_a_redo(&mut editor);
+    for (operation, reasons) in [
+        (r#"{"op":"add_frame","after":"layer-9"}"#, ["no frame has the ID", "\"layer-9\""]),
+        (r#"{"op":"delete_frame","frame":"layer-9"}"#, ["no frame has the ID", "\"layer-9\""]),
+        (r#"{"op":"add_frame","after":"frame-2","id":"frame-1"}"#, ["a frame already has the ID", "\"frame-1\""]),
+        (r#"{"op":"add_frame","after":"frame-2","id":"frame-1","duplicate":true}"#, ["a frame already has the ID", "\"frame-1\""]),
+    ] {
+        assert_refused(&mut editor, operation, EditorError::InvalidReference, &reasons);
+    }
+}
+
+#[test]
+fn req_017_a_257th_frame_and_one_that_cannot_be_saved_are_refused_before_committing() {
+    let mut most = editor(1, 1);
+    for _ in 1..256 {
+        apply(&mut most, r#"{"op":"add_frame","after":"frame-1"}"#);
+    }
+    let mut largest = editor(1024, 1024);
+    for _ in 1..7 {
+        apply(&mut largest, r#"{"op":"add_frame","after":"frame-1"}"#);
+    }
+    for editor in [&mut most, &mut largest] {
+        leave_an_undo_and_a_redo(editor);
+        for duplicate in [false, true] {
+            let operation = json!({"op": "add_frame", "after": known_ids("frame-1"), "duplicate": duplicate}).to_string();
+            assert_refused(editor, &operation, EditorError::ResourceLimit, &[]);
+        }
+    }
+}
+
+#[test]
+fn req_005_an_undone_frame_edit_reports_no_single_changed_frame() {
+    let mut editor = editor(1, 1);
+    apply(&mut editor, SECOND);
+    for direction in [Direction::Undo, Direction::Redo] {
+        assert_eq!(editor.step(direction).expect("a step").1, None);
+    }
+}

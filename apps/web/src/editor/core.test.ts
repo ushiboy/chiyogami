@@ -368,3 +368,40 @@ it('REQ-017 draws, saves and undoes only the requested frame of a project with s
   expect(editor.undo()).toBe(1);
   expect(saved()).toEqual(image);
 });
+
+it('REQ-017 adds, duplicates and deletes frames, one undo each, and says why a deletion is refused', () => {
+  const editor = releasing(new WasmEditor('Walk', 2, 1, PALETTE));
+  const [first] = editor.frames();
+  editor.begin(0, 0, 'pencil', 0, 0, 1);
+  editor.commit();
+  editor.frame(first, 'duplicateFrame');
+  editor.frame(first, 'addFrame');
+  const pixels = () =>
+    editor.frames().map((_, index) => [...editor.frameRgba(index)].filter((_value, i) => i % 4 === 3));
+  expect(editor.frames()[0]).toBe(first);
+  expect(pixels()).toEqual([
+    [255, 0],
+    [0, 0],
+    [255, 0],
+  ]);
+  editor.begin(2, 0, 'pencil', 1, 0, 1);
+  editor.commit();
+  editor.frame(first, 'deleteFrame');
+  expect(pixels()).toEqual([
+    [0, 0],
+    [255, 255],
+  ]);
+  editor.undo();
+  editor.undo();
+  expect(pixels()[0]).toEqual([255, 0]);
+  expect(pixels()[2]).toEqual([255, 0]);
+  editor.layer(0, 'lock');
+  const before = [editor.json(), editor.revision()];
+  expect(() => editor.frame(first, 'deleteFrame')).toThrow(
+    expect.objectContaining({ name: 'LayerLocked', message: expect.stringContaining('"Layer 1"') }),
+  );
+  const missing = expect.objectContaining({ name: 'InvalidReference' });
+  for (const id of ['frame-1', '00000000-0000-4000-8000-000000000009'])
+    expect(() => editor.frame(id, 'addFrame')).toThrow(missing);
+  expect([editor.json(), editor.revision()]).toEqual(before);
+});

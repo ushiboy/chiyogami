@@ -32,8 +32,26 @@ const LONG_NAME_PROJECT = PROJECT_WITH_NUMBERED_IDS.replace('Star', 'x'.repeat(3
   '"e3a8447a-d4c1-4dbb-bd57-2d0acce10ac4"',
 );
 
+const resizeObservers = new Set<() => void>();
+
 beforeEach(() => {
+  resizeObservers.clear();
   vi.stubGlobal('indexedDB', new IDBFactory());
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      report: () => void;
+      constructor(report: () => void) {
+        this.report = report;
+      }
+      observe() {
+        resizeObservers.add(this.report);
+      }
+      disconnect() {
+        resizeObservers.delete(this.report);
+      }
+    },
+  );
 });
 
 afterEach(() => {
@@ -63,6 +81,12 @@ function canvasApi() {
     Object.assign(Object.create(null), { putImageData }),
   );
   return putImageData;
+}
+
+function resizeViewport() {
+  act(() => {
+    for (const report of resizeObservers) report();
+  });
 }
 
 function button(name: string) {
@@ -509,7 +533,7 @@ async function viewport() {
   const { canvas, draw } = await workspace();
   const frame = screen.getByRole('region', { name: 'Viewport' });
   const box = new DOMRect(40.25, 60.5, 640, 576);
-  vi.spyOn(frame, 'getBoundingClientRect').mockImplementation(() => box);
+  vi.spyOn(frame, 'getBoundingClientRect').mockImplementation(() => DOMRect.fromRect(box));
   vi.spyOn(canvas, 'getBoundingClientRect').mockImplementation(() => {
     const width = parseFloat(canvas.style.width);
     return new DOMRect(
@@ -519,6 +543,7 @@ async function viewport() {
       width,
     );
   });
+  resizeViewport();
   return { canvas, draw, frame, box };
 }
 
@@ -680,7 +705,7 @@ it('REQ-009 keeps a panned canvas reachable when the window shrinks', async () =
   fireEvent.pointerDown(canvas, { clientX: 200, clientY: 200, button: 1, pointerId: 7 });
   fireEvent.pointerUp(canvas, { clientX: 3000, clientY: 200, pointerId: 7 });
   box.width = 180;
-  fireEvent.resize(window);
+  resizeViewport();
   expect(canvas.getBoundingClientRect().left).toBeLessThan(frame.getBoundingClientRect().right);
 });
 
@@ -1419,7 +1444,7 @@ it('REQ-009 fits each newly mounted project once and preserves manual zoom on re
   expect(canvas.style.width).toBe('192px');
   fireEvent.keyDown(document, { key: '+' });
   bounds = new DOMRect(0, 0, 784, 649);
-  fireEvent.resize(window);
+  resizeViewport();
   expect(canvas.style.width).toBe('256px');
   fireEvent.click(button('New'));
   fillField('Width', '256');
@@ -1622,7 +1647,9 @@ it.each([
 it('REQ-017 shows one compact frame row without controls for unavailable actions', async () => {
   await workspace();
   expect(screen.getByRole('region', { name: 'Frames' }).textContent).toContain('1 of 1');
-  expect(screen.queryByRole('button', { name: /^(Add frame|Duplicate|Play|Export sheet)/ })).toBeNull();
+  expect(
+    screen.queryByRole('button', { name: /^(Delete frame|Move left|Move right|Play|Edit ranges|Export sheet)/ }),
+  ).toBeNull();
   expect(screen.queryByRole('button', { name: 'Frame 1' })).toBeNull();
 });
 
@@ -1697,7 +1724,7 @@ async function openFrames(count: number) {
 }
 
 function selectedFrame() {
-  return screen.getByRole('button', { name: /^Frame \d/, pressed: true }).textContent;
+  return screen.queryByRole('button', { name: /^Frame \d/, pressed: true })?.textContent;
 }
 
 it('REQ-017 draws on the selected frame only, and shows and exports each frame of an opened project', async () => {
@@ -1768,7 +1795,7 @@ it('REQ-017 a failed commit keeps a floating edit on its frame before switching 
   fireEvent.click(button('Flip horizontal'));
   const commit = vi.spyOn(core.WasmEditor.prototype, 'commit');
   const png = vi.spyOn(core.WasmEditor.prototype, 'png');
-  for (const action of ['Next frame', 'Export PNG']) {
+  for (const action of ['Next frame', 'Add frame', 'Duplicate', 'Delete frame', 'Export PNG']) {
     commit.mockImplementationOnce(() => {
       throw new Error('Cannot commit');
     });
@@ -1779,30 +1806,115 @@ it('REQ-017 a failed commit keeps a floating edit on its frame before switching 
   }
   expect(png).not.toHaveBeenCalled();
   fireEvent.click(button('Next frame'));
-  expect(commit).toHaveBeenCalledTimes(3);
+  expect(commit).toHaveBeenCalledTimes(6);
   expect(selectedFrame()).toBe('2');
   expect(screen.queryByLabelText('Selection')).toBeNull();
 });
 
-it('REQ-017 keeps the frame ID across reorder and selects its predecessor or the first after removal', async () => {
+it('REQ-017 keeps the selected frame ID across a reorder', async () => {
   const { ids } = await openFrames(3);
   const [first, second, third] = ids;
-  const frames = vi.spyOn(core.WasmEditor.prototype, 'frames');
-  const rgba = vi.spyOn(core.WasmEditor.prototype, 'rgba');
   fireEvent.click(button('Frame 2'));
-  const reportFrames = (...order: string[]) => {
-    frames.mockReturnValue(order);
-    fireEvent.click(button('Add layer'));
-  };
-  reportFrames(third, first, second);
+  vi.spyOn(core.WasmEditor.prototype, 'frames').mockReturnValue([third, first, second]);
+  fireEvent.click(button('Add layer'));
   expect(selectedFrame()).toBe('3');
-  reportFrames(third, first);
-  expect(selectedFrame()).toBe('2');
+});
+
+it('REQ-017 adds or duplicates a frame after the selected one and draws on the new frame', async () => {
+  const { canvas, painted, thumbnail } = await openFrames(2);
+  const thumbnails = () =>
+    screen.getAllByRole('button', { name: /^Frame \d/ }).map((_, i) => painted(thumbnail(i + 1)));
+  dot(canvas, 0);
+  fireEvent.keyDown(document, { key: 'a', ctrlKey: true });
+  fireEvent.click(button('Duplicate'));
+  expect([selectedFrame(), painted(canvas), thumbnails()]).toEqual(['2', [0], [[0], [0], []]]);
+  expect(screen.queryByLabelText('Selection')).toBeNull();
+  fireEvent.click(button('Pencil'));
+  dot(canvas, 3);
+  fireEvent.click(button('Add frame'));
+  expect([selectedFrame(), painted(canvas), thumbnails()]).toEqual(['3', [], [[0], [0, 3], [], []]]);
+  fireEvent.click(button('Undo'));
+  expect([selectedFrame(), painted(canvas), thumbnails()]).toEqual(['2', [0, 3], [[0], [0, 3], []]]);
+  fireEvent.click(button('Undo'));
+  fireEvent.click(button('Undo'));
+  expect([selectedFrame(), painted(canvas), thumbnails()]).toEqual(['1', [0], [[0], []]]);
+  fireEvent.click(button('Redo'));
+  expect([selectedFrame(), thumbnails()]).toEqual(['1', [[0], [0], []]]);
+});
+
+it('REQ-017 selects the frame before a deleted one, or the first, and keeps it when the deletion is undone', async () => {
+  const { canvas, painted } = await openFrames(3);
+  for (const [name, column] of [
+    ['Frame 1', 1],
+    ['Frame 2', 2],
+    ['Frame 3', 3],
+  ] as const) {
+    fireEvent.click(button(name));
+    dot(canvas, column);
+  }
+  fireEvent.click(button('Delete frame'));
+  expect([selectedFrame(), painted(canvas)]).toEqual(['2', [2]]);
   fireEvent.click(button('Frame 1'));
-  rgba.mockClear();
-  reportFrames(first, second);
-  expect(rgba).toHaveBeenCalledWith(0, 0, 0, 32, 32);
-  expect(selectedFrame()).toBe('1');
+  fireEvent.click(button('Delete frame'));
+  expect([selectedFrame(), painted(canvas)]).toEqual([undefined, [2]]);
+  expect(screen.getByLabelText('Frames').textContent).toContain('1 of 1');
+  expect(screen.queryByRole('button', { name: 'Delete frame' })).toBeNull();
+  fireEvent.click(button('Undo'));
+  expect([selectedFrame(), painted(canvas)]).toEqual(['2', [2]]);
+  fireEvent.click(button('Undo'));
+  expect([selectedFrame(), painted(canvas)]).toEqual(['2', [2]]);
+  fireEvent.click(button('Frame 3'));
+  expect(painted(canvas)).toEqual([3]);
+});
+
+it('REQ-017 explains why a frame cannot be added or deleted and keeps the selection', async () => {
+  const { canvas } = await openFrames(256);
+  fireEvent.click(button('Frame 200'));
+  dot(canvas, 0);
+  for (const name of ['Add frame', 'Duplicate']) {
+    fireEvent.click(button(name));
+    expect(screen.getByRole('alert').textContent).toContain('Cannot add another frame (256 present) — ');
+    expect(selectedFrame()).toBe('200');
+  }
+  fireEvent.click(button('Locked — Layer 1'));
+  fireEvent.click(button('Delete frame'));
+  expect(screen.getByRole('alert').textContent).toContain('"Layer 1"');
+  expect(selectedFrame()).toBe('200');
+  fireEvent.click(button('Locked — Layer 1'));
+  fireEvent.click(button('Delete frame'));
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(selectedFrame()).toBe('199');
+});
+
+it('REQ-017 keeps the picture in reach when the frame list first takes room from the viewport', async () => {
+  thumbnailObservers();
+  const { canvas, frame, box } = await viewport();
+  const start = { clientX: 280, clientY: 300, pointerId: 2, button: 1 };
+  fireEvent.pointerDown(canvas, start);
+  fireEvent.pointerUp(canvas, { ...start, clientY: 5000 });
+  fireEvent.click(button('Add frame'));
+  box.height = 400;
+  resizeViewport();
+  expect(canvas.getBoundingClientRect().top).toBeLessThan(frame.getBoundingClientRect().bottom);
+  expect(screen.getByLabelText('Zoom').textContent).toBe('16×');
+});
+
+it('REQ-009 fits a picture seen whole to each new viewport size and leaves a partly seen one at its zoom', async () => {
+  const { canvas, box } = await viewport();
+  const zoom = screen.getByLabelText('Zoom');
+  function resize(height: number) {
+    box.height = height;
+    resizeViewport();
+    return [zoom.textContent, canvas.style.top];
+  }
+  expect(resize(435)).toEqual(['12×', '0px']);
+  expect(resize(512)).toEqual(['16×', '0px']);
+  fireEvent.keyDown(document, { key: '-' });
+  expect(resize(576)).toEqual(['16×', '0px']);
+  const start = { clientX: 280, clientY: 300, pointerId: 2, button: 1 };
+  fireEvent.pointerDown(canvas, start);
+  fireEvent.pointerUp(canvas, { ...start, clientY: 333 });
+  expect(resize(435)).toEqual(['16×', '33px']);
 });
 
 it('REQ-017 Undo and Redo reveal the edited frame but a layer edit keeps the selection', async () => {
