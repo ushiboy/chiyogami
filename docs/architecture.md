@@ -54,7 +54,7 @@ coreはDOM、OSファイルI/O、ネットワークに依存せず、MCPの通�
 
 採用済み：wasm-bindgen 0.2.130、wasm-pack 0.15.1（`--target web`、出力は `apps/web/src/wasm`、コミットしない）。webは生成されたESモジュールを `apps/web/src/editor/core.ts` から初期化して呼び、Viteにwasm用プラグインは追加しない。ビルド結果のwasmは静的アセットとして配信される。
 
-serde（MCPの引数とcoreの作品のJSON）、serde_json（JSONの読み書き）、png 0.18.1（coreのPNG入出力）、base64 0.23.1（MCPの画像コンテンツ）。webのTypeScriptは `Uint8Array` の `toBase64`・`fromHex`・`toHex` を使うため lib を ES2026 にしている。`toBase64` はページのツール（WebMCPとブリッジ）の中だけで使うが、`fromHex` と `toHex` はパレットの作成と表示に使い、起動時にも必要になる。P2の対象ブラウザは[要件](requirements.md#非機能要件)を参照。Vite、pnpm、Vitestはリポジトリ作成時から使用。WebMCPの型は webmcp-types 0.2.1。IndexedDBのテストには開発用依存の fake-indexeddb 6.2.9 を使う。テストでは @w3c/webmcp-polyfill 0.2.2 を jsdom 上で使う（本番には含めない。happy-dom はポリフィルが前提とする `Document.prototype.defaultView` がないため使えない）。MCPはrmcp 3.16.0（既定featureを外し `server`・`transport-io` のみ。chronoはRUSTSEC-2026-0543のため入れない）とtokioのシングルスレッドランタイム。テストはrmcpのクライアント（`client`・`transport-child-process`）でビルド済みバイナリを子プロセスとして起動する。cliはclap 4.6.10（既定featureを外し `std`・`derive`・`help`・`usage`・`error-context` のみ）、editor-filesはtempfile 3.27.0（既定featureなし）。ブリッジはtokio-tungstenite 0.30.0（WebSocket）、futures-util 0.3.34、getrandom 0.4.4（トークン）。webのブリッジのテストは ws 8 を偽のchiyogami-mcpとしてnode環境で使い、画面のテストは @testing-library/react 16 を使う（jsdom 31 のWebSocketは内部のundiciとjsdomのEventが合わず動かないため、画面のテストでは接続をモックする）。
+serde（MCPの引数とcoreの作品のJSON）、serde_json（JSONの読み書き）、png 0.18.1（coreのPNG入出力）、base64 0.23.1（MCPの画像コンテンツ）。webのTypeScriptは `Uint8Array` の `toBase64`・`fromHex`・`toHex` を使うため lib を ES2026 にしている。`toBase64` はページのツール（WebMCPとブリッジ）の中だけで使うが、`fromHex` と `toHex` はパレットの作成と表示に使い、起動時にも必要になる。P2の対象ブラウザは[要件](requirements.md#非機能要件)を参照。Vite、pnpm、Vitestはリポジトリ作成時から使用。WebMCPの型は webmcp-types 0.2.1。ZIPの作成は fflate 0.8.4（MIT、推移的な依存なし、版を固定）で、使う部分は約13 KB（gzip後 約5 KB）なので遅延読込にしない。IndexedDBのテストには開発用依存の fake-indexeddb 6.2.9 を使う。テストでは @w3c/webmcp-polyfill 0.2.2 を jsdom 上で使う（本番には含めない。happy-dom はポリフィルが前提とする `Document.prototype.defaultView` がないため使えない）。MCPはrmcp 3.16.0（既定featureを外し `server`・`transport-io` のみ。chronoはRUSTSEC-2026-0543のため入れない）とtokioのシングルスレッドランタイム。テストはrmcpのクライアント（`client`・`transport-child-process`）でビルド済みバイナリを子プロセスとして起動する。cliはclap 4.6.10（既定featureを外し `std`・`derive`・`help`・`usage`・`error-context` のみ）、editor-filesはtempfile 3.27.0（既定featureなし）。ブリッジはtokio-tungstenite 0.30.0（WebSocket）、futures-util 0.3.34、getrandom 0.4.4（トークン）。webのブリッジのテストは ws 8 を偽のchiyogami-mcpとしてnode環境で使い、画面のテストは @testing-library/react 16 を使う（jsdom 31 のWebSocketは内部のundiciとjsdomのEventが合わず動かないため、画面のテストでは接続をモックする）。
 
 ## P2の実装方針（編集セッション・描画・レイヤー・パレット・ファイル操作は実装済み）
 
@@ -91,4 +91,6 @@ Viteの `base` は `./` とし、静的配信のサブパスからJS・CSS・Was
 
 ## P4のシート書き出し
 
-coreは[シートの配置](file-format.md#シートの配置と座標json)を計算し、見本と出力で共用する。呼び出し側から受け取った画像名を座標JSONに入れ、PNGとJSONを返す。CLIは `editor-files` で両ファイルを保存する。以下は未実装。独立MCPも `editor-files` で保存する。ZIPを使うのは画面だけなので、Web側で `fflate` を使ってまとめる。
+coreは[シートの配置](file-format.md#シートの配置と座標json)を計算し、見本と出力で共用する。呼び出し側から受け取った画像名を座標JSONに入れ、PNGとJSONを返す。CLIは `editor-files` で両ファイルを保存する。独立MCPも `editor-files` で保存する予定（未実装）。ZIPを使うのは画面だけなので、Web側で `fflate` を使ってまとめる。
+
+画面はWasmから、列数ごとの配置（`sheetLayout`）、並べた絵のRGBA（`sheetRgba`）、PNGとJSON（`sheetFiles`）を受け取る。数値でない列数は0としてcoreに渡し、理由を1つにそろえる。書き出しは「Exporting…」を表示する次の描画を待ってから、同じスレッドで行う。Web Workerは使わない。最も重い作品でも画面が止まるのは[約1.7秒](testing.md#画面のシートの書き出し)で、頻繁に行う操作ではないため。

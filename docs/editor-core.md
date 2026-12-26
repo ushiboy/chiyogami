@@ -228,7 +228,7 @@ CLIの `apply` が使う。MCPは操作を1件ずつ `Operation::apply` に渡�
 
 ## シート（REQ-018）
 
-`Project::sheet(列数)` は[配置](file-format.md#シートの配置と座標json)を決め、[上限](requirements.md#p4の受入条件と上限)を画素の確保より前に検査して `Sheet` を返す。`Sheet::to_png()` はコマごとに[可視層の合成](#レンダリングと入出力req-006007)を1枚に並べて符号化し、`Sheet::to_json(画像名)` は座標JSONを返す。どちらも同じ計算からコマの左上を求める。
+`Project::sheet(列数)` は[配置](file-format.md#シートの配置と座標json)を決め、[上限](requirements.md#p4の受入条件と上限)を画素の確保より前に検査して `Sheet` を返す。列数・行数・寸法は `Sheet` から読める。`Sheet::rgba()` はコマごとに[可視層の合成](#レンダリングと入出力req-006007)を1枚に並べ、`Sheet::to_png()` はそれを符号化する。画面の見本は `rgba()` だけを使い、PNGを作らない。`Sheet::to_json(画像名)` は座標JSONを返す。絵と座標は、同じ計算からコマの左上を求める。
 
 ## 再生位置
 

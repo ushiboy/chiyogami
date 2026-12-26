@@ -161,7 +161,9 @@ fn req_018_without_columns_one_row_is_used_until_it_no_longer_fits() {
         (16, 1, 256, [4096, 1]),
         (17, 1, 256, [4080, 2]),
         (1024, 1024, 7, [4096, 2048]),
-        (1024, 683, 9, [3072, 2049]),
+        (1024, 683, 9, [4096, 2049]),
+        (900, 900, 10, [3600, 2700]),
+        (824, 856, 10, [3296, 2568]),
         (1, 1024, 4, [4, 1024]),
     ] {
         assert_eq!(size(frames(width, height, count).project(), None), Ok(expected), "{count} frames of {width}x{height}");
@@ -171,28 +173,27 @@ fn req_018_without_columns_one_row_is_used_until_it_no_longer_fits() {
 #[test]
 fn req_018_columns_that_do_not_fit_are_refused_with_a_number_that_does() {
     assert_eq!(size(frames(1, 1024, 4).project(), Some(1)), Ok([1, 4096]), "exactly as high as allowed");
-    assert_eq!(size(frames(1024, 1024, 7).project(), Some(4)), Ok([4096, 2048]), "exactly as many pixels as allowed");
-    for (width, height, count, columns, size, fitting) in [
-        (1, 1024, 5, 1, "1x5120", "5 columns"),
-        (1024, 1, 5, 5, "5120x1", "4 columns"),
-        (1024, 683, 9, 4, "4096x2049", "3 columns"),
-        (1024, 683, 9, 9, "9216x683", "3 columns"),
-    ] {
+    assert_eq!(size(frames(1024, 1, 4).project(), Some(4)), Ok([4096, 1]), "exactly as wide as allowed");
+    for (width, height, count, columns, size, fitting) in
+        [(1, 1024, 5, 1, "1x5120", "5 columns"), (1024, 1, 5, 5, "5120x1", "4 columns"), (1024, 683, 9, 9, "9216x683", "4 columns")]
+    {
         let editor = frames(width, height, count);
         let refused = editor.project().sheet(Some(columns)).err().expect("a refusal");
         assert_eq!(refused.error, EditorError::ResourceLimit);
-        for part in [size, "4096", "8388608", fitting] {
+        for part in [size, "4096", fitting] {
             assert!(refused.message.contains(part), "{part}: {}", refused.message);
         }
     }
 }
 
 #[test]
-fn req_018_frames_that_fit_in_no_arrangement_are_refused_and_named_as_such() {
-    let editor = frames(900, 900, 10);
-    for columns in [None, Some(3)] {
-        let refused = editor.project().sheet(columns).err().expect("a refusal");
-        assert_eq!(refused.error, EditorError::ResourceLimit);
-        assert!(refused.message.contains("no number of columns"), "{}", refused.message);
+fn req_018_the_arrangement_and_its_pixels_can_be_read_before_encoding() {
+    let mut editor = frames(2, 3, 5);
+    paint(&mut editor, 4, 0, &[(1, 2, 2)]);
+    for (columns, expected) in [(None, (5, 1, 10, 3)), (Some(2), (2, 3, 4, 9)), (Some(1), (1, 5, 2, 15))] {
+        let sheet = editor.project().sheet(columns).expect("a sheet");
+        assert_eq!((sheet.columns(), sheet.rows(), sheet.width(), sheet.height()), expected, "{columns:?}");
+        let (width, height, pixels) = decode(&sheet.to_png().expect("a PNG"));
+        assert_eq!((width, height, pixels.as_flattened()), (sheet.width(), sheet.height(), sheet.rgba().expect("pixels").as_slice()), "{columns:?}");
     }
 }

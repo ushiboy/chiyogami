@@ -22,6 +22,7 @@ import {
 } from './editor/viewport';
 import { messageOf } from './messageOf';
 import { RangeDialog } from './RangeDialog';
+import { SheetDialog } from './SheetDialog';
 
 const TOOLS = [
   ['pencil', 'Pencil', 'N'],
@@ -632,6 +633,12 @@ export function Workspace({ onRevision, editor, prepare, onError }: Props) {
     }
   }
   const rangeDialog = { editor, frame, frames, onChange: rangeChanged, onOpen: prepareAction };
+  const sharedNote = hasFrameList && (
+    <>
+      {' '}
+      <small>· all frames</small>
+    </>
+  );
   const placement = { width: size.width * view.zoom, height: size.height * view.zoom, left: view.x, top: view.y };
   return (
     <div
@@ -668,7 +675,10 @@ export function Workspace({ onRevision, editor, prepare, onError }: Props) {
           ))}
         </fieldset>
         <fieldset disabled={isLocked}>
-          <legend>Palette</legend>
+          <legend>
+            Palette
+            {sharedNote}
+          </legend>
           <div className="palette" ref={palette}>
             {colors.map((entry, index) => (
               <button
@@ -739,7 +749,10 @@ export function Workspace({ onRevision, editor, prepare, onError }: Props) {
       </section>
       <aside>
         <fieldset disabled={isLocked}>
-          <legend>Layers</legend>
+          <legend>
+            Layers
+            {sharedNote}
+          </legend>
           <div className="layers" ref={layerList}>
             {layers
               .map((entry, index) => (
@@ -904,9 +917,14 @@ export function Workspace({ onRevision, editor, prepare, onError }: Props) {
             </div>
           </>
         )}
-        <span className="count">
-          {frame + 1} of {frames.length}
-        </span>
+        <div className="count">
+          {hasFrameList && (
+            <SheetDialog editor={editor} frameCount={frames.length} disabled={isDrawing} onOpen={prepareAction} />
+          )}
+          <span>
+            {frame + 1} of {frames.length}
+          </span>
+        </div>
         <fieldset disabled={isLocked}>
           <button onClick={() => change('addFrame')}>Add frame</button>
           <button onClick={() => change('duplicateFrame')}>Duplicate</button>

@@ -1,6 +1,6 @@
 use editor_core::{
     Block, CelPosition, Direction, Edit, Editor, EditorError, FrameId, FrameProperty, LayerEdit, Operation, PngPalette, Project, READ_TOOLS, Reading, Rect,
-    Refusal, Region, Rejection, Tool, Transform, parse_call,
+    Refusal, Region, Rejection, Sheet, Tool, Transform, parse_call,
 };
 use js_sys::Error;
 use wasm_bindgen::prelude::*;
@@ -85,6 +85,27 @@ impl WasmEditor {
 
     pub fn json(&self) -> Result<Vec<u8>, Error> {
         self.editor.project().to_json().map(String::into_bytes).map_err(error)
+    }
+
+    /// `[columns, rows, width, height]` of every frame on one sheet. Without `columns`, here and in the functions below, the core chooses them.
+    #[wasm_bindgen(js_name=sheetLayout)]
+    pub fn sheet_layout(&self, columns: Option<f64>) -> Result<Vec<u32>, Error> {
+        let sheet = self.sheet(columns)?;
+        Ok(vec![sheet.columns(), sheet.rows(), sheet.width(), sheet.height()])
+    }
+
+    #[wasm_bindgen(js_name=sheetRgba)]
+    pub fn sheet_rgba(&self, columns: Option<f64>) -> Result<Vec<u8>, Error> {
+        self.sheet(columns)?.rgba().map_err(error)
+    }
+
+    /// `image` is the file name the coordinates give for the PNG.
+    #[wasm_bindgen(js_name=sheetFiles, unchecked_return_type = "[png: Uint8Array<ArrayBuffer>, json: string]")]
+    pub fn sheet_files(&self, columns: Option<f64>, image: &str) -> Result<js_sys::Array, Error> {
+        let sheet = self.sheet(columns)?;
+        let png = sheet.to_png().map_err(error)?;
+        let json = sheet.to_json(image).map_err(error)?;
+        Ok(js_sys::Array::of2(&js_sys::Uint8Array::from(png.as_slice()), &json.into()))
     }
 
     #[wasm_bindgen(js_name=checkPngSize)]
@@ -315,6 +336,12 @@ impl WasmEditor {
     #[wasm_bindgen(js_name=frameRgba)]
     pub fn frame_rgba(&self, frame: f64) -> Result<Vec<u8>, Error> {
         self.editor.project().rgba(integer(frame)?).map_err(error)
+    }
+}
+
+impl WasmEditor {
+    fn sheet(&self, columns: Option<f64>) -> Result<Sheet<'_>, Error> {
+        self.editor.project().sheet(columns.map(|columns| integer(columns).unwrap_or_default())).map_err(error)
     }
 }
 

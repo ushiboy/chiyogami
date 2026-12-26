@@ -492,3 +492,27 @@ it('REQ-017 answers the frame shown at a time of playback, dropping parts of a m
   expect(() => editor.frameAt('walk', 0)).toThrow(expect.objectContaining({ name: 'InvalidReference' }));
   expect([editor.json(), editor.revision(), editor.canUndo(), editor.canRedo()]).toEqual(before);
 });
+
+it('REQ-018 arranges every frame by the core and refuses columns with its reason', () => {
+  const editor = releasing(new WasmEditor('Walk', 2, 1, PALETTE));
+  editor.begin(0, 0, 'pencil', 1, 0, 1);
+  editor.commit();
+  editor.frame(editor.frames()[0], 'duplicateFrame');
+  editor.frame(editor.frames()[1], 'addFrame');
+  const revision = editor.revision();
+  expect([...editor.sheetLayout()]).toEqual([3, 1, 6, 1]);
+  expect([...editor.sheetLayout(2)]).toEqual([2, 2, 4, 2]);
+  const dot = [51, 68, 85, 255];
+  const clear = [0, 0, 0, 0];
+  expect([...editor.sheetRgba(2)]).toEqual([clear, dot, clear, dot, clear, clear, clear, clear].flat());
+  const [png, json] = editor.sheetFiles(2, 'sheet.png');
+  expect(sizeInHeader(png)).toEqual([4, 2]);
+  expect(JSON.parse(json).meta).toMatchObject({ image: 'sheet.png', size: { w: 4, h: 2 } });
+  for (const bad of [0, 4, -1, 1.5, Number.NaN, 2 ** 32 + 1]) {
+    const refusal = expect.objectContaining({ name: 'InvalidInput', message: expect.stringContaining('from 1 to 3') });
+    expect(() => editor.sheetLayout(bad)).toThrow(refusal);
+    expect(() => editor.sheetRgba(bad)).toThrow(refusal);
+    expect(() => editor.sheetFiles(bad, 'sheet.png')).toThrow(refusal);
+  }
+  expect(editor.revision()).toBe(revision);
+});

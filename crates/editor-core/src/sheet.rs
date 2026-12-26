@@ -10,34 +10,52 @@ pub struct Sheet<'a> {
 }
 
 impl Project {
-    /// Without `columns`, the sheet has as few rows as fit in the limits.
+    /// Without `columns`, the sheet has as few rows as fit in the limit of its sides, which every project does.
     pub fn sheet(&self, columns: Option<u32>) -> Result<Sheet<'_>, Rejection> {
         let count = self.frame_ids().len() as u32;
-        let size = |columns: u32| Size { w: columns * self.width(), h: count.div_ceil(columns) * self.height() };
-        let fits = |columns: &u32| size(*columns).fits();
-        let widest = || (1..=count).rev().find(fits);
-        let columns = match columns {
-            Some(columns) if !(1..=count).contains(&columns) => {
-                let message = format!("the number of columns must be from 1 to {count}, the number of frames; leave it out to have it chosen");
-                return Err(Rejection::new(EditorError::InvalidInput, message));
-            }
-            Some(columns) if fits(&columns) => columns,
-            Some(columns) => {
-                let Size { w, h } = size(columns);
-                let refused = format!("{columns} columns make a sheet of {w}x{h} pixels");
-                return Err(too_large(&refused, widest()));
-            }
-            None => widest().ok_or_else(|| too_large("the frames do not fit in one sheet", None))?,
-        };
-        Ok(Sheet { project: self, columns, size: size(columns) })
+        let widest = count.min(LIMITS.sheet_side_px / self.width());
+        let columns = columns.unwrap_or(widest);
+        if !(1..=count).contains(&columns) {
+            let message = format!("the number of columns must be from 1 to {count}, the number of frames; leave it out to have it chosen");
+            return Err(Rejection::new(EditorError::InvalidInput, message));
+        }
+        let size = Size { w: columns * self.width(), h: count.div_ceil(columns) * self.height() };
+        if size.w.max(size.h) > LIMITS.sheet_side_px {
+            let Size { w, h } = size;
+            let side = LIMITS.sheet_side_px;
+            let message = format!(
+                "{columns} columns make a sheet of {w}x{h} pixels, and a sheet is at most {side} pixels on each side; use {widest} columns or leave the number out"
+            );
+            return Err(Rejection::new(EditorError::ResourceLimit, message));
+        }
+        Ok(Sheet { project: self, columns, size })
     }
 }
 
 impl Sheet<'_> {
+    pub const fn columns(&self) -> u32 {
+        self.columns
+    }
+
+    pub const fn rows(&self) -> u32 {
+        self.size.h / self.project.height()
+    }
+
+    pub const fn width(&self) -> u32 {
+        self.size.w
+    }
+
+    pub const fn height(&self) -> u32 {
+        self.size.h
+    }
+
     pub fn to_png(&self) -> Result<Vec<u8>, EditorError> {
-        let Size { w, h } = self.size;
-        let stride = w as usize * 4;
-        let mut rgba = vec![0; stride * h as usize];
+        encode_png(self.size.w, self.size.h, &self.rgba()?)
+    }
+
+    pub fn rgba(&self) -> Result<Vec<u8>, EditorError> {
+        let stride = self.size.w as usize * 4;
+        let mut rgba = vec![0; stride * self.size.h as usize];
         for (frame, corner) in self.corners().enumerate() {
             let start = corner.y as usize * stride + corner.x as usize * 4;
             let pixels = self.project.rgba(frame)?;
@@ -45,7 +63,7 @@ impl Sheet<'_> {
                 target[..source.len()].copy_from_slice(source);
             }
         }
-        encode_png(w, h, &rgba)
+        Ok(rgba)
     }
 
     /// Where each frame is, how long it is shown and the named ranges, in the array form of Aseprite. `image` is the file name of the PNG.
@@ -79,12 +97,6 @@ impl Sheet<'_> {
 struct Size {
     w: u32,
     h: u32,
-}
-
-impl Size {
-    const fn fits(self) -> bool {
-        self.w <= LIMITS.sheet_side_px && self.h <= LIMITS.sheet_side_px && self.w * self.h <= LIMITS.sheet_pixels
-    }
 }
 
 #[derive(Clone, Copy, Serialize)]
@@ -137,11 +149,17 @@ struct Tag<'a> {
     direction: &'static str,
 }
 
-fn too_large(refused: &str, fitting: Option<u32>) -> Rejection {
-    let way_out = match fitting {
-        Some(columns) => format!("use {columns} columns or leave the number out"),
-        None => "no number of columns makes it fit; export single frames instead".into(),
-    };
-    let message = format!("{refused}, and a sheet is at most {} pixels on each side and {} in all; {way_out}", LIMITS.sheet_side_px, LIMITS.sheet_pixels);
-    Rejection::new(EditorError::ResourceLimit, message)
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn req_018_every_project_that_can_be_saved_fits_in_a_sheet_without_choosing_columns() {
+        let sizes = || 1..=LIMITS.side_px;
+        for (width, height) in sizes().flat_map(|width| sizes().map(move |height| (width, height))) {
+            let savable = LIMITS.frames.min(LIMITS.json_bytes / (2 * (width * height) as usize));
+            let cells = (LIMITS.sheet_side_px / width) * (LIMITS.sheet_side_px / height);
+            assert!(savable <= cells as usize, "{savable} frames of {width}x{height} have only {cells} cells");
+        }
+    }
 }

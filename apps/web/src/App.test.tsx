@@ -3,6 +3,7 @@ import { crc32, deflateSync } from 'node:zlib';
 
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { IDBFactory, IDBObjectStore } from 'fake-indexeddb';
+import { unzipSync } from 'fflate';
 import { StrictMode } from 'react';
 import { beforeEach, afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
@@ -56,9 +57,9 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  cleanup();
   Reflect.deleteProperty(HTMLDialogElement.prototype, 'showModal');
   Reflect.deleteProperty(HTMLDialogElement.prototype, 'close');
-  cleanup();
   sessionStorage.clear();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -2380,7 +2381,7 @@ describe('REQ-017 playback', () => {
     const available = [...document.querySelectorAll<HTMLButtonElement>('.workspace button')].filter(
       (entry) => !entry.matches(':disabled'),
     );
-    expect(available.map((entry) => entry.textContent)).toEqual(['■ Stop']);
+    expect(available.map((entry) => entry.textContent)).toEqual(['■ Stop', 'Export sheet…']);
     expect(rangeSelect().disabled).toBe(true);
     for (const [key, init] of [
       ['z', { ctrlKey: true }],
@@ -2551,5 +2552,204 @@ describe('REQ-017 playback', () => {
     fireEvent.click(button('walk · 2–3'));
     pressKey('p');
     expect(played()).toBe('Playing 1 / 3');
+  });
+});
+
+function columns() {
+  return screen.getByLabelText<HTMLInputElement>('Columns');
+}
+
+function sheetPreview() {
+  return screen.queryByLabelText<HTMLCanvasElement>('Sheet preview');
+}
+
+function sheetSummary() {
+  return screen.queryByText(/ × .* rows? · /)?.textContent;
+}
+
+async function unzipped(blob: Blob | undefined) {
+  const zip = new Uint8Array((await blob?.arrayBuffer()) ?? []);
+  const { 'sheet.png': png, 'sheet.json': json, ...others } = unzipSync(zip);
+  expect(others).toEqual({});
+  expect(Buffer.from(zip).includes(Buffer.from(png))).toBe(true);
+  const coordinates = JSON.parse(new TextDecoder().decode(json));
+  const picture = core.WasmEditor.importPng('', png).intoEditor();
+  const size = [picture.width(), picture.height()];
+  const cells = coordinates.frames.map(({ frame }: { frame: Record<'x' | 'y' | 'w' | 'h', number> }) =>
+    [...picture.rgba(0, frame.x, frame.y, frame.w, frame.h)].flatMap((value, index) =>
+      index % 4 === 3 && value ? [(index - 3) / 4] : [],
+    ),
+  );
+  picture.free();
+  return { coordinates, size, cells };
+}
+
+describe('REQ-018 Export sheet', () => {
+  it('downloads every frame as a PNG and its coordinates in one ZIP, whatever range is chosen', async () => {
+    const tools = agent();
+    const { canvas, pass } = await openPlayable(3, [{ name: '歩く', first: 1, last: 2 }], [120, 80, 1]);
+    const { names, create } = downloads();
+    for (const [index, column] of [4, 7, 9].entries()) {
+      fireEvent.click(button(`Frame ${index + 1}`));
+      dot(canvas, column);
+    }
+    fireEvent.click(button('Undo'));
+    fireEvent.click(button('歩く · 2–3'));
+    const before = tools.everything();
+    fireEvent.click(button('Export sheet…'));
+    expect(screen.getByRole('dialog').textContent).toContain('3 frames · 32 × 32 px each');
+    expect(screen.getByRole('dialog').textContent).toContain('Walk.zip · PNG + JSON');
+    expect(columns().value).toBe('');
+    fireEvent.change(columns(), { target: { value: '2' } });
+    expect(sheetSummary()).toBe('2 columns × 2 rows · 64 × 64 px');
+    fireEvent.click(button('Export ZIP'));
+    pass(0);
+    await vi.waitFor(() => expect(names).toEqual(['Walk.zip']));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    const { coordinates, size, cells } = await unzipped(create.mock.lastCall?.[0]);
+    expect([size, cells]).toEqual([
+      [64, 64],
+      [[4], [7], []],
+    ]);
+    expect(coordinates.frames.map(({ duration }: { duration: number }) => duration)).toEqual([120, 80, 1]);
+    expect(coordinates.meta).toMatchObject({
+      image: 'sheet.png',
+      size: { w: 64, h: 64 },
+      frameTags: [{ name: '歩く', from: 1, to: 2, direction: 'forward' }],
+    });
+    expect(tools.everything()).toEqual(before);
+    expect([button('Undo'), button('Redo')].map((entry) => entry.matches(':disabled'))).toEqual([false, false]);
+  });
+
+  it('shows the arrangement of each number of columns and the reason of the core for one it refuses', async () => {
+    const { canvas, painted } = await openFrames(3);
+    dot(canvas, 4);
+    const png = vi.spyOn(core.WasmEditor.prototype, 'sheetFiles');
+    fireEvent.click(button('Export sheet…'));
+    for (const [typed, shown, width, height] of [
+      ['', '3 columns × 1 row · 96 × 32 px', 96, 32],
+      ['1', '1 column × 3 rows · 32 × 96 px', 32, 96],
+      ['3', '3 columns × 1 row · 96 × 32 px', 96, 32],
+      [' 2 ', '2 columns × 2 rows · 64 × 64 px', 64, 64],
+      ['  ', '3 columns × 1 row · 96 × 32 px', 96, 32],
+    ] as const) {
+      fireEvent.change(columns(), { target: { value: typed } });
+      const sheet = sheetPreview();
+      expect([sheetSummary(), sheet?.width, sheet?.height, sheet && painted(sheet)]).toEqual([
+        shown,
+        width,
+        height,
+        [4],
+      ]);
+      expect([button('Export ZIP').matches(':disabled'), screen.queryByRole('alert')]).toEqual([false, null]);
+    }
+    for (const typed of ['0', '4', '-1', '1.5', 'two']) {
+      fireEvent.change(columns(), { target: { value: typed } });
+      expect(screen.getByRole('alert').textContent).toContain('from 1 to 3');
+      expect([sheetSummary(), sheetPreview(), button('Export ZIP').matches(':disabled')]).toEqual([
+        undefined,
+        null,
+        true,
+      ]);
+    }
+    expect(png).not.toHaveBeenCalled();
+  });
+
+  it('refuses columns that make the sheet too large, with a number that fits', async () => {
+    await openFrames(130);
+    fireEvent.click(button('Export sheet…'));
+    expect(sheetSummary()).toBe('128 columns × 2 rows · 4096 × 64 px');
+    fireEvent.change(columns(), { target: { value: '129' } });
+    expect(screen.getByRole('alert').textContent).toContain('128 columns');
+    expect(button('Export ZIP')).toHaveProperty('disabled', true);
+  });
+
+  it('shows that it is exporting before the work begins, and cannot be started twice', async () => {
+    const { pass } = await openPlayable(2);
+    const { names } = downloads();
+    const files = vi.spyOn(core.WasmEditor.prototype, 'sheetFiles');
+    fireEvent.click(button('Export sheet…'));
+    fireEvent.click(button('Export ZIP'));
+    expect([button('Exporting…'), columns()].map((entry) => entry.matches(':disabled'))).toEqual([true, true]);
+    fireEvent.click(button('Exporting…'));
+    fireEvent.submit(columns());
+    expect(files).not.toHaveBeenCalled();
+    pass(0);
+    expect(files).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(names).toEqual(['Walk.zip']));
+    expect(files).toHaveBeenCalledTimes(1);
+    fireEvent.click(button('Export sheet…'));
+    expect([columns().value, button('Export ZIP').matches(':disabled')]).toEqual(['', false]);
+  });
+
+  it.each(['Cancel', 'Escape'])('writes nothing on %s, even after exporting was asked for', async (way) => {
+    const { pass, waiting } = await openPlayable(2);
+    const { names } = downloads();
+    const files = vi.spyOn(core.WasmEditor.prototype, 'sheetFiles');
+    for (const isAsked of [false, true]) {
+      fireEvent.click(button('Export sheet…'));
+      fireEvent.change(columns(), { target: { value: '1' } });
+      if (isAsked) fireEvent.click(button('Export ZIP'));
+      if (way === 'Cancel') fireEvent.click(button('Cancel'));
+      else fireEvent(screen.getByRole('dialog'), new Event('cancel', { cancelable: true }));
+      expect([screen.queryByRole('dialog'), waiting.size]).toEqual([null, 0]);
+      pass(0);
+    }
+    fireEvent.click(button('Export sheet…'));
+    fireEvent.click(button('Export ZIP'));
+    pass(0);
+    cleanup();
+    await new Promise((resolve) => setTimeout(resolve));
+    expect([names, files.mock.calls]).toEqual([[], []]);
+  });
+
+  it('keeps the dialog open with the reason when the export fails, and can be tried again', async () => {
+    const { pass } = await openPlayable(2);
+    const { names } = downloads();
+    vi.spyOn(core.WasmEditor.prototype, 'sheetFiles').mockImplementationOnce(() => {
+      throw new Error('no memory');
+    });
+    fireEvent.click(button('Export sheet…'));
+    fireEvent.click(button('Export ZIP'));
+    pass(0);
+    expect((await screen.findByRole('alert')).textContent).toBe('no memory');
+    fireEvent.click(button('Export ZIP'));
+    expect(screen.queryByRole('alert')).toBeNull();
+    pass(0);
+    await vi.waitFor(() => expect(names).toEqual(['Walk.zip']));
+  });
+
+  it('stops playback, settles a floating edit first, and does not open when that fails', async () => {
+    const { canvas, painted, waiting } = await openPlayable(2);
+    fireEvent.click(button('Play'));
+    fireEvent.click(button('Export sheet…'));
+    expect([played(), waiting.size, screen.queryByRole('dialog') !== null]).toEqual([undefined, 0, true]);
+    fireEvent.click(button('Cancel'));
+    dot(canvas, 0);
+    fireEvent.keyDown(document, { key: 'a', ctrlKey: true });
+    fireEvent.click(button('Flip horizontal'));
+    vi.spyOn(core.WasmEditor.prototype, 'commit').mockImplementationOnce(() => {
+      throw new Error('no room');
+    });
+    fireEvent.click(button('Export sheet…'));
+    expect([screen.queryByRole('dialog'), screen.getByRole('alert').textContent]).toEqual([
+      null,
+      expect.stringContaining('no room'),
+    ]);
+    fireEvent.click(button('Export sheet…'));
+    const sheet = sheetPreview();
+    expect(sheet && painted(sheet)).toEqual([31]);
+    fireEvent.click(button('Cancel'));
+    fireEvent.pointerDown(canvas, { button: 0, pointerId: 1, clientX: 15, clientY: 25 });
+    expect(button('Export sheet…')).toHaveProperty('disabled', true);
+  });
+
+  it('says that layers and colors belong to every frame only while there are several', async () => {
+    await openFrames(2);
+    for (const name of ['Layers · all frames', 'Palette · all frames']) {
+      expect(screen.getByRole('group', { name })).toBeDefined();
+    }
+    fireEvent.click(button('Delete frame'));
+    for (const name of ['Layers', 'Palette']) expect(screen.getByRole('group', { name })).toBeDefined();
   });
 });

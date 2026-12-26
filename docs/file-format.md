@@ -176,9 +176,9 @@ MCPは、`--dir` で許可したディレクトリの中の `.chiyogami.json` �
 
 ## シートの配置と座標JSON
 
-配置とPNG・JSONの生成は[core](editor-core.md#シートreq-018)が担い、CLIで使える。画面のZIPと独立MCPからの書き出しは未実装。
+配置とPNG・JSONの生成は[core](editor-core.md#シートreq-018)が担い、画面とCLIで使える。独立MCPからの書き出しは未実装。
 
-指定するのは列数だけで、正の整数かつコマ数以下とする。省略時はコマ数から列数を減らし、幅・高さ・面積が[上限](requirements.md#p4の受入条件と上限)に収まる最初の配置を使う。列数が範囲の外なら `InvalidInput`、指定した配置が収まらないときは勝手に変えずに `ResourceLimit` で拒否し、収まる列数があれば示す。列数を c、各コマの幅と高さを w、h とすると、0から数えた i 番の左上は `((i % c) × w, floor(i / c) × h)`。この配置をPNGとJSONで共用し、末尾の余りは透明にする。
+指定するのは列数だけで、正の整数かつコマ数以下とする。省略時はコマ数から列数を減らし、幅・高さが[上限](requirements.md#p4の受入条件と上限)に収まる最初の配置を使う。列数が範囲の外なら `InvalidInput`、指定した配置が収まらないときは勝手に変えずに `ResourceLimit` で拒否し、収まる列数を示す。保存できる作品なら、列数を省けば必ず収まる。列数を c、各コマの幅と高さを w、h とすると、0から数えた i 番の左上は `((i % c) × w, floor(i / c) × h)`。この配置をPNGとJSONで共用し、末尾の余りは透明にする。
 
 [AsepriteのJSON配列形式](https://www.aseprite.org/docs/cli/)に合わせる。[Phaserの読込処理](https://raw.githubusercontent.com/phaserjs/phaser/v3.90.0/src/animations/AnimationManager.js)に合わせ、各要素の `filename` は通し番号の文字列にする。次は1コマ分の例。
 
@@ -191,7 +191,7 @@ MCPは、`--dir` で許可したディレクトリの中の `.chiyogami.json` �
 }
 ```
 
-`duration` はミリ秒、`meta.image` は同じ場所のPNGのファイル名。名前付き範囲は `frameTags` に `{"name":"down","from":0,"to":3,"direction":"forward"}` の形で入れる。両端のIDを出力時の番号に変換する。Phaser 4.3.0の `load.aseprite` と `createFromAseprite` で、32コマ・8範囲の歩行素材の位置、範囲、表示時間が合うことを確かめた（2026-12-26）。画面のZIPには `sheet.png` と `sheet.json` を入れる。
+`duration` はミリ秒、`meta.image` は同じ場所のPNGのファイル名。名前付き範囲は `frameTags` に `{"name":"down","from":0,"to":3,"direction":"forward"}` の形で入れる。両端のIDを出力時の番号に変換する。Phaser 4.3.0の `load.aseprite` と `createFromAseprite` で、32コマ・8範囲の歩行素材の位置、範囲、表示時間が合うことを確かめた（2026-12-26）。画面は `sheet.png` と `sheet.json` を入れたZIPを、[ほかのダウンロード](#webでの読み書き)と同じ決め方の名前に `.zip` を付けて渡す。`meta.image` は `sheet.png`。同じ列数なら、PNGはCLIの出力と1バイトも違わず、JSONは `meta.image` だけが違う。PNGは圧縮済みなので、ZIPの中では圧縮しない。
 
 ## CLIとMCPのシート保存
 

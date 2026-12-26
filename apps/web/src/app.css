@@ -99,6 +99,9 @@ legend {
   padding: 6px 0;
   font-weight: 600;
 }
+legend small {
+  font-weight: normal;
+}
 aside label {
   display: flex;
   align-items: center;
@@ -242,14 +245,18 @@ canvas {
 .frame-list ~ .count {
   order: 1;
 }
+.count {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
 .playback {
   display: flex;
   align-items: center;
   gap: 8px;
   min-width: 0;
 }
-.frames > button,
-.frames > :not(dialog) button {
+.frames button:not(dialog button) {
   padding: 5px 8px;
 }
 .play,
@@ -510,7 +517,7 @@ dialog button {
 dialog form {
   display: contents;
 }
-dialog.range {
+dialog.wide {
   box-sizing: border-box;
   width: 440px;
   font-size: 14px;
@@ -524,19 +531,35 @@ dialog.range {
   box-sizing: border-box;
   width: 100%;
 }
-.range-actions {
+.dialog-actions {
   display: flex;
+  align-items: center;
   justify-content: flex-end;
 }
-.range-actions > :first-child:not(:nth-last-child(2)) {
+.dialog-actions > button {
+  flex: none;
+}
+.dialog-actions > :first-child:not(:nth-last-child(2)) {
   margin-right: auto;
 }
-.range-actions > :last-child {
+.dialog-actions > :last-child {
   margin: 0;
   background: #1d3557;
   color: white;
 }
+.dialog-actions > :disabled {
+  opacity: 0.5;
+}
 dialog [role='alert'] {
   position: static;
   transform: none;
+}
+dialog.wide:has(.sheet-preview) {
+  width: 490px;
+}
+.sheet-preview {
+  display: grid;
+  grid-template-rows: 160px 1lh;
+  place-items: center start;
+  gap: 16px;
 }
