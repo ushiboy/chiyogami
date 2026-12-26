@@ -52,7 +52,7 @@ button:disabled {
   cursor: default;
 }
 button[aria-pressed='true'],
-.frames .stop {
+.playing .play {
   background: #1d3557;
   color: white;
 }
@@ -259,17 +259,16 @@ canvas {
 .frames button:not(dialog button) {
   padding: 5px 8px;
 }
-.play,
-.stop {
+.play {
   min-width: 62px;
 }
-.workspace:has(.stop) > aside {
+.playing > aside {
   opacity: 0.53;
 }
-.frames:has(.stop) > :is(button, form) {
+.playing > .frames > :is(button, form) {
   visibility: hidden;
 }
-.playback:has(.stop) > button:not(.stop) {
+.playing .playback > button:not(.play) {
   visibility: hidden;
   order: 1;
 }

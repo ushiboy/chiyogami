@@ -642,7 +642,7 @@ export function Workspace({ onRevision, editor, prepare, onError }: Props) {
   const placement = { width: size.width * view.zoom, height: size.height * view.zoom, left: view.x, top: view.y };
   return (
     <div
-      className="workspace"
+      className={isPlaying ? 'workspace playing' : 'workspace'}
       onClickCapture={(event) => {
         if (event.detail > 0 && event.target instanceof Element && event.target.closest('button')) {
           viewport.current?.focus({ preventScroll: true });
@@ -827,7 +827,7 @@ export function Workspace({ onRevision, editor, prepare, onError }: Props) {
               >
                 ◀
               </button>
-              <button className={isPlaying ? 'stop' : 'play'} disabled={isDrawing} onClick={isPlaying ? stop : play}>
+              <button className="play" disabled={isDrawing} onClick={isPlaying ? stop : play}>
                 {isPlaying ? (
                   <>
                     <span aria-hidden="true">■</span> Stop
