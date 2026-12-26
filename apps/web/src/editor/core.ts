@@ -47,18 +47,9 @@ export function snapshot(editor: WasmEditor) {
   };
 }
 
-export function paint(
-  canvas: HTMLCanvasElement | null,
-  editor: WasmEditor,
-  frame: number,
-  x: number,
-  y: number,
-  width: number,
-  height: number,
-) {
+export function paint(canvas: HTMLCanvasElement | null, pixels: Uint8Array, x: number, y: number, width: number) {
   const context = canvas?.getContext('2d');
   if (!context) throw new Error('Canvas rendering is unavailable');
-  const pixels = editor.rgba(frame, x, y, width, height);
   const data =
     pixels.buffer instanceof ArrayBuffer
       ? new Uint8ClampedArray(pixels.buffer, pixels.byteOffset, pixels.length)

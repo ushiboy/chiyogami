@@ -198,7 +198,7 @@ async fn req_028_a_file_that_cannot_be_opened_keeps_the_open_project() {
     draw(&client, 0).await;
     let at = |name: &str| folder.path().join(format!("{name}.chiyogami.json"));
     fs::write(at("broken"), "{").expect("write");
-    fs::write(at("newer"), r#"{"schema_version":3}"#).expect("write");
+    fs::write(at("newer"), r#"{"schema_version":4}"#).expect("write");
     fs::write(at("large"), vec![b' '; LIMIT + 1]).expect("write");
     fs::create_dir(at("folder")).expect("a folder");
     for (name, error) in

@@ -1,11 +1,12 @@
 use editor_core::Project;
 use serde_json::Value;
 
-const IDS: [(&str, &str); 7] = [
+const IDS: [(&str, &str); 8] = [
     ("project-1", "7ef25b72-e430-4777-b083-a3eceed53a96"),
     ("palette-1", "ab7f0e7a-8cab-4bc0-8e64-9aa9cfd81fd1"),
     ("image-1", "9de102c3-2d79-4e06-b13a-18b7d412f71c"),
     ("frame-1", "8ae226ed-b6a8-4695-adfa-cba293d36485"),
+    ("frame-2", "b1f7c0de-52a4-4f0e-9a3c-6d2e8f417a90"),
     ("layer-1", "e3a8447a-d4c1-4dbb-bd57-2d0acce10ac4"),
     ("layer-2", "84a3ed87-a6c9-4b91-991f-aa967e1946c8"),
     ("layer-9", "45ec890c-788e-4a34-bfa7-7bd9ac8cd36b"),

@@ -40,7 +40,7 @@ P3で、CLI、MCPの独立編集、ページの読み取り、接続中の拒否
 
 ### 引数の形
 
-- `frame` は `get_project` の `frames` にあるコマのUUID。1コマなら省略できる。複数あるときの省略は `InvalidInput`、存在しないIDは `InvalidReference` とし、正しいIDの調べ方を返す。画面の選択には依存しない。層と色の編集は全コマに効く。現在のJSON v2は1コマだけを保存する。
+- `frame` は `get_project` の `frames` にあるコマのUUID。1コマなら省略できる。複数あるときの省略は `InvalidInput`、存在しないIDは `InvalidReference` とし、正しいIDの調べ方を返す。画面の選択には依存しない。層と色の編集は全コマに効く。
 - 層はID（`7c9e6679-7425-40de-944b-e07fc1f90ae7` のようなUUID）で指定する。順序が変わっても対象がずれない。
 - 点は `[x, y]` で、左上の画素を `[0, 0]` とし、xは右、yは下へ増える。色は[ファイル](file-format.md)と同じ `#RRGGBBAA`、描画色はパレット番号とする。
 - `rows` は1行を1つの文字列とし、1画素を16進2桁の番号で表す。`00` は消去、`..` はその画素を変えない。行の長さはすべて同じにする。`get_pixels` も同じ形で返す（`..` は使わない）。
@@ -52,7 +52,7 @@ P3で、CLI、MCPの独立編集、ページの読み取り、接続中の拒否
 
 ### 操作の定義は1つ
 
-`set_pixels` から `add_color` までの10種類は、coreの1つの型 [`Operation`](editor-core.md#jsonの操作req-012015)（実装済み）で定義する。MCPのツールの名前・説明・引数の定義は、この型と型に付けた英語の説明から起動時に生成し、共通の `expected_revision` と、1回の呼び出しが最大で1回のUndoになることの説明だけを足す。`tools/list` のツール配列は空白なしのJSONで19,910バイト。最も大きい定義は `copy_region` の2,173バイトで、Codex CLIが削る5,000バイトに届かない（2026-12-26）。CLIのパッチも同じ型を読む。
+`set_pixels` から `add_color` までの10種類は、coreの1つの型 [`Operation`](editor-core.md#jsonの操作req-012015)（実装済み）で定義する。MCPのツールの名前・説明・引数の定義は、この型と型に付けた英語の説明から起動時に生成し、共通の `expected_revision` と、1回の呼び出しが最大で1回のUndoになることの説明だけを足す。`tools/list` のツール配列は空白なしのJSONで19,962バイト。最も大きい定義は `copy_region` の2,173バイトで、Codex CLIが削る5,000バイトに届かない（2026-12-26）。CLIのパッチも同じ型を読む。
 
 読み取り3つの名前・説明・引数の定義は、coreの1つのJSON（`crates/editor-core/src/read_tools.json`、実装済み）とする。MCPはそのまま使い、ページはWasmの `readTools()` から受け取るため、TypeScriptに同じ定義を書かない。引数を解釈する型 [`Read`](editor-core.md#作品の読み取りreq-016) とJSONが一致することはcoreのテストで確かめる。
 
@@ -70,7 +70,7 @@ revisionは `7f3a91c2-12` のような1つの文字列とし、作品を作成�
 
 | ツール | 成功の結果 |
 |---|---|
-| `get_project`、`create_project`、`open_project` | revision、保存先 `path`（`--dir` からの相対パス。まだなければnull）、未保存の有無 `unsaved_changes`、名前、寸法、パレット、下から順の層、コマ順の `frames`（各コマの `id`）、Undo・Redoの可否 |
+| `get_project`、`create_project`、`open_project` | revision、保存先 `path`（`--dir` からの相対パス。まだなければnull）、未保存の有無 `unsaved_changes`、名前、寸法、パレット、下から順の層、コマ順の `frames`（各コマの `id` と `duration_ms`）、[名前付き範囲](data-model.md#コマと範囲req-017)の `ranges`（`name` と両端のコマのID `from`・`to`）、Undo・Redoの可否 |
 | `get_pixels` | revisionと `rows` |
 | `preview_image` | PNG画像と、revision・範囲・倍率 |
 | 編集、`undo`、`redo` | revisionとUndo・Redoの可否。[coreの適用結果](editor-core.md#p1の編集単位req-001003005027)に追加があれば、`add_layer` は新しい層のID `layer_id`、`add_color` は新しい番号 `color_index` も返す |
@@ -172,7 +172,7 @@ chiyogami export   <PROJECT> [--frame UUID] --output <FILE.png> [--force]
 - 標準出力に書けなければ（パイプの相手が先に閉じた場合など）、理由を標準エラーに出して1で終わる。呼び出し側に結果が届いていないため。`apply` と `export` の出力ファイルは、このとき既に書かれている。
 - 作品名やパスに含まれる制御文字（C0、DEL、C1）は、標準出力でも標準エラーでも `\u001b` の形で書く。端末でそのまま表示しても、文字の消去やタイトルの変更などの命令として働かないようにするため。JSONとしての値は変わらない。
 - 既存の出力先は `--force` がなければ拒否する。入力と同じファイルでも同じ。書き方は[保存の規則](file-format.md#mcpとcliの保存)に従う。
-- `validate` は作品の名前、寸法、パレット、下から順の層、コマ順の `frames` を返す。`get_project` と同じcoreの型 [`ProjectSummary`](editor-core.md#作品の要約req-015) を使う。
+- `validate` は作品の名前、寸法、パレット、下から順の層、コマ順の `frames`、`ranges` を返す。`get_project` と同じcoreの型 [`ProjectSummary`](editor-core.md#作品の要約req-015) を使う。
 - `export` の `--frame` には `validate` が返したコマのIDを指定する。省略の規則は[ツール](#引数の形)と同じ。
 - 触れる場所は呼び出した人の権限に従い、`--dir` は設けない。P3でのPNGの書き出しはCLIだけ。P4で独立MCPにもシートの書き出しを加える。
 
@@ -188,7 +188,7 @@ chiyogami export   <PROJECT> [--frame UUID] --output <FILE.png> [--force]
 
 ## P4のコマとシート（未実装）
 
-作品の要約では `frames` の各項目に `duration_ms` を加え、作品に[名前付き範囲](data-model.md#p4のコマと範囲未実装)の `ranges` を加える。画像が複数になったときに初めて画像ごとの情報を `images` にまとめる。
+作品の要約では、画像が複数になったときに初めて画像ごとの情報を `images` にまとめる。
 
 `preview_image` だけは `"frame":"all"` で全コマを指定できる。同じ矩形を切り出して[シートの配置](file-format.md#シートの配置と座標json)で折り返し、各コマのID、位置、表示時間と、市松模様を敷いた一覧画像を返す。[プレビューの上限](requirements.md#p3の受入条件と上限)に入らなければ範囲を狭めるかコマを選ぶよう促す。
 

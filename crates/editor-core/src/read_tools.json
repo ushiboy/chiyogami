@@ -1,7 +1,7 @@
 [
   {
     "name": "get_project",
-    "description": "Read the open project: revision, name, size, palette, layers from bottom to top, frames, and whether undo and redo are possible. Call it first, and again when a revision is refused.",
+    "description": "Read the open project: revision, name, size, palette, layers from bottom to top, frames in playing order with durations, named frame ranges, and whether undo and redo are possible. Call it first, and again when a revision is refused.",
     "annotations": { "readOnlyHint": true, "openWorldHint": false, "untrustedContentHint": true },
     "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false }
   },

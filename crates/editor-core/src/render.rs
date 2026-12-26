@@ -11,6 +11,11 @@ impl Project {
         Ok(self.image.visible_cels(frame)?.rev().map(|(_, pixels)| pixels[position]).find(|&index| self.colors()[usize::from(index)][3] != 0).unwrap_or(0))
     }
 
+    /// The whole frame as committed, without the preview that [`crate::Editor::rgba`] draws over it.
+    pub fn rgba(&self, frame: usize) -> Result<Vec<u8>, EditorError> {
+        self.composite_rect(frame, self.rect(), None)
+    }
+
     pub(crate) fn composite_rect(&self, frame: usize, rect: Rect, preview: Option<&Preview>) -> Result<Vec<u8>, EditorError> {
         let mut rgba = vec![[0; 4]; rect.area(self)?];
         for (order, (index, layer)) in self.image.visible_cels(frame)?.enumerate() {

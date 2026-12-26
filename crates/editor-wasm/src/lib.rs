@@ -263,6 +263,11 @@ impl WasmEditor {
     pub fn rgba(&self, frame: f64, x: f64, y: f64, width: f64, height: f64) -> Result<Vec<u8>, Error> {
         self.editor.rgba(integer(frame)?, rect(x, y, width, height)?).map_err(error)
     }
+
+    #[wasm_bindgen(js_name=frameRgba)]
+    pub fn frame_rgba(&self, frame: f64) -> Result<Vec<u8>, Error> {
+        self.editor.project().rgba(integer(frame)?).map_err(error)
+    }
 }
 
 impl From<Project> for WasmEditor {

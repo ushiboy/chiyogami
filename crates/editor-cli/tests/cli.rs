@@ -90,7 +90,8 @@ fn req_015_validate_prints_the_project_as_json() {
         success(&output),
         json!({
             "name": "Hero", "width": 2, "height": 1, "palette": ["#00000000", "#1D2B53FF"],
-            "frames": [{"id": known_ids("frame-1")}],
+            "frames": [{"id": known_ids("frame-1"), "duration_ms": 100}],
+            "ranges": [],
             "layers": [{"id": known_ids("layer-1"), "name": "Layer 1", "visible": true, "locked": false}]
         }),
         "the summary"

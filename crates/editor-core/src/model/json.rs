@@ -4,10 +4,11 @@ use serde::{
     Deserialize, Deserializer, Serialize,
     de::{IgnoredAny, MapAccess, SeqAccess, Visitor, value::MapAccessDeserializer},
 };
+use serde_json::ser::{CompactFormatter, Formatter, Serializer};
 
 use super::{EditorError, Image, LIMITS, Palette, Project, ProjectId};
 
-const SCHEMA_VERSION: i128 = 2;
+pub(super) const SCHEMA_VERSION: i128 = 3;
 
 #[derive(Deserialize)]
 struct Version {
@@ -45,21 +46,38 @@ impl Project {
         let mut image = document.image.into_owned();
         let palette = document.palette.into_owned();
         super::validate_project(&document.name, &palette.colors)?;
-        if image.layers.len() > LIMITS.layers || image.frames.iter().any(|frame| frame.cels.len() > LIMITS.layers) {
+        if image.layers.len() > LIMITS.layers
+            || image.frames.len() > LIMITS.frames
+            || image.ranges.len() > LIMITS.ranges
+            || image.frames.iter().any(|frame| frame.cels.len() > LIMITS.layers)
+        {
             return Err(EditorError::ResourceLimit);
         }
-        if image.layers.is_empty() || image.frames.iter().any(|frame| frame.cels.len() != image.layers.len()) {
+        if image.layers.is_empty()
+            || image.frames.is_empty()
+            || image.frames.iter().any(|frame| frame.cels.len() != image.layers.len())
+            || has_repeats(image.layers.iter().map(|layer| layer.id))
+            || has_repeats(image.frames.iter().map(|frame| frame.id))
+            || has_repeats(image.ranges.iter().map(|range| &range.name))
+        {
             return Err(EditorError::InvalidJson);
         }
         if image.palette_id != palette.id {
             return Err(EditorError::InvalidReference);
         }
-        for i in 0..image.layers.len() {
-            let layer = &image.layers[i];
-            super::Layer::validate_name(&layer.name).map_err(|error| if error == EditorError::InvalidLayerName { EditorError::InvalidJson } else { error })?;
-            if image.layers[..i].iter().any(|other| other.id == layer.id) {
-                return Err(EditorError::InvalidJson);
+        if image.frames.iter().any(|frame| !LIMITS.duration_ms.contains(&frame.duration_ms)) {
+            return Err(EditorError::InvalidInput);
+        }
+        for name in image.layers.iter().map(|layer| &layer.name).chain(image.ranges.iter().map(|range| &range.name)) {
+            super::Layer::validate_name(name).map_err(|error| if error == EditorError::InvalidLayerName { EditorError::InvalidJson } else { error })?;
+        }
+        let position = |id| image.frames.iter().position(|frame| frame.id == id).ok_or(EditorError::InvalidReference);
+        for range in &image.ranges {
+            if position(range.from)? > position(range.to)? {
+                return Err(EditorError::InvalidReference);
             }
+        }
+        for (i, layer) in image.layers.iter().enumerate() {
             for frame in &mut image.frames {
                 let offset = frame.cels[i..].iter().position(|cel| cel.layer_id == layer.id).ok_or(EditorError::InvalidReference)?;
                 frame.cels.swap(i, i + offset);
@@ -101,8 +119,63 @@ impl Project {
             palette: Cow::Borrowed(&self.palette),
             image: Cow::Borrowed(&self.image),
         };
-        serde_json::to_writer(JsonWriter { output, remaining }, &document).map_err(|_| EditorError::ResourceLimit)
+        let lines = FrameLines { is_key: false, is_frames: false, arrays: Vec::new() };
+        document.serialize(&mut Serializer::with_formatter(JsonWriter { output, remaining }, lines)).map_err(|_| EditorError::ResourceLimit)
     }
+}
+
+struct FrameLines {
+    is_key: bool,
+    is_frames: bool,
+    arrays: Vec<bool>,
+}
+
+impl Formatter for FrameLines {
+    fn begin_object_key<W: io::Write + ?Sized>(&mut self, writer: &mut W, first: bool) -> io::Result<()> {
+        self.is_key = true;
+        CompactFormatter.begin_object_key(writer, first)
+    }
+
+    fn end_object_key<W: io::Write + ?Sized>(&mut self, _: &mut W) -> io::Result<()> {
+        self.is_key = false;
+        Ok(())
+    }
+
+    fn write_string_fragment<W: io::Write + ?Sized>(&mut self, writer: &mut W, fragment: &str) -> io::Result<()> {
+        if self.is_key {
+            self.is_frames = fragment == "frames";
+        }
+        CompactFormatter.write_string_fragment(writer, fragment)
+    }
+
+    fn begin_array<W: io::Write + ?Sized>(&mut self, writer: &mut W) -> io::Result<()> {
+        self.arrays.push(self.is_frames);
+        CompactFormatter.begin_array(writer)
+    }
+
+    fn begin_array_value<W: io::Write + ?Sized>(&mut self, writer: &mut W, first: bool) -> io::Result<()> {
+        CompactFormatter.begin_array_value(writer, first)?;
+        if self.arrays.last() == Some(&true) {
+            writer.write_all(b"\n")?;
+        }
+        Ok(())
+    }
+
+    fn end_array<W: io::Write + ?Sized>(&mut self, writer: &mut W) -> io::Result<()> {
+        if self.arrays.pop() == Some(true) {
+            writer.write_all(b"\n")?;
+        }
+        CompactFormatter.end_array(writer)
+    }
+}
+
+fn has_repeats<T: PartialEq>(mut values: impl Iterator<Item = T> + Clone) -> bool {
+    while let Some(value) = values.next() {
+        if values.clone().any(|other| other == value) {
+            return true;
+        }
+    }
+    false
 }
 
 struct JsonWriter<W> {
@@ -145,8 +218,8 @@ impl<'de, T: Deserialize<'de>> Visitor<'de> for Object<PhantomData<T>> {
     }
 }
 
-pub(super) fn layer_entries<'de, D: Deserializer<'de>, T: Deserialize<'de>>(deserializer: D) -> Result<Vec<T>, D::Error> {
-    deserializer.deserialize_seq(Entries::<Object<T>>(LIMITS.layers, PhantomData)).map(|entries| entries.into_iter().map(|Object(value)| value).collect())
+pub(super) fn entries<'de, const LIMIT: usize, D: Deserializer<'de>, T: Deserialize<'de>>(deserializer: D) -> Result<Vec<T>, D::Error> {
+    deserializer.deserialize_seq(Entries::<Object<T>>(LIMIT, PhantomData)).map(|entries| entries.into_iter().map(|Object(value)| value).collect())
 }
 
 pub(crate) struct Entries<T>(pub(crate) usize, pub(crate) PhantomData<T>);
@@ -228,10 +301,6 @@ pub(crate) mod colors {
     }
 }
 
-pub(super) fn frames<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<super::Frame>, D::Error> {
-    one::deserialize(deserializer).map(|frame| vec![frame])
-}
-
 pub(super) mod one {
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
@@ -247,7 +316,7 @@ pub(super) mod one {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{Cel, EditorError, LIMITS, Palette, Project};
+    use super::super::{Cel, EditorError, Frame, FrameId, FrameRange, LIMITS, Palette, Project};
 
     #[test]
     fn req_027_decoding_keeps_one_extra_entry_to_detect_oversized_palettes_and_pixels() {
@@ -274,6 +343,13 @@ mod tests {
             layer.name = names[number % names.len()].into();
             layer.locked = number % 3 == 0;
             project.image.insert(number - 1, (layer, cels));
+        }
+        let first = project.image.frames[0].clone();
+        for duration_ms in [1, 99, 100, 9_999, 60_000] {
+            project.image.frames.push(Frame { id: FrameId(uuid::Uuid::new_v4()), duration_ms, ..first.clone() });
+        }
+        for name in names {
+            project.image.ranges.push(FrameRange { name: name.into(), from: first.id, to: project.image.frames[3].id });
         }
         let room = LIMITS.json_bytes - project.to_json().expect("measure").len();
         let name = project.name.clone();

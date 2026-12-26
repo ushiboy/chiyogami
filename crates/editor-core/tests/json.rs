@@ -7,7 +7,7 @@ use editor_core::{CelPosition, Command, Edit, Editor, EditorError, LayerEdit, Pr
 use ids::{known_ids, known_project};
 use serde_json::{Value, json};
 
-const IDS_BEFORE_UUIDS: [&str; 5] = ["project-1", "palette-1", "image-1", "frame-1", "layer-1"];
+const IDS_BEFORE_UUIDS: [&str; 6] = ["project-1", "palette-1", "image-1", "frame-1", "frame-2", "layer-1"];
 
 fn documented_example() -> &'static str {
     let block = include_str!("../../../docs/file-format.md").split("```json\n").nth(1).expect("the JSON example");
@@ -25,24 +25,29 @@ fn modified(path: &str, value: Value) -> String {
 }
 
 #[test]
-fn req_006_the_documented_json_v2_example_round_trips_without_losing_data() {
+fn req_006_the_documented_json_v3_example_round_trips_without_losing_data() {
     let project = Project::from_json(documented_example()).expect("load the documented example");
     assert_eq!(project.pixels(CelPosition::FIRST).expect("first layer"), [2, 0, 1, 1, 2, 0], "the example's row-major indices");
     assert_eq!(project.colors(), [[0; 4], [51, 68, 85, 255], [170, 187, 204, 128]], "all RGBA bytes");
     let json = project.to_json().expect("save the example");
     let compact = known_ids(concat!(
-        r#"{"schema_version":2,"id":"project-1","name":"星","#,
+        r#"{"schema_version":3,"id":"project-1","name":"星","#,
         r##""palettes":[{"id":"palette-1","colors":["#00000000","#334455FF","#AABBCC80"]}],"##,
         r#""images":[{"id":"image-1","width":3,"height":2,"palette_id":"palette-1","layers":[{"id":"layer-1","name":"Layer 1","visible":true,"locked":false}],"#,
-        r#""frames":[{"id":"frame-1","cels":[{"layer_id":"layer-1","pixels":"020001010200"}]}]}]}"#,
+        "\"frames\":[\n",
+        r#"{"id":"frame-1","duration_ms":120,"cels":[{"layer_id":"layer-1","pixels":"020001010200"}]},"#,
+        "\n",
+        r#"{"id":"frame-2","duration_ms":80,"cels":[{"layer_id":"layer-1","pixels":"000200010102"}]}"#,
+        "\n",
+        r#"],"ranges":[{"name":"twinkle","from":"frame-1","to":"frame-2"}]}]}"#,
     ));
-    assert_eq!(json, compact, "the documented order and compact encoding are stable");
+    assert_eq!(json, compact, "the documented order is stable and only the frames start new lines");
     assert_eq!(parse(&json), parse(documented_example()), "every field agrees with the published format");
     assert_eq!(Project::from_json(&json).expect("load again"), project, "the entire project survives");
 }
 
 #[test]
-fn req_006_rejects_blank_layer_names_in_v2() {
+fn req_006_rejects_blank_layer_names() {
     for name in ["", " \t　"] {
         let json = modified("/images/0/layers/0/name", json!(name));
         assert_eq!(Project::from_json(&json), Err(EditorError::InvalidJson), "a layer name needs non-whitespace text");
@@ -58,24 +63,25 @@ fn json_colors_require_a_hash_and_exactly_eight_hex_digits() {
 }
 
 #[test]
-fn req_006_rejects_version_one_and_other_unsupported_schema_versions() {
-    for version in [0, 1, 3, 99_999_999_999_i128, i128::from(u64::MAX), -1] {
+fn req_006_rejects_every_schema_version_but_three_and_names_the_one_it_reads() {
+    for version in [0, 1, 2, 4, 99_999_999_999_i128, i128::from(u64::MAX), -1] {
         let json = modified("/schema_version", json!(version));
         assert_eq!(Project::from_json(&json), Err(EditorError::UnsupportedFormat), "version {version} is unsupported");
     }
+    assert!(EditorError::UnsupportedFormat.to_string().contains("schema_version 3"), "the user learns why an older file is refused");
 }
 
 #[test]
 fn a_new_schema_version_takes_precedence_over_unknown_fields() {
     let mut document = parse(documented_example());
-    document["schema_version"] = json!(3);
+    document["schema_version"] = json!(4);
     document["new_field"] = json!(true);
-    assert_eq!(Project::from_json(document.to_string()), Err(EditorError::UnsupportedFormat), "v3 need not conform to v2");
+    assert_eq!(Project::from_json(document.to_string()), Err(EditorError::UnsupportedFormat), "a later version need not conform to this one");
 }
 
 #[test]
 fn loading_json_rejects_unknown_fields_at_every_level() {
-    for path in ["", "/palettes/0", "/images/0", "/images/0/layers/0", "/images/0/frames/0", "/images/0/frames/0/cels/0"] {
+    for path in ["", "/palettes/0", "/images/0", "/images/0/layers/0", "/images/0/frames/0", "/images/0/frames/0/cels/0", "/images/0/ranges/0"] {
         let mut document = parse(documented_example());
         document.pointer_mut(path).expect("an object in the example")["unexpected"] = json!(0);
         assert_eq!(Project::from_json(document.to_string()), Err(EditorError::InvalidJson), "unexpected field at {path}");
@@ -150,7 +156,7 @@ fn oversized_json_is_rejected_before_parsing() {
 #[test]
 fn json_objects_cannot_be_replaced_by_positional_arrays() {
     let document = parse(documented_example());
-    let array = json!([2, document["id"], "星", document["palettes"], document["images"]]);
+    let array = json!([3, document["id"], "星", document["palettes"], document["images"]]);
     assert_eq!(Project::from_json(array.to_string()), Err(EditorError::InvalidJson), "project keys are mandatory");
     let layer = modified("/images/0/layers/0", json!([known_ids("layer-1"), "Layer 1", true, false]));
     assert_eq!(Project::from_json(&layer), Err(EditorError::InvalidJson), "nested objects also require keys");
@@ -159,14 +165,10 @@ fn json_objects_cannot_be_replaced_by_positional_arrays() {
 #[test]
 fn loading_json_rejects_duplicate_ids_and_missing_or_extra_objects() {
     let document = parse(documented_example());
-    let frame = &document["images"][0]["frames"][0];
-    let mut second = frame.clone();
-    second["id"] = json!("68edd8b2-dadf-435c-87d8-007a99835d93");
-    assert_eq!(Project::from_json(modified("/images/0/frames", json!([frame, second]))), Err(EditorError::InvalidJson), "v2 requires one frame");
     for path in ["/palettes", "/images", "/images/0/layers", "/images/0/frames", "/images/0/frames/0/cels"] {
         let entry = &document.pointer(path).expect("a collection")[0];
         for invalid in [json!([]), json!([entry, entry])] {
-            assert_eq!(Project::from_json(modified(path, invalid)), Err(EditorError::InvalidJson), "{path} requires exactly one entry");
+            assert_eq!(Project::from_json(modified(path, invalid)), Err(EditorError::InvalidJson), "{path} is refused empty and with a repeated entry");
         }
     }
 }
@@ -221,6 +223,8 @@ fn req_006_refuses_ids_that_are_not_uuids() {
         "/images/0/layers/0/id",
         "/images/0/frames/0/id",
         "/images/0/frames/0/cels/0/layer_id",
+        "/images/0/ranges/0/from",
+        "/images/0/ranges/0/to",
     ] {
         for id in [json!("layer-1"), json!(""), json!("x".repeat(3_000_000)), json!(1)] {
             assert_eq!(Project::from_json(modified(path, id)), Err(EditorError::InvalidJson), "{path}");
@@ -231,10 +235,10 @@ fn req_006_refuses_ids_that_are_not_uuids() {
 }
 
 #[test]
-fn req_006_json_v2_requires_one_integer_schema_version() {
+fn req_006_json_v3_requires_one_integer_schema_version() {
     for text in [
-        documented_example().replace("\"schema_version\": 2,", ""),
-        documented_example().replace("\"schema_version\": 2,", "\"schema_version\": 2, \"schema_version\": 2,"),
+        documented_example().replace("\"schema_version\": 3,", ""),
+        documented_example().replace("\"schema_version\": 3,", "\"schema_version\": 3, \"schema_version\": 3,"),
         modified("/schema_version", json!("1")),
         modified("/schema_version", json!(1.0)),
     ] {
@@ -296,24 +300,26 @@ fn req_010_pairs_each_layer_with_its_cel_by_id_instead_of_array_position() {
     let mut doc = parse(documented_example());
     let image = &mut doc["images"][0];
     image["layers"].as_array_mut().expect("layers").push(json!({"id":known_ids("layer-2"),"name":"Layer 1","visible":false,"locked":true}));
-    let cels = image["frames"][0]["cels"].as_array_mut().expect("cels");
-    cels.push(json!({"layer_id":known_ids("layer-2"),"pixels":"010101010101"}));
+    for (frame, pixels) in ["010101010101", "020202020202"].into_iter().enumerate() {
+        let cels = image["frames"][frame]["cels"].as_array_mut().expect("cels");
+        cels.push(json!({"layer_id":known_ids("layer-2"),"pixels":pixels}));
+    }
     let expected = doc.clone();
-    doc["images"][0]["frames"][0]["cels"].as_array_mut().expect("cels").reverse();
+    doc["images"][0]["frames"][1]["cels"].as_array_mut().expect("cels").reverse();
     let project = Project::from_json(doc.to_string()).expect("out-of-order cels");
     assert_eq!(parse(&project.to_json().expect("save")), expected, "cel order follows layers");
     for (path, value, error) in [
         ("/images/0/layers/1/id", json!(known_ids("layer-1")), EditorError::InvalidJson),
-        ("/images/0/frames/0/cels/1/layer_id", json!(known_ids("layer-2")), EditorError::InvalidReference),
-        ("/images/0/frames/0/cels/0/layer_id", json!(known_ids("layer-9")), EditorError::InvalidReference),
-        ("/images/0/frames/0/cels/0/pixels", json!("00"), EditorError::InvalidDimensions),
-        ("/images/0/frames/0/cels/0/pixels", json!("000000000003"), EditorError::IndexOutsidePalette),
+        ("/images/0/frames/1/cels/1/layer_id", json!(known_ids("layer-2")), EditorError::InvalidReference),
+        ("/images/0/frames/1/cels/0/layer_id", json!(known_ids("layer-9")), EditorError::InvalidReference),
+        ("/images/0/frames/1/cels/0/pixels", json!("00"), EditorError::InvalidDimensions),
+        ("/images/0/frames/1/cels/0/pixels", json!("000000000003"), EditorError::IndexOutsidePalette),
     ] {
         let mut invalid = doc.clone();
         *invalid.pointer_mut(path).expect("existing field") = value;
         assert_eq!(Project::from_json(invalid.to_string()), Err(error), "bad {path}");
     }
-    for path in ["/images/0/layers", "/images/0/frames/0/cels"] {
+    for path in ["/images/0/layers", "/images/0/frames/1/cels"] {
         let mut invalid = doc.clone();
         invalid.pointer_mut(path).expect("array").as_array_mut().expect("list").pop();
         assert_eq!(Project::from_json(invalid.to_string()), Err(EditorError::InvalidJson), "unpaired {path}");
@@ -326,7 +332,7 @@ fn req_010_pairs_each_layer_with_its_cel_by_id_instead_of_array_position() {
 fn req_006_json_bytes_are_checked_for_size_then_utf8_then_version() {
     let old = modified("/schema_version", json!(1));
     let broken = [old.as_bytes(), b"\xFF"].concat();
-    let unread = documented_example().replacen("\"schema_version\": 2,", "\"schema_version\": 1, \"note\": \"?\",", 1).into_bytes();
+    let unread = documented_example().replacen("\"schema_version\": 3,", "\"schema_version\": 1, \"note\": \"?\",", 1).into_bytes();
     let unread: Vec<u8> = unread.into_iter().map(|byte| if byte == b'?' { 0xFF } else { byte }).collect();
     let oversized = [broken.as_slice(), &vec![b' '; 16 * 1024 * 1024]].concat();
     for (bytes, error) in [
@@ -340,4 +346,72 @@ fn req_006_json_bytes_are_checked_for_size_then_utf8_then_version() {
         assert_eq!(Project::from_json(bytes), Err(error), "{} bytes", bytes.len());
     }
     assert!(Project::from_json(documented_example().as_bytes()).is_ok(), "valid bytes load");
+}
+
+#[test]
+fn req_017_loading_frames_checks_their_number_ids_and_durations() {
+    let document = parse(documented_example());
+    let frame = &document["images"][0]["frames"][0];
+    let frames = |count: u64| {
+        let frames: Vec<_> = (0..count)
+            .map(|number| {
+                let mut frame = frame.clone();
+                frame["id"] = json!(format!("00000000-0000-4000-8000-{number:012}"));
+                frame
+            })
+            .collect();
+        let mut document = document.clone();
+        document["images"][0]["frames"] = json!(frames);
+        document["images"][0]["ranges"] = json!([]);
+        document.to_string()
+    };
+    let most = Project::from_json(frames(256)).expect("256 frames");
+    assert_eq!(most.frame_ids().len(), 256, "every frame is kept");
+    assert_eq!(Project::from_json(most.to_json().expect("save")), Ok(most), "all of them survive a round trip");
+    assert_eq!(Project::from_json(frames(257)), Err(EditorError::ResourceLimit), "one frame too many");
+    let repeated = modified("/images/0/frames/1/id", json!(known_ids("frame-1")));
+    assert_eq!(Project::from_json(repeated), Err(EditorError::InvalidJson), "two frames share an ID");
+    for duration in [1, 60_000] {
+        let json = modified("/images/0/frames/1/duration_ms", json!(duration));
+        assert_eq!(parse(&Project::from_json(&json).expect("a duration at the edge").to_json().expect("save")), parse(&json), "{duration} ms");
+    }
+    for duration in [0, 60_001, u32::MAX] {
+        assert_eq!(Project::from_json(modified("/images/0/frames/1/duration_ms", json!(duration))), Err(EditorError::InvalidInput), "{duration} ms");
+    }
+    for duration in [json!(-1), json!(1.5), json!("100"), Value::Null] {
+        assert_eq!(Project::from_json(modified("/images/0/frames/1/duration_ms", duration.clone())), Err(EditorError::InvalidJson), "{duration}");
+    }
+}
+
+#[test]
+fn req_017_ranges_may_overlap_or_hold_one_frame_but_need_their_own_names_and_frames_in_order() {
+    let [first, second] = ["frame-1", "frame-2"].map(known_ids);
+    let range = |name: &str, from: &str, to: &str| json!({"name": name, "from": from, "to": to});
+    let load = |ranges: Value| Project::from_json(modified("/images/0/ranges", ranges));
+    for ranges in [json!([]), json!([range("歩く", &first, &second), range("stand", &first, &first), range("all", &first, &second)])] {
+        let saved = load(ranges.clone()).expect("valid ranges").to_json().expect("save");
+        assert_eq!(parse(&saved)["images"][0]["ranges"], ranges, "ranges keep their order");
+    }
+    let numbered = |count: usize| json!((0..count).map(|number| range(&format!("range {number}"), &first, &second)).collect::<Vec<_>>());
+    assert!(load(numbered(64)).is_ok(), "64 ranges");
+    for (ranges, error) in [
+        (numbered(65), EditorError::ResourceLimit),
+        (json!([range("walk", &first, &first), range("walk", &second, &second)]), EditorError::InvalidJson),
+        (json!([range(" ", &first, &second)]), EditorError::InvalidJson),
+        (json!([range(&"x".repeat(301), &first, &second)]), EditorError::NameTooLong),
+        (json!([range("walk", &known_ids("layer-1"), &second)]), EditorError::InvalidReference),
+        (json!([range("walk", &first, &known_ids("layer-9"))]), EditorError::InvalidReference),
+        (json!([range("walk", &second, &first)]), EditorError::InvalidReference),
+    ] {
+        assert_eq!(load(ranges.clone()), Err(error), "{ranges}");
+    }
+}
+
+#[test]
+fn req_006_a_v3_project_needs_the_durations_and_ranges() {
+    for (object, key) in [("/images/0/frames/0", "duration_ms"), ("/images/0", "ranges")] {
+        let mut document = parse(documented_example());
+        document.pointer_mut(object).and_then(Value::as_object_mut).expect("an object").remove(key);
+        assert_eq!(Project::from_json(document.to_string()), Err(EditorError::InvalidJson), "{key} is mandatory");
+    }
 }

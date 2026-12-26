@@ -94,7 +94,7 @@ fn req_027_reading_a_project_names_the_file_in_every_failure() {
     for (name, contents, error) in [
         ("good", project.to_json().expect("save").into_bytes(), None),
         ("broken", b"{".to_vec(), Some("InvalidJson")),
-        ("newer", br#"{"schema_version":3}"#.to_vec(), Some("UnsupportedFormat")),
+        ("newer", br#"{"schema_version":4}"#.to_vec(), Some("UnsupportedFormat")),
         ("large", vec![b' '; LIMIT as usize + 1], Some("ResourceLimit")),
     ] {
         let path = directory.path().join(name);

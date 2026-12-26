@@ -124,7 +124,7 @@ fn indexed_palette(info: &png::Info<'_>, pixels: &mut [u8]) -> Result<(Vec<[u8; 
 
 impl Project {
     pub fn to_png(&self, frame: usize) -> Result<Vec<u8>, EditorError> {
-        encode_png(self.width(), self.height(), &self.composite_rect(frame, self.rect(), None)?)
+        encode_png(self.width(), self.height(), &self.rgba(frame)?)
     }
 
     pub(crate) fn preview_png(&self, frame: usize, rect: Rect, scale: u32) -> Result<Vec<u8>, EditorError> {

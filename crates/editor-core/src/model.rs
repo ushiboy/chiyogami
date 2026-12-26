@@ -4,12 +4,16 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 const SIDE_PX: u32 = 1024;
+const DEFAULT_DURATION_MS: u32 = 100;
 pub(crate) const LIMITS: Limits = Limits {
     side_px: SIDE_PX,
     preview_side_px: 1024,
     pixels: (SIDE_PX * SIDE_PX) as usize,
     palette_entries: 256,
     layers: 16,
+    frames: 256,
+    ranges: 64,
+    duration_ms: 1..=60_000,
     batch_commands: 10_000,
     batch_pixel_visits: 8_388_608,
     history_bytes: 64 * 1024 * 1024,
@@ -43,8 +47,9 @@ impl Project {
         pixel_count(width, height)?;
         validate_project(name, colors)?;
         let palette = Palette { id: PaletteId(Uuid::new_v4()), colors: colors.to_vec() };
-        let frame = Frame { id: FrameId(Uuid::new_v4()), cels: Vec::new() };
-        let mut image = Image { id: ImageId(Uuid::new_v4()), width, height, palette_id: palette.id, layers: Vec::new(), frames: vec![frame] };
+        let frame = Frame { id: FrameId(Uuid::new_v4()), duration_ms: DEFAULT_DURATION_MS, cels: Vec::new() };
+        let id = ImageId(Uuid::new_v4());
+        let mut image = Image { id, width, height, palette_id: palette.id, layers: Vec::new(), frames: vec![frame], ranges: Vec::new() };
         image.insert(0, image.blank_layer(None));
         Ok(Self { id: ProjectId(Uuid::new_v4()), name: name.to_owned(), palette, image })
     }
@@ -130,7 +135,9 @@ impl std::fmt::Display for EditorError {
             Self::InvalidDimensions => "width and height must be positive and pixels must fill rows of the given width",
             Self::InvalidJson => "the project JSON is invalid",
             Self::InvalidReference => "a project reference is invalid",
-            Self::UnsupportedFormat => "the project format is unsupported",
+            Self::UnsupportedFormat => {
+                return write!(f, "the project was saved in another format version; only schema_version {} can be opened", json::SCHEMA_VERSION);
+            }
             Self::InvalidPalette => "a palette needs at least one entry and its transparent first entry is fixed in a project",
             Self::IndexOutsidePalette => "a pixel's index is outside the palette",
             Self::OutsideImage => "a coordinate is outside the image",
@@ -158,6 +165,9 @@ pub(crate) struct Limits {
     pub(crate) pixels: usize,
     pub(crate) palette_entries: usize,
     pub(crate) layers: usize,
+    frames: usize,
+    ranges: usize,
+    duration_ms: std::ops::RangeInclusive<u32>,
     pub(crate) batch_commands: usize,
     pub(crate) batch_pixel_visits: usize,
     pub(crate) history_bytes: usize,
@@ -183,10 +193,12 @@ pub(crate) struct Image {
     width: u32,
     height: u32,
     palette_id: PaletteId,
-    #[serde(deserialize_with = "json::layer_entries")]
+    #[serde(deserialize_with = "json::entries::<{ LIMITS.layers }, _, _>")]
     layers: Vec<Layer>,
-    #[serde(deserialize_with = "json::frames")]
-    frames: Vec<Frame>,
+    #[serde(deserialize_with = "json::entries::<{ LIMITS.frames }, _, _>")]
+    pub(crate) frames: Vec<Frame>,
+    #[serde(deserialize_with = "json::entries::<{ LIMITS.ranges }, _, _>")]
+    pub(crate) ranges: Vec<FrameRange>,
 }
 
 impl Image {
@@ -267,10 +279,19 @@ impl Layer {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Frame {
-    id: FrameId,
-    #[serde(deserialize_with = "json::layer_entries")]
+pub(crate) struct Frame {
+    pub(crate) id: FrameId,
+    pub(crate) duration_ms: u32,
+    #[serde(deserialize_with = "json::entries::<{ LIMITS.layers }, _, _>")]
     cels: Vec<Cel>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct FrameRange {
+    name: String,
+    from: FrameId,
+    to: FrameId,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

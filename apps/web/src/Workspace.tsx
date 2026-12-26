@@ -83,7 +83,7 @@ export function Workspace({ onRevision, editor, prepare, onError }: Props) {
   useLayoutEffect(() => reveal(frameList.current, frame), [frame]);
   useLayoutEffect(() => {
     const list = frameList.current;
-    if (!list || isDrawing || area?.floating) return;
+    if (!list) return;
     const observer = new IntersectionObserver(
       (entries) => {
         for (const { target, isIntersecting } of entries) {
@@ -95,7 +95,7 @@ export function Workspace({ onRevision, editor, prepare, onError }: Props) {
           target.width = size.width;
           target.height = size.height;
           try {
-            paint(target, editor, state.frames.indexOf(target.dataset.frame ?? ''), 0, 0, size.width, size.height);
+            paint(target, editor.frameRgba(state.frames.indexOf(target.dataset.frame ?? '')), 0, 0, size.width);
           } catch (error) {
             onError(messageOf(error));
           }
@@ -105,7 +105,7 @@ export function Workspace({ onRevision, editor, prepare, onError }: Props) {
     );
     for (const thumbnail of list.querySelectorAll('canvas')) observer.observe(thumbnail);
     return () => observer.disconnect();
-  }, [editor, state, size, onError, isDrawing, area?.floating]);
+  }, [editor, state, size, onError]);
   useLayoutEffect(() => reveal(palette.current, color), [color]);
   useLayoutEffect(() => reveal(layerList.current, layers.length - 1 - layer), [layer, layers.length]);
   const nameInput = useRef<HTMLInputElement>(null);
@@ -147,7 +147,7 @@ export function Workspace({ onRevision, editor, prepare, onError }: Props) {
 
   useLayoutEffect(() => {
     try {
-      paint(canvas.current, editor, frame, 0, 0, size.width, size.height);
+      paint(canvas.current, editor.rgba(frame, 0, 0, size.width, size.height), 0, 0, size.width);
     } catch (error) {
       onError(messageOf(error));
     }
@@ -314,7 +314,7 @@ export function Workspace({ onRevision, editor, prepare, onError }: Props) {
 
   function refresh() {
     const [x, y, width, height] = editor.takeDirty();
-    if (width) paint(canvas.current, editor, frame, x, y, width, height);
+    if (width) paint(canvas.current, editor.rgba(frame, x, y, width, height), x, y, width);
   }
 
   function showFloating() {

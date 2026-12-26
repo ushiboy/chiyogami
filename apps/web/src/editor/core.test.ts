@@ -244,7 +244,7 @@ it('REQ-004 rejects the whole paste even when the undone palette entry would be 
   expect(e.rgba(0, 1, 0, 1, 1)).toEqual(new Uint8Array(4));
 });
 
-it('REQ-006 and REQ-027 reopen only valid UTF-8 JSON v2 without history and check size before reading', () => {
+it('REQ-006 and REQ-027 reopen only valid UTF-8 JSON v3 without history and check size before reading', () => {
   const e = releasing(new WasmEditor('空', 3, 1, PALETTE));
   e.begin(0, 0, 'pencil', 2, 0, 1);
   e.commit();
@@ -252,8 +252,8 @@ it('REQ-006 and REQ-027 reopen only valid UTF-8 JSON v2 without history and chec
   const reopened = releasing(WasmEditor.openJson(bytes));
   expect([reopened.name(), reopened.width(), reopened.height(), reopened.canUndo()]).toEqual(['空', 3, 1, false]);
   expect(reopened.json()).toEqual(bytes);
-  expect(() => WasmEditor.openJson(new TextEncoder().encode('{"schema_version":1}'))).toThrow(
-    expect.objectContaining({ name: 'UnsupportedFormat' }),
+  expect(() => WasmEditor.openJson(new TextEncoder().encode('{"schema_version":2}'))).toThrow(
+    expect.objectContaining({ name: 'UnsupportedFormat', message: expect.stringContaining('schema_version 3') }),
   );
   bytes[new TextDecoder().decode(bytes).indexOf('空')] = 255;
   expect(() => WasmEditor.openJson(bytes)).toThrow(expect.objectContaining({ name: 'InvalidJson' }));
@@ -344,4 +344,27 @@ it('REQ-017 refuses a missing frame on every pixel path without changing the pro
   expect(() => e.paste(1, 0, 0, 0)).toThrow(missing);
   expect(() => e.png(0.5)).toThrow(expect.objectContaining({ name: 'InvalidNumber' }));
   expect(e.json()).toEqual(before);
+});
+
+it('REQ-017 draws, saves and undoes only the requested frame of a project with several', () => {
+  const source = releasing(new WasmEditor('Walk', 2, 1, PALETTE));
+  const project = JSON.parse(new TextDecoder().decode(source.json()));
+  const [image] = project.images;
+  const [first] = image.frames;
+  const second = { ...first, id: '00000000-0000-4000-8000-000000000002', duration_ms: 80 };
+  image.frames = [first, second];
+  image.ranges = [{ name: 'walk', from: first.id, to: second.id }];
+  const editor = releasing(WasmEditor.openJson(new TextEncoder().encode(JSON.stringify(project))));
+  const saved = () => JSON.parse(new TextDecoder().decode(editor.json())).images[0];
+  expect(saved()).toEqual(image);
+  editor.begin(1, 0, 'pencil', 1, 0, 1);
+  expect(editor.rgba(1, 1, 0, 1, 1)).toEqual(PALETTE.slice(4));
+  expect(editor.frameRgba(1)).toEqual(new Uint8Array(8));
+  editor.commit();
+  expect(editor.frameRgba(1).slice(4)).toEqual(PALETTE.slice(4));
+  expect(editor.frameRgba(0)).toEqual(new Uint8Array(8));
+  const drawn = { ...second, cels: [{ ...first.cels[0], pixels: '0001' }] };
+  expect(saved()).toEqual({ ...image, frames: [first, drawn] });
+  expect(editor.undo()).toBe(1);
+  expect(saved()).toEqual(image);
 });

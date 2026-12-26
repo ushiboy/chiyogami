@@ -237,8 +237,8 @@ function PngPreview({ editor, change, removed }: Preview) {
   const scale = Math.min(320 / width, 160 / height);
   const canvas = useRef<HTMLCanvasElement>(null);
   useLayoutEffect(() => {
-    paint(canvas.current, editor, 0, 0, 0, width, height);
-  }, [editor, width, height]);
+    paint(canvas.current, editor.frameRgba(0), 0, 0, width);
+  }, [editor, width]);
   return (
     <>
       <canvas
