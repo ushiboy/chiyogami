@@ -85,9 +85,8 @@ export function Workspace({ onRevision, editor, prepare, onError }: Props) {
   const bands = rangeBands(ranges, frames);
   const rows = bandRows(bands);
   const frameRow = Math.max(0, ...rows) + 1;
-  const [rangeName, setRangeName] = useState('');
-  const chosenBand = bands.find(({ name }) => name === rangeName);
-  const chosenRange = chosenBand?.name ?? '';
+  const [chosenRange, setChosenRange] = useState('');
+  const chosenBand = bands.find(({ name }) => name === chosenRange);
   const [frameId, setFrameId] = useState(frames[0]);
   const frame = frames.indexOf(frameId);
   const [color, setColor] = useState(colors.length > 1 ? 1 : 0);
@@ -251,7 +250,7 @@ export function Workspace({ onRevision, editor, prepare, onError }: Props) {
     });
   }
   function chooseRange(name: string) {
-    setRangeName(name);
+    setChosenRange(name);
     const list = frameList.current;
     if (!list) return;
     const first = bands.find((band) => band.name === name)?.first ?? 0;
@@ -260,7 +259,7 @@ export function Workspace({ onRevision, editor, prepare, onError }: Props) {
   }
   const isRangeListPointed = useRef(false);
   function rangeChanged(name: string) {
-    setRangeName(name);
+    setChosenRange(name);
     setState(snapshot(editor));
     editor.takeDirty();
     onError('');
@@ -522,8 +521,10 @@ export function Workspace({ onRevision, editor, prepare, onError }: Props) {
         setFrameId(nextId);
         setArea(undefined);
       }
-      const chosen = ranges.findIndex(({ name }) => name === rangeName);
-      if (chosen >= 0 && next.ranges.length === ranges.length) setRangeName(next.ranges[chosen].name);
+      const isChosen = ({ name }: { name: string }) => name === chosenRange;
+      const kept =
+        next.ranges.length === ranges.length ? next.ranges[ranges.findIndex(isChosen)] : next.ranges.find(isChosen);
+      setChosenRange(kept?.name ?? '');
       const retained = next.layers.findIndex((entry) => entry.id === selected.id);
       setLayer(action === 'add' ? layer + 1 : retained < 0 ? Math.max(0, layer - 1) : retained);
       setColor(action === 'append' ? colors.length : Math.min(color, next.colors.length - 1));
@@ -911,7 +912,7 @@ export function Workspace({ onRevision, editor, prepare, onError }: Props) {
                   style={{ gridRow: rows[index], gridColumn: `${first + 1} / ${last + 2}` }}
                   aria-pressed={name === chosenRange}
                   disabled={isLocked}
-                  onClick={() => setRangeName(name === chosenRange ? '' : name)}
+                  onClick={() => setChosenRange(name === chosenRange ? '' : name)}
                 >
                   <span>{label}</span>
                 </button>

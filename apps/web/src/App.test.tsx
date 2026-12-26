@@ -1768,6 +1768,11 @@ function chosenBands() {
   return [...document.querySelectorAll('.band[aria-pressed="true"]')].map((band) => band.textContent);
 }
 
+function rangesAfter(pressed: string) {
+  fireEvent.click(button(pressed));
+  return [bandTitles(), chosenBands(), rangeSelect().value];
+}
+
 function rangeFields() {
   const [from, through] = ['From', 'Through'].map((label) => screen.getByLabelText<HTMLSelectElement>(label));
   return [
@@ -1818,6 +1823,21 @@ it('REQ-017 draws on the selected frame only, and shows and exports each frame o
   expect(painted(canvas)).toEqual([0]);
   expect(await exported()).toEqual([0]);
   expect([1, 2].map((number) => painted(thumbnail(number)))).toEqual([[0], [3]]);
+});
+
+it('REQ-017 draws rectangles and fills on the selected frame only', async () => {
+  const { canvas, painted, thumbnail } = await openFrames(2);
+  dot(canvas, 0);
+  fireEvent.click(button('Frame 2'));
+  fireEvent.click(button('Rectangle'));
+  fireEvent.pointerDown(canvas, { pointerId: 1, button: 0, clientX: 15, clientY: 25 });
+  fireEvent.pointerMove(canvas, { pointerId: 1, clientX: 45, clientY: 45 });
+  fireEvent.pointerUp(canvas, { pointerId: 1, clientX: 45, clientY: 45 });
+  const pictures = () => [1, 2].map((number) => painted(thumbnail(number)));
+  expect(pictures()).toEqual([[0], [0, 1, 2, 3, 32, 35, 64, 65, 66, 67]]);
+  fireEvent.click(button('Fill'));
+  fireEvent.pointerDown(canvas, { pointerId: 1, button: 0, clientX: 25, clientY: 35 });
+  expect(pictures()).toEqual([[0], [0, 1, 2, 3, 32, 33, 34, 35, 64, 65, 66, 67]]);
 });
 
 it('REQ-017 pastes a block copied from one frame into another', async () => {
@@ -1885,7 +1905,7 @@ it('REQ-017 a failed commit keeps a floating edit on its frame and stops what wa
   fireEvent.click(button('Flip horizontal'));
   const commit = vi.spyOn(core.WasmEditor.prototype, 'commit');
   const png = vi.spyOn(core.WasmEditor.prototype, 'png');
-  const actions = [
+  const buttons = [
     'Next frame',
     'Add frame',
     'Duplicate',
@@ -1898,11 +1918,12 @@ it('REQ-017 a failed commit keeps a floating edit on its frame and stops what wa
     'Add range…',
     'Edit range…',
   ];
-  for (const action of actions) {
+  const actions = [...buttons.map((name) => () => fireEvent.click(button(name))), () => pressKey('p')];
+  for (const attempt of actions) {
     commit.mockImplementationOnce(() => {
       throw new Error('Cannot commit');
     });
-    fireEvent.click(button(action));
+    attempt();
     expect(screen.getByRole('alert').textContent).toContain('Cannot commit');
     expect([selectedFrame(), waiting.size, screen.queryByRole('dialog')]).toEqual(['1', 0, null]);
     expect(screen.getByLabelText('Selection')).toBeDefined();
@@ -2246,6 +2267,45 @@ it('REQ-017 adds a range at the edited frame, then changes and deletes the chose
   expect([bandTitles(), rangeSelect().value]).toEqual([['stand · 4'], '']);
   fireEvent.click(button('Redo'));
   expect(bandTitles()).toEqual(['stand · 4', 'walk · 1–3']);
+});
+
+it('REQ-017 forgets a chosen range once it is gone, even when a range takes its name later', async () => {
+  await openFrames(2, [{ name: 'walk', first: 0, last: 0 }]);
+  rangesAfter('walk · 1');
+  rangesAfter('Edit range…');
+  fillRange('run', 1, 1);
+  rangesAfter('Save changes');
+  rangesAfter('Frame 2');
+  rangesAfter('Add range…');
+  fillRange('walk', 2, 2);
+  expect(rangesAfter('Add range')).toEqual([['run · 1', 'walk · 2'], ['walk · 2'], 'walk']);
+  expect(rangesAfter('Undo')).toEqual([['run · 1'], [], '']);
+  expect(rangesAfter('Undo')).toEqual([['walk · 1'], [], '']);
+  expect(rangesAfter('Redo')).toEqual([['run · 1'], [], '']);
+  expect(rangesAfter('Redo')).toEqual([['run · 1', 'walk · 2'], [], '']);
+});
+
+it('REQ-017 keeps the chosen range while another one is added or deleted before it', async () => {
+  await openFrames(2, [
+    { name: 'walk', first: 0, last: 0 },
+    { name: 'run', first: 1, last: 1 },
+  ]);
+  fireEvent.click(button('walk · 1'));
+  fireEvent.click(button('Edit range…'));
+  fireEvent.click(button('Delete range'));
+  fireEvent.click(button('run · 2'));
+  for (const [direction, bandsLeft] of [
+    ['Undo', ['walk · 1', 'run · 2']],
+    ['Redo', ['run · 2']],
+  ] as const) {
+    fireEvent.click(button(direction));
+    expect([bandTitles(), chosenBands()]).toEqual([bandsLeft, ['run · 2']]);
+  }
+  fireEvent.click(button('Edit range…'));
+  fireEvent.click(button('Delete range'));
+  expect(chosenBands()).toEqual([]);
+  fireEvent.click(button('Undo'));
+  expect([bandTitles(), chosenBands(), rangeSelect().value]).toEqual([['run · 2'], [], '']);
 });
 
 it('REQ-017 explains a refused range inside the dialog, and cancelling changes nothing', async () => {
