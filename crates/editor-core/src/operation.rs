@@ -8,6 +8,7 @@ use serde_json::{Map, Value, value::RawValue};
 
 use crate::{
     ChangeSet, Command, Edit, Editor, EditorError, LayerEdit, LayerId, Project, Rect, Region, Transform,
+    command::remaining_visits,
     model::{
         LIMITS,
         json::{Entries, Object, colors, pixels::index},
@@ -119,6 +120,10 @@ pub enum Operation {
 
 impl Operation {
     pub fn apply(self, editor: &mut Editor) -> Result<ChangeSet, Rejection> {
+        self.apply_with_visits(editor).map(|(change, _)| change)
+    }
+
+    fn apply_with_visits(self, editor: &mut Editor) -> Result<(ChangeSet, usize), Rejection> {
         let project = editor.project();
         let position = |id| project.layer_position(id);
         let (commands, mut block, property): (Vec<_>, _, _);
@@ -170,7 +175,7 @@ impl Operation {
             Edit::Layer(_, LayerEdit::AddAbove(Some(LayerId(id)))) => Some(format!("a layer already has the ID \"{id}\"; leave id out or use a new UUID")),
             _ => None,
         };
-        editor.apply(edit).map_err(|error| match reference_hint {
+        editor.apply_with_visits(edit).map_err(|error| match reference_hint {
             Some(message) if error == EditorError::InvalidReference => Rejection::new(error, message),
             _ => error.into(),
         })
@@ -186,8 +191,9 @@ impl Project {
             return Err(EditorError::ResourceLimit.into());
         }
         let mut editor = Editor::new(self);
+        let mut remaining = LIMITS.batch_pixel_visits;
         for (number, operation) in operations.into_iter().enumerate() {
-            apply_json(operation, &mut editor).map_err(|rejection| Rejection { operation: Some(number), ..rejection })?;
+            remaining = apply_json(operation, &mut editor, remaining).map_err(|rejection| Rejection { operation: Some(number), ..rejection })?;
         }
         Ok(editor.into_project())
     }
@@ -276,13 +282,10 @@ pub fn parse_call<T: DeserializeOwned>(tool: &str, mut arguments: Map<String, Va
     Ok(serde_json::from_value(arguments.into())?)
 }
 
-fn apply_json(operation: &RawValue, editor: &mut Editor) -> Result<(), Rejection> {
+fn apply_json(operation: &RawValue, editor: &mut Editor, remaining: usize) -> Result<usize, Rejection> {
     let Object(operation) = serde_json::from_str::<Object<Operation>>(operation.get())?;
-    operation.apply(editor)?;
-    if editor.pixel_visits > LIMITS.batch_pixel_visits {
-        return Err(EditorError::ResourceLimit.into());
-    }
-    Ok(())
+    let (_, visits) = operation.apply_with_visits(editor)?;
+    Ok(remaining_visits(remaining, visits)?)
 }
 
 fn operations<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<&'de RawValue>, D::Error> {

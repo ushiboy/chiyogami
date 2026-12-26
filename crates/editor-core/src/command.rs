@@ -126,7 +126,6 @@ pub struct Editor {
     history: History,
     preview: Option<Preview>,
     dirty: Option<Rect>,
-    pub(crate) pixel_visits: usize,
 }
 
 impl Editor {
@@ -137,7 +136,7 @@ impl Editor {
 
     /// `session` must be a fresh random number for each project created or opened, so that tokens of different sessions differ.
     pub fn with_session(project: Project, session: u32) -> Self {
-        Self { pixel_visits: 0, dirty: None, preview: None, project, session, revision: 0, history: History::new(LIMITS.history_bytes) }
+        Self { dirty: None, preview: None, project, session, revision: 0, history: History::new(LIMITS.history_bytes) }
     }
 
     pub const fn project(&self) -> &Project {
@@ -168,10 +167,14 @@ impl Editor {
     }
 
     pub fn apply(&mut self, edit: Edit<'_>) -> Result<ChangeSet, EditorError> {
+        self.apply_with_visits(edit).map(|(change, _)| change)
+    }
+
+    pub(crate) fn apply_with_visits(&mut self, edit: Edit<'_>) -> Result<(ChangeSet, usize), EditorError> {
         self.require_idle()?;
-        match edit {
-            Edit::Draw(index, commands) => self.edit_pixels(index, PixelEdit::Draw(commands)),
-            Edit::Region(index, region) => self.edit_pixels(index, PixelEdit::Region(region)),
+        let change = match edit {
+            Edit::Draw(index, commands) => return self.edit_pixels(index, PixelEdit::Draw(commands)),
+            Edit::Region(index, region) => return self.edit_pixels(index, PixelEdit::Region(region)),
             Edit::Layer(index, op) => self.edit_layer(index, op),
             Edit::AppendColor(color) => {
                 if self.project.colors().len() == LIMITS.palette_entries {
@@ -184,11 +187,13 @@ impl Editor {
                     return Err(EditorError::InvalidPalette);
                 }
                 if palette_entry(self.project.colors(), index)? == color {
-                    return Ok(self.change_set());
+                    Ok(self.change_set())
+                } else {
+                    self.commit_structure(StructureChange::Color(index, color))
                 }
-                self.commit_structure(StructureChange::Color(index, color))
             }
-        }
+        }?;
+        Ok((change, 0))
     }
 
     pub fn take_dirty(&mut self) -> Option<Rect> {
@@ -252,7 +257,7 @@ impl Editor {
     }
 
     fn stage(&mut self, index: usize, edit: PixelEdit<'_>, stroke: Option<Stroke>) -> Result<(), EditorError> {
-        let changes = self.execute(index, edit)?;
+        let (changes, _) = self.execute(index, edit)?;
         self.project.replay(index, &changes, Direction::Undo);
         self.cancel();
         self.preview = Some(Preview { stroke, index, pixels: changes.iter().map(|c| (c.position, c.after)).collect() });
@@ -299,18 +304,18 @@ impl Editor {
         Ok(())
     }
 
-    fn edit_pixels(&mut self, index: usize, edit: PixelEdit<'_>) -> Result<ChangeSet, EditorError> {
-        let changes = self.execute(index, edit)?;
-        Ok(self.record_pixels(index, changes))
+    fn edit_pixels(&mut self, index: usize, edit: PixelEdit<'_>) -> Result<(ChangeSet, usize), EditorError> {
+        let (changes, visits) = self.execute(index, edit)?;
+        Ok((self.record_pixels(index, changes), visits))
     }
 
-    fn execute(&mut self, index: usize, edit: PixelEdit<'_>) -> Result<Box<[PixelChange]>, EditorError> {
+    fn execute(&mut self, index: usize, edit: PixelEdit<'_>) -> Result<(Box<[PixelChange]>, usize), EditorError> {
         let layer = self.project.layers().get(index).ok_or(EditorError::InvalidReference)?;
         layer.require_unlocked()?;
         if !layer.visible {
             return Err(EditorError::LayerHidden);
         }
-        self.pixel_visits = self.pixel_visits.saturating_add(edit.checked_pixel_visits(&self.project)?);
+        let visits = edit.checked_pixel_visits(&self.project)?;
         let count = self.project.pixel_count();
         let touched = vec![0; count.div_ceil(PIXELS_PER_WORD)];
         let mut batch = Batch { index, project: &mut self.project, touched, changes: Vec::new() };
@@ -328,7 +333,7 @@ impl Editor {
         });
         let changes = batch.changes.into_boxed_slice();
         self.invalidate(bounds(self.project.width(), changes.iter().map(|c| c.position)));
-        Ok(changes)
+        Ok((changes, visits))
     }
 
     fn record_pixels(&mut self, index: usize, changes: Box<[PixelChange]>) -> ChangeSet {
@@ -555,7 +560,7 @@ fn union(a: Rect, b: Rect) -> Rect {
     Rect { x, y, width: (a.x + a.width).max(b.x + b.width) - x, height: (a.y + a.height).max(b.y + b.height) - y }
 }
 
-fn remaining_visits(budget: usize, visits: usize) -> Result<usize, EditorError> {
+pub(crate) fn remaining_visits(budget: usize, visits: usize) -> Result<usize, EditorError> {
     budget.checked_sub(visits).ok_or(EditorError::ResourceLimit)
 }
 

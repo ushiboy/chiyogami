@@ -92,6 +92,17 @@ fn req_028_a_patch_adds_up_the_pixel_visits_of_its_operations() {
 }
 
 #[test]
+fn req_015_a_patch_at_the_visit_limit_reports_the_next_edits_error_before_counting_it() {
+    let mut operations = vec![FILL; 8];
+    operations.push(r#"{"op":"flood_fill","layer":"layer-1","at":[0,0],"color":2}"#);
+    assert_eq!(
+        refusal(blank(1024, 1024).apply_patch(patch(&operations))),
+        (Some(8), EditorError::IndexOutsidePalette),
+        "the ninth fill has an invalid color and would also exceed the visit limit"
+    );
+}
+
+#[test]
 fn req_027_refuses_a_patch_file_that_is_too_large_or_malformed_without_an_operation_number() {
     let mut text = patch(&[POINT]);
     text.push_str(&" ".repeat(16 * 1024 * 1024 - text.len()));
