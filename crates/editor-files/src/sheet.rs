@@ -6,67 +6,74 @@ use std::{
 
 use editor_core::{EditorError, Rejection, Sheet};
 
-use crate::{Completed, Existing, Failure, FileErrorKind, cannot_write, read_project};
+use crate::{Completed, Existing, Failure, FileErrorKind, cannot_write, parse_project, read_file};
 
 const PROJECT_EXTENSION: &str = ".chiyogami.json";
 
-/// Puts the PNG under `path` and its coordinates beside it with `.json` instead of `.png`, and returns where those are.
+struct Output {
+    path: PathBuf,
+    name: PathBuf,
+}
+
+/// Puts the PNG under `path` and its coordinates beside it with `.json` instead of `.png`, and returns the name of those.
+/// `name` is another way to write `path`, the one that people know: errors and the returned name use it.
 /// Links, projects and anything but regular files are never replaced. Both stay as they were unless the PNG could take its name.
-pub fn write_sheet(path: &Path, sheet: &Sheet, existing: Existing) -> Result<PathBuf, Failure> {
-    let (image, json_path) = names(path)?;
-    let [is_png_taken, is_json_taken] = [is_taken(path)?, is_taken(&json_path)?];
+pub fn write_sheet(path: &Path, name: &Path, sheet: &Sheet, existing: Existing) -> Result<PathBuf, Failure> {
+    let png = Output { path: path.into(), name: name.into() };
+    let (image, json) = png.with_coordinates()?;
+    let [is_png_taken, is_json_taken] = [png.is_taken()?, json.is_taken()?];
     if existing == Existing::Refuse && (is_png_taken || is_json_taken) {
-        let taken = if is_png_taken { path } else { &json_path };
-        return Err(cannot_write(taken.display(), ErrorKind::AlreadyExists.into()));
+        let taken = if is_png_taken { &png } else { &json };
+        return Err(cannot_write(taken.name.display(), ErrorKind::AlreadyExists.into()));
     }
-    let png = complete(path, &sheet.to_png()?, is_png_taken)?;
-    let json = complete(&json_path, sheet.to_json(image)?.as_bytes(), is_json_taken)?;
-    publish((path, png), (&json_path, json))?;
-    Ok(json_path)
+    let new_png = png.complete(&sheet.to_png()?, is_png_taken)?;
+    let new_json = json.complete(sheet.to_json(image)?.as_bytes(), is_json_taken)?;
+    publish((&png, new_png), (&json, new_json))?;
+    Ok(json.name)
 }
 
-fn names(path: &Path) -> Result<(&str, PathBuf), Failure> {
-    let refuse = |reason: &str| refused(path, reason);
-    let image = path.file_name().and_then(|name| name.to_str());
-    let (image, stem) = image
-        .and_then(|image| Some((image, image.strip_suffix(".png").filter(|stem| !stem.is_empty())?)))
-        .ok_or_else(|| refuse("is no name for a sheet; use a name that ends in .png"))?;
-    let json = format!("{stem}.json");
-    if json.to_lowercase().ends_with(PROJECT_EXTENSION) {
-        return Err(refuse(&format!("would put the coordinates in {json}, a name for projects; use another name")));
+impl Output {
+    fn with_coordinates(&self) -> Result<(&str, Self), Failure> {
+        let image = self.path.file_name().and_then(|name| name.to_str());
+        let (image, stem) = image
+            .and_then(|image| Some((image, image.strip_suffix(".png").filter(|stem| !stem.is_empty())?)))
+            .ok_or_else(|| self.refused("is no name for a sheet; use a name that ends in .png"))?;
+        let json = format!("{stem}.json");
+        if json.to_lowercase().ends_with(PROJECT_EXTENSION) {
+            return Err(self.refused(&format!("would put the coordinates in {json}, a name for projects; use another name")));
+        }
+        Ok((image, Self { path: self.path.with_file_name(&json), name: self.name.with_file_name(&json) }))
     }
-    Ok((image, path.with_file_name(json)))
-}
 
-fn is_taken(path: &Path) -> Result<bool, Failure> {
-    match fs::symlink_metadata(path) {
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(false),
-        Err(error) => return Err(cannot_write(path.display(), error)),
-        Ok(metadata) if !metadata.is_file() => return Err(refused(path, "is not a regular file; use another name")),
-        Ok(_) => {}
+    fn is_taken(&self) -> Result<bool, Failure> {
+        let name = self.name.display();
+        match fs::symlink_metadata(&self.path) {
+            Err(error) if error.kind() == ErrorKind::NotFound => return Ok(false),
+            Err(error) => return Err(cannot_write(name, error)),
+            Ok(metadata) if !metadata.is_file() => return Err(self.refused("is not a regular file; use another name")),
+            Ok(_) => {}
+        }
+        match read_file(&self.path, &name).and_then(|contents| parse_project(&contents, &name)) {
+            Ok(_) | Err(Failure::Core(Rejection { error: EditorError::UnsupportedFormat, .. })) => Err(self.refused("is a project; use another name")),
+            Err(Failure::Core(_)) => Ok(true),
+            Err(failure) => Err(failure),
+        }
     }
-    match read_project(path) {
-        Ok(_) | Err(Failure::Core(Rejection { error: EditorError::UnsupportedFormat, .. })) => Err(refused(path, "is a project; use another name")),
-        Err(Failure::Core(_)) => Ok(true),
-        Err(failure) => Err(failure),
+
+    fn complete(&self, contents: &[u8], is_taken: bool) -> Result<Completed, Failure> {
+        let existing = if is_taken { Existing::Replace } else { Existing::Refuse };
+        Completed::new(&self.path, contents, existing).map_err(|error| cannot_write(self.name.display(), error))
+    }
+
+    fn refused(&self, reason: &str) -> Failure {
+        Failure::File { error: FileErrorKind::FileAccess, message: format!("{} {reason}", self.name.display()) }
     }
 }
 
-fn complete(path: &Path, contents: &[u8], is_taken: bool) -> Result<Completed, Failure> {
-    let existing = if is_taken { Existing::Replace } else { Existing::Refuse };
-    Completed::new(path, contents, existing).map_err(|error| cannot_write(path.display(), error))
-}
-
-fn publish((png_path, png): (&Path, Completed), (json_path, json): (&Path, Completed)) -> Result<(), Failure> {
-    png.take_name().map_err(|error| cannot_write(png_path.display(), error))?;
-    json.take_name().map_err(|error| {
-        let [png, json] = [png_path, json_path].map(Path::display);
-        cannot_write(format!("{png} was written without its coordinates, so the two may not match: {json}"), error)
-    })
-}
-
-fn refused(path: &Path, reason: &str) -> Failure {
-    Failure::File { error: FileErrorKind::FileAccess, message: format!("{} {reason}", path.display()) }
+fn publish((png, new_png): (&Output, Completed), (json, new_json): (&Output, Completed)) -> Result<(), Failure> {
+    let [png, json] = [png, json].map(|output| output.name.display());
+    new_png.take_name().map_err(|error| cannot_write(&png, error))?;
+    new_json.take_name().map_err(|error| cannot_write(format!("{png} was written without its coordinates, so the two may not match: {json}"), error))
 }
 
 #[cfg(test)]
@@ -78,17 +85,17 @@ mod tests {
         for (name, contents) in before {
             fs::write(directory.path().join(name), contents).expect("write");
         }
-        let paths = ["walk.png", "walk.json"].map(|name| directory.path().join(name));
-        let [png, json] = [0, 1].map(|index| complete(&paths[index], b"new", !before.is_empty()).expect("complete"));
+        let outputs = ["walk.png", "walk.json"].map(|name| Output { path: directory.path().join(name), name: name.into() });
+        let [png, json] = [0, 1].map(|index| outputs[index].complete(b"new", !before.is_empty()).expect("complete"));
         interruption(directory.path());
-        let failure = publish((&paths[0], png), (&paths[1], json)).expect_err("an interruption");
+        let failure = publish((&outputs[0], png), (&outputs[1], json)).expect_err("an interruption");
         let mut after: Vec<_> = fs::read_dir(directory.path())
             .expect("list")
             .map(|entry| entry.expect("entry"))
             .map(|entry| (entry.file_name().into_string().expect("UTF-8"), fs::read_to_string(entry.path()).unwrap_or_else(|_| "a folder".into())))
             .collect();
         after.sort();
-        let message = failure.to_string().replace(&format!("{}/", directory.path().display()), "");
+        let message = failure.to_string();
         (failure, after, message)
     }
 

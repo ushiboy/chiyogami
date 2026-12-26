@@ -4,7 +4,7 @@ use std::{
 };
 
 use editor_core::{Added, Editor, EditorError, EditorState, Project, Read, Reading, Refusal, Rejection};
-use editor_files::{Existing, Failure, FileErrorKind, parse_project, read_file, write};
+use editor_files::{Existing, Failure, FileErrorKind, parse_project, read_file, write, write_sheet};
 use serde::Serialize;
 
 use crate::{
@@ -35,6 +35,9 @@ impl Session {
             Change::History(HistoryTool::Undo {}) => editor.undo()?,
             Change::History(HistoryTool::Redo {}) => editor.redo()?,
             Change::Save(SaveTool::SaveProject { path, overwrite }) => return opened.save(allowed(self.folder.as_ref())?, path, overwrite),
+            Change::Save(SaveTool::ExportSheet { path, columns, overwrite }) => {
+                return opened.export_sheet(allowed(self.folder.as_ref())?, &path, columns, overwrite);
+            }
         };
         Ok(Answer::Changed { state: editor.state(), added: result.added })
     }
@@ -51,8 +54,8 @@ impl Session {
         let (project, file) = match tool {
             OpenTool::CreateProject { name, width, height, palette, .. } => (Project::new(&name, width, height, &palette)?, None),
             OpenTool::OpenProject { path, .. } => {
-                let place = allowed(self.folder.as_ref())?.find(Path::new(&path))?;
-                if !place.exists {
+                let place = allowed(self.folder.as_ref())?.find_project(Path::new(&path))?;
+                if !place.path.exists() {
                     return Err(access(format!("{path} does not exist; use the path of an existing file")).into());
                 }
                 let contents = read_file(&place.path, place.name.display())?;
@@ -95,23 +98,40 @@ impl Opened {
     fn save(&mut self, folder: &Folder, path: Option<String>, overwrite: bool) -> Result<Answer, Reason> {
         let asked = path.map(PathBuf::from).or_else(|| self.file.as_ref().map(|file| file.name.clone()));
         let asked = asked.ok_or_else(|| Rejection::new(EditorError::InvalidInput, "the project has no file yet; pass path, such as hero.chiyogami.json"))?;
-        let place = folder.find(&asked)?;
-        let own = self.file.as_ref().filter(|file| place.exists && file.name == place.name);
+        let place = folder.find_project(&asked)?;
+        let own = self.file.as_ref().filter(|file| place.path.exists() && file.name == place.name);
         let existing = match own {
             _ if overwrite => Existing::Replace,
             Some(file) if file.is_unchanged(&place) => Existing::Replace,
-            Some(_) => return Err(taken(FileErrorKind::FileChanged, &place.name, "was changed outside since it was opened or last saved").into()),
+            Some(_) => {
+                let message = format!("{} was changed outside since it was opened or last saved", shown(&place.name));
+                return Err(suggest_overwrite(Failure::File { error: FileErrorKind::FileChanged, message }).into());
+            }
             None => Existing::Refuse,
         };
         let contents = self.editor.project().to_json()?;
-        write(&place.path, place.name.display(), contents.as_bytes(), existing).map_err(|failure| match failure {
-            Failure::File { error: error @ FileErrorKind::FileExists, .. } => taken(error, &place.name, "already exists"),
-            other => other,
-        })?;
+        write(&place.path, place.name.display(), contents.as_bytes(), existing).map_err(suggest_overwrite)?;
         let path = shown(&place.name);
         self.file = Some(OwnFile::new(place, contents.as_bytes()));
         self.saved_revision = self.editor.revision();
         Ok(Answer::Saved { revision: self.editor.revision_token(), path })
+    }
+
+    fn export_sheet(&self, folder: &Folder, path: &str, columns: Option<u32>, overwrite: bool) -> Result<Answer, Reason> {
+        let place = folder.find(Path::new(path))?;
+        let sheet = self.editor.project().sheet(columns)?;
+        let existing = if overwrite { Existing::Replace } else { Existing::Refuse };
+        let json = write_sheet(&place.path, &place.name, &sheet, existing).map_err(suggest_overwrite)?;
+        Ok(Answer::Exported {
+            revision: self.editor.revision_token(),
+            path: shown(&place.name),
+            json_path: shown(&json),
+            width: sheet.width(),
+            height: sheet.height(),
+            columns: sheet.columns(),
+            rows: sheet.rows(),
+            frame_count: sheet.frame_count(),
+        })
     }
 }
 
@@ -150,6 +170,16 @@ pub enum Answer {
         revision: String,
         path: String,
     },
+    Exported {
+        revision: String,
+        path: String,
+        json_path: String,
+        width: u32,
+        height: u32,
+        columns: u32,
+        rows: u32,
+        frame_count: u32,
+    },
 }
 
 impl Answer {
@@ -171,7 +201,7 @@ pub enum Reason {
 impl Reason {
     pub const PAGE_CONNECTED: Self = Self::Session {
         error: SessionError::PageConnected,
-        message: "a chiyogami page is connected, so only the project in that page can be read and nothing can be changed or saved; to go on here, ask the user to press Disconnect in the page, then call get_project",
+        message: "a chiyogami page is connected, so only the project in that page can be read and nothing can be changed, saved or exported; to go on here, ask the user to press Disconnect in the page, then call get_project",
     };
 }
 
@@ -210,9 +240,14 @@ fn allowed(folder: Option<&Folder>) -> Result<&Folder, Failure> {
     folder.ok_or_else(|| access("files are not available; ask the user to start chiyogami-mcp with --dir and the directory that may be used".into()))
 }
 
-fn taken(error: FileErrorKind, name: &Path, reason: &str) -> Failure {
-    let message = format!("{} {reason}; save to another path, or pass overwrite: true only if the user agrees to lose what is in the file", shown(name));
-    Failure::File { error, message }
+fn suggest_overwrite(failure: Failure) -> Failure {
+    match failure {
+        Failure::File { error: error @ (FileErrorKind::FileExists | FileErrorKind::FileChanged), message } => {
+            let message = format!("{message}; use another path, or pass overwrite: true only if the user agrees to lose what is in the file");
+            Failure::File { error, message }
+        }
+        other => other,
+    }
 }
 
 fn shown(name: &Path) -> String {

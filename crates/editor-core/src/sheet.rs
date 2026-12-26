@@ -1,76 +1,74 @@
 use serde::Serialize;
 
-use crate::{EditorError, Project, Rejection, codec::encode_png, model::LIMITS};
+use crate::{
+    EditorError, Project, Rejection,
+    grid::{Corner, Grid, Size},
+    model::LIMITS,
+};
 
 /// Every frame in cells of equal size without gaps, from left to right and then down.
 pub struct Sheet<'a> {
     project: &'a Project,
-    columns: u32,
-    size: Size,
+    grid: Grid,
 }
 
 impl Project {
     /// Without `columns`, the sheet has as few rows as fit in the limit of its sides, which every project does.
     pub fn sheet(&self, columns: Option<u32>) -> Result<Sheet<'_>, Rejection> {
         let count = self.frame_ids().len() as u32;
-        let widest = count.min(LIMITS.sheet_side_px / self.width());
-        let columns = columns.unwrap_or(widest);
-        if !(1..=count).contains(&columns) {
+        let side = LIMITS.sheet_side_px;
+        let widest = Grid::widest(count, Size { w: self.width(), h: self.height() }, side);
+        let grid = Grid { columns: columns.unwrap_or(widest.columns), ..widest };
+        if !(1..=count).contains(&grid.columns) {
             let message = format!("the number of columns must be from 1 to {count}, the number of frames; leave it out to have it chosen");
             return Err(Rejection::new(EditorError::InvalidInput, message));
         }
-        let size = Size { w: columns * self.width(), h: count.div_ceil(columns) * self.height() };
-        if size.w.max(size.h) > LIMITS.sheet_side_px {
-            let Size { w, h } = size;
-            let side = LIMITS.sheet_side_px;
+        if !grid.fits(side) {
+            let Size { w, h } = grid.size();
             let message = format!(
-                "{columns} columns make a sheet of {w}x{h} pixels, and a sheet is at most {side} pixels on each side; use {widest} columns or leave the number out"
+                "{} columns make a sheet of {w}x{h} pixels, and a sheet is at most {side} pixels on each side; use {} columns or leave the number out",
+                grid.columns, widest.columns
             );
             return Err(Rejection::new(EditorError::ResourceLimit, message));
         }
-        Ok(Sheet { project: self, columns, size })
+        Ok(Sheet { project: self, grid })
     }
 }
 
 impl Sheet<'_> {
+    pub const fn frame_count(&self) -> u32 {
+        self.grid.count
+    }
+
     pub const fn columns(&self) -> u32 {
-        self.columns
+        self.grid.columns
     }
 
     pub const fn rows(&self) -> u32 {
-        self.size.h / self.project.height()
+        self.grid.rows()
     }
 
     pub const fn width(&self) -> u32 {
-        self.size.w
+        self.grid.size().w
     }
 
     pub const fn height(&self) -> u32 {
-        self.size.h
+        self.grid.size().h
     }
 
     pub fn to_png(&self) -> Result<Vec<u8>, EditorError> {
-        encode_png(self.size.w, self.size.h, &self.rgba()?)
+        self.grid.to_png(|frame| self.project.rgba(frame))
     }
 
     pub fn rgba(&self) -> Result<Vec<u8>, EditorError> {
-        let stride = self.size.w as usize * 4;
-        let mut rgba = vec![0; stride * self.size.h as usize];
-        for (frame, corner) in self.corners().enumerate() {
-            let start = corner.y as usize * stride + corner.x as usize * 4;
-            let pixels = self.project.rgba(frame)?;
-            for (target, source) in rgba[start..].chunks_mut(stride).zip(pixels.chunks_exact(self.project.width() as usize * 4)) {
-                target[..source.len()].copy_from_slice(source);
-            }
-        }
-        Ok(rgba)
+        self.grid.rgba(|frame| self.project.rgba(frame))
     }
 
     /// Where each frame is, how long it is shown and the named ranges, in the array form of Aseprite. `image` is the file name of the PNG.
     pub fn to_json(&self, image: &str) -> Result<String, EditorError> {
-        let source_size = Size { w: self.project.width(), h: self.project.height() };
+        let source_size = self.grid.cell;
         let cell = |corner| Cell { corner, size: source_size };
-        let frames = self.corners().zip(self.project.durations_ms()).enumerate().map(|(index, (corner, duration))| Entry {
+        let frames = self.grid.corners().zip(self.project.durations_ms()).enumerate().map(|(index, (corner, duration))| Entry {
             filename: index.to_string(),
             frame: cell(corner),
             rotated: false,
@@ -83,26 +81,9 @@ impl Sheet<'_> {
             let span = self.project.image.span(range);
             Tag { name: &range.name, from: *span.start(), to: *span.end(), direction: "forward" }
         });
-        let meta = Meta { image, format: "RGBA8888", size: self.size, scale: "1", frame_tags: ranges.collect() };
+        let meta = Meta { image, format: "RGBA8888", size: self.grid.size(), scale: "1", frame_tags: ranges.collect() };
         serde_json::to_string(&Coordinates { frames: frames.collect(), meta }).map_err(|_| EditorError::InvalidJson)
     }
-
-    fn corners(&self) -> impl Iterator<Item = Corner> {
-        let count = self.project.frame_ids().len() as u32;
-        (0..count).map(|index| Corner { x: index % self.columns * self.project.width(), y: index / self.columns * self.project.height() })
-    }
-}
-
-#[derive(Clone, Copy, Serialize)]
-struct Size {
-    w: u32,
-    h: u32,
-}
-
-#[derive(Clone, Copy, Serialize)]
-struct Corner {
-    x: u32,
-    y: u32,
 }
 
 #[derive(Serialize)]

@@ -170,7 +170,7 @@ CLIの `apply` が使う。MCPは操作を1件ずつ `Operation::apply` に渡�
 |---|---|
 | `get_project` | [作品の要約](#作品の要約req-015)に、revisionの文字列とUndo・Redoの可否（`Editor::state()` の `EditorState`。MCPの編集の結果も同じ）を足す |
 | `get_pixels` | 1行を1つの16進文字列にする。上限は1バッチのコマンド数と同じ値を使い、読んだ範囲を `set_pixels` でそのまま書き戻せる。ロック中・非表示の層も読める |
-| `preview_image` | 可視層の合成結果を拡大し、[市松模様](ai-integration.md#プレビュー)に重ねる。PNGは不透明な8ビットRGBA |
+| `preview_image` | 可視層の合成結果を拡大し、[市松模様](ai-integration.md#プレビュー)に重ねる。PNGは不透明な8ビットRGBA。`frame` の型は `FrameChoice` で、ここだけが `"all"` を受け付け、[一覧](ai-integration.md#全コマの一覧)の余りは透明になる |
 
 どれも確定済みの画素だけを読み、仮表示は含めない。幅・高さ・倍率の0は引数の読み取りで拒否する。画像の外にかかる範囲は `OutsideImage`、上限を超える大きさは `ResourceLimit` で、`message` に上限と、読める大きさにする方法を書く。
 
@@ -228,7 +228,7 @@ CLIの `apply` が使う。MCPは操作を1件ずつ `Operation::apply` に渡�
 
 ## シート（REQ-018）
 
-`Project::sheet(列数)` は[配置](file-format.md#シートの配置と座標json)を決め、[上限](requirements.md#p4の受入条件と上限)を画素の確保より前に検査して `Sheet` を返す。列数・行数・寸法は `Sheet` から読める。`Sheet::rgba()` はコマごとに[可視層の合成](#レンダリングと入出力req-006007)を1枚に並べ、`Sheet::to_png()` はそれを符号化する。画面の見本は `rgba()` だけを使い、PNGを作らない。`Sheet::to_json(画像名)` は座標JSONを返す。絵と座標は、同じ計算からコマの左上を求める。
+`Project::sheet(列数)` は[配置](file-format.md#シートの配置と座標json)を決め、[上限](requirements.md#p4の受入条件と上限)を画素の確保より前に検査して `Sheet` を返す。列数・行数・寸法は `Sheet` から読める。`Sheet::rgba()` はコマごとに[可視層の合成](#レンダリングと入出力req-006007)を1枚に並べ、`Sheet::to_png()` はそれを符号化する。画面の見本は `rgba()` だけを使い、PNGを作らない。`Sheet::to_json(画像名)` は座標JSONを返す。絵と座標は、同じ計算（`Grid`）からコマの左上を求める。[全コマのプレビュー](ai-integration.md#全コマの一覧)も同じ計算で並べ、1コマのプレビューは枠が1つの場合として扱う。
 
 ## 再生位置
 

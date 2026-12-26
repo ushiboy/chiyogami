@@ -4,7 +4,7 @@
 mod ids;
 
 use editor_core::{
-    Block, CelPosition, Command, Edit, Editor, EditorError, LayerEdit, Operation, Project, READ_TOOLS, Read, Reading, Rect, Region, Rejection, Tool,
+    Block, CelPosition, Command, Edit, Editor, EditorError, FrameEdit, LayerEdit, Operation, Project, READ_TOOLS, Read, Reading, Rect, Region, Rejection, Tool,
 };
 use ids::{known_ids, known_project};
 use serde_json::{Value, json};
@@ -12,12 +12,25 @@ use serde_json::{Value, json};
 const DARK: [u8; 4] = [0x99, 0x99, 0x99, 255];
 const LIGHT: [u8; 4] = [0xCC, 0xCC, 0xCC, 255];
 const RED: [u8; 4] = [255, 0, 0, 255];
+const UNPAINTED: &[(u32, u32)] = &[];
 const COLORS: [[u8; 4]; 3] = [[7, 8, 9, 0], RED, [200, 0, 100, 128]];
 
 fn editor(width: u32, height: u32, pixels: &[u8]) -> Editor {
     let mut editor = Editor::with_session(known_project(&Project::new("Star", width, height, &COLORS).expect("a project")), 0x7f3a_91c2);
     let points: Vec<_> = (0..).zip(pixels).map(|(at, &color)| Command::point((at % width, at / width), color)).collect();
     editor.apply(Edit::Draw(CelPosition::FIRST, &points)).expect("draw");
+    editor
+}
+
+fn frames(width: u32, height: u32, painted: &[&[(u32, u32)]]) -> Editor {
+    let mut editor = editor(width, height, &[]);
+    for (frame, points) in painted.iter().enumerate() {
+        if frame > 0 {
+            editor.apply(Edit::Frame(frame - 1, FrameEdit::AddAfter { id: None, duplicate: false })).expect("another frame");
+        }
+        let points: Vec<_> = points.iter().map(|&at| Command::point(at, 1)).collect();
+        editor.apply(Edit::Draw(CelPosition { frame, layer: 0 }, &points)).expect("draw");
+    }
     editor
 }
 
@@ -50,6 +63,7 @@ fn letters(editor: &Editor, arguments: Value) -> Vec<String> {
         DARK => 'D',
         LIGHT => 'L',
         RED => 'R',
+        [0, 0, 0, 0] => '.',
         other => panic!("unexpected color {other:?}"),
     };
     preview(editor, arguments).iter().map(|row| row.iter().map(letter).collect()).collect()
@@ -156,6 +170,103 @@ fn req_016_a_preview_of_the_largest_image_keeps_its_size() {
     let editor = editor(1024, 1024, &[]);
     assert_eq!(answer(&editor, "preview_image", json!({}))["scale"], 1, "no room to enlarge");
     assert_eq!(refusal(&editor, "preview_image", json!({"scale": 2})).0, EditorError::ResourceLimit, "twice the size is over the limit");
+}
+
+#[test]
+fn req_016_every_frame_is_laid_out_from_the_left_and_then_down_and_the_unused_cell_is_transparent() {
+    let painted = |last: u32| frames(last + 1, 1, &[&[(0, 0)], &[(last, 0)], &[(1, 0)]]);
+    let red = |count: usize| "R".repeat(count);
+    let unused = |count: usize| ".".repeat(count);
+
+    let above = format!("R{}L{}DR", "LD".repeat(199), "DL".repeat(199));
+    let below = format!("DR{}{}", "DL".repeat(199), unused(400));
+    assert_eq!(letters(&painted(399), json!({"frame": "all", "scale": 1})), [above, below], "one gray per pixel");
+
+    let expected: Vec<_> = ["DL", "LD"]
+        .iter()
+        .map(|gray| [red(2), gray.repeat(398), red(2)].concat())
+        .chain(["DL", "LD"].iter().map(|gray| [*gray, red(2).as_str(), &gray.repeat(198), &unused(400)].concat()))
+        .collect();
+    assert_eq!(letters(&painted(199), json!({"frame": "all", "scale": 2})), expected, "an even scale");
+
+    let expected: Vec<_> = ["DLL", "LDD", "LDD"]
+        .iter()
+        .map(|gray| [red(3), gray.repeat(238), red(3)].concat())
+        .chain(["DLL", "LDD", "LDD"].iter().map(|gray| [*gray, red(3).as_str(), &gray.repeat(118), &unused(360)].concat()))
+        .collect();
+    assert_eq!(letters(&painted(119), json!({"frame": "all", "scale": 3})), expected, "an odd scale");
+}
+
+#[test]
+fn req_016_the_same_area_of_every_frame_is_cut_out() {
+    let editor = frames(3, 2, &[&[(1, 1), (0, 0)], &[(2, 1)], &[]]);
+    assert_eq!(letters(&editor, json!({"frame": "all", "x": 1, "y": 1, "width": 2, "height": 1, "scale": 1})), ["RLDRDL"], "from an odd column and row");
+    assert_eq!(letters(&editor, json!({"frame": "all", "x": 1, "y": 1, "scale": 1})), ["RLDRDL"], "to the edges of the image");
+}
+
+#[test]
+fn req_016_the_answer_about_every_frame_lists_where_each_is_and_how_long_it_is_shown() {
+    let mut editor = frames(16, 16, &[UNPAINTED; 32]);
+    editor.apply(Edit::Frame(31, FrameEdit::Duration(250))).expect("a time");
+    let ids: Vec<_> = editor.project().frame_ids().collect();
+    let answered = answer(&editor, "preview_image", json!({"frame": "all"}));
+    let image = preview(&editor, json!({"frame": "all"}));
+    assert_eq!([image[0].len(), image.len()], [960, 960], "six columns and six rows, since seven do not fit at 11 times");
+    let listed = answered["frames"].as_array().expect("frames");
+    assert_eq!(listed.len(), 32, "every frame");
+    for (position, at, duration_ms) in [(0, [0, 0], 100), (5, [800, 0], 100), (6, [0, 160], 100), (31, [160, 800], 250)] {
+        assert_eq!(listed[position], json!({"id": ids[position], "position": position, "at": at, "duration_ms": duration_ms}));
+    }
+    let mut about = answered.clone();
+    about.as_object_mut().expect("an object").remove("frames");
+    assert_eq!(about, json!({"revision": editor.revision_token(), "x": 0, "y": 0, "width": 16, "height": 16, "scale": 10}), "the area and the scale");
+    let small = answer(&editor, "preview_image", json!({"frame": "all", "scale": 1}));
+    assert_eq!(small["frames"][31]["at"], json!([496, 0]), "one row when it fits");
+}
+
+#[test]
+fn req_016_a_project_of_one_frame_can_be_asked_for_every_frame() {
+    let editor = editor(2, 1, &[0, 1]);
+    let one = answer(&editor, "preview_image", json!({}));
+    let mut all = answer(&editor, "preview_image", json!({"frame": "all"}));
+    let frame = json!({"id": known_ids("frame-1"), "position": 0, "at": [0, 0], "duration_ms": 100});
+    assert_eq!(all.as_object_mut().expect("an object").remove("frames"), Some(json!([frame])));
+    assert_eq!((&all, preview(&editor, json!({"frame": "all"}))), (&one, preview(&editor, json!({}))), "the same picture");
+}
+
+#[test]
+fn req_016_a_preview_of_every_frame_keeps_the_size_limit_and_tells_the_ways_out() {
+    let full = frames(65, 64, &[UNPAINTED; 256]);
+    let area = |width: u32, height: u32| json!({"frame": "all", "width": width, "height": height});
+    let largest = answer(&full, "preview_image", area(64, 64));
+    assert_eq!((&largest["scale"], &largest["frames"][255]["at"]), (&json!(1), &json!([960, 960])), "16x16 cells fill the limit exactly");
+    assert_eq!(answer(&full, "preview_image", area(32, 32))["scale"], 2, "half the area, twice the scale");
+    let (error, message) = refusal(&full, "preview_image", area(65, 64));
+    assert_eq!(error, EditorError::ResourceLimit, "15 columns leave no room for 256 frames");
+    assert!(["256 frames", "1024", "smaller area", "one frame"].iter().all(|part| message.contains(part)), "{message}");
+    let (error, message) = refusal(&full, "preview_image", json!({"frame": "all", "width": 32, "height": 32, "scale": 3}));
+    assert_eq!(error, EditorError::ResourceLimit, "a larger scale than fits");
+    assert!(["up to 2", "1024", "lower the scale", "smaller area", "one frame"].iter().all(|part| message.contains(part)), "{message}");
+    assert_eq!(refusal(&full, "preview_image", json!({"frame": "all", "x": 65})).0, EditorError::OutsideImage, "outside the image");
+}
+
+#[test]
+fn req_016_only_a_preview_takes_every_frame_and_only_by_that_word() {
+    let refused = |mut arguments: Value, tool: &str| {
+        arguments["op"] = tool.into();
+        serde_json::from_value::<Read>(arguments).expect_err("a refusal").to_string()
+    };
+    for frame in ["All", "ALL", " all", "", "1", "frame-1"] {
+        let message = refused(json!({"frame": frame}), "preview_image");
+        assert!(["\"all\"", "get_project", "UUID"].iter().all(|part| message.contains(part)), "{frame:?}: {message}");
+    }
+    refused(json!({"frame": ["all"]}), "preview_image");
+    refused(json!({"frame": "all", "layer": known_ids("layer-1"), "x": 0, "y": 0, "width": 1, "height": 1}), "get_pixels");
+    let edit = json!({"op": "flood_fill", "frame": "all", "layer": known_ids("layer-1"), "at": [0, 0], "color": 1});
+    assert!(serde_json::from_value::<Operation>(edit).is_err(), "an edit is made in one frame");
+    let editor = frames(1, 1, &[&[], &[]]);
+    assert_eq!(refusal(&editor, "preview_image", json!({})).0, EditorError::InvalidInput, "several frames still need a choice");
+    assert_eq!(refusal(&editor, "preview_image", json!({"frame": known_ids("layer-9")})).0, EditorError::InvalidReference, "an unknown ID");
 }
 
 #[test]

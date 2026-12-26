@@ -53,6 +53,16 @@ pub enum SaveTool {
         #[serde(default)]
         overwrite: bool,
     },
+    /// Write every frame at its original size, without gaps, as one PNG for a game, and beside it a JSON with the position and duration of each frame and the named ranges, in the form of Aseprite. Both go into the directory the server was started with (--dir). This does not save the project; the project, its history and the revision stay the same.
+    ExportSheet {
+        /// File name or path of the PNG inside that directory, ending in .png. The JSON gets the same name ending in .json. Never replaces a project or a link
+        path: String,
+        /// Number of frames in a row, 1 to the number of frames. If omitted, one row, or as many in a row as fit; a sheet is at most 4096 pixels on each side
+        columns: Option<u32>,
+        /// true replaces an existing PNG or JSON of that name; without it, neither is written if one of them exists. Only when the user agrees to lose what is in them
+        #[serde(default)]
+        overwrite: bool,
+    },
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]

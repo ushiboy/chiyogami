@@ -91,6 +91,6 @@ Viteの `base` は `./` とし、静的配信のサブパスからJS・CSS・Was
 
 ## P4のシート書き出し
 
-coreは[シートの配置](file-format.md#シートの配置と座標json)を計算し、見本と出力で共用する。呼び出し側から受け取った画像名を座標JSONに入れ、PNGとJSONを返す。CLIは `editor-files` で両ファイルを保存する。独立MCPも `editor-files` で保存する予定（未実装）。ZIPを使うのは画面だけなので、Web側で `fflate` を使ってまとめる。
+coreは[シートの配置](file-format.md#シートの配置と座標json)を計算し、見本と出力で共用する。呼び出し側から受け取った画像名を座標JSONに入れ、PNGとJSONを返す。CLIと独立MCPは、どちらも `editor-files` で両ファイルを保存する。AI向けの[全コマの一覧](ai-integration.md#全コマの一覧)も同じ配置の計算を使う。ZIPを使うのは画面だけなので、Web側で `fflate` を使ってまとめる。
 
 画面はWasmから、列数ごとの配置（`sheetLayout`）、並べた絵のRGBA（`sheetRgba`）、PNGとJSON（`sheetFiles`）を受け取る。数値でない列数は0としてcoreに渡し、理由を1つにそろえる。書き出しは「Exporting…」を表示する次の描画を待ってから、同じスレッドで行う。Web Workerは使わない。最も重い作品でも画面が止まるのは[約1.7秒](testing.md#画面のシートの書き出し)で、頻繁に行う操作ではないため。

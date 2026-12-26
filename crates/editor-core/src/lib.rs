@@ -1,5 +1,6 @@
 mod codec;
 mod command;
+mod grid;
 mod history;
 mod model;
 mod operation;

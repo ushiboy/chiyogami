@@ -31,11 +31,12 @@ fn contents(directory: &TempDir) -> Vec<(String, Vec<u8>)> {
 }
 
 fn export(directory: &TempDir, name: impl AsRef<Path>, existing: Existing) -> Result<String, (String, String)> {
-    let written = write_sheet(&directory.path().join(name), &project().sheet(None).expect("a sheet"), existing);
-    let named = |path: &Path| path.strip_prefix(directory.path()).expect("beside the PNG").display().to_string();
-    written.map(|json| named(&json)).map_err(|failure: Failure| {
+    let name = name.as_ref();
+    let written = write_sheet(&directory.path().join(name), name, &project().sheet(None).expect("a sheet"), existing);
+    written.map(|json| json.display().to_string()).map_err(|failure: Failure| {
+        assert!(!failure.to_string().contains(directory.path().to_str().expect("UTF-8")), "only the given name is told: {failure}");
         let error = serde_json::to_value(&failure).expect("JSON")["error"].as_str().expect("a kind").to_owned();
-        (error, failure.to_string().replace(&format!("{}/", directory.path().display()), ""))
+        (error, failure.to_string())
     })
 }
 

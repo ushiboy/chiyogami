@@ -81,7 +81,7 @@ impl Destination {
     }
 
     fn write_sheet(&self, sheet: &Sheet) -> Result<Success, Failure> {
-        let json = write_sheet(&self.output, sheet, self.existing()).map_err(suggest_force)?;
+        let json = write_sheet(&self.output, &self.output, sheet, self.existing()).map_err(suggest_force)?;
         Ok(Success::Written { output: self.output.display().to_string(), json: Some(json.display().to_string()) })
     }
 

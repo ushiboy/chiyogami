@@ -15,12 +15,13 @@ use std::{
 use calls::{at_revision, bottom, edit, failure, new_project, success};
 use common::{Client, connect};
 use editor_core::Project;
-use editor_files::read_project;
+use editor_files::{Existing, read_project, write_sheet};
 use ids::known_project;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
 const STAR: &str = "star.chiyogami.json";
+const WALK: &str = "walk.png";
 const LIMIT: usize = 16 * 1024 * 1024;
 
 async fn connect_to(folder: &Path) -> Client {
@@ -52,9 +53,24 @@ async fn save(client: &Client, arguments: Value) -> Value {
     edit(client, "save_project", arguments).await
 }
 
+async fn create_walk(client: &Client) {
+    create(client).await;
+    draw(client, 0).await;
+    let mut last = project(client).await["frames"][0]["id"].clone();
+    for duration_ms in [120, 80] {
+        last = edit(client, "add_frame", json!({"after": last})).await["frame_id"].clone();
+        edit(client, "update_frame", json!({"frame": last, "change": {"duration_ms": duration_ms}})).await;
+    }
+    edit(client, "set_range", json!({"name": "walk", "from": last, "to": last})).await;
+}
+
+async fn export(client: &Client, arguments: Value) -> Value {
+    edit(client, "export_sheet", arguments).await
+}
+
 async fn refused(client: &Client, tool: &str, mut arguments: Value) -> Value {
     let before = project(client).await;
-    if tool == "save_project" {
+    if tool != "open_project" {
         arguments = at_revision(arguments, &before["revision"]);
     }
     let error = failure(client, tool, &arguments).await;
@@ -71,6 +87,10 @@ fn names(folder: &Path) -> Vec<String> {
     let mut names: Vec<_> = fs::read_dir(folder).expect("list").map(|entry| entry.expect("entry").file_name().into_string().expect("UTF-8")).collect();
     names.sort();
     names
+}
+
+fn contents(folder: &Path) -> Vec<(String, Vec<u8>)> {
+    names(folder).into_iter().map(|name| (name.clone(), fs::read(folder.join(name)).unwrap_or_default())).collect()
 }
 
 fn stored(name: &str) -> String {
@@ -233,12 +253,135 @@ async fn req_028_only_project_files_in_existing_directories_are_used() {
 }
 
 #[tokio::test]
+async fn req_018_an_export_writes_the_sheet_of_the_command_line_and_leaves_the_session_as_it_was() {
+    let (folder, client) = folder_and_client().await;
+    create_walk(&client).await;
+    let unsaved = project(&client).await;
+    export(&client, json!({"path": "early.png"})).await;
+    assert_eq!(project(&client).await, unsaved, "an export is no save: the project still has no file and has unsaved changes");
+    save(&client, json!({"path": STAR})).await;
+    let saved = read_project(&folder.path().join(STAR)).expect("a project");
+
+    let beside = tempfile::tempdir().expect("a temporary directory");
+    write_sheet(&beside.path().join(WALK), Path::new(WALK), &saved.sheet(Some(2)).expect("a sheet"), Existing::Refuse)
+        .expect("what chiyogami export-sheet writes");
+    let before = project(&client).await;
+    let expected = json!({
+        "revision": before["revision"], "path": WALK, "json_path": "walk.json",
+        "width": 6, "height": 4, "columns": 2, "rows": 2, "frame_count": 3
+    });
+    assert_eq!(export(&client, json!({"path": WALK, "columns": 2})).await, expected, "where the sheet is and how it is laid out");
+    for name in [WALK, "walk.json"] {
+        assert_eq!(fs::read(folder.path().join(name)).expect("read"), fs::read(beside.path().join(name)).expect("read"), "{name}, byte for byte");
+    }
+    assert_eq!(project(&client).await, before, "the project, its history, its revision and its file");
+    assert_eq!(export(&client, json!({"path": "wide.png"})).await["columns"], 3, "one row when the columns are left out");
+
+    edit(&client, "add_color", json!({"rgba": "#FFFFFFFF"})).await;
+    assert_eq!(save(&client, json!({})).await["path"], STAR, "saving goes on in the project file");
+    edit(&client, "undo", json!({})).await;
+    edit(&client, "undo", json!({})).await;
+    assert_eq!(project(&client).await["ranges"], json!([]), "the step before the export can still be taken back");
+    save(&client, json!({})).await;
+    assert_eq!(names(folder.path()), ["early.json", "early.png", STAR, "walk.json", WALK, "wide.json", "wide.png"], "no other files");
+}
+
+#[tokio::test]
+async fn req_028_a_sheet_replaces_either_file_only_when_this_call_asks_for_it() {
+    let (folder, client) = folder_and_client().await;
+    create_walk(&client).await;
+    save(&client, json!({"path": STAR})).await;
+    save(&client, json!({"path": STAR, "overwrite": true})).await;
+    for taken in [&[WALK][..], &["walk.json"], &[WALK, "walk.json"]] {
+        for name in taken {
+            fs::write(folder.path().join(name), "mine").expect("write");
+        }
+        let before = contents(folder.path());
+        for arguments in [json!({"path": WALK}), json!({"path": WALK, "overwrite": false})] {
+            let error = refused(&client, "export_sheet", arguments).await;
+            assert_eq!(error["error"], "FileExists", "{error}");
+            assert!(message(&error).starts_with(taken[0]), "the file in the way: {error}");
+            assert!(["another path", "overwrite: true", "user"].iter().all(|way| message(&error).contains(way)), "what to do next: {error}");
+            assert_eq!(contents(folder.path()), before, "both names stay as they were");
+        }
+        export(&client, json!({"path": WALK, "overwrite": true})).await;
+        assert!(contents(folder.path()).iter().all(|(_, bytes)| bytes != b"mine"), "replaced on request");
+        for name in [WALK, "walk.json"] {
+            fs::remove_file(folder.path().join(name)).expect("remove");
+        }
+    }
+}
+
+#[tokio::test]
+async fn req_028_a_sheet_never_replaces_a_project_whatever_its_name() {
+    let (folder, client) = folder_and_client().await;
+    create_walk(&client).await;
+    for name in ["other.json", "fake.png", STAR] {
+        fs::write(folder.path().join(name), stored("Other")).expect("write");
+    }
+    let before = contents(folder.path());
+    for path in ["other.png", "fake.png", "star.chiyogami.png", "star.CHIYOGAMI.png", "new.chiyogami.png", STAR] {
+        let error = refused(&client, "export_sheet", json!({"path": path, "overwrite": true})).await;
+        assert_eq!(error["error"], "FileAccess", "{path}: {error}");
+        assert!(message(&error).contains("another name") || message(&error).contains(".png"), "what to do next: {error}");
+        assert_eq!(contents(folder.path()), before, "{path}: nothing changes");
+    }
+}
+
+#[tokio::test]
+async fn req_018_a_sheet_goes_only_to_png_names_in_existing_directories() {
+    let (folder, client) = folder_and_client().await;
+    create_walk(&client).await;
+    fs::create_dir(folder.path().join("deep")).expect("a folder");
+    fs::create_dir(folder.path().join("folder.png")).expect("a folder");
+    for path in ["walk", "walk.PNG", "walk.png.bak", "walk.gif", ".png", "", ".", "deep/..", "deep"] {
+        let error = refused(&client, "export_sheet", json!({"path": path, "overwrite": true})).await;
+        assert_eq!(error["error"], "FileAccess", "{path:?}: {error}");
+        assert!(message(&error).contains(".png"), "the name to use: {error}");
+    }
+    for path in ["folder.png", "missing/walk.png", "walk.png/walk.png"] {
+        assert_eq!(refused(&client, "export_sheet", json!({"path": path, "overwrite": true})).await["error"], "FileAccess", "{path}");
+    }
+    for columns in [0, 4] {
+        let error = refused(&client, "export_sheet", json!({"path": WALK, "columns": columns})).await;
+        assert_eq!(error["error"], "InvalidInput", "{columns} columns for three frames: {error}");
+    }
+    assert_eq!(names(folder.path()), ["deep", "folder.png"], "nothing is written");
+    let absolute = folder.path().join("deep/near.png");
+    for (path, name) in [("deep/../deep/./walk.png", "deep/walk"), (absolute.to_str().expect("UTF-8"), "deep/near"), ("Walk.png", "Walk")] {
+        let written = export(&client, json!({"path": path})).await;
+        assert_eq!((&written["path"], &written["json_path"]), (&json!(format!("{name}.png")), &json!(format!("{name}.json"))), "counted from the directory");
+        let json: Value = serde_json::from_slice(&fs::read(folder.path().join(format!("{name}.json"))).expect("read")).expect("JSON");
+        assert_eq!(json["meta"]["image"], name.replace("deep/", "") + ".png", "the PNG beside it");
+    }
+}
+
+#[tokio::test]
+async fn req_018_a_sheet_keeps_the_limit_in_its_description() {
+    let (folder, client) = folder_and_client().await;
+    let created = success(&client, "create_project", &json!({"name": "Wide", "width": 1024, "height": 1, "palette": ["#00000000"]})).await;
+    for _ in 0..4 {
+        edit(&client, "add_frame", json!({"after": created["frames"][0]["id"]})).await;
+    }
+    assert_eq!(export(&client, json!({"path": WALK, "columns": 4})).await["width"], 4096, "exactly the limit");
+    let before = contents(folder.path());
+    let error = refused(&client, "export_sheet", json!({"path": WALK, "columns": 5, "overwrite": true})).await;
+    assert_eq!(error["error"], "ResourceLimit", "{error}");
+    assert!(message(&error).contains("use 4 columns"), "what to do next: {error}");
+    assert_eq!(contents(folder.path()), before, "the sheet from before is kept");
+    assert_eq!(export(&client, json!({"path": "auto.png"})).await["columns"], 4, "chosen to fit");
+    let tools = client.list_all_tools().await.expect("list tools");
+    let tool = tools.iter().find(|tool| tool.name == "export_sheet").expect("a listed tool");
+    assert!(serde_json::to_string(tool).expect("JSON").contains("at most 4096 pixels on each side"), "the limit is stated");
+}
+
+#[tokio::test]
 async fn req_028_without_an_allowed_directory_projects_are_only_kept_in_memory() {
     let client = connect(&[]).await;
     create(&client).await;
     draw(&client, 0).await;
-    for tool in ["open_project", "save_project"] {
-        let error = refused(&client, tool, forced(tool, STAR)).await;
+    for (tool, path) in [("open_project", STAR), ("save_project", STAR), ("export_sheet", WALK)] {
+        let error = refused(&client, tool, forced(tool, path)).await;
         assert_eq!(error["error"], "FileAccess", "{error}");
         assert!(message(&error).contains("--dir"), "how the user allows it: {error}");
     }
@@ -328,6 +471,73 @@ mod unix {
         assert_eq!([names(&at("allowed")), names(&at("outside")), names(&at("allowed-too"))], before, "nothing is created");
         assert_eq!(fs::read_to_string(at("outside/secret.chiyogami.json")).expect("read"), stored("Secret"), "nothing is replaced");
         assert_eq!(fs::read_to_string(at("outside/broken.chiyogami.json")).expect("read"), "secret text", "nothing is replaced");
+    }
+
+    #[tokio::test]
+    async fn req_028_a_sheet_never_leaves_the_allowed_directory_and_never_replaces_a_link() {
+        let place = tempfile::tempdir().expect("a temporary directory");
+        let at = |name: &str| place.path().join(name);
+        for folder in ["allowed", "outside", "allowed-too"] {
+            fs::create_dir(at(folder)).expect("a folder");
+            fs::write(at(folder).join("taken.png"), "secret").expect("write");
+        }
+        for (target, link) in [
+            ("../outside", "allowed/away"),
+            ("../outside/absent", "allowed/nowhere"),
+            ("../outside/taken.png", "allowed/there.png"),
+            ("../outside/absent.png", "allowed/dangling.png"),
+            ("taken.png", "allowed/near.png"),
+            ("../outside/taken.png", "allowed/partner.json"),
+        ] {
+            symlink(target, at(link)).expect("a link");
+        }
+        let before = ["allowed", "outside", "allowed-too"].map(|folder| contents(&at(folder)));
+        let client = connect_to(&at("allowed")).await;
+        create_walk(&client).await;
+        let absolute = |name: &str| at(name).to_str().expect("UTF-8").to_owned();
+        let mut reasons = HashSet::new();
+        for path in [
+            "../outside/taken.png".to_owned(),
+            "../outside/absent.png".to_owned(),
+            "../absent/taken.png".to_owned(),
+            absolute("outside/taken.png"),
+            absolute("allowed-too/taken.png"),
+            absolute("allowed/../outside/absent.png"),
+            "away/taken.png".to_owned(),
+            "away/absent.png".to_owned(),
+            "nowhere/taken.png".to_owned(),
+        ] {
+            let error = refused(&client, "export_sheet", forced("export_sheet", &path)).await;
+            assert_eq!(error["error"], "FileAccess", "{path}: {error}");
+            reasons.insert(message(&error).replace(&path, "PATH"));
+        }
+        assert_eq!(reasons.len(), 1, "what exists outside cannot be told from the reasons: {reasons:?}");
+        for (path, link) in [("there.png", "there.png"), ("dangling.png", "dangling.png"), ("near.png", "near.png"), ("partner.png", "partner.json")] {
+            for arguments in [forced("export_sheet", path), json!({"path": path})] {
+                let error = refused(&client, "export_sheet", arguments).await;
+                assert_eq!(error["error"], "FileAccess", "{path}: {error}");
+                assert_eq!(message(&error), format!("{link} is not a regular file; use another name"), "the same for every link");
+            }
+        }
+        assert_eq!(["allowed", "outside", "allowed-too"].map(|folder| contents(&at(folder))), before, "nothing is created or replaced");
+        assert_eq!(fs::read_link(at("allowed/near.png")).expect("still a link"), Path::new("taken.png"), "the link stays");
+    }
+
+    #[tokio::test]
+    async fn req_028_a_sheet_that_cannot_be_written_is_refused_without_waiting_or_telling_the_place_of_the_directory() {
+        let (folder, client) = folder_and_client().await;
+        create_walk(&client).await;
+        assert!(Command::new("mkfifo").arg(folder.path().join("pipe.json")).status().expect("mkfifo").success(), "a named pipe");
+        let error = refused(&client, "export_sheet", forced("export_sheet", "pipe.png")).await;
+        assert_eq!((&error["error"], message(&error)), (&json!("FileAccess"), "pipe.json is not a regular file; use another name"));
+        fs::set_permissions(folder.path(), Permissions::from_mode(0o555)).expect("protect");
+        let error = refused(&client, "export_sheet", forced("export_sheet", WALK)).await;
+        fs::set_permissions(folder.path(), Permissions::from_mode(0o755)).expect("unprotect");
+        assert_eq!(error["error"], "FileAccess", "{error}");
+        assert!(message(&error).starts_with("walk.png: "), "the file is named as in the answers: {error}");
+        assert!(!error.to_string().contains(folder.path().to_str().expect("UTF-8")), "the directory is not: {error}");
+        export(&client, json!({"path": WALK})).await;
+        assert_eq!(names(folder.path()), ["pipe.json", "walk.json", WALK], "nothing is left behind");
     }
 
     #[tokio::test]

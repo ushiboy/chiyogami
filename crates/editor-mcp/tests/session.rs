@@ -19,6 +19,7 @@ use serde_json::{Value, json};
 const CODEX_DEFINITION_BYTES: usize = 5_000;
 const PNG_IN_THE_PAGE: &str =
     "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAECAYAAACzzX7wAAAANklEQVR4nIXMOw0AMBACUNKcI0TVQi1UAqLQ1M/QpMMl9xYWICQtHCRvoI+JX0Mh3tJ2WigfNgNHB9hM0gMeAAAAAElFTkSuQmCC";
+const EVERY_FRAME_IN_THE_PAGE: &str = "iVBORw0KGgoAAAANSUhEUgAAABAAAAAECAYAAACHtL/sAAAARElEQVR4nKWOywkAIAxDg3SjruAKrqAruIIjdKjO5Ocg1IKnvksIgSQkIhMbZj6C1gcstWTYXFUfnxCEfLPnt3x9+MEC7BEScDEy6X4AAAAASUVORK5CYII=";
 const WITHOUT_PROJECT: [&str; 3] = ["connect_browser", "create_project", "open_project"];
 
 fn example(tool: &str, project: &Value) -> Value {
@@ -29,6 +30,7 @@ fn example(tool: &str, project: &Value) -> Value {
         "preview_image" => json!({"frame": frame, "scale": 2}),
         "create_project" => new_project(),
         "open_project" | "save_project" => json!({"path": "star.chiyogami.json"}),
+        "export_sheet" => json!({"path": "star.png", "columns": 1}),
         "set_pixels" => json!({"frame": frame, "layer": layer, "x": 1, "y": 0, "rows": ["01..", "..01"]}),
         "draw_line" => json!({"frame": frame, "layer": layer, "from": [0, 1], "to": [2, 1], "color": 1}),
         "draw_rectangle" => json!({"frame": frame, "layer": layer, "from": [0, 0], "to": [2, 1], "color": 1}),
@@ -164,12 +166,14 @@ async fn req_028_every_changing_tool_refuses_revisions_that_are_not_the_current_
     let folder = tempfile::tempdir().expect("a temporary directory");
     let client = connect(&["--dir", folder.path().to_str().expect("UTF-8")]).await;
     let changes: Vec<_> = tools(&client).await.into_iter().filter(is_change).collect();
-    assert_eq!(changes.len(), 18, "fifteen edits, undo, redo and save");
+    assert_eq!(changes.len(), 19, "fifteen edits, undo, redo, save and export");
     for tool in changes {
         let name = tool.name.as_ref();
         let other_session = project_with_undo_and_redo(&client).await.0["revision"].clone();
         let before = project_with_undo_and_redo(&client).await;
         let current = &before.0["revision"];
+        let file_count = || folder.path().read_dir().expect("list").count();
+        let files_before = file_count();
         let number = |revision: &Value| revision.as_str().and_then(|text| text.split_once('-')).expect("session-number").1.to_owned();
         assert_eq!(number(&other_session), number(current), "both sessions are at the same number");
         let earlier = json!(current.as_str().expect("a revision").replace("-6", "-5"));
@@ -178,7 +182,7 @@ async fn req_028_every_changing_tool_refuses_revisions_that_are_not_the_current_
             let error = failure(&client, name, &at_revision(example(name, &before.0), stale)).await;
             assert_eq!((&error["error"], &error["revision"]), (&json!("RevisionConflict"), current), "{name} at {stale}");
             assert_eq!(state(&client).await, before, "{name} at {stale} changes nothing");
-            assert_eq!(folder.path().read_dir().expect("list").count(), 0, "{name} at {stale} writes nothing");
+            assert_eq!(file_count(), files_before, "{name} at {stale} writes nothing");
         }
         for absent in [example(name, &before.0), at_revision(example(name, &before.0), &json!(4)), at_revision(example(name, &before.0), &Value::Null)] {
             let error = failure(&client, name, &absent).await;
@@ -187,7 +191,11 @@ async fn req_028_every_changing_tool_refuses_revisions_that_are_not_the_current_
             assert_eq!(state(&client).await, before, "{name} without a revision changes nothing");
         }
         let accepted = success(&client, name, &at_revision(example(name, &before.0), current)).await;
-        assert_eq!(&accepted["revision"] == current, name == "save_project", "{name} works at the current revision, and only saving keeps it");
+        assert_eq!(
+            &accepted["revision"] == current,
+            ["save_project", "export_sheet"].contains(&name),
+            "{name} works at the current revision, and only writing files keeps it"
+        );
     }
 }
 
@@ -206,7 +214,7 @@ async fn req_028_editing_while_a_page_is_connected_is_refused_and_continues_afte
 
     let tools = tools(&client).await;
     let refused: Vec<_> = tools.iter().filter(|tool| !is_read_only(tool) && tool.name != "connect_browser").collect();
-    assert_eq!(refused.len(), 20, "fifteen edits, undo, redo, save, create and open");
+    assert_eq!(refused.len(), 21, "fifteen edits, undo, redo, save, export, create and open");
     for tool in refused {
         let mut possible = example(&tool.name, &before.0);
         possible[if is_change(tool) { "expected_revision" } else { "discard_changes" }] =
@@ -296,7 +304,7 @@ async fn req_028_of_two_edits_sent_with_one_revision_only_one_is_made() {
 async fn req_012_every_project_tool_says_when_no_project_is_open() {
     let client = connect(&[]).await;
     let tools: Vec<_> = tools(&client).await.into_iter().filter(|tool| !WITHOUT_PROJECT.contains(&tool.name.as_ref())).collect();
-    assert_eq!(tools.len(), 21, "three reads, fifteen edits, undo, redo and save");
+    assert_eq!(tools.len(), 22, "three reads, fifteen edits, undo, redo, save and export");
     for tool in &tools {
         let id = json!("5b0f7a52-3c1e-4f0a-9a57-0c5d1f0e6b11");
         let mut arguments = example(&tool.name, &json!({"layers": [{"id": id}], "frames": [{"id": id}]}));
@@ -433,6 +441,25 @@ async fn req_016_a_preview_is_the_same_png_as_in_the_page() {
 }
 
 #[tokio::test]
+async fn req_016_a_preview_of_every_frame_is_the_same_as_in_the_page() {
+    let client = connect(&[]).await;
+    let created = success(&client, "create_project", &json!({"name": "Test", "width": 2, "height": 1, "palette": ["#00000000", "#334455FF"]})).await;
+    let first = &created["frames"][0]["id"];
+    edit(&client, "set_pixels", json!({"layer": bottom(&created), "x": 1, "y": 0, "rows": ["01"]})).await;
+    let second = edit(&client, "add_frame", json!({"after": first})).await["frame_id"].clone();
+    edit(&client, "update_frame", json!({"frame": second, "change": {"duration_ms": 250}})).await;
+    let revision = success(&client, "get_project", &json!({})).await["revision"].clone();
+    let result = call(&client, "preview_image", &json!({"frame": "all", "scale": 4})).await;
+    assert_eq!(
+        result.content[0].as_image().map(|image| image.data.as_str()),
+        Some(EVERY_FRAME_IN_THE_PAGE),
+        "apps/web/src/webmcp/tools.test.ts expects it too"
+    );
+    let frames = json!([{"id": first, "position": 0, "at": [0, 0], "duration_ms": 100}, {"id": second, "position": 1, "at": [8, 0], "duration_ms": 250}]);
+    assert_eq!(text(&result), json!({"revision": revision, "x": 0, "y": 0, "width": 2, "height": 1, "scale": 4, "frames": frames}), "where each frame is");
+}
+
+#[tokio::test]
 async fn req_012_the_tool_list_states_what_each_tool_changes_and_stays_small() {
     let client = connect(&[]).await;
     let tools = tools(&client).await;
@@ -462,7 +489,7 @@ async fn req_012_the_tool_list_states_what_each_tool_changes_and_stays_small() {
         "connect_browser",
     ];
     expected.extend(edits.map(|name| (name.to_owned(), Some(false), Some(false), Some(false))));
-    expected.extend(["create_project", "open_project", "save_project"].map(|name| (name.to_owned(), Some(false), Some(true), Some(false))));
+    expected.extend(["create_project", "open_project", "save_project", "export_sheet"].map(|name| (name.to_owned(), Some(false), Some(true), Some(false))));
     expected.sort();
     let mut listed: Vec<_> = tools.iter().map(hints).collect();
     listed.sort();
@@ -474,7 +501,8 @@ async fn req_012_the_tool_list_states_what_each_tool_changes_and_stays_small() {
         for (argument, schema) in tool.input_schema.get("properties").and_then(Value::as_object).into_iter().flatten() {
             assert!(schema["description"].as_str().is_some_and(|text| !text.is_empty()), "{} explains {argument}", tool.name);
             let is_id = match argument.as_str() {
-                "frame" | "layer" | "above" | "after" | "id" => true,
+                "frame" => tool.name != "preview_image",
+                "layer" | "above" | "after" | "id" => true,
                 "from" | "to" => tool.name == "set_range",
                 _ => false,
             };

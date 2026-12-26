@@ -33,15 +33,14 @@
   },
   {
     "name": "preview_image",
-    "description": "Look at the visible layers as an enlarged PNG. A gray checkerboard marks transparency and is not part of the image: each transparent pixel shows two grays, while a painted pixel is one plain color. At scale 1 gray paint and transparency cannot be told apart, and low scales are easy to misread; preview a smaller area at a larger scale, or check the indices with get_pixels.",
+    "description": "Look at the visible layers as an enlarged PNG. A gray checkerboard marks transparency and is not part of the image: each transparent pixel shows two grays, while a painted pixel is one plain color. At scale 1 gray paint and transparency cannot be told apart, and low scales are easy to misread; preview a smaller area at a larger scale, or check the indices with get_pixels. With frame \"all\" the same area of every frame is laid out from left to right and then down, without gaps, and the answer lists each frame with its id, position in playing order, top-left corner `at` in the PNG and duration; the rest of the last row is fully transparent.",
     "annotations": { "readOnlyHint": true, "openWorldHint": false, "untrustedContentHint": true },
     "inputSchema": {
       "type": "object",
       "properties": {
         "frame": {
           "type": ["string", "null"],
-          "format": "uuid",
-          "description": "Frame ID from get_project. Required for multiple frames."
+          "description": "Frame ID from get_project, or \"all\" to see every frame in one picture. Required for multiple frames."
         },
         "x": {
           "type": ["integer", "null"],
