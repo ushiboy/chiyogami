@@ -6,10 +6,10 @@ Rust→Wasm→Canvasの最小描画、WebMCPの機能検出・登録、通常MCP
 | 検証項目 | 結果 |
 |---|---|
 | Rust→Wasm→Canvas | 済（2026-12-20）。coreの `cel_to_rgba` をwasm経由で呼び、8×8スプライトを最近傍拡大でCanvasに描画。devサーバーと静的ビルド（`vite preview`）の両方で確認 |
-| WebMCPの機能検出・登録 | 済（2026-12-20）。`apps/web/src/webmcp/tools.ts` が `document.modelContext` を検出し、MCPと同じ検証用ツール（当時は `render_cel`、現在は `preview_cel`）を登録（解除は `AbortSignal`）。Chrome 159（`about:flags#enable-webmcp-testing`）で、ネイティブの `document.modelContext`（`registerTool`・`getTools`・`executeTool`）があり `window.toolManager`・`navigator.modelContext` はないこと、登録・発見・実行がMCPと同じ結果を返すことを確認。ツールが投げたエラーの内容は呼び出し側に届かず、一律に `OperationError: Tool execution failed.` になる。ブラウザのエージェントからの実呼び出しは未確認 |
+| WebMCPの機能検出・登録 | 済（2026-12-20）。`apps/web/src/webmcp/tools.ts` が `document.modelContext` を検出し、MCPと同じ検証用ツール（当時は `render_cel`、のちに `preview_cel`。P3で読み取り3つに置き換えた）を登録（解除は `AbortSignal`）。Chrome 159（`about:flags#enable-webmcp-testing`）で、ネイティブの `document.modelContext`（`registerTool`・`getTools`・`executeTool`）があり `window.toolManager`・`navigator.modelContext` はないこと、登録・発見・実行がMCPと同じ結果を返すことを確認。ツールが投げたエラーの内容は呼び出し側に届かず、一律に `OperationError: Tool execution failed.` になる。ブラウザのエージェントからの実呼び出しは未確認 |
 | 通常MCPのstdio接続 | 済（2026-12-20）。`editor-mcp`（バイナリ `chiyogami-mcp`、MCPの `serverInfo.name` は `chiyogami`）が検証用ツール `render_cel`（coreの `cel_to_rgba` をJSON配列で返す。画像プレビューの検証で `preview_cel` に置き換え）を1つ公開。rmcpクライアントでの統合テストで初期化・列挙・呼び出し・ツールエラーを確認。Codex CLI 0.179.0（`codex exec`、設定は `-c` で一時指定）で起動・接続・ツール発見まで確認し、呼び出しは非対話モードの承認要求で取り消された。Claude Code 2.1.353 は `.mcp.json` のサーバー承認待ちで止まった。その後（2026-12-21）、利用者が登録したchiyogami-mcpを対話モードのClaude CodeとCodex CLIから呼び、`preview_cel` の実行を確認 |
 | WebMCP非対応時の代替経路 | 済（2026-12-21）。WebMCPのないブラウザ（Chrome 156相当、フラグなし）で登録を飛ばし、描画が従来どおり動きエラーも出ないことを確認。外部AIをつなぐ代替経路は、下の既存ブラウザへの転送（chiyogami-mcp経由）で用意した。WebMCPのないブラウザ（アプリ内ブラウザ）でも転送が動くことを確認 |
-| 既存ブラウザへの転送方式 | 一部（2026-12-21）。chiyogami-mcpに内蔵したループバックのWebSocketへページから接続し、つながっている間は同じ名前のツール呼び出しをページへ転送する（仕組みは `docs/ai-integration.md`）。統合テスト、実バイナリとアプリ内ブラウザ、Codex CLIとClaude CodeからChromeで開いたページ経由で、実行・画像の返却・ページ側のエラーの返却・切断後にネイティブへ戻ることを確認。接続後にツールを足す最初の方式は、Codex CLIがツール一覧の変更通知に応じないため捨てた。公開サイト（GitHub Pages）のOriginからの接続は未確認で、想定する手順を `docs/ai-integration.md` に残した |
+| 既存ブラウザへの転送方式 | 一部（2026-12-21）。chiyogami-mcpに内蔵したループバックのWebSocketへページから接続し、つながっている間は同じ名前のツール呼び出しをページへ転送する（仕組みは `docs/ai-integration.md`）。統合テスト、実バイナリとアプリ内ブラウザ、Codex CLIとClaude CodeからChromeで開いたページ経由で、実行・画像の返却・ページ側のエラーの返却・切断後にネイティブへ戻ることを確認。接続後にツールを足す最初の方式は、Codex CLIがツール一覧の変更通知に応じないため捨てた。公開サイト（GitHub Pages）のOriginからの接続は未確認。P3で、公開サイト扱いにした手元のページから[確認した](testing.md#公開サイト扱いのページからの接続) |
 | 画像プレビュー | 済（2026-12-20）。`preview_cel` がcoreの `cel_to_png` のPNGを返す。MCPは画像コンテンツとして返すことを統合テストと実バイナリで確認（8×8スプライトのPNGを目視）。WebMCPはChrome 159で `{ type, mimeType, data }` を返し、ブラウザがPNGとして読めること、MCPとバイト単位で同じことを確認。2026-12-21に、Claude Codeが画像として受け取ること（8×8のPNG）と、Codex CLIが画像を表示することを確認。8×8のままではAIが見るには小さく、整数倍率の指定が要る |
 
 ## P1 コア基盤
@@ -33,7 +33,7 @@ Rust→Wasm→Canvasの最小描画、WebMCPの機能検出・登録、通常MCP
 ### P1終了時の未解決事項と制約
 
 - P2：WasmとWebはP0の単一celの描画・プレビューまで。P1の編集APIをWebから使えるようにする。性能計測は1台で行い、ブラウザでのデータ転送・再描画・UI操作は含めていない。
-- P3：読み込み直後のrevisionは0に戻るため、期待するrevisionとの照合には読み込みごとに変わるセッションIDも使う。MCPのツール契約と `preview_cel` の扱いは[P3で決めた](decisions.md#p3の決定事項未実装)。
+- P3：読み込み直後のrevisionは0に戻るため、期待するrevisionとの照合には読み込みごとに変わるセッションIDも使う。MCPのツール契約と `preview_cel` の扱いは[P3で決めた](decisions.md#p3の決定事項)。
 - P4：最大マップサイズはマップの実装後に計測して決める。
 - `can_redo`、コマンドごとのエラー詳細、名前・IDの取得APIは呼び出し側で必要になった時点で検討する。
 - JSONの `schema_version` が `i128` の範囲を超える整数の場合、未対応の版を示す `UnsupportedFormat` ではなく `InvalidJson` になる。
@@ -62,23 +62,29 @@ P1のREQ-005・006・027も、レイヤーとパレットを含む履歴、JSON 
 - 手動確認：Firefox・Edge・Safariの各最新版、実際のIME、ペンとタッチ、保存容量の不足は未確認。画面はデスクトップ向けで、狭い画面には対応していない。
 - 操作：トラックパッドのピンチや高分解能ホイールでは、イベント1回で1段階進むため倍率が一気に変わる。
 - 性能：1,024×1,024・7層で画像全体を動かすと、更新は毎秒4〜6回になる。計測は1台のChromeだけで行った。
-- P3：公開Originからのブリッジ接続を確認する。MCP・WebMCP・CLIのツール契約は[P3で決めた](decisions.md#p3の決定事項未実装)。
+- P3：公開Originからのブリッジ接続は、公開サイト扱いの手元のページで[確認した](testing.md#公開サイト扱いのページからの接続)。MCP・WebMCP・CLIのツール契約は[P3で決めた](decisions.md#p3の決定事項)。
 - P5：外部からの編集を画面と自動保存に知らせる経路を決める。
 - P4：JSONの次の版でv2を読み込むかを決める。
 
 ## P3 AI連携
 REQ-012,013,015,016,028（独立編集部分）。通常MCP、WebMCP、CLI、プレビュー。終了条件：Claude/Codexで独立編集の実接続を確認し、対応ブラウザでWebMCPを確認する。非対応時は制約を記録する。
 
-[受入条件](requirements.md#p3の受入条件と上限)と[設計](ai-integration.md)を決めた（2026-12-26）。操作の定義、revisionの照合、CLI、coreの読み取り、MCPの独立編集、ページの読み取り、接続中の編集の拒否まで実装した。残りは、実接続の確認。MCPの個別のツールは、Claude CodeとCodex CLIの両方に描かせて[試した](testing.md#p3の試用2026-12-26)。複数の操作をまとめて渡すツールは[P3では作らない](decisions.md#p3の決定事項未実装)。
+[受入条件](requirements.md#p3の受入条件と上限)と[設計](ai-integration.md)を決めた（2026-12-26）。操作の定義、revisionの照合、CLI、coreの読み取り、MCPの独立編集、ページの読み取り、接続中の編集の拒否まで実装し、実際のクライアントとブラウザで確かめた。Claude CodeとCodex CLIの独立編集は[試用](testing.md#p3の試用2026-12-26)、ChromeのWebMCPは[実機確認](testing.md#webmcpの実機確認2026-12-26)、公開サイト扱いにした手元のhttpsページからのブリッジ接続は[手順と結果](testing.md#公開サイト扱いのページからの接続)に記録した。残りはレビュー。複数の操作をまとめて渡すツールは[P3では作らない](decisions.md#p3の決定事項)。
 
-公開Originからのブリッジ接続は、公開サイト扱いにした手元のhttpsページで[確認](testing.md#公開サイト扱いのページからの接続)し、P3を完了とする。
+### P3の残課題
+
+- ブリッジそのものの失敗には種別がなく、文だけのエラーになる。[P5で見直す](decisions.md#未決事項)。
+- MCPにファイルの一覧を返すツールがなく、AIは名前を知らない作品を開けない。
+- 保存の動作を確かめたのはLinuxだけで、WindowsとmacOSは未確認。
+- 幅900px前後の画面では、接続の文がはみ出し、ヘッダーが横に動く。
+- Safariからの接続と、ブラウザのエージェントからのWebMCPの呼び出しは未確認。
 
 ### 公開時に行うこと
 
 - 本物の公開先のページから、許可の表示を押してchiyogami-mcpにつながることを確かめる。非公開リポジトリのGitHub Pagesには有料プランが要り、公開したページは誰でも見られる。
 
 ## P4 ゲーム素材機能
-REQ-017〜022。フレーム、シート、タイルセット、マップ、制約プロファイル。MCPで複数の操作をまとめて渡すツールとUndoの回数の指定が要るかを[見直す](decisions.md#p3の決定事項未実装)。終了条件：キャラクターの歩行素材とタイルマップを作成し、ゲーム向けに出力できる。
+REQ-017〜022。フレーム、シート、タイルセット、マップ、制約プロファイル。MCPで複数の操作をまとめて渡すツールとUndoの回数の指定が要るかを[見直す](decisions.md#p3の決定事項)。終了条件：キャラクターの歩行素材とタイルマップを作成し、ゲーム向けに出力できる。
 
 ## P5 共同編集・高度機能
 REQ-014,023,028（共同編集部分）、任意のREQ-029。外部MCPとの既存セッション共有、オートタイル、画像処理。終了条件：人間とAIの操作が同一セッションで反映され、競合・切断・Undoが機能する。

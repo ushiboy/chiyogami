@@ -53,12 +53,12 @@ Wasmビルドは `pnpm build:wasm` を `test:web`・`lint:web`・`build` が先�
 手動での確認と計測は次のとおり。
 
 - 入力の値を消して同じファイルを再び選べるようにする処理はjsdomでは検出できないため、実ブラウザで同じJSON・PNGを続けて2回選んで確かめる。
-- [対象ブラウザ](requirements.md#非機能要件)は各最新版で手動確認する。Safariは実機で試すまで未確認。公開Originのブリッジ試験は[P3](#p3の検証計画未実施)。
+- [対象ブラウザ](requirements.md#非機能要件)は各最新版で手動確認する。Safariは実機で試すまで未確認。公開Originのブリッジ試験は[P3](#公開サイト扱いのページからの接続)。
 - 性能は本番ビルドで測り、[結果](#p2のブラウザ性能計測2026-12-25)と[目標](requirements.md#p2のブラウザ性能目標)を記録した。入力から次のフレームまでの待ち時間、自動保存と復元、PNGの変換時間、線形メモリの最大を測った。Wasm編集・合成・転送・Canvas更新ごとの内訳と転送量、連続描画の停止と欠落、JSヒープ、作品を交換した後のメモリ残量は測っていない。
 
-## P3の検証計画（未実施）
+## P3の検証
 
-自動テストで確かめること。
+自動テストで確かめていること。
 
 - REQ-012・015：10種類の操作それぞれについて、結果の画素・層・パレットと、1回のUndoで元に戻ることを照合する。`set_pixels` の `00` と `..`、行の長さの不一致と画素の書き誤り（どの行かを理由に示すこと）、画像外、上限とその直上を試す。MCPのツール一覧が操作の型と一致し、`expected_revision` を必須とすることを確かめる。MCPのテストは、変更するツールをツール一覧から選ぶため、引数の例を足さずにツールを増やすと失敗する。
 - REQ-015：前の操作の結果を使うパッチ、途中の失敗で返る番号、出力ファイルが作られないこと、既存の出力先、件数と訪問数の合計の境界、終了コードを検査する。
@@ -66,26 +66,68 @@ Wasmビルドは `pnpm build:wasm` を `test:web`・`lint:web`・`build` が先�
 - REQ-028：古いrevision、同じ番号の別セッション、並行した2つの編集を拒否し、状態が変わらないことを確かめる。未保存の作品、[ファイルの各場合](file-format.md#mcpとcliの保存)、接続中の拒否と切断後の再開を検査する。
 - REQ-013：WebMCPの登録、作品の切替中の呼び出し、値で返るエラー、非対応環境での編集を検査する。
 
-実接続で確かめ、版と結果を記録すること。
+実際のクライアントとブラウザでの結果は、[試用](#p3の試用2026-12-26)と[公開サイト扱いのページからの接続](#公開サイト扱いのページからの接続)に置く。
 
-- Claude CodeとCodex CLIから、作成・編集・Undo・保存・開き直し・プレビューを行う。Codex CLIの操作は利用者が行う。
-- Claude Codeが、1〜4倍の市松模様と、市松と同じ灰色で描いた絵を見分けられるか。見分けられない倍率をツールの説明に反映する。
-- 最大の `get_pixels` の結果が、省略されずに両方のクライアントへ届くか。
-- 対応するChromeで、WebMCPの読み取り3つを登録・実行できるか。
+### WebMCPの実機確認（2026-12-26）
+
+Chrome 159.0.8154.112を、画面なしで `--enable-features=WebMCP,WebMCPTesting` を付けて動かした。既定では `document.modelContext` がない。有効にすると読み取り3つが `readOnlyHint: true` で登録され、3つとも動いた。存在しない層や知らない引数の拒否は、例外ではなく `isError: true` の戻り値で届いた。ブラウザのエージェントからの呼び出しは未確認。
 
 ### 公開サイト扱いのページからの接続
 
-許可の表示は人が押す。引数は画面なしのChrome 159での試験（2026-12-25）と同じで、画面ありでの動作はこの確認で初めて試す。証明書の警告を無視する設定は、専用の一時プロファイルだけで使う。
+手元のhttpsページをブラウザに公開サイトとして扱わせ、許可の表示を人が操作して確かめる。証明書の警告を無視する設定は、専用の一時プロファイルだけで使う。コマンドはどれもリポジトリの直下で実行する。
 
-1. `pnpm build` の出力を、自己署名の証明書を使い `https://chiyogami.example:8443` として127.0.0.1で配信する。
+1. `pnpm build` の出力を、自己署名の証明書を使い `https://chiyogami.example:8443` として127.0.0.1で配信する。配信は動かしたままにし、次からは別の端末で行う。最初に表示されるディレクトリは、最後に消す。
+
+   ```sh
+   check=$(mktemp -d); echo "$check"
+   openssl req -x509 -newkey rsa:2048 -nodes -days 7 -subj "/CN=chiyogami.example" \
+     -addext "subjectAltName=DNS:chiyogami.example" -keyout "$check/key.pem" -out "$check/cert.pem"
+   python3 - "$check" <<'PY'
+   import functools, http.server, ssl, sys
+   pages = functools.partial(http.server.SimpleHTTPRequestHandler, directory="apps/web/dist")
+   server = http.server.ThreadingHTTPServer(("127.0.0.1", 8443), pages)
+   tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+   tls.load_cert_chain(sys.argv[1] + "/cert.pem", sys.argv[1] + "/key.pem")
+   server.socket = tls.wrap_socket(server.socket, server_side=True)
+   server.serve_forever()
+   PY
+   ```
+
 2. chiyogami-mcpを `--allow-origin https://chiyogami.example:8443` 付きでMCPクライアントに登録する。
-3. 次の引数でChromeを開く。`--user-data-dir=<空の一時ディレクトリ> --ignore-certificate-errors --host-resolver-rules="MAP chiyogami.example 127.0.0.1" --ip-address-space-overrides=127.0.0.1:8443=public https://chiyogami.example:8443`
+3. 空のプロファイルでChromeを開く。
+
+   ```sh
+   profile=$(mktemp -d)
+   google-chrome --user-data-dir="$profile" --no-first-run --ignore-certificate-errors \
+     --host-resolver-rules="MAP chiyogami.example 127.0.0.1" \
+     --ip-address-space-overrides=127.0.0.1:8443=public https://chiyogami.example:8443
+   ```
+
 4. MCPクライアントで `connect_browser` を呼び、返された接続コードをページの接続欄に貼って Connect を押す。
 5. ローカルネットワークの許可を求める表示が出たら拒否し、つながらない理由が画面に出ることを確かめる。
-6. アドレスバーのサイトの設定で許可に変えて接続し直し、`preview_image` がページの作品を返すことを確かめる。
-7. 切断し、一時プロファイルを消す。Chromeの版と、各段階の表示を記録する。
+6. アドレスバーのサイトの設定で許可に変えて接続し直し、`preview_image` がページの作品を返すことと、`add_color` が `PageConnected` で拒否されることを確かめる。
+7. 切断してChromeを閉じ、空のプロファイルでFirefoxを開いて4〜6を繰り返す。証明書の警告は、このページに限って受け入れる。snap版は `/tmp` のプロファイルを使えないため、`~/snap/firefox/common/` の下に作る。
 
-配信と起動のコマンドは、この確認を行う区切りで用意する。Firefoxでも許可後につながるかを調べ、Safariは実機がなければ未確認と記録する。
+   ```sh
+   firefox_profile=$(mktemp -d ~/snap/firefox/common/chiyogami-check.XXXX)
+   cat > "$firefox_profile/user.js" <<'JS'
+   user_pref("network.dns.localDomains", "chiyogami.example");
+   user_pref("network.lna.address_space.public.override", "127.0.0.1:8443");
+   JS
+   firefox --no-remote --profile "$firefox_profile" https://chiyogami.example:8443
+   ```
+
+8. ブラウザと配信を止め、一時プロファイルと証明書のディレクトリを消し、MCPクライアントの登録を外す。ブラウザの版と、各段階の表示を記録する。
+
+2026-12-26の結果。相手は、上の引数でchiyogami-mcpを登録したClaude Code 2.1.358。
+
+| ブラウザ | 結果 |
+|---|---|
+| Chrome 159.0.8154.112 | 許可を求める表示が出た。拒否すると、画面に「Could not connect. Check that the connection code is the latest one, that chiyogami-mcp is running, and that the browser allows this page to connect to apps on this device.」と出た。サイトの設定で許可に変え、同じコードで接続し直すとつながった。`get_project` と `preview_image` は利用者がページに描いた絵と一致し、接続中の `add_color` は `PageConnected` で拒否された |
+| Firefox 161.0（snap版） | 許可を求める表示が出た。許可するとつながり、`preview_image` がページの絵を返した。`network.lna` の有効・無効は既定のまま。拒否したときの表示は試していない |
+| Safari | 実機がなく未確認 |
+
+インターネット上の本物の公開サイトからの接続は未確認で、[公開時](roadmap.md#公開時に行うこと)に確かめる。
 
 ## P3の試用（2026-12-26）
 
@@ -98,15 +140,26 @@ Claude Code 2.1.358（Opus 5.6、medium）とCodex CLI 0.180.0（gpt-6.3-astra�
 | 羽根だけ取り消して保存 | 4回・8秒（`undo` 2回） | 6回・15秒（`undo` を使わず描き直し） |
 | 48×32の夕焼けを3層で描いて保存 | 36回・83秒 | 16回・61秒 |
 | 山の層を2画素右にずらして保存 | 4回・12秒 | 7回・12秒 |
+| 保存済みの絵を開き直し、帽子の帯を青に変えて上書き | 6回・15秒 | 10回・32秒 |
+| 1,024×1,024・7層のノイズ（14.7 MB）を開き、100×100の `get_pixels` と全体の `preview_image` を1回ずつ | 3回・20秒 | 3回・28秒 |
 
 - `RevisionConflict` はどちらも0回だった。
 - Claude Codeは `rows` の誤りで2回拒否され、自分で直した。これを受け、理由に行の位置と長さを入れた。
 - Claude Codeは細部を `set_pixels`、面を線と矩形、対称を `copy_region` で描いた。Codexは `set_pixels` で絵や層を丸ごと書き、線や矩形は使わなかった。
 - Codexは目と羽根を1回の `set_pixels` で書いたため、`undo` では羽根だけを戻せなかった。
-- 画像はどちらにも届いた。20個のツールの定義は、`update_layer` の入れ子の `oneOf` と `connect_browser` の空の `required` を含めて、どちらも受け付けた。`connect_browser` は呼んでいない。
-- Codexは `create_project` と `save_project` のたびに、実行の承認を利用者に求めた（destructiveがtrueのため）。
+- 画像はどちらにも届いた。20個のツールの定義は、`update_layer` の入れ子の `oneOf` と `connect_browser` の空の `required` を含めて、どちらも受け付けた。`connect_browser` は、[公開サイト扱いのページ](#公開サイト扱いのページからの接続)からの接続でClaude Codeが呼んだ。
+- 最大の `get_pixels` と、最大の作品のプレビューは、どちらにも欠けや省略なく届いた。答えた画素の番号は正解と一致し、画像も見えた。
+- Codexは `create_project`・`open_project`・`save_project` のたびに、実行の承認を利用者に求めた（destructiveがtrueのため）。
 
-確かめていないこと：`open_project` での開き直し、最大の `get_pixels` と約4.8 MBのプレビューの受け取り。P3の最後に行う。
+市松と同じ2色の灰色で、塗りつぶし、1画素ごとの市松、小さな正方形、透明を並べた16×16の絵を、Claude Codeに `preview_image` 1回だけで見分けさせた（倍率ごとに1回）。
+
+| 倍率 | 結果 |
+|---|---|
+| 1 | 区別できないと答えた |
+| 2、4、8 | 4つの区画とも正しい。2倍では確信度が中の区画が3つ |
+| 3 | 透明な区画と、手で描いた市松の区画を逆に答えた（確信度は中） |
+
+低い倍率では見誤りうるという[ツールの説明](ai-integration.md#プレビュー)のとおりなので、説明は変えていない。Codex CLIでは試していない。
 
 ## P1の性能計測（2026-12-22）
 
