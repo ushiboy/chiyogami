@@ -62,6 +62,7 @@ UndoとRedoは1つの履歴を共有し、カーソルの前をUndo、後をRedo
 | `IndexOutsidePalette` | 変更対象の色番号・描画色・ピクセルのインデックスに対応する色がない |
 | `OutsideImage` | 描画・スポイトの座標または領域編集の元矩形が画像外 |
 | `PreviewActive` | 仮表示中に別の編集またはRedoを要求した |
+| `RevisionConflict` | 期待するrevisionの文字列が今の値と一致しない |
 | `HistoryEmpty` | 指定方向にUndoまたはRedoできるバッチがない |
 | `ResourceLimit` | 寸法、ピクセル数、色数、層数、JSONのバイト数、コマンド数または推定訪問数が上限を超える |
 | `PngTooLarge` | PNG入力ファイルのバイト数が上限を超える |
@@ -134,12 +135,17 @@ REQ-031では `Edit::SetColor(番号, RGBA)` で既存色を変更し、`Edit::A
 
 MCPとCLIからはまだ使っていない。
 
+## revisionの照合（REQ-028）
+
+`Editor::with_session(Project, u32)` は、呼び出し側が作品を作成・開くたびに作る乱数をセッション識別子として受け取る。coreは乱数を作らない。`revision_token()` は識別子の16進小文字8桁と番号を `-` でつないだ文字列を返す。`expect_revision(&str)` は、渡された文字列が今の文字列と完全に一致しなければ `RevisionConflict` を返す。解釈はしないため、古い番号、別のセッション、桁や大文字小文字の違い、前後の余分な文字はすべて不一致になる。呼び出し側は編集・Undo・Redo・保存の直前に照合する。
+
+`Editor::new(Project)` は照合をしない用途のもので、識別子はいつも0になる。画面は今もこれを使い、数値の `revision()` で変更と保存状態を判断する。ページの読み取りを作るときに、Wasmも乱数を渡すように変える。
+
 ## P3で作るもの
 
-ツールとパッチの契約は[AI連携設計](ai-integration.md#ツールp3で作る)に置く。ここにはcoreの変更だけを書く。`Operation` のほかは未実装。履歴の作りは変えない。
+ツールとパッチの契約は[AI連携設計](ai-integration.md#ツールp3で作る)に置く。ここにはcoreの変更だけを書く。`Operation` とrevisionの照合のほかは未実装。履歴の作りは変えない。
 
 - `Patch`（REQ-015）：`Operation` の並び。`Project` を受け取り、使い捨ての `Editor` で順に適用して、すべて成功したときだけ新しい `Project` を返す。失敗は操作の番号とエラーで返す。
-- revisionの照合（REQ-028）：`Editor` は作成時に32ビットのセッション識別子を受け取り、文字列のrevisionを返し、照合する。coreは乱数を作らない。
 - 読み取り（REQ-016）：`get_project`・`get_pixels`・`preview_image` の引数の解釈と実行。結果はJSONと、プレビューではPNG。確定済みの内容だけを読む。
 - 保存容量の検査：画素は値によらず2バイトなので、画素を走査せず、画素以外を書き出した長さと画素数から求める。層・パレットの操作を10,000件並べたパッチが、最大の作品で数分かかるのを防ぐ。試作では改名10,000回が約190秒（40回の実測からの換算）から18 msになった（2026-12-26、1,024×1,024、6〜7層、ネイティブ）。
 - `Project::from_json` はバイト列を受け取る。UTF-8の検査をWasmからcoreへ移し、MCPとCLIでも使う。

@@ -1,6 +1,6 @@
 # AI連携設計
 
-「P3で作る」と書いた章は設計で、操作の型 `Operation` を除いてまだ実装していない。受入条件と上限の値は[要件](requirements.md#p3の受入条件と上限)に、選んだ理由は[決定事項](decisions.md#p3の決定事項未実装)にある。
+「P3で作る」と書いた章は設計で、操作の型 `Operation` とcoreのrevisionの照合を除いてまだ実装していない。受入条件と上限の値は[要件](requirements.md#p3の受入条件と上限)に、選んだ理由は[決定事項](decisions.md#p3の決定事項未実装)にある。
 
 ## 2つの編集モード
 
@@ -64,7 +64,7 @@
 
 ### revision
 
-revisionは `7f3a91c2-12` のような1つの文字列とし、作品を作成・開くたびに変わる32ビットの乱数と、[編集セッションの番号](editor-core.md#バッチと履歴)をつなぐ。乱数はMCPサーバーとページが作り、照合はcoreが行う。一致しなければ何も変えず、今の値を添えて `RevisionConflict` を返す。同じrevisionで編集を2つ送ると、先に届いた方だけが成功する。
+revisionは `7f3a91c2-12` のような1つの文字列とし、作品を作成・開くたびに変わる32ビットの乱数と、[編集セッションの番号](editor-core.md#バッチと履歴)をつなぐ。乱数はMCPサーバーとページが作り、照合は[core](editor-core.md#revisionの照合req-028)が行う（実装済み）。一致しなければ何も変えず、今の値を添えて `RevisionConflict` を返す。同じrevisionで編集を2つ送ると、先に届いた方だけが成功する。
 
 ### 結果とエラー
 
@@ -89,7 +89,6 @@ revisionは `7f3a91c2-12` のような1つの文字列とし、作品を作成�
 | 種別 | 返す条件 |
 |---|---|
 | `InvalidInput` | 引数の型・名前・組み合わせが定義に合わない |
-| `RevisionConflict` | `expected_revision` が今の値と違う |
 | `NoProject` | 作品を開いていない |
 | `UnsavedChanges` | 未保存の作品があるのに作成・開くを求めた |
 | `PageConnected` | ページの接続中に、読み取り以外を求めた |

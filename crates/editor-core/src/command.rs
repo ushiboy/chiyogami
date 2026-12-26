@@ -123,6 +123,7 @@ pub struct Editor {
     reserved: Vec<usize>,
     next: usize,
     project: Project,
+    session: u32,
     revision: u64,
     history: History,
     preview: Option<Preview>,
@@ -130,9 +131,15 @@ pub struct Editor {
 }
 
 impl Editor {
+    /// For callers that never compare revision tokens: every editor made here shares session 0.
     pub fn new(project: Project) -> Self {
+        Self::with_session(project, 0)
+    }
+
+    /// `session` must be a fresh random number for each project created or opened, so that tokens of different sessions differ.
+    pub fn with_session(project: Project, session: u32) -> Self {
         let reserved = project.layers().iter().filter_map(|l| l.id.number()).collect();
-        Self { dirty: None, preview: None, reserved, next: 1, project, revision: 0, history: History::new(LIMITS.history_bytes) }
+        Self { dirty: None, preview: None, reserved, next: 1, project, session, revision: 0, history: History::new(LIMITS.history_bytes) }
     }
 
     pub const fn project(&self) -> &Project {
@@ -141,6 +148,17 @@ impl Editor {
 
     pub const fn revision(&self) -> u64 {
         self.revision
+    }
+
+    pub fn revision_token(&self) -> String {
+        format!("{:08x}-{}", self.session, self.revision)
+    }
+
+    pub fn expect_revision(&self, token: &str) -> Result<(), EditorError> {
+        if token != self.revision_token() {
+            return Err(EditorError::RevisionConflict);
+        }
+        Ok(())
     }
 
     pub fn change_set(&self) -> ChangeSet {
