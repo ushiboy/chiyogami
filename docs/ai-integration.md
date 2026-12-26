@@ -36,7 +36,7 @@ P3で、CLI、MCPの独立編集、ページの読み取り、接続中の拒否
 - `set_pixels` から `redo` までと `save_project` は、ほかに `expected_revision` を必須とする。
 - openWorldHintはすべてfalse。編集のdestructiveがfalseなのは、[履歴の上限](requirements.md#非機能要件)まではUndoで戻せるため。
 - 知らない引数は無視せず拒否する。引数の誤りは、作品を開いていなくても先に `InvalidInput` を返す。ただし、ページの接続中の拒否（`PageConnected`）は引数より先に決める。ページは、作品を開いていない切替中だけ、引数の誤りより先に `NoProject` を返す。
-- マップやフレームのツールはP4で決める。
+- [コマとシート](#p4のコマとシート未実装)をP4で加える。マップのツールは未決。
 
 ### 引数の形
 
@@ -172,7 +172,7 @@ chiyogami export   <PROJECT> --output <FILE.png> [--force]
 - 作品名やパスに含まれる制御文字（C0、DEL、C1）は、標準出力でも標準エラーでも `\u001b` の形で書く。端末でそのまま表示しても、文字の消去やタイトルの変更などの命令として働かないようにするため。JSONとしての値は変わらない。
 - 既存の出力先は `--force` がなければ拒否する。入力と同じファイルでも同じ。書き方は[保存の規則](file-format.md#mcpとcliの保存)に従う。
 - `validate` は作品の名前、寸法、パレット、下から順の層を返す。`get_project` と同じcoreの型 [`ProjectSummary`](editor-core.md#作品の要約req-015) を使う。
-- 触れる場所は呼び出した人の権限に従い、`--dir` は設けない。PNGの書き出しはCLIだけに設ける。
+- 触れる場所は呼び出した人の権限に従い、`--dir` は設けない。P3でのPNGの書き出しはCLIだけ。P4で独立MCPにもシートの書き出しを加える。
 
 `--patch -` は標準入力から読む。上限を超えても、入力が閉じるか次の塊が届くまでは拒否を返さずに待つ（既知の制限）。パッチは[1つの定義](#操作の定義は1つ)の操作を並べ、`op` にツールと同じ名前を書く。
 
@@ -183,6 +183,28 @@ chiyogami export   <PROJECT> --output <FILE.png> [--force]
 操作は順に適用し、後の操作は前の結果を使える。足した層に続けて描くときは、パッチを書く側がUUIDを決めて `id` に渡し、後の操作で使う。`id` を省くと自動で付く。1つでも失敗したら出力ファイルを書かず、エラーに0から数えた番号 `operation` を加える。途中までの変更は、履歴で戻すのではなく、使い捨ての `Editor` ごと捨てる。
 
 読み取りと適用は[core](editor-core.md#パッチreq-015)が行う。[パッチ全体の上限](requirements.md#p3の受入条件と上限)は、適用しながら訪問数を足して検査する。線・矩形・塗りつぶしは[描画の推定訪問数](editor-core.md#描画)、`set_pixels` は画素数、塗った矩形は面積、`copy_region` は元と先の面積の和とする。層とパレットの操作は件数だけを数える。
+
+## P4のコマとシート（未実装）
+
+`get_project` とCLIの `validate` は今の要約に、順に並べた `frames`（各コマの `id` と `duration_ms`）と[名前付き範囲](data-model.md#p4のコマと範囲未実装)の `ranges` を加える。画像が複数になったときに初めて画像ごとの情報を `images` にまとめる。
+
+画素を扱う編集、`get_pixels`、`preview_image` は `frame` にコマのUUIDを取る。コマが1つなら省ける。複数あるときの省略は `InvalidInput`、存在しないIDは `InvalidReference` とし、画面での選択に依存しない。層と色の編集は全コマに効く。`copy_region` のコピー先は同じコマの同じ層に限る。
+
+`preview_image` だけは `"frame":"all"` で全コマを指定できる。同じ矩形を切り出して[シートの配置](file-format.md#シートの配置と座標json)で折り返し、各コマのID、位置、表示時間と、市松模様を敷いた一覧画像を返す。[プレビューの上限](requirements.md#p3の受入条件と上限)に入らなければ範囲を狭めるかコマを選ぶよう促す。
+
+次の編集をMCPとパッチで共用する。[編集規則](editor-core.md#p4のコマ編集未実装)に従い、MCPは従来どおり `expected_revision` を必須とする。
+
+| 操作 | 引数 |
+|---|---|
+| `add_frame` | `after` の直後に追加。`duplicate: true` ならそのコマを複製する。新しい `id` は省略可。MCPは `frame_id` を返す |
+| `update_frame` | `frame` と、`change` に `position`（先頭を0とする移動後の位置）か `duration_ms` の一方 |
+| `delete_frame` | `frame` |
+| `set_range` | `name`、両端のコマID `from`、`to`。既存の範囲を直すときは `previous_name` で変更前の名前を指定する |
+| `delete_range` | `name` |
+
+独立MCPの `export_sheet` は `expected_revision`、PNGの `path`、任意の `columns` と `overwrite` を取る。成功時は両方のパス、寸法、コマ数、revisionを返す。保存した作品の上書き許可を出力に引き継がない。[書き出しの制限](requirements.md#p4の受入条件と上限)を守り、接続中もツール一覧を変えず、ページには読み取りだけを渡す。
+
+CLIは `chiyogami export PROJECT --frame UUID --output one.png` で1コマを、`chiyogami export-sheet PROJECT --columns 4 --output walk.png` でシートを書き出す。列数の指定は省略できる。シートの成功例は `{"output":"walk.png","json":"walk.json"}`。[出力先の検査と保存](file-format.md#cliとmcpのシート保存)はMCPと共通で、書き出しはパッチに含めない。
 
 ## 共同編集（P5）
 
