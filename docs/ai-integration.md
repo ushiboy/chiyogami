@@ -1,39 +1,179 @@
 # AI連携設計
 
+「P3で作る」と書いた章は設計で、まだ実装していない。受入条件と上限の値は[要件](requirements.md#p3の受入条件と上限)に、選んだ理由は[決定事項](decisions.md#p3の決定事項未実装)にある。
+
 ## 2つの編集モード
-独立編集：ネイティブMCP（stdio）またはCLIがローカルのプロジェクトを開き、Rustコアで操作し、明示保存する。ブラウザとはファイルで受け渡す。
 
-リアルタイム：WebMCPまたは任意のローカルMCPブリッジがブラウザの同一Wasmインスタンスにコマンドを送る。UIに即時反映する。外部AIのネイティブWebMCP対応は前提にしない。
+独立編集（P3で作る）：chiyogami-mcp（stdio）またはCLIがローカルの作品を開き、Rustコアで操作し、明示保存する。ブラウザとはファイルで受け渡す。
 
-P0の検証用に、ツール契約とは別に `preview_cel`（width, pixels, palette → RGBA PNG）だけを、MCPとWebMCPの両方に同じ名前・同じPNGで公開している。MCPは画像コンテンツ（base64のPNG、`image/png`）で返す。WebMCPには画像の型がないため、MCPの画像コンテンツと同じ形のオブジェクト `{ type: "image", mimeType: "image/png", data }` を返し、ブラウザがJSON文字列にする。これはP0の検証用ツールの挙動で、ツール契約ではない。WebMCPの幅は、wasmへ渡すと2^32で折り返されるため、渡す前に1〜2^32−1の整数かを確かめる。WebMCPは `document.modelContext.registerTool` で登録する（仕様ドラフトの一部の記述にある `window.toolManager` は、ポリフィル・型定義・Chrome 159のいずれにもない）。WebMCPではツールのエラー内容が呼び出し側に届かないため、エラーの理由をAIに返す方法はツール契約で決める。下記の契約が入るときに置き換える。
+ページとの接続：WebMCPまたはchiyogami-mcpのブリッジで、ブラウザが開いている作品を扱う。P3では読み取りだけを作り、外部からの編集を画面に反映する共同編集はP5で作る。外部AIがWebMCPに直接対応することは前提にしない。
 
-## ツール契約案
-| ツール | 入力の概要 | 結果 |
-|---|---|---|
-| get_project_info | なし | ID、revision、プロファイル |
-| create_image | kind,width,height,palette_id | image_id |
-| get_pixels | image/frame/layer,rect | インデックス配列 |
-| set_pixels | 対象ID,rect,rows,expected_revision | revision,変更範囲 |
-| draw_line / draw_rect / flood_fill | 対象ID,座標,色 | 変更範囲 |
-| set_palette / replace_color | 対象ID,色 | revision |
-| create_layer / duplicate_frame | 対象ID,属性 | 新ID |
-| create_tileset / create_map | サイズ,参照 | 新ID |
-| get_tileset | tileset_id | ID一覧とプレビュー |
-| set_tiles / fill_map_area | map/layer,領域,TileRef | revision |
-| get_preview | 対象ID,領域,倍率 | PNG画像または対応する画像参照 |
-| validate_project | なし | 診断一覧 |
-| undo / redo | expected_revision | revision |
-| export_asset | 対象ID,形式 | 出力情報 |
+## 現在の実装（P0の検証用）
 
-更新ツールは対象IDとexpected_revisionを要求する方針。座標は整数、色はパレット番号。rowsは文字列または数値配列の明示的な形式を定義し、幅・高さを検証する。画像プレビューは通常MCPの画像コンテンツを候補とする（P0の `preview_cel` で返せることは確認済み）。WebMCPは画像をJSON内のbase64として返せるが、ブラウザのエージェントがそれを画像として扱うかは未確認。扱わない場合はピクセル配列と別の閲覧経路を用意する。
+`preview_cel`（width, pixels, palette → RGBA PNG）だけを、MCPとWebMCPの両方に同じ名前・同じPNGで公開している。作品には触れない。MCPは画像コンテンツ（base64のPNG、`image/png`）で返す。WebMCPはそれと同じ形のオブジェクト `{ type: "image", mimeType: "image/png", data }` を返し、ブラウザがJSON文字列にする。WebMCPの幅は、wasmへ渡すと2^32で折り返されるため、渡す前に1〜2^32−1の整数かを確かめる。P3で `preview_image` に置き換えて削除する。
 
-## 共同編集
-ブラウザを状態の正本とし、操作キューで直列化。revision不一致は拒否し、AIに再取得を促す。人間のドラッグ中は外部更新を待機または拒否する。セッション選択、接続表示、切断、AI操作のUndoを提供する。
+## ツール（P3で作る）
 
-ブリッジはchiyogami-mcpに内蔵する（P0で実装）。`connect_browser` が返す接続コード（`ポート-トークン`）を人がページの接続欄に貼ると、ページが `ws://127.0.0.1:ポート/トークン` へ接続する。ツール一覧は常に同じで、ページがつながっている間は `connect_browser` 以外の呼び出しを同じ名前のままページへ転送し、つながっていなければchiyogami-mcpの中で実行する。ツール一覧の変更通知に応じないクライアント（Codex CLI）があるため、接続によって一覧を変えない。ページはWebMCPと同じツール一覧（`apps/web/src/webmcp/tools.ts` の `EDITOR_TOOLS`）で実行し、MCPの内容の形の結果（画像を含む）はそのまま返す。接続コードはタブのsessionStorageに置き、再読み込み後につなぎ直す。chiyogami-mcpが終わるとコードは使えなくなる。公開サイトからの接続は未確認で、P3で検証する。次の手順を想定している：`pnpm build` の出力を静的ホスティング（GitHub Pagesなど）に置く、MCPクライアントにchiyogami-mcpを `--allow-origin https://<ユーザー名>.github.io` 付きで登録する、公開ページに接続コードを貼る。httpsのページから `ws://127.0.0.1` への接続は、ループバックを安全とみなす例外で混在コンテンツにならない見込みだが、Chromeでは公開サイトからループバックへの接続にローカルネットワークアクセスの許可が求められる見込みで、許可後につながるかとSafariの扱いを確かめる。別ブラウザを起動するだけでは共同編集を満たさない。WebMCPが利用不能でも通常の編集と独立MCPは動作する。
+| ツール | 引数（`?` は省略可） | readOnly | destructive |
+|---|---|---|---|
+| `get_project` | なし | true | – |
+| `get_pixels` | layer, x, y, width, height | true | – |
+| `preview_image` | x?, y?, width?, height?, scale? | true | – |
+| `set_pixels` | layer, x, y, rows | false | false |
+| `draw_line` | layer, from, to, color | false | false |
+| `draw_rectangle` | layer, from, to, color, filled? | false | false |
+| `flood_fill` | layer, at, color | false | false |
+| `copy_region` | layer, x, y, width, height, to, transform?, erase_source? | false | false |
+| `add_layer` | above | false | false |
+| `delete_layer` | layer | false | false |
+| `update_layer` | layer, change | false | false |
+| `set_color` | index, rgba | false | false |
+| `add_color` | rgba | false | false |
+| `undo`、`redo` | なし | false | false |
+| `create_project` | name, width, height, palette, discard_changes? | false | true |
+| `open_project` | path, discard_changes? | false | true |
+| `save_project` | path?, overwrite? | false | true |
+| `connect_browser` | なし | false | false |
+
+- `set_pixels` から `redo` までと `save_project` は、ほかに `expected_revision` を必須とする。
+- openWorldHintはすべてfalse。編集のdestructiveがfalseなのは、Undoで戻せるため。
+- 知らない引数は無視せず拒否する。
+- マップやフレームのツールはP4で決める。
+
+### 引数の形
+
+- 層はID（`layer-1` など）で指定する。順序が変わっても対象がずれない。
+- 点は `[x, y]`、色は[ファイル](file-format.md)と同じ `#RRGGBBAA`、描画色はパレット番号とする。
+- `rows` は1行を1つの文字列とし、1画素を16進2桁の番号で表す。`00` は消去、`..` はその画素を変えない。行の長さはすべて同じにする。`get_pixels` も同じ形で返す（`..` は使わない）。
+- `draw_rectangle` は外周だけを描き、`filled: true` で中も塗る。0番なら消去になる。
+- `copy_region` は同じ層の中で複製し、0番は配置先を残す。`transform` は `flip_x`、`flip_y`、`rotate_right` のどれか。`erase_source: true` で移動になり、`to` を元の左上にするとその場で反転・回転する。
+- `change` は `{"name":…}`、`{"visible":…}`、`{"locked":…}`、`{"position":…}` のどれか1つ。`position` は最下層を0とする移動後の位置。
+- `add_layer` は、指定した層のすぐ上に空の層を足す。
+
+### 操作の定義は1つ
+
+`set_pixels` から `add_color` までの10種類は、coreの1つの型 `Operation` で定義する。MCPのツールの名前・説明・引数の定義はこの型から生成し、共通の `expected_revision` だけを足す。CLIのパッチと、形が未決のバッチも同じ型を読む。
+
+読み取り3つの名前・説明・引数の定義は、coreに置く1つのJSONとする。MCPはそのまま使い、ページはWasmから受け取るため、TypeScriptに同じ定義を書かない。引数を解釈する型とJSONが一致することはcoreのテストで確かめる。
+
+### 1回の呼び出しとUndo
+
+編集の呼び出し1回が1回のUndoになる。点の多い絵は `set_pixels` でまとめて渡す。結果が変わらない呼び出しは成功するが、履歴もrevisionも増えない。同じ層の表示またはロックを続けて切り替えた場合だけは、画面と同じく[1回にまとまる](editor-core.md#確定と履歴)。切り替えて元に戻すと履歴は残らず、次のUndoはその前の編集を戻す。
+
+バッチの形は決めていない。個別のツールでの試用後に[利用者と決める](decisions.md#未決事項)。
+
+### revision
+
+revisionは `7f3a91c2-12` のような1つの文字列とし、作品を作成・開くたびに変わる32ビットの乱数と、[編集セッションの番号](editor-core.md#バッチと履歴)をつなぐ。乱数はMCPサーバーとページが作り、照合はcoreが行う。一致しなければ何も変えず、今の値を添えて `RevisionConflict` を返す。同じrevisionで編集を2つ送ると、先に届いた方だけが成功する。
+
+### 結果とエラー
+
+| ツール | 成功の結果 |
+|---|---|
+| `get_project`、`create_project`、`open_project` | revision、保存先と未保存の有無、名前、寸法、パレット、下から順の層、次の層ID、Undo・Redoの可否 |
+| `get_pixels` | revisionと `rows` |
+| `preview_image` | PNG画像と、revision・範囲・倍率 |
+| 編集、`undo`、`redo` | revisionとUndo・Redoの可否。`add_layer` は新しい層のID、`add_color` は新しい番号も返す |
+| `save_project` | revisionと保存先 |
+
+結果はテキスト1件のJSONとし、プレビューだけは画像を先に置く。`structuredContent` は使わない。Codex CLI 0.180.0は、これがあると画像を含む `content` を使わないため（2026-12-25にソースで確認）。
+
+エラーは、経路によらず次のJSONにする。
+
+```json
+{"error":"LayerLocked","message":"the layer is locked","revision":"7f3a91c2-4"}
+```
+
+`error` は種別、`message` は理由と次にすること、`revision` は作品が開いているときの今の値。種別は[coreのもの](editor-core.md#エラー)に、次の表のものを加える。
+
+| 種別 | 返す条件 |
+|---|---|
+| `InvalidInput` | 引数の型・名前・組み合わせが定義に合わない |
+| `RevisionConflict` | `expected_revision` が今の値と違う |
+| `NoProject` | 作品を開いていない |
+| `UnsavedChanges` | 未保存の作品があるのに作成・開くを求めた |
+| `PageConnected` | ページの接続中に、読み取り以外を求めた |
+| `FileAccess` | 許可されていない場所・名前、または読み書きの失敗 |
+| `FileExists`、`FileChanged` | 指定なしの上書き、開いた後に外で変わったファイルへの保存 |
+
+MCPは `isError: true` で返し、知らないツール名だけをJSON-RPCのエラーにする。WebMCPは投げずに `{ content, isError }` の形で返す。Chrome 159では投げた理由が呼び出し側に届かず、返した値は届くため（2026-12-25に確認）。ブリッジはページの結果をそのままMCPの結果にする。
+
+### 作品とファイル
+
+同時に開く作品は1つ。最後の保存または開いた時から編集していれば未保存とみなし、`create_project` と `open_project` を拒否する。`discard_changes: true` で捨てる。開くことに失敗したら今の作品を残す。複数の案は、別の名前で保存してファイルに分ける。作品を選ぶ引数は設けず、必要になったら省略可能な引数として足す。
+
+開く・保存する場所は、`chiyogami-mcp --dir <ディレクトリ>` で1つだけ許可する。指定がなければ開く・保存を拒否し、作成・編集・プレビューだけを使える。保存の規則は[ファイル形式](file-format.md#mcpとcliの保存p3で作る)に置く。
+
+### プレビュー
+
+`preview_image` は確定済みの可視層を合成し、範囲を整数倍に拡大する。ドラッグ中の線や浮いた内容は含めない。範囲を省くと画像全体、倍率を省くと[上限](requirements.md#p3の受入条件と上限)に収まる最大の整数倍とする。上限を超える倍率の指定は `ResourceLimit` で拒否する。
+
+透明な所には、いつも灰色2色の市松模様を敷く。半透明の画素はその上に合成する。マスは絵の1画素の半分とし、絵の画素が必ず2色のマスを含むようにする。
+
+| 倍率 | 市松模様 |
+|---|---|
+| 2倍以上の偶数 | 絵の1画素を縦横に2等分する |
+| 3倍以上の奇数 | 縦横とも前半を端数切り捨て、残りを後半とする（3倍なら1と2）。隣の画素とも途切れない |
+| 1倍 | 半分にできないため、画素ごとに2色を交互に置く |
+
+左上のマスは濃い方の灰色とし、画像の座標を基準にするため、範囲を変えても模様はずれない。2倍以上では、絵に市松と同じ灰色を使っていても、1画素の中が1色かどうかで透明と区別できる。1倍では区別できず、低い倍率では見誤りうる。ツールの説明に、範囲を絞って拡大するか、`get_pixels` で番号（透明は `00`）を確かめるよう書く。
+
+## ページとの接続
+
+### ブリッジ（実装済み。転送するツールはP3で変える）
+
+ブリッジはchiyogami-mcpに内蔵する。`connect_browser` が返す接続コード（`ポート-トークン`）を人がページの接続欄に貼ると、ページが `ws://127.0.0.1:ポート/トークン` へ接続する。ページがつながっている間は `connect_browser` 以外の呼び出しを同じ名前のままページへ転送し、つながっていなければchiyogami-mcpの中で実行する。ツール一覧の変更通知に応じないクライアント（Codex CLI）があるため、接続によって一覧を変えない。ページはWebMCPと同じツール一覧（`apps/web/src/webmcp/tools.ts` の `EDITOR_TOOLS`）で実行し、MCPの内容の形の結果（画像を含む）はそのまま返す。接続コードはタブのsessionStorageに置き、再読み込み後につなぎ直す。chiyogami-mcpが終わるとコードは使えなくなる。
+
+P3では、接続中はreadOnlyがtrueのツールだけをページで実行する。ほかは `connect_browser` を除いて `PageConnected` で拒否し、切断すれば続けられることを伝える。切断はページのボタンで人が行い、切断用のツールは設けない。ページを閉じたときも切れる。判断にはreadOnlyの値だけを使い、ツール名の一覧を別に持たない。chiyogami-mcpが開いている作品は接続中も保ち、切断後にそのまま使える。
+
+### WebMCP（読み取りはP3で作る）
+
+`document.modelContext.registerTool` で、読み取り3つだけを登録する。ツールは呼び出し時に開いている作品を読み、作品の切替中は `NoProject` を返す。仕様の草案は `window.toolManager` へ移りつつあるが、Chrome 159にはまだない（2026-12-25に確認）。安定版に入ってから対応する。ブラウザのエージェントが返した画像を画像として扱うかは未確認。
+
+WebMCPが使えなくても、画面の編集と独立編集は動く。
+
+### 公開サイトからの接続
+
+公開サイト扱いにした手元のhttpsページから `ws://127.0.0.1` への接続を、画面なしのブラウザで試した（2026-12-25）。本物の公開サイトと、人が許可の表示を押す操作は未確認。[確認の手順](testing.md#公開サイト扱いのページからの接続)をP3の最後に行う。
+
+| ブラウザ | 結果 |
+|---|---|
+| Chrome 159 | ローカルネットワークの許可（`loopback-network`）があればつながり、なければブロックされる。Originは公開側の値が届く |
+| Firefox 162 | 許可を待ったまま進まない。WebSocketへの検査を切るとつながる。許可後の動作は未確認 |
+| Safari | 未確認。httpsのページからの接続を認める要望（[WebKit 171934](https://bugs.webkit.org/show_bug.cgi?id=171934)）が未解決のため、つながらない見込み |
+
+公開サイトから使うときは、chiyogami-mcpを `--allow-origin https://<公開先>` 付きで登録する。
 
 ## 安全性
-明示的な接続許可、セッション限定トークン、ループバック限定（ローカルブリッジの場合）、Origin検証、操作上限、切断機能を設ける。P0では、接続コードを貼る操作（接続許可）、chiyogami-mcpの起動ごとのトークン、127.0.0.1での待ち受け、Origin検証（ループバックのhttpと `--allow-origin` で渡したもの）、ページの切断ボタンを実装した。操作上限は未。ファイル操作は許可された作業ディレクトリ内に限定し、上書きは明示指定。任意コード実行ツールは公開しない。
 
-## CLI案
-`chiyogami validate project.json` / `chiyogami export project.json --asset ID --format png --output out.png` / `chiyogami apply project.json --commands patch.json --output updated.json`。終了コード0は成功、非0は失敗。機械可読出力と診断を分離する。
+実装済み：接続コードを貼る操作（接続許可）、chiyogami-mcpの起動ごとのトークン、127.0.0.1での待ち受け、Origin検証（ループバックのhttpと `--allow-origin` で渡したもの）、ページの切断ボタン。
+
+P3で作る：[操作の上限](requirements.md#p3の受入条件と上限)、revisionの照合、`--dir` によるファイルの制限、明示指定のない上書きの拒否。任意のコードを実行するツールは公開しない。
+
+## CLI（P3で作る）
+
+```text
+chiyogami validate <PROJECT>
+chiyogami apply    <PROJECT> --patch <FILE|-> --output <FILE> [--force]
+chiyogami export   <PROJECT> --output <FILE.png> [--force]
+```
+
+- 終了コードは0が成功、1が処理の失敗、2が使い方の誤り。
+- 標準出力は成功でも失敗でもJSON 1件、人向けの文は標準エラー。使い方の誤りはclapの表示に従う。
+- 既存の出力先は `--force` がなければ拒否する。入力と同じファイルでも同じ。
+- `validate` は作品の名前、寸法、パレット、層と、次の層IDを返す。
+- 触れる場所は呼び出した人の権限に従い、`--dir` は設けない。PNGの書き出しはCLIだけに設ける。
+
+パッチは[1つの定義](#操作の定義は1つ)の操作を並べ、`op` にツールと同じ名前を書く。
+
+```json
+{"operations":[{"op":"add_layer","above":"layer-1"},{"op":"flood_fill","layer":"layer-2","at":[0,0],"color":1}]}
+```
+
+操作は順に適用し、後の操作は前の結果を使える。足した層は `validate` が返す次の層IDで指定する。1つでも失敗したら出力ファイルを書かず、エラーに0から数えた番号 `operation` を加える。読み取った作品への変更は捨てるだけなので、履歴は使わない。
+
+[パッチ全体の上限](requirements.md#p3の受入条件と上限)は、適用しながら訪問数を足して検査する。線・矩形・塗りつぶしは[描画の推定訪問数](editor-core.md#描画)、`set_pixels` は画素数、塗った矩形は面積、`copy_region` は元と先の面積の和とする。層とパレットの操作は件数だけを数える。
+
+## 共同編集（P5）
+
+ブラウザを状態の正本とし、revisionの不一致は拒否してAIに再取得を促す方針。接続だけでは共同編集を満たさない。決めることは[未決事項](decisions.md#未決事項)にある。

@@ -14,7 +14,7 @@ flowchart TD
 
 図のCoreは共通ソースを示す。ブラウザとネイティブでメモリを共有しない。リアルタイムモードではブラウザの既存セッションに操作を転送し、ネイティブ側で別の編集状態を持たない。
 
-現在ブラウザで作品を編集するのは `Workspace` だけで、WebMCPとブリッジが公開する `preview_cel` は作品に触れない。外部からの編集を同じセッションに加え、画面と自動保存に知らせる経路はP3で作る。浮いた内容や描画中の仮表示がある間、coreは別の編集を `PreviewActive` で拒否する。
+現在ブラウザで作品を編集するのは `Workspace` だけで、WebMCPとブリッジが公開する `preview_cel` は作品に触れない。P3では開いている作品の読み取りだけをWebMCPとブリッジに加える。外部からの編集を同じセッションに加え、画面と自動保存に知らせる経路はP5で作る。浮いた内容や描画中の仮表示がある間、coreは別の編集を `PreviewActive` で拒否する。
 
 ## リポジトリの構成
 ```text
@@ -43,6 +43,8 @@ docs/
 | cli | ファイル操作、一括変換、検証 |
 | web | React、Canvas 2D、入力、IndexedDB、WebMCP登録 |
 
+P3では、小さなcrate `editor-files` を足す。作品ファイルの読み込みと、[壊れにくい保存](file-format.md#mcpとcliの保存p3で作る)を担い、coreに依存し、mcpとcliが使う。coreはOSのファイルを扱わず、mcpとcliに同じ処理を書かないために分ける。`--dir` の指定と開いている作品の保持はmcpが担う。
+
 coreはDOM、OSファイルI/O、ネットワーク、MCPに依存しない。I/Oはアダプターで行う。Reactは編集データを二重管理せず、revisionと表示用スナップショットを購読する。Canvasは最近傍拡大を使用する。Wasm境界は領域単位のバッファ転送を基本とする。
 
 採用済み：wasm-bindgen 0.2.130、wasm-pack 0.15.1（`--target web`、出力は `apps/web/src/wasm`、コミットしない）。webは生成されたESモジュールを `apps/web/src/editor/core.ts` から初期化して呼び、Viteにwasm用プラグインは追加しない。ビルド結果のwasmは静的アセットとして配信される。
@@ -63,6 +65,15 @@ REQ-011では App が初期化時に[保存データ](file-format.md)を読み�
 
 操作別の型付き入口でcoreの編集に変換する。入力は符号なし型やバイト配列への変換前に有限な整数と範囲を検査する。描画の開始位置は画像内に限る。`drag` は始点からの変位を符号付き32ビット整数として受ける。領域編集の浮動内容の原点にも負数を許す。編集エラーはjs-sysの `Error` の `name` に[coreの種別](editor-core.md#エラー)、`message` に表示文を入れる。数値が有限な整数でない場合や型の範囲外の場合は、Wasm側だけの種別 `InvalidNumber` を返す。画素番号はcoreに保ち、合成RGBAは変更矩形をJS所有の配列にコピーする。Wasmメモリ拡張で無効になるビューを保持しない。`takeDirty()` は前回取得後の変更を囲む矩形を `[x,y,幅,高さ]` で返し、変更なしなら空配列を返す。初回表示は全面を転送する。
 
-Viteの `base` は `./` とし、静的配信のサブパスからJS・CSS・Wasmを解決する。末尾のスラッシュの補完は配信サーバーに任せる。P0のWebMCP登録・ブリッジ・preview_celを維持し、接続なしで編集できるようにする。新しいツール契約はP3で扱う。
+Viteの `base` は `./` とし、静的配信のサブパスからJS・CSS・Wasmを解決する。末尾のスラッシュの補完は配信サーバーに任せる。P0のWebMCP登録・ブリッジ・preview_celを維持し、接続なしで編集できるようにする。
 
-開発用の `@playwright/test` は1.66.1に固定し、Chromiumで静的ビルドを検査する。CLIのclapは後続の候補。
+開発用の `@playwright/test` は1.66.1に固定し、Chromiumで静的ビルドを検査する。
+
+## P3の実装方針（未実装）
+
+操作の型、revisionの照合、読み取り、パッチの適用、エラーのJSONは[core](editor-core.md#p3で作るもの)に置き、mcp・cli・wasmは受け渡しだけを担う。ツールの契約は[AI連携設計](ai-integration.md)に置く。
+
+- 操作の型からMCPの引数の定義を作る `schemars` は、coreの任意のfeatureとし、mcpとテストだけで有効にする。wasmには入れない。
+- ページの読み取りツールの定義は、coreのJSONをWasmから渡す。試作では、Wasmのgzip後の増加が、JSONを渡す方式で約4 KB、`schemars` で作る方式で約37 KBだった（2026-12-26、元は約170 KB）。
+- 読み取りツールは、`App` が持つ今の `WasmEditor` を呼び出し時に参照する。登録は作品の切替をまたいで維持し、解放済みのエディタを使わない。
+- 追加する依存は clap 4.6.10（cli）と tempfile 3.27.0（editor-files）。
