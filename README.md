@@ -2,7 +2,7 @@
 
 A 2D graphics editor for retro-style game assets (sprites, tilesets, animations, backgrounds and tilemaps), designed for people and external AI agents.
 
-The [Rust core (P1)](docs/roadmap.md#p1-コア基盤) and the [web editor (P2)](docs/roadmap.md#p2-基本webエディタ) are complete. In the browser you can draw with a shared palette, edit layers and selections, undo and redo, import and export PNGs, and save projects as JSON. The latest project is autosaved in the browser. The [UI design](docs/ui-design.md) (Japanese) describes the screen, shortcuts and file actions.
+The [Rust core (P1)](docs/roadmap.md#p1-コア基盤), the [web editor (P2)](docs/roadmap.md#p2-基本webエディタ) and the [AI integration (P3)](docs/roadmap.md#p3-ai連携) are complete. In the browser you can draw with a shared palette, edit layers and selections, undo and redo, import and export PNGs, and save projects as JSON. The latest project is autosaved in the browser. The [UI design](docs/ui-design.md) (Japanese) describes the screen, shortcuts and file actions.
 
 The MCP server (stdio) creates, opens, edits, previews and saves projects. The page lets agents read and preview the open project through WebMCP or the server. The command-line tool checks projects, applies patches and exports PNGs.
 
@@ -50,7 +50,7 @@ claude mcp add chiyogami -- /path/to/chiyogami-mcp --dir /path/to/projects
 codex mcp add chiyogami -- /path/to/chiyogami-mcp --dir /path/to/projects
 ```
 
-See [AI integration](docs/ai-integration.md) for the browser connection.
+To let the agent read the project open in the page, ask it to call `connect_browser`, paste the code it returns into the page's Connection code field and press Connect. The agent can then read and preview that project but not edit it, and the server refuses every edit until you press Disconnect. A page that is not served from localhost needs `--allow-origin <origin>` in the server's command. See [AI integration](docs/ai-integration.md) for the tools and the details.
 
 `cargo build -p editor-cli` builds the command-line tool as `target/debug/chiyogami`. It prints one line of JSON and refuses to replace a file without `--force`. See [the CLI contract](docs/ai-integration.md#clireq-015) for the patch format and exit codes.
 

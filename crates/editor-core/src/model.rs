@@ -160,7 +160,7 @@ impl std::fmt::Display for EditorError {
 impl std::error::Error for EditorError {}
 
 pub(crate) struct Limits {
-    side_px: u32,
+    pub(crate) side_px: u32,
     pub(crate) preview_side_px: u32,
     pub(crate) pixels: usize,
     pub(crate) palette_entries: usize,

@@ -18,7 +18,7 @@ struct Version {
 #[serde(deny_unknown_fields)]
 struct Document<'a> {
     schema_version: i128,
-    id: Cow<'a, ProjectId>,
+    id: ProjectId,
     name: Cow<'a, str>,
     #[serde(rename = "palettes", with = "one")]
     palette: Cow<'a, Palette>,
@@ -67,7 +67,7 @@ impl Project {
                 super::palette_entry(&palette.colors, index)?;
             }
         }
-        let mut project = Self { id: document.id.into_owned(), name: document.name.into_owned(), palette, image };
+        let mut project = Self { id: document.id, name: document.name.into_owned(), palette, image };
         project.check_json_size()?;
         Ok(project)
     }
@@ -93,7 +93,7 @@ impl Project {
     fn write_json(&self, output: impl io::Write, remaining: usize) -> Result<(), EditorError> {
         let document = Document {
             schema_version: SCHEMA_VERSION,
-            id: Cow::Borrowed(&self.id),
+            id: self.id,
             name: Cow::Borrowed(&self.name),
             palette: Cow::Borrowed(&self.palette),
             image: Cow::Borrowed(&self.image),

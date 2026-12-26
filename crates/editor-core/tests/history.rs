@@ -169,6 +169,9 @@ fn req_010_a_new_layer_never_takes_the_default_name_of_another_one() {
     e.apply(Edit::Layer(2, LayerEdit::Delete)).expect("delete the top layer");
     e.apply(Edit::Layer(1, LayerEdit::AddAbove(None))).expect("add on top");
     assert_eq!(names(&e), ["Layer 3", "Layer 2", "Layer 4"], "a name that is free again");
+    e.apply(Edit::Layer(1, LayerEdit::Delete)).expect("delete the middle layer");
+    e.apply(Edit::Layer(1, LayerEdit::AddAbove(None))).expect("add on top");
+    assert_eq!(names(&e), ["Layer 3", "Layer 4", "Layer 5"], "Layer 3 and Layer 4 are both there");
 }
 
 #[test]

@@ -99,7 +99,7 @@ Pure Rustコア、Wasm、React/TypeScript、Canvas 2D、通常MCP・WebMCP・CLI
 ## 未決事項
 | 項目 | 判断時期 |
 |---|---|
-| WebMCP API・WebMCP対応ブラウザ・Claude/Codex互換性（API面はP0でChrome 159の `document.modelContext` を確認し、P3で読み取り3つの[登録と実行を確認](testing.md#webmcpの実機確認2026-12-26)済み。Claude Code・Codex CLIからはchiyogami-mcp経由（stdioとブリッジ）で呼べることを確認済み。ブラウザのエージェントからWebMCPを直接呼ぶことと他ブラウザは未） | P3 |
+| ブラウザのエージェントからのWebMCPの直接の呼び出しと、Chrome以外のブラウザのWebMCP（確認できた分は[実機確認](testing.md#webmcpの実機確認2026-12-26)と[P3の決定事項](#p3の決定事項)） | 公開時 |
 | 複数の作品を同時に開くこと（複数の案を並べる場面）。省略可能な作品の指定を足す | 必要になった時 |
 | 共同編集：ブリッジそのものの失敗に付けるエラーの種別 | P5 |
 | 共同編集：Undoの相手（人の操作かAIの操作か） | P5 |

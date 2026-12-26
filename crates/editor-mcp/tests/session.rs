@@ -116,6 +116,9 @@ async fn req_012_added_layers_and_colors_are_named_in_the_answer() {
     let given = edit(&client, "add_layer", json!({"above": bottom(&created), "id": chosen})).await;
     let layers = success(&client, "get_project", &json!({})).await["layers"].clone();
     assert_eq!((&given["layer_id"], &layers[1]["id"], &layers[2]["id"]), (&chosen, &chosen, &layer["layer_id"]), "the caller's ID, directly above");
+    let between = edit(&client, "add_layer", json!({"above": chosen})).await;
+    let layers = success(&client, "get_project", &json!({})).await["layers"].clone();
+    assert_eq!((&between["layer_id"], &layers[3]["id"]), (&layers[2]["id"], &layer["layer_id"]), "the third of four layers");
     let filled = edit(&client, "flood_fill", json!({"layer": layer["layer_id"], "at": [0, 0], "color": color["color_index"]})).await;
     assert_eq!((filled.get("layer_id"), filled.get("color_index")), (None, None), "other edits add nothing");
 }
@@ -410,6 +413,8 @@ async fn req_012_the_tool_list_states_what_each_tool_changes_and_stays_small() {
         assert_eq!(tool.input_schema.get("additionalProperties"), Some(&json!(false)), "{} refuses unknown arguments", tool.name);
         for (argument, schema) in tool.input_schema.get("properties").and_then(Value::as_object).into_iter().flatten() {
             assert!(schema["description"].as_str().is_some_and(|text| !text.is_empty()), "{} explains {argument}", tool.name);
+            let is_id = ["layer", "above", "id"].contains(&argument.as_str());
+            assert_eq!(schema.get("format") == Some(&json!("uuid")), is_id, "{} announces a UUID for an ID, {argument}", tool.name);
         }
         let revision_type = tool.input_schema["properties"].get("expected_revision").map(|schema| &schema["type"]);
         assert_eq!(revision_type, is_change(tool).then_some(&json!("string")), "{} takes the revision as the answers write it", tool.name);

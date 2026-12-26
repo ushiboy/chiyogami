@@ -337,12 +337,15 @@ fn req_012_an_added_layer_takes_the_id_it_is_given_or_a_new_uuid() {
 fn req_012_adding_a_layer_with_an_id_in_use_is_refused_with_the_way_out() {
     let mut editor = editor(1, 1);
     apply(&mut editor, r#"{"op":"add_layer","above":"layer-1","id":"layer-2"}"#).expect("a second layer");
+    apply(&mut editor, r#"{"op":"add_layer","above":"layer-2"}"#).expect("a third layer");
     editor.undo().expect("a redo is available");
     let before = (editor.project().clone(), editor.change_set());
-    let rejection = answer(&mut editor, r#"{"op":"add_layer","above":"layer-1","id":"layer-1"}"#).expect_err("the ID of the first layer");
-    assert_eq!(rejection.error, EditorError::InvalidReference, "the same kind as other unusable IDs");
-    assert_eq!(rejection.message, known_ids(r#"a layer already has the ID "layer-1"; leave id out or use a new UUID"#), "what to do next");
-    assert_eq!((editor.project().clone(), editor.change_set()), before, "nothing changes");
+    for (taken, written) in [("layer-1", known_ids("layer-1")), ("layer-2", known_ids("layer-2").replace('-', "").to_uppercase())] {
+        let rejection = answer(&mut editor, &format!(r#"{{"op":"add_layer","above":"layer-1","id":"{written}"}}"#)).expect_err(taken);
+        assert_eq!(rejection.error, EditorError::InvalidReference, "the same kind as other unusable IDs");
+        assert_eq!(rejection.message, known_ids(&format!(r#"a layer already has the ID "{taken}"; leave id out or use a new UUID"#)), "what to do next");
+        assert_eq!((editor.project().clone(), editor.change_set()), before, "nothing changes for {written}");
+    }
     editor.redo().expect("the redo survives");
 }
 

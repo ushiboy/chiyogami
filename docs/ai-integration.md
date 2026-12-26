@@ -1,6 +1,6 @@
 # AI連携設計
 
-CLI、MCPの独立編集、ページの読み取り、接続中の拒否まで実装済み。共同編集（P5）はまだない。受入条件と上限の値は[要件](requirements.md#p3の受入条件と上限)に、選んだ理由は[決定事項](decisions.md#p3の決定事項)にある。
+P3で、CLI、MCPの独立編集、ページの読み取り、接続中の拒否を実装した。共同編集はP5で作る。受入条件と上限の値は[要件](requirements.md#p3の受入条件と上限)に、選んだ理由は[決定事項](decisions.md#p3の決定事項)にある。
 
 ## 2つの編集モード
 
@@ -51,7 +51,7 @@ CLI、MCPの独立編集、ページの読み取り、接続中の拒否まで�
 
 ### 操作の定義は1つ
 
-`set_pixels` から `add_color` までの10種類は、coreの1つの型 [`Operation`](editor-core.md#jsonの操作req-012015)（実装済み）で定義する。MCPのツールの名前・説明・引数の定義は、この型と型に付けた英語の説明から起動時に生成し、共通の `expected_revision` と、1回の呼び出しが最大で1回のUndoになることの説明だけを足す。最も大きい定義は `copy_region` の約1.9 KBで、Codex CLIが削る5,000バイトに届かない（2026-12-26）。CLIのパッチも同じ型を読む。
+`set_pixels` から `add_color` までの10種類は、coreの1つの型 [`Operation`](editor-core.md#jsonの操作req-012015)（実装済み）で定義する。MCPのツールの名前・説明・引数の定義は、この型と型に付けた英語の説明から起動時に生成し、共通の `expected_revision` と、1回の呼び出しが最大で1回のUndoになることの説明だけを足す。最も大きい定義は `copy_region` の2,031バイトで、Codex CLIが削る5,000バイトに届かない（2026-12-26）。CLIのパッチも同じ型を読む。
 
 読み取り3つの名前・説明・引数の定義は、coreの1つのJSON（`crates/editor-core/src/read_tools.json`、実装済み）とする。MCPはそのまま使い、ページはWasmの `readTools()` から受け取るため、TypeScriptに同じ定義を書かない。引数を解釈する型 [`Read`](editor-core.md#作品の読み取りreq-016) とJSONが一致することはcoreのテストで確かめる。
 
@@ -91,7 +91,7 @@ revisionは `7f3a91c2-12` のような1つの文字列とし、作品を作成�
 |---|---|
 | `NoProject` | 作品を開いていない |
 | `UnsavedChanges` | 未保存の作品があるのに作成・開くを求めた |
-| `PageConnected` | ページの接続中に、読み取り以外を求めた |
+| `PageConnected` | ページの接続中に、読み取りと `connect_browser` 以外を求めた |
 | `FileAccess` | 許可されていない場所・名前、ディレクトリなど通常のファイルでない保存先、または読み書きの失敗 |
 | `FileExists`、`FileChanged` | 指定なしの上書き、開いた後に外で変わったファイルへの保存 |
 

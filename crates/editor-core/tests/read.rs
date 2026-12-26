@@ -187,7 +187,7 @@ fn req_016_refuses_unknown_layers_and_areas_too_large_to_write_back() {
     for (width, height) in [(137, 73), (1025, 1), (1, 1025)] {
         let (error, message) = refusal(&editor, "get_pixels", area(width, height));
         assert_eq!(error, EditorError::ResourceLimit, "{width}x{height} pixels");
-        assert!(message.contains("10000") && message.contains("smaller area"), "the limit and the way out: {message}");
+        assert!(["10000", "1024", "smaller area"].iter().all(|part| message.contains(part)), "both limits and the way out: {message}");
     }
     assert_eq!(refusal(&editor, "get_pixels", area(1, 102)).0, EditorError::OutsideImage, "below the image");
     let (error, message) = refusal(&editor, "get_pixels", json!({"layer": known_ids("layer-9"), "x": 0, "y": 0, "width": 1, "height": 1}));
@@ -266,8 +266,9 @@ fn req_016_the_tool_definitions_match_the_arguments_that_are_accepted() {
 
 fn without_notes(schema: &mut Value) {
     let object = schema.as_object_mut().expect("an object");
-    for key in ["description", "format"] {
-        object.remove(key);
+    object.remove("description");
+    if object.get("format").is_some_and(|format| format != "uuid") {
+        object.remove("format");
     }
     for property in object.get_mut("properties").and_then(Value::as_object_mut).into_iter().flat_map(|properties| properties.values_mut()) {
         without_notes(property);

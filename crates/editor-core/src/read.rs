@@ -59,7 +59,10 @@ impl Editor {
                 match rect.area(project) {
                     Ok(pixels) if pixels <= LIMITS.batch_commands => {}
                     Ok(_) | Err(EditorError::ResourceLimit) => {
-                        let message = format!("at most {} pixels can be read at once; read a smaller area", LIMITS.batch_commands);
+                        let message = format!(
+                            "at most {} pixels can be read at once, and at most {} on each side; read a smaller area",
+                            LIMITS.batch_commands, LIMITS.side_px
+                        );
                         return Err(Rejection::new(EditorError::ResourceLimit, message));
                     }
                     Err(error) => return Err(error.into()),
