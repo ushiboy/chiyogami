@@ -96,7 +96,7 @@ impl Project {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub enum EditorError {
     LayerLocked,
     LayerHidden,
@@ -249,7 +249,7 @@ struct ImageId(String);
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LayerId(pub(crate) String);
 impl LayerId {
-    fn numbered(number: usize) -> Self {
+    pub(crate) fn numbered(number: usize) -> Self {
         Self(format!("layer-{number}"))
     }
     pub(crate) fn number(&self) -> Option<usize> {

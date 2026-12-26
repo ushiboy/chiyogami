@@ -69,7 +69,7 @@ P1のREQ-005・006・027も、レイヤーとパレットを含む履歴、JSON 
 ## P3 AI連携
 REQ-012,013,015,016,028（独立編集部分）。通常MCP、WebMCP、CLI、プレビュー、バッチ。終了条件：Claude/Codexで独立編集の実接続を確認し、対応ブラウザでWebMCPを確認する。非対応時は制約を記録する。
 
-[受入条件](requirements.md#p3の受入条件と上限)と[設計](ai-integration.md)を決めた（2026-12-26）。実装はこれから。操作の定義、revision、CLI、MCPの独立編集、ページの読み取りの順に作る。バッチは、MCPの個別のツールでClaude CodeとCodex CLIの両方に描かせてから形を決める。
+[受入条件](requirements.md#p3の受入条件と上限)と[設計](ai-integration.md)を決めた（2026-12-26）。操作の定義、revisionの照合、CLIまで実装した。操作の定義、revision、CLI、MCPの独立編集、ページの読み取りの順に作る。バッチは、MCPの個別のツールでClaude CodeとCodex CLIの両方に描かせてから形を決める。
 
 公開Originからのブリッジ接続は、公開サイト扱いにした手元のhttpsページで[確認](testing.md#公開サイト扱いのページからの接続)し、P3を完了とする。
 

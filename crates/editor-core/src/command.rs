@@ -351,10 +351,7 @@ impl Editor {
                 if self.project.layers().len() == LIMITS.layers {
                     return Err(EditorError::ResourceLimit);
                 }
-                while self.reserved.contains(&self.next) {
-                    self.next += 1;
-                }
-                let pair = Layer::blank(self.next, count);
+                let pair = Layer::blank(self.next_layer_number(), count);
                 index += 1;
                 let bytes = payload(&pair.0);
                 (LayerChange::Presence(Some(pair)), bytes)
@@ -389,9 +386,13 @@ impl Editor {
         };
         let result = self.commit_structure(StructureChange::Layer { index, change: Box::new(change), payload })?;
         if matches!(op, LayerEdit::AddAbove) {
-            self.next += 1;
+            self.next = self.next_layer_number() + 1;
         }
         Ok(result)
+    }
+
+    pub(crate) fn next_layer_number(&self) -> usize {
+        (self.next..).find(|number| !self.reserved.contains(number)).unwrap_or(self.next)
     }
 
     fn commit_structure(&mut self, mut change: StructureChange) -> Result<ChangeSet, EditorError> {

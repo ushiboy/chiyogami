@@ -1,0 +1,230 @@
+#![cfg(test)]
+
+use std::{
+    fs,
+    io::{Write, pipe},
+    path::Path,
+    process::{Command, Output, Stdio},
+};
+
+use editor_core::Project;
+use serde_json::{Value, json};
+use tempfile::TempDir;
+
+const LIMIT: usize = 16 * 1024 * 1024;
+const PROJECT: &str = "hero.chiyogami.json";
+const FILL: &str = r#"{"op":"flood_fill","layer":"layer-1","at":[0,0],"color":1}"#;
+
+fn command(directory: &Path, arguments: &[&str]) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_chiyogami"));
+    command.current_dir(directory).args(arguments).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    command
+}
+
+fn run(directory: &Path, arguments: &[&str]) -> Output {
+    command(directory, arguments).output().expect("run chiyogami")
+}
+
+fn run_with_input(directory: &Path, arguments: &[&str], input: &[u8]) -> Output {
+    let mut child = command(directory, arguments).stdin(Stdio::piped()).spawn().expect("start chiyogami");
+    let sent = child.stdin.take().expect("standard input").write_all(input);
+    assert!(sent.is_ok() || input.len() > LIMIT, "only an oversized input may stay unread");
+    child.wait_with_output().expect("finish")
+}
+
+fn without_reader() -> Stdio {
+    let (_, writer) = pipe().expect("a pipe");
+    writer.into()
+}
+
+fn success(output: &Output) -> Value {
+    assert_eq!((output.status.code(), String::from_utf8_lossy(&output.stderr).as_ref()), (Some(0), ""), "success is silent on standard error");
+    result(output)
+}
+
+fn failure(output: &Output) -> Value {
+    assert_eq!(output.status.code(), Some(1), "a failed command");
+    let result = result(output);
+    let message = result["message"].as_str().expect("a message");
+    let number = result["operation"].as_u64().map(|number| format!("operation {number} (counting from 0): ")).unwrap_or_default();
+    assert_eq!(String::from_utf8_lossy(&output.stderr), format!("error: {number}{message}\n"), "the same reason for people");
+    result
+}
+
+fn result(output: &Output) -> Value {
+    let text = str::from_utf8(&output.stdout).expect("UTF-8");
+    assert_eq!((text.lines().count(), text.ends_with('\n')), (1, true), "one line: {text}");
+    serde_json::from_str(text).expect("JSON")
+}
+
+fn workspace() -> TempDir {
+    let directory = tempfile::tempdir().expect("a temporary directory");
+    fs::write(directory.path().join(PROJECT), project(2, 1).to_json().expect("save")).expect("write");
+    directory
+}
+
+fn project(width: u32, height: u32) -> Project {
+    Project::new("Hero", width, height, &[[0; 4], [0x1D, 0x2B, 0x53, 0xFF]]).expect("a project")
+}
+
+fn names(directory: &TempDir) -> Vec<String> {
+    let mut names: Vec<_> =
+        fs::read_dir(directory.path()).expect("list").map(|entry| entry.expect("entry").file_name().into_string().expect("UTF-8")).collect();
+    names.sort();
+    names
+}
+
+fn patch(operations: &[&str]) -> Vec<u8> {
+    format!(r#"{{"operations":[{}]}}"#, operations.join(",")).into_bytes()
+}
+
+#[test]
+fn req_015_validate_prints_the_project_as_json() {
+    let directory = workspace();
+    let output = run(directory.path(), &["validate", PROJECT]);
+    assert_eq!(
+        success(&output),
+        json!({
+            "name": "Hero", "width": 2, "height": 1, "palette": ["#00000000", "#1D2B53FF"],
+            "layers": [{"id": "layer-1", "name": "Layer 1", "visible": true, "locked": false}], "next_layer_id": "layer-2"
+        }),
+        "the summary"
+    );
+}
+
+#[test]
+fn req_015_validate_refuses_missing_broken_and_oversized_projects() {
+    let directory = workspace();
+    fs::write(directory.path().join("broken"), "{").expect("write");
+    let mut json = project(2, 1).to_json().expect("save").into_bytes();
+    json.resize(LIMIT, b' ');
+    fs::write(directory.path().join("full"), &json).expect("write");
+    json.push(b' ');
+    fs::write(directory.path().join("over"), &json).expect("write");
+    success(&run(directory.path(), &["validate", "full"]));
+    for (name, error) in [("absent", "FileAccess"), (".", "FileAccess"), ("broken", "InvalidJson"), ("over", "ResourceLimit")] {
+        assert_eq!(failure(&run(directory.path(), &["validate", name]))["error"], error, "{name}");
+    }
+}
+
+#[test]
+fn req_015_apply_writes_the_patched_project_from_a_file_or_standard_input() {
+    let directory = workspace();
+    let operations = patch(&[r#"{"op":"add_layer","above":"layer-1"}"#, r#"{"op":"flood_fill","layer":"layer-2","at":[0,0],"color":1}"#]);
+    fs::write(directory.path().join("patch.json"), &operations).expect("write");
+    let expected = project(2, 1).apply_patch(&operations).expect("a valid patch").to_json().expect("save");
+    let from_file = run(directory.path(), &["apply", PROJECT, "--patch", "patch.json", "--output", "file"]);
+    let from_input = run_with_input(directory.path(), &["apply", PROJECT, "--patch", "-", "--output", "input"], &operations);
+    for (output, name) in [(from_file, "file"), (from_input, "input")] {
+        assert_eq!(success(&output), json!({"output": name}), "the written file");
+        assert_eq!(fs::read_to_string(directory.path().join(name)).expect("read"), expected, "{name}");
+    }
+}
+
+#[test]
+fn req_015_a_failed_patch_writes_no_output_file_and_exits_with_one() {
+    let directory = workspace();
+    let missing = r#"{"op":"delete_layer","layer":"layer-7"}"#;
+    for (operations, expected) in [
+        (patch(&[FILL, missing]), json!(["InvalidReference", 1])),
+        (patch(&[FILL, FILL, r#"{"op":"flood_fill"}"#]), json!(["InvalidInput", 2])),
+        (b"{".to_vec(), json!(["InvalidInput", null])),
+    ] {
+        let output = run_with_input(directory.path(), &["apply", PROJECT, "--patch", "-", "--output", "out"], &operations);
+        let result = failure(&output);
+        assert_eq!(json!([result["error"], result["operation"]]), expected, "{}", String::from_utf8_lossy(&operations));
+        assert_eq!(names(&directory), [PROJECT], "no output and no temporary file");
+    }
+}
+
+#[test]
+fn req_015_an_existing_output_needs_force_even_when_it_is_the_input() {
+    let directory = workspace();
+    let path = directory.path().join(PROJECT);
+    let before = fs::read(&path).expect("read");
+    let arguments = ["apply", PROJECT, "--patch", "-", "--output", PROJECT];
+    let refused = failure(&run_with_input(directory.path(), &arguments, &patch(&[FILL])));
+    assert_eq!(refused, json!({"error": "FileExists", "message": format!("{PROJECT} already exists; pass --force to replace it")}), "the way out");
+    assert_eq!(fs::read(&path).expect("read"), before, "the input is kept");
+    success(&run_with_input(directory.path(), &[&arguments[..], &["--force"]].concat(), &patch(&[FILL])));
+    let written = Project::from_json(fs::read(&path).expect("read")).expect("a project");
+    assert_eq!(written.pixels(0), Some(&[1, 1][..]), "the input is replaced in place");
+}
+
+#[test]
+fn req_027_a_patch_from_standard_input_stops_at_the_byte_limit() {
+    let directory = workspace();
+    let arguments = ["apply", PROJECT, "--patch", "-", "--output"];
+    let mut operations = patch(&[FILL]);
+    operations.resize(LIMIT, b' ');
+    success(&run_with_input(directory.path(), &[&arguments[..], &["full"]].concat(), &operations));
+    operations.resize(2 * LIMIT, b' ');
+    let refused = failure(&run_with_input(directory.path(), &[&arguments[..], &["over"]].concat(), &operations));
+    assert_eq!(refused, json!({"error": "ResourceLimit", "message": "standard input: the input exceeds a resource limit"}), "which input is too large");
+    assert_eq!(names(&directory), ["full", PROJECT], "no output");
+}
+
+#[test]
+fn req_007_export_writes_the_png_of_the_visible_layers() {
+    let directory = workspace();
+    assert_eq!(success(&run(directory.path(), &["export", PROJECT, "--output", "hero.png"])), json!({"output": "hero.png"}), "the written file");
+    assert_eq!(fs::read(directory.path().join("hero.png")).expect("read"), project(2, 1).to_png().expect("encode"), "the core's PNG");
+    assert_eq!(failure(&run(directory.path(), &["export", PROJECT, "--output", "hero.png"]))["error"], "FileExists", "the same rule as for projects");
+}
+
+#[test]
+fn req_015_a_usage_error_exits_with_two_and_leaves_standard_output_empty() {
+    let directory = workspace();
+    for arguments in [&[][..], &["paint"], &["apply", PROJECT, "--output", "out"], &["export", PROJECT], &["validate", PROJECT, "--force"]] {
+        let output = run(directory.path(), arguments);
+        assert_eq!((output.status.code(), output.stdout.is_empty(), output.stderr.is_empty()), (Some(2), true, false), "{arguments:?}");
+    }
+    assert_eq!(names(&directory), [PROJECT], "nothing is written");
+}
+
+#[test]
+fn req_015_control_characters_never_reach_the_terminal() {
+    let directory = workspace();
+    let name = "Hero\u{1b}[2J\u{7f}\u{9b}31m星";
+    let json = Project::new(name, 1, 1, &[[0; 4]]).expect("a project").to_json().expect("save");
+    fs::write(directory.path().join(PROJECT), json).expect("write");
+    let valid = run(directory.path(), &["validate", PROJECT]);
+    let absent = "no\u{1b}]0;title\u{7}\u{9c}";
+    let refused = run(directory.path(), &["validate", absent]);
+    for text in [&valid.stdout, &refused.stdout, &refused.stderr] {
+        let text = str::from_utf8(text).expect("UTF-8").trim_end_matches('\n');
+        assert!(!text.chars().any(char::is_control), "{text:?}");
+    }
+    assert_eq!(success(&valid)["name"], name, "the JSON still means the same name");
+    assert!(result(&refused)["message"].as_str().expect("a message").starts_with(absent), "the JSON still means the same path");
+}
+
+#[test]
+fn req_015_a_closed_reader_ends_the_command_without_a_panic() {
+    let directory = workspace();
+    fs::write(directory.path().join("patch.json"), patch(&[FILL])).expect("write");
+    for arguments in [&["validate", PROJECT][..], &["validate", "absent"], &["apply", PROJECT, "--patch", "patch.json", "--output", "out"]] {
+        let output = command(directory.path(), arguments).stdout(without_reader()).output().expect("run");
+        let reason = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1), "{arguments:?}: {reason}");
+        assert!(reason.starts_with("error: ") && !reason.contains("panicked"), "{reason}");
+        let both = command(directory.path(), arguments).stdout(without_reader()).stderr(without_reader()).status().expect("run");
+        assert_eq!(both.code(), Some(1), "{arguments:?} without any reader");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn req_015_a_write_that_fails_halfway_keeps_the_old_file_and_no_temporary_file() {
+    let directory = workspace();
+    let old = project(64, 64).to_json().expect("save");
+    fs::write(directory.path().join(PROJECT), &old).expect("write");
+    fs::write(directory.path().join("patch.json"), patch(&[FILL])).expect("write");
+    for (output, names_after) in [(PROJECT, [PROJECT, "patch.json"]), ("new", [PROJECT, "patch.json"])] {
+        let limited = format!(r#"trap '' XFSZ; ulimit -f 2; exec "$0" apply {PROJECT} --patch patch.json --output {output} --force"#);
+        let run = Command::new("sh").args(["-c", &limited, env!("CARGO_BIN_EXE_chiyogami")]).current_dir(directory.path()).output().expect("run");
+        assert_eq!(failure(&run)["error"], "FileAccess", "the file system refuses the rest");
+        assert_eq!(names(&directory), names_after, "nothing is left behind");
+        assert_eq!(fs::read_to_string(directory.path().join(PROJECT)).expect("read"), old, "the old file is complete");
+    }
+}

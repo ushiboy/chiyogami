@@ -123,7 +123,7 @@ REQ-031では `Edit::SetColor(番号, RGBA)` で既存色を変更し、`Edit::A
 
 `Operation` は、JSONから読む編集1件の型で、[ツールの引数の形](ai-integration.md#引数の形)に従う。`op` で10種類を区別し、知らないキー、長さの違う行、2桁の16進数でも `..` でもない画素、`#RRGGBBAA` でない色、ちょうど1つでない `change` は、読み込みの時点でserdeのエラーになる。16進数の読み取りはJSON v2と共用する。
 
-`Operation::apply(&mut Editor)` は、層のIDを位置に直し、`Edit` 1件に変換して `Editor::apply` を1回だけ呼ぶ。編集の規則、検査、履歴は `Editor` だけが持つ。失敗は `Rejection` で返す。`error` は[種別](#エラー)、`message` は理由、`operation` はパッチの中の番号で、パッチでなければ `None`。該当するIDの層がなければ `InvalidReference` とし、`message` に渡されたIDと、層の一覧のIDを使うことを書く。
+`Operation::apply(&mut Editor)` は、層のIDを位置に直し、`Edit` 1件に変換して `Editor::apply` を1回だけ呼ぶ。編集の規則、検査、履歴は `Editor` だけが持つ。失敗は `Rejection` で返す。`error` は[種別](#エラー)、`message` は理由、`operation` はパッチの中の番号で、パッチでなければ `None`。serdeで[共通のエラーのJSON](ai-integration.md#結果とエラー)になり、`None` のキーは書かない。該当するIDの層がなければ `InvalidReference` とし、`message` に渡されたIDと、層の一覧のIDを使うことを書く。
 
 | 操作 | 変換先 |
 |---|---|
@@ -136,7 +136,7 @@ REQ-031では `Edit::SetColor(番号, RGBA)` で既存色を変更し、`Edit::A
 
 ### パッチ（REQ-015）
 
-`Project::apply_patch(JSONのバイト列)` は、[パッチ](ai-integration.md#clip3で作る)の操作を使い捨ての `Editor` に順に適用し、すべて成功したときだけ新しい `Project` を返す。失敗したら `Rejection` だけを返す。検査の順は次のとおり。
+`Project::apply_patch(JSONのバイト列)` は、[パッチ](ai-integration.md#clireq-015)の操作を使い捨ての `Editor` に順に適用し、すべて成功したときだけ新しい `Project` を返す。失敗したら `Rejection` だけを返す。検査の順は次のとおり。
 
 1. バイト数が[上限](requirements.md#p3の受入条件と上限)を超えれば、読まずに `ResourceLimit`。
 2. 全体の形とJSONの構文。違えば `InvalidInput`。操作の中の構文の誤りやUTF-8でないバイトもここで見つかるため、番号は付かない。
@@ -145,7 +145,11 @@ REQ-031では `Edit::SetColor(番号, RGBA)` で既存色を変更し、`Edit::A
 
 引数は適用の直前に読むので、前の操作の失敗が、後の操作の引数の誤りより先に返る。
 
-MCPとCLIからはまだ使っていない。
+CLIの `apply` が使う。MCPからはまだ使っていない。
+
+### 作品の要約（REQ-015）
+
+`Editor::summary()` は、名前、寸法、パレット、下から順の層、次に足す層のIDを `ProjectSummary` で返す。確定済みの内容だけを含み、serdeでJSONになる。次のIDは、層の追加と同じ計算で求める。CLIの `validate` が使い、`get_project` もこれにrevisionなどを足して返す。
 
 ## revisionの照合（REQ-028）
 
@@ -157,7 +161,7 @@ MCPとCLIからはまだ使っていない。
 
 ツールとパッチの契約は[AI連携設計](ai-integration.md#ツールp3で作る)に置く。ここにはcoreの変更だけを書く。どれも未実装。履歴の作りは変えない。
 
-- 読み取り（REQ-016）：`get_project`・`get_pixels`・`preview_image` の引数の解釈と実行。結果はJSONと、プレビューではPNG。確定済みの内容だけを読む。
+- 読み取り（REQ-016）：[作品の要約](#作品の要約req-015)を使う `get_project` と、`get_pixels`・`preview_image` の引数の解釈と実行。結果はJSONと、プレビューではPNG。確定済みの内容だけを読む。
 - P0の単一celのプレビュー（`cel_to_png`、`cel_to_rgba`）は、`preview_image` に置き換えて削除する。
 
 フレーム・タイル・マップ操作はP4で扱う。

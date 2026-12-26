@@ -11,7 +11,7 @@ Applies to the Rust in `crates/`. Formatting is left to rustfmt (`rustfmt.toml`)
 
 ## Crates and their direction
 
-- Dependencies point toward `editor-core` only: `editor-wasm`, `editor-mcp` and `editor-cli` depend on it, and it depends on none of them. Add a crate's dependency on the core when that crate first uses it
+- Dependencies point toward `editor-core`: every other crate depends on it, and it depends on none of them. `editor-files` reads and saves project files for `editor-cli` and, once it opens files, `editor-mcp`; no other crate depends on one of its siblings. Add a crate's dependency on the core when that crate first uses it
 - `editor-core` knows nothing of the DOM, OS files, the network, MCP or wasm-bindgen. Input and output go through adapters in the crate that needs them; the core takes and returns bytes, strings and values. `pnpm lint` builds it for `wasm32-unknown-unknown` to keep that true
 - Every edit goes through the core's commands. Other crates translate their input into commands and the results back; they don't change the model themselves
 - Confine `wasm_bindgen` to `editor-wasm`. Names passed to JS are lowerCamelCase via `js_name`

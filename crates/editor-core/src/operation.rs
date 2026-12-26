@@ -1,6 +1,6 @@
 use std::marker::PhantomData;
 
-use serde::{Deserialize, Deserializer, de::Error};
+use serde::{Deserialize, Deserializer, Serialize, de::Error};
 use serde_json::value::RawValue;
 
 use crate::{
@@ -148,11 +148,12 @@ impl Project {
 }
 
 /// Why an operation or a patch was refused. `operation` counts from zero and is absent when the refusal is not about one operation of a patch.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Rejection {
-    pub operation: Option<usize>,
     pub error: EditorError,
     pub message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub operation: Option<usize>,
 }
 
 impl Rejection {

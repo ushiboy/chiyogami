@@ -8,7 +8,9 @@ flowchart TD
  Session --> WASM[editor-wasm]
  WASM --> Core[editor-core]
  CLI[editor-cli] --> Core
+ CLI --> Files[editor-files]
  MCP[editor-mcp independent mode] --> Core
+ Files --> Core
  Session --> IDB[IndexedDB]
 ```
 
@@ -24,7 +26,8 @@ crates/
   editor-core/
   editor-wasm/
   editor-mcp/
-  editor-cli/       （P3まで空）
+  editor-files/     作品ファイルの読み込みと保存
+  editor-cli/
 apps/web/
   e2e/              PlaywrightのE2E
   src/              画面（App、Files、Workspace）
@@ -40,16 +43,17 @@ docs/
 | core | モデル、編集コマンド、検証、履歴、レンダリング用RGBA、形式変換 |
 | wasm | wasm-bindgen、型変換、エラー変換 |
 | mcp | ツール定義、stdio、独立編集、任意のセッション転送 |
-| cli | ファイル操作、一括変換、検証 |
+| files | 作品ファイルの読み込み、上限の検査、壊れにくい保存 |
+| cli | 引数の解析、検証・パッチ適用・PNG出力、結果のJSONと終了コード |
 | web | React、Canvas 2D、入力、IndexedDB、WebMCP登録 |
 
-P3では、小さなcrate `editor-files` を足す。作品ファイルの読み込みと、[壊れにくい保存](file-format.md#mcpとcliの保存p3で作る)を担い、coreに依存し、mcpとcliが使う。coreはOSのファイルを扱わず、mcpとcliに同じ処理を書かないために分ける。`--dir` の指定と開いている作品の保持はmcpが担う。
+`editor-files` は、作品ファイルの読み込みと[壊れにくい保存](file-format.md#mcpとcliの保存)を担い、coreに依存する。cliが使い、mcpも独立編集を作るときに使う。coreはOSのファイルを扱わず、mcpとcliに同じ処理を書かないために分ける。`--dir` の指定と開いている作品の保持は、P3で作るmcpが担う。
 
 coreはDOM、OSファイルI/O、ネットワーク、MCPに依存しない。I/Oはアダプターで行う。Reactは編集データを二重管理せず、revisionと表示用スナップショットを購読する。Canvasは最近傍拡大を使用する。Wasm境界は領域単位のバッファ転送を基本とする。
 
 採用済み：wasm-bindgen 0.2.130、wasm-pack 0.15.1（`--target web`、出力は `apps/web/src/wasm`、コミットしない）。webは生成されたESモジュールを `apps/web/src/editor/core.ts` から初期化して呼び、Viteにwasm用プラグインは追加しない。ビルド結果のwasmは静的アセットとして配信される。
 
-serde（MCPの引数とcoreのJSON v2）、serde_json（JSONの読み書き）、png 0.18.1（coreのPNG入出力）、base64 0.23.1（MCPの画像コンテンツ）。webのTypeScriptは `Uint8Array` の `toBase64`・`fromHex`・`toHex` を使うため lib を ES2026 にしている。`toBase64` はページのツール（WebMCPとブリッジ）の中だけで使うが、`fromHex` と `toHex` はパレットの作成と表示に使い、起動時にも必要になる。P2の対象ブラウザは[要件](requirements.md#非機能要件)を参照。Vite、pnpm、Vitestはリポジトリ作成時から使用。WebMCPの型は webmcp-types 0.2.1。IndexedDBのテストには開発用依存の fake-indexeddb 6.2.9 を使う。テストでは @w3c/webmcp-polyfill 0.2.2 を jsdom 上で使う（本番には含めない。happy-dom はポリフィルが前提とする `Document.prototype.defaultView` がないため使えない）。MCPはrmcp 3.16.0（既定featureを外し `macros`・`server`・`transport-io` のみ。chronoはRUSTSEC-2026-0543のため入れない）とtokioのシングルスレッドランタイム。テストはrmcpのクライアント（`client`・`transport-child-process`）でビルド済みバイナリを子プロセスとして起動する。ブリッジはtokio-tungstenite 0.30.0（WebSocket）、futures-util 0.3.34、getrandom 0.4.4（トークン）。webのブリッジのテストは ws 8 を偽のchiyogami-mcpとしてnode環境で使い、画面のテストは @testing-library/react 16 を使う（jsdom 31 のWebSocketは内部のundiciとjsdomのEventが合わず動かないため、画面のテストでは接続をモックする）。
+serde（MCPの引数とcoreのJSON v2）、serde_json（JSONの読み書き）、png 0.18.1（coreのPNG入出力）、base64 0.23.1（MCPの画像コンテンツ）。webのTypeScriptは `Uint8Array` の `toBase64`・`fromHex`・`toHex` を使うため lib を ES2026 にしている。`toBase64` はページのツール（WebMCPとブリッジ）の中だけで使うが、`fromHex` と `toHex` はパレットの作成と表示に使い、起動時にも必要になる。P2の対象ブラウザは[要件](requirements.md#非機能要件)を参照。Vite、pnpm、Vitestはリポジトリ作成時から使用。WebMCPの型は webmcp-types 0.2.1。IndexedDBのテストには開発用依存の fake-indexeddb 6.2.9 を使う。テストでは @w3c/webmcp-polyfill 0.2.2 を jsdom 上で使う（本番には含めない。happy-dom はポリフィルが前提とする `Document.prototype.defaultView` がないため使えない）。MCPはrmcp 3.16.0（既定featureを外し `macros`・`server`・`transport-io` のみ。chronoはRUSTSEC-2026-0543のため入れない）とtokioのシングルスレッドランタイム。テストはrmcpのクライアント（`client`・`transport-child-process`）でビルド済みバイナリを子プロセスとして起動する。cliはclap 4.6.10（既定featureを外し `std`・`derive`・`help`・`usage`・`error-context` のみ）、editor-filesはtempfile 3.27.0（既定featureなし）。ブリッジはtokio-tungstenite 0.30.0（WebSocket）、futures-util 0.3.34、getrandom 0.4.4（トークン）。webのブリッジのテストは ws 8 を偽のchiyogami-mcpとしてnode環境で使い、画面のテストは @testing-library/react 16 を使う（jsdom 31 のWebSocketは内部のundiciとjsdomのEventが合わず動かないため、画面のテストでは接続をモックする）。
 
 ## P2の実装方針（編集セッション・描画・レイヤー・パレット・ファイル操作は実装済み）
 
@@ -69,11 +73,10 @@ Viteの `base` は `./` とし、静的配信のサブパスからJS・CSS・Was
 
 開発用の `@playwright/test` は1.66.1に固定し、Chromiumで静的ビルドを検査する。
 
-## P3の実装方針（未実装）
+## P3の実装方針（一部実装済み）
 
-操作の型、revisionの照合、パッチの適用（ここまで実装済み）、読み取り、エラーのJSONは[core](editor-core.md)に置き、mcp・cli・wasmは受け渡しだけを担う。ツールの契約は[AI連携設計](ai-integration.md)に置く。
+操作の型、revisionの照合、パッチの適用、作品の要約、エラーのJSON（ここまで実装済み）、読み取りは[core](editor-core.md)に置き、mcp・cli・wasmは受け渡しだけを担う。ツールの契約は[AI連携設計](ai-integration.md)に置く。
 
 - 操作の型からMCPの引数の定義を作る `schemars` は、coreの任意のfeatureとし、mcpとテストだけで有効にする。wasmには入れない。
 - ページの読み取りツールの定義は、coreのJSONをWasmから渡す。試作では、Wasmのgzip後の増加が、JSONを渡す方式で約4 KB、`schemars` で作る方式で約37 KBだった（2026-12-26、元は約170 KB）。
 - 読み取りツールは、`App` が持つ今の `WasmEditor` を呼び出し時に参照する。登録は作品の切替をまたいで維持し、解放済みのエディタを使わない。
-- 追加する依存は clap 4.6.10（cli）と tempfile 3.27.0（editor-files）。

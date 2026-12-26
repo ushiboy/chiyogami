@@ -106,3 +106,15 @@ fn req_027_refuses_a_patch_file_that_is_too_large_or_malformed_without_an_operat
         assert_eq!(refusal(blank(1, 1).apply_patch(bytes)), (None, EditorError::InvalidInput), "{}", String::from_utf8_lossy(bytes));
     }
 }
+
+#[test]
+fn req_015_a_rejection_is_written_as_json_and_numbers_only_an_operation_of_a_patch() {
+    let refused = |text: &str| serde_json::to_string(&blank(1, 1).apply_patch(text).expect_err("a refused patch")).expect("JSON");
+    assert_eq!(
+        refused(&patch(&[POINT, r#"{"op":"delete_layer","layer":"layer-1"}"#])),
+        r#"{"error":"LastLayer","message":"the last layer cannot be removed","operation":1}"#,
+        "the second operation"
+    );
+    let too_many = patch(&vec![POINT; 10_001]);
+    assert_eq!(refused(&too_many), r#"{"error":"ResourceLimit","message":"the input exceeds a resource limit"}"#, "the patch as a whole");
+}
