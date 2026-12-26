@@ -287,7 +287,7 @@ pub(crate) fn validate_pixels(width: u32, height: u32, pixels: &[u8]) -> Result<
     Ok(())
 }
 
-pub(crate) fn validate_palette(colors: &[[u8; 4]]) -> Result<(), EditorError> {
+fn validate_palette(colors: &[[u8; 4]]) -> Result<(), EditorError> {
     if colors.len() > LIMITS.palette_entries {
         return Err(EditorError::ResourceLimit);
     }

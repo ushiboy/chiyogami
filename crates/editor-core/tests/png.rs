@@ -1,6 +1,6 @@
 #![cfg(test)]
 
-use editor_core::{Command, Edit, Editor, EditorError, LayerEdit, Project, cel_to_png};
+use editor_core::{Command, Edit, Editor, EditorError, LayerEdit, Project};
 
 fn decode(png: &[u8]) -> (u32, u32, Vec<u8>) {
     let mut reader = png::Decoder::new(std::io::Cursor::new(png)).read_info().expect("a readable PNG");
@@ -24,24 +24,6 @@ fn exporting_an_edited_project_preserves_image_size_colours_and_transparency() {
         decode(&png),
         (3, 2, [[1, 2, 3, 0], [1, 2, 3, 0], [70, 80, 90, 128], [40, 50, 60, 255], [1, 2, 3, 0], [1, 2, 3, 0]].concat()),
         "the PNG preserves the two edited rows including RGB under full transparency",
-    );
-}
-
-#[test]
-fn raw_png_keeps_an_opaque_palette_entry_zero() {
-    let png = cel_to_png(1, &[0], &[[1, 2, 3, 255]]).expect("an opaque first entry is valid in a raw cel");
-    assert_eq!(decode(&png), (1, 1, vec![1, 2, 3, 255]), "the supplied alpha is preserved");
-}
-
-#[test]
-fn a_cel_becomes_an_rgba_png_of_its_width_and_rows() {
-    let palette = [[0, 0, 0, 0], [0x33, 0x44, 0x55, 0xff], [0xaa, 0xbb, 0xcc, 0x80]];
-    let png = cel_to_png(3, &[2, 0, 1, 1, 2, 0], &palette).expect("a 3x2 cel encodes");
-
-    assert_eq!(
-        decode(&png),
-        (3, 2, [[0xaa, 0xbb, 0xcc, 0x80], [0, 0, 0, 0], [0x33, 0x44, 0x55, 0xff], [0x33, 0x44, 0x55, 0xff], [0xaa, 0xbb, 0xcc, 0x80], [0, 0, 0, 0]].concat()),
-        "the PNG is 3 wide and 2 high and holds the palette colours row by row",
     );
 }
 

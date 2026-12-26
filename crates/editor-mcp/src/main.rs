@@ -10,17 +10,13 @@ use bridge::Bridge;
 use folder::Folder;
 use rmcp::{
     ErrorData, RoleServer, ServerHandler, ServiceExt,
-    handler::server::{router::tool::ToolRouter, tool::ToolCallContext, wrapper::Parameters},
     model::{
         CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation, JsonObject, ListToolsResult, PaginatedRequestParams,
         ServerCapabilities, ServerConfig, Tool,
     },
-    schemars,
     service::RequestContext,
-    tool, tool_router,
     transport::stdio,
 };
-use serde::Deserialize;
 use session::Session;
 use tokio::sync::{Mutex, OnceCell};
 use tools::{Kind, PageTool, Request, definitions};
@@ -33,23 +29,16 @@ const INSTRUCTIONS: &str = "Draws retro game art in palette colors. Start with c
 const USAGE: &str = "usage: chiyogami-mcp [--dir DIRECTORY] [--allow-origin ORIGIN]...";
 
 struct EditorServer {
-    cel_tools: ToolRouter<Self>,
     tools: Vec<(Kind, Tool)>,
     allowed_origins: Vec<String>,
     bridge: OnceCell<Bridge>,
     session: Mutex<Session>,
 }
 
-#[tool_router]
 impl EditorServer {
     fn new(allowed_origins: Vec<String>, folder: Option<Folder>) -> serde_json::Result<Self> {
         let session = Mutex::new(Session::new(folder));
-        Ok(Self { cel_tools: Self::tool_router(), tools: definitions()?, allowed_origins, bridge: OnceCell::new(), session })
-    }
-
-    #[tool(description = "Draw a cel as a PNG image to look at")]
-    fn preview_cel(&self, Parameters(PreviewCelRequest { width, pixels, palette }): Parameters<PreviewCelRequest>) -> Result<ContentBlock, String> {
-        editor_core::cel_to_png(width, &pixels, &palette).map(|png| ContentBlock::image(STANDARD.encode(png), "image/png")).map_err(|error| error.to_string())
+        Ok(Self { tools: definitions()?, allowed_origins, bridge: OnceCell::new(), session })
     }
 
     async fn connect_browser(&self) -> CallToolResult {
@@ -86,11 +75,10 @@ impl ServerHandler for EditorServer {
     }
 
     async fn list_tools(&self, _request: Option<PaginatedRequestParams>, _context: RequestContext<RoleServer>) -> Result<ListToolsResult, ErrorData> {
-        let tools = self.tools.iter().map(|(_, tool)| tool.clone());
-        Ok(ListToolsResult::with_all_items(tools.chain(self.cel_tools.list_all()).collect()))
+        Ok(ListToolsResult::with_all_items(self.tools.iter().map(|(_, tool)| tool.clone()).collect()))
     }
 
-    async fn call_tool(&self, request: CallToolRequestParams, context: RequestContext<RoleServer>) -> Result<CallToolResponse, ErrorData> {
+    async fn call_tool(&self, request: CallToolRequestParams, _context: RequestContext<RoleServer>) -> Result<CallToolResponse, ErrorData> {
         if request.name != CONNECT_BROWSER
             && let Some(bridge) = self.bridge.get()
             && let Some(result) = bridge.call(&request.name, &request.arguments.clone().unwrap_or_default()).await
@@ -99,19 +87,9 @@ impl ServerHandler for EditorServer {
         }
         match self.tools.iter().find(|(_, tool)| tool.name == request.name) {
             Some((kind, tool)) => Ok(self.run(*kind, &tool.name, request.arguments.unwrap_or_default()).await?.into()),
-            None => self.cel_tools.call(ToolCallContext::new(self, request, context)).await,
+            None => Err(ErrorData::invalid_params("tool not found", None)),
         }
     }
-}
-
-#[derive(Deserialize, schemars::JsonSchema)]
-struct PreviewCelRequest {
-    #[schemars(description = "Width of the cel in pixels")]
-    width: u32,
-    #[schemars(description = "Palette indices of the cel, row-major from the top-left")]
-    pixels: Vec<u8>,
-    #[schemars(description = "Palette entries as [r, g, b, a]")]
-    palette: Vec<[u8; 4]>,
 }
 
 #[tokio::main(flavor = "current_thread")]

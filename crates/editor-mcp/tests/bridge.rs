@@ -37,9 +37,8 @@ async fn tool_names(client: &Client) -> Vec<String> {
     within(client.list_all_tools()).await.expect("list tools").into_iter().map(|tool| tool.name.into_owned()).collect()
 }
 
-async fn preview_cel(client: &Client) -> CallToolResult {
-    let arguments = rmcp::object!({ "width": 1, "pixels": [0], "palette": [[0, 0, 0, 0]] });
-    within(client.call_tool(CallToolRequestParams::new("preview_cel").with_arguments(arguments))).await.expect("call preview_cel")
+async fn preview_image(client: &Client) -> CallToolResult {
+    within(client.call_tool(CallToolRequestParams::new("preview_image").with_arguments(rmcp::object!({ "scale": 2 })))).await.expect("call preview_image")
 }
 
 async fn send(page: &mut Page, message: Value) {
@@ -57,7 +56,7 @@ async fn call_through(client: &Client, page: &mut Page, answer: impl FnOnce(&Val
         send(page, answer(&request)).await;
         request
     };
-    let (result, request) = within(async { tokio::join!(preview_cel(client), page_side) }).await;
+    let (result, request) = within(async { tokio::join!(preview_image(client), page_side) }).await;
     (request, result)
 }
 
@@ -79,34 +78,33 @@ async fn the_tool_list_stays_the_same_when_a_page_connects() {
 }
 
 #[tokio::test]
-async fn a_call_while_a_page_is_connected_runs_in_the_page_and_returns_its_content() {
+async fn req_016_a_call_while_a_page_is_connected_returns_the_result_of_the_page_unchanged() {
     let client = connect(&[]).await;
     let mut page = open_page_from_dev_server(&client).await;
+    let image = json!({ "type": "image", "mimeType": "image/png", "data": PNG_BASE64 });
+    let text = |text: &str| json!({ "type": "text", "text": text });
 
-    let (request, result) = call_through(
-        &client,
-        &mut page,
-        |request| json!({ "type": "done", "id": request["id"], "value": { "type": "image", "mimeType": "image/png", "data": PNG_BASE64 } }),
-    )
-    .await;
+    for (content, is_error) in [(json!([image, text(r#"{"scale":2}"#)]), false), (json!([text(r#"{"error":"NoProject"}"#)]), true)] {
+        let value = json!({ "content": content, "isError": is_error });
+        let (request, result) = call_through(&client, &mut page, |request| json!({ "type": "done", "id": request["id"], "value": value })).await;
 
-    assert_eq!(request["type"], "call", "the page is asked to call a tool");
-    assert_eq!(request["name"], "preview_cel", "under the same name");
-    assert_eq!(request["input"], json!({ "width": 1, "pixels": [0], "palette": [[0, 0, 0, 0]] }), "with the client's input");
-    assert_eq!(result.is_error, Some(false), "the call succeeds");
-    let image = result.content[0].as_image().expect("the page's image comes back as image content");
-    assert_eq!((image.mime_type.as_str(), image.data.as_str()), ("image/png", PNG_BASE64), "unchanged");
+        assert_eq!((&request["type"], &request["name"]), (&json!("call"), &json!("preview_image")), "the page is asked to call the same tool");
+        assert_eq!(request["input"], json!({ "scale": 2 }), "with the client's input");
+        assert_eq!(result.is_error, Some(is_error), "the page decides whether it failed");
+        assert_eq!(serde_json::to_value(&result.content).expect("JSON"), content, "every block in the page's order");
+    }
 }
 
 #[tokio::test]
-async fn a_failure_in_the_page_comes_back_as_a_tool_error() {
+async fn a_page_that_cannot_run_a_tool_or_answers_in_another_form_gives_a_tool_error() {
     let client = connect(&[]).await;
     let mut page = open_page_from_dev_server(&client).await;
 
-    let (_, result) = call_through(&client, &mut page, |request| json!({ "type": "failed", "id": request["id"], "error": "no such cel" })).await;
+    let (_, failed) = call_through(&client, &mut page, |request| json!({ "type": "failed", "id": request["id"], "error": "no such tool" })).await;
+    let (_, other) = call_through(&client, &mut page, |request| json!({ "type": "done", "id": request["id"], "value": { "type": "image" } })).await;
 
-    assert_eq!(result.is_error, Some(true), "the call is refused: {result:?}");
-    assert_eq!(result.content[0].as_text().map(|text| text.text.as_str()), Some("no such cel"), "with the page's reason");
+    assert_eq!(failed.content[0].as_text().map(|text| text.text.as_str()), Some("no such tool"), "with the page's reason");
+    assert_eq!((failed.is_error, other.is_error), (Some(true), Some(true)), "neither is a success");
 }
 
 #[tokio::test]
@@ -125,14 +123,17 @@ async fn after_the_page_closes_calls_run_in_the_server_again() {
 
     page.close(None).await.expect("the page closes");
 
-    within(async {
-        while preview_cel(&client).await.is_error != Some(false) {
-            tokio::task::yield_now().await;
+    let own_answer = within(async {
+        loop {
+            let result = preview_image(&client).await;
+            match result.content[0].as_text() {
+                Some(text) if text.text.contains("NoProject") => break result,
+                _ => tokio::task::yield_now().await,
+            }
         }
     })
     .await;
-    let image = preview_cel(&client).await.content[0].as_image().cloned().expect("an image result");
-    assert_ne!(image.data, PNG_BASE64, "the server's own PNG, not a page's");
+    assert_eq!(own_answer.is_error, Some(true), "the server has no project of its own open");
 }
 
 #[tokio::test]

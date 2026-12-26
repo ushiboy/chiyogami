@@ -14,7 +14,9 @@ use rmcp::{
 use serde_json::{Value, json};
 
 const CODEX_DEFINITION_BYTES: usize = 5_000;
-const WITHOUT_PROJECT: [&str; 4] = ["connect_browser", "create_project", "open_project", "preview_cel"];
+const PNG_IN_THE_PAGE: &str =
+    "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAECAYAAACzzX7wAAAANklEQVR4nIXMOw0AMBACUNKcI0TVQi1UAqLQ1M/QpMMl9xYWICQtHCRvoI+JX0Mh3tJ2WigfNgNHB9hM0gMeAAAAAElFTkSuQmCC";
+const WITHOUT_PROJECT: [&str; 3] = ["connect_browser", "create_project", "open_project"];
 
 fn example(tool: &str) -> Value {
     match tool {
@@ -189,7 +191,7 @@ async fn req_028_creating_a_project_keeps_unsaved_changes_unless_told_to_discard
 async fn req_012_arguments_that_do_not_match_the_definition_change_nothing() {
     let client = connect(&[]).await;
     let before = project_with_undo_and_redo(&client).await;
-    for tool in tools(&client).await.iter().filter(|tool| tool.name != "preview_cel") {
+    for tool in &tools(&client).await {
         let mut valid = example(&tool.name);
         if is_change(tool) {
             valid = at_revision(valid, &before.0["revision"]);
@@ -253,6 +255,15 @@ async fn req_016_a_preview_puts_the_image_before_its_description() {
 }
 
 #[tokio::test]
+async fn req_016_a_preview_is_the_same_png_as_in_the_page() {
+    let client = connect(&[]).await;
+    success(&client, "create_project", &json!({"name": "Test", "width": 2, "height": 1, "palette": ["#00000000", "#334455FF"]})).await;
+    edit(&client, "set_pixels", json!({"layer": "layer-1", "x": 1, "y": 0, "rows": ["01"]})).await;
+    let result = call(&client, "preview_image", &json!({"scale": 4})).await;
+    assert_eq!(result.content[0].as_image().map(|image| image.data.as_str()), Some(PNG_IN_THE_PAGE), "apps/web/src/webmcp/tools.test.ts expects it too");
+}
+
+#[tokio::test]
 async fn req_012_the_tool_list_states_what_each_tool_changes_and_stays_small() {
     let client = connect(&[]).await;
     let tools = tools(&client).await;
@@ -279,15 +290,12 @@ async fn req_012_the_tool_list_states_what_each_tool_changes_and_stays_small() {
     expected.extend(edits.map(|name| (name.to_owned(), Some(false), Some(false), Some(false))));
     expected.extend(["create_project", "open_project", "save_project"].map(|name| (name.to_owned(), Some(false), Some(true), Some(false))));
     expected.sort();
-    let mut listed: Vec<_> = tools.iter().filter(|tool| tool.name != "preview_cel").map(hints).collect();
+    let mut listed: Vec<_> = tools.iter().map(hints).collect();
     listed.sort();
     assert_eq!(listed, expected, "names and hints");
     for tool in &tools {
         let bytes = serde_json::to_string(tool).expect("JSON").len();
         assert!(bytes <= CODEX_DEFINITION_BYTES, "{} takes {bytes} bytes", tool.name);
-        if tool.name == "preview_cel" {
-            continue;
-        }
         assert_eq!(tool.input_schema.get("additionalProperties"), Some(&json!(false)), "{} refuses unknown arguments", tool.name);
         for (argument, schema) in tool.input_schema.get("properties").and_then(Value::as_object).into_iter().flatten() {
             assert!(schema["description"].as_str().is_some_and(|text| !text.is_empty()), "{} explains {argument}", tool.name);

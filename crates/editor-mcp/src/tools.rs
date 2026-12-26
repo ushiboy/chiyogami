@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use editor_core::{EditorError, Operation, READ_TOOLS, Read, Rejection};
+use editor_core::{Operation, READ_TOOLS, Read, Rejection, parse_call};
 use rmcp::{
     model::{JsonObject, Tool, ToolAnnotations},
     schemars::{self, JsonSchema, generate::SchemaSettings},
@@ -118,35 +118,24 @@ pub enum Change {
 impl Request {
     pub fn parse(kind: Kind, tool: &str, arguments: JsonObject) -> Result<Self, Rejection> {
         Ok(match kind {
-            Kind::Read => Self::Read(parse(tool, arguments)?),
+            Kind::Read => Self::Read(parse_call(tool, arguments)?),
             Kind::Edit => Self::change(tool, arguments, Change::Edit)?,
             Kind::History => Self::change(tool, arguments, Change::History)?,
             Kind::Save => Self::change(tool, arguments, Change::Save)?,
-            Kind::Open => Self::Open(parse(tool, arguments)?),
-            Kind::Page => Self::Page(parse(tool, arguments)?),
+            Kind::Open => Self::Open(parse_call(tool, arguments)?),
+            Kind::Page => Self::Page(parse_call(tool, arguments)?),
         })
     }
 
     fn change<T: DeserializeOwned>(tool: &str, mut arguments: JsonObject, change: fn(T) -> Change) -> Result<Self, Rejection> {
-        Ok(Self::Change { expected_revision: take_revision(&mut arguments)?, change: change(parse(tool, arguments)?) })
+        Ok(Self::Change { expected_revision: take_revision(&mut arguments)?, change: change(parse_call(tool, arguments)?) })
     }
-}
-
-pub fn invalid_input(message: String) -> Rejection {
-    Rejection { message, ..EditorError::InvalidInput.into() }
-}
-
-fn parse<T: DeserializeOwned>(tool: &str, mut arguments: JsonObject) -> Result<T, Rejection> {
-    if arguments.insert(TAG.into(), tool.into()).is_some() {
-        return Err(invalid_input(format!("unknown field `{TAG}`")));
-    }
-    Ok(serde_json::from_value(arguments.into())?)
 }
 
 fn take_revision(arguments: &mut JsonObject) -> Result<String, Rejection> {
     match arguments.remove(REVISION) {
         Some(Value::String(revision)) => Ok(revision),
-        _ => Err(invalid_input(format!("{REVISION} must be a string, the revision in the latest answer"))),
+        _ => Err(Rejection::invalid_input(format!("{REVISION} must be a string, the revision in the latest answer"))),
     }
 }
 

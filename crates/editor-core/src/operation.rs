@@ -1,7 +1,10 @@
 use std::marker::PhantomData;
 
-use serde::{Deserialize, Deserializer, Serialize, de::Error};
-use serde_json::value::RawValue;
+use serde::{
+    Deserialize, Deserializer, Serialize,
+    de::{DeserializeOwned, Error},
+};
+use serde_json::{Map, Value, value::RawValue};
 
 use crate::{
     ChangeSet, Command, Edit, Editor, EditorError, LayerEdit, LayerId, Project, Rect, Region, Transform,
@@ -212,6 +215,12 @@ pub struct Rejection {
     pub operation: Option<usize>,
 }
 
+impl Rejection {
+    pub fn invalid_input(message: String) -> Self {
+        Self { message, ..EditorError::InvalidInput.into() }
+    }
+}
+
 impl From<EditorError> for Rejection {
     fn from(error: EditorError) -> Self {
         Self { operation: None, error, message: error.to_string() }
@@ -220,8 +229,17 @@ impl From<EditorError> for Rejection {
 
 impl From<serde_json::Error> for Rejection {
     fn from(error: serde_json::Error) -> Self {
-        Self { message: error.to_string(), ..EditorError::InvalidInput.into() }
+        Self::invalid_input(error.to_string())
     }
+}
+
+/// The JSON answer to a refused tool call. `revision` is that of the open project, or `None` when none is open.
+#[derive(Serialize)]
+pub struct Refusal<R> {
+    #[serde(flatten)]
+    pub reason: R,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub revision: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -254,6 +272,14 @@ impl LayerProperty {
             Self::Position(position) => LayerEdit::Reorder(*position),
         }
     }
+}
+
+/// Reads the arguments of a call to `tool` as the enum whose `op` holds the names of the tools.
+pub fn parse_call<T: DeserializeOwned>(tool: &str, mut arguments: Map<String, Value>) -> Result<T, Rejection> {
+    if arguments.insert("op".into(), tool.into()).is_some() {
+        return Err(Rejection::invalid_input("unknown field `op`".into()));
+    }
+    Ok(serde_json::from_value(arguments.into())?)
 }
 
 fn apply_json(operation: &RawValue, editor: &mut Editor) -> Result<(), Rejection> {

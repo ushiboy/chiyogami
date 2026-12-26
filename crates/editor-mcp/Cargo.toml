@@ -19,7 +19,7 @@ editor-core = { path = "../editor-core", features = ["schemars"] }
 editor-files = { path = "../editor-files" }
 futures-util = "0.3.34"
 getrandom = "0.4.4"
-rmcp = { version = "3.16.0", default-features = false, features = ["macros", "server", "transport-io"] }
+rmcp = { version = "3.16.0", default-features = false, features = ["server", "transport-io"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 tokio = { version = "1.54.2", features = ["rt", "macros", "net", "sync", "time"] }

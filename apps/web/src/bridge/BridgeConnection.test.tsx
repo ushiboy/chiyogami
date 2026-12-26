@@ -3,12 +3,12 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { StrictMode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { EDITOR_TOOLS } from '../webmcp/tools';
 import { BridgeConnection } from './BridgeConnection';
 import { type BridgeEvents, connectBridge } from './connectBridge';
 
 vi.mock('./connectBridge', { spy: true });
 
+const TOOLS: readonly WebMCP.ModelContextTool[] = [{ name: 'echo', description: 'Echo', execute: (input) => input }];
 const CODE = '50123-f00d';
 const STORED_CODE_KEY = 'chiyogami.bridgeCode';
 
@@ -41,12 +41,12 @@ afterEach(() => {
 describe('BridgeConnection', () => {
   it('connects with a pasted code, lends the editor tools and says when it is connected', () => {
     const bridge = connectedWith(CODE);
-    render(<BridgeConnection />);
+    render(<BridgeConnection tools={TOOLS} />);
 
     pasteAndConnect(CODE);
     bridge.open();
 
-    expect(connectBridge).toHaveBeenCalledWith(CODE, EDITOR_TOOLS, expect.anything());
+    expect(connectBridge).toHaveBeenCalledWith(CODE, TOOLS, expect.anything());
     expect(screen.getByText('Connected to chiyogami-mcp')).toBeDefined();
   });
 
@@ -54,7 +54,7 @@ describe('BridgeConnection', () => {
     const bridge = connectedWith(CODE);
     sessionStorage.setItem(STORED_CODE_KEY, CODE);
 
-    render(<BridgeConnection />);
+    render(<BridgeConnection tools={TOOLS} />);
     bridge.open();
 
     expect(screen.getByText('Connected to chiyogami-mcp')).toBeDefined();
@@ -62,7 +62,7 @@ describe('BridgeConnection', () => {
 
   it('disconnects on request and forgets the code', () => {
     const bridge = connectedWith(CODE);
-    render(<BridgeConnection />);
+    render(<BridgeConnection tools={TOOLS} />);
     pasteAndConnect(CODE);
     bridge.open();
 
@@ -76,7 +76,7 @@ describe('BridgeConnection', () => {
 
   it('shows that chiyogami-mcp went away and forgets its code', () => {
     const bridge = connectedWith(CODE);
-    render(<BridgeConnection />);
+    render(<BridgeConnection tools={TOOLS} />);
     pasteAndConnect(CODE);
     bridge.open();
 
@@ -88,7 +88,7 @@ describe('BridgeConnection', () => {
 
   it('keeps the code when the page itself goes away, so a reload connects again', () => {
     const bridge = connectedWith(CODE);
-    const { unmount } = render(<BridgeConnection />);
+    const { unmount } = render(<BridgeConnection tools={TOOLS} />);
     pasteAndConnect(CODE);
     bridge.open();
 
@@ -106,7 +106,7 @@ describe('BridgeConnection', () => {
 
     render(
       <StrictMode>
-        <BridgeConnection />
+        <BridgeConnection tools={TOOLS} />
       </StrictMode>,
     );
     current.open();
@@ -121,7 +121,7 @@ describe('BridgeConnection', () => {
     vi.mocked(connectBridge).mockImplementationOnce(() => {
       throw new RangeError('a connection code is a port, a hyphen and a token');
     });
-    render(<BridgeConnection />);
+    render(<BridgeConnection tools={TOOLS} />);
 
     pasteAndConnect('hello');
 

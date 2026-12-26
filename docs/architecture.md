@@ -17,7 +17,7 @@ flowchart TD
 
 図のCoreは共通ソースを示す。ブラウザとネイティブでメモリを共有しない。リアルタイムモードではブラウザの既存セッションに操作を転送し、ネイティブ側で別の編集状態を持たない。
 
-現在ブラウザで作品を編集するのは `Workspace` だけで、WebMCPとブリッジが公開する `preview_cel` は作品に触れない。P3では開いている作品の読み取りだけをWebMCPとブリッジに加える。外部からの編集を同じセッションに加え、画面と自動保存に知らせる経路はP5で作る。浮いた内容や描画中の仮表示がある間、coreは別の編集を `PreviewActive` で拒否する。
+ブラウザで作品を編集するのは `Workspace` だけで、WebMCPとブリッジは開いている作品の読み取りだけを公開する。外部からの編集を同じセッションに加え、画面と自動保存に知らせる経路はP5で作る。浮いた内容や描画中の仮表示がある間、coreは別の編集を `PreviewActive` で拒否する。
 
 ## リポジトリの構成
 ```text
@@ -54,7 +54,7 @@ coreはDOM、OSファイルI/O、ネットワーク、MCPに依存しない。I/
 
 採用済み：wasm-bindgen 0.2.130、wasm-pack 0.15.1（`--target web`、出力は `apps/web/src/wasm`、コミットしない）。webは生成されたESモジュールを `apps/web/src/editor/core.ts` から初期化して呼び、Viteにwasm用プラグインは追加しない。ビルド結果のwasmは静的アセットとして配信される。
 
-serde（MCPの引数とcoreのJSON v2）、serde_json（JSONの読み書き）、png 0.18.1（coreのPNG入出力）、base64 0.23.1（MCPの画像コンテンツ）。webのTypeScriptは `Uint8Array` の `toBase64`・`fromHex`・`toHex` を使うため lib を ES2026 にしている。`toBase64` はページのツール（WebMCPとブリッジ）の中だけで使うが、`fromHex` と `toHex` はパレットの作成と表示に使い、起動時にも必要になる。P2の対象ブラウザは[要件](requirements.md#非機能要件)を参照。Vite、pnpm、Vitestはリポジトリ作成時から使用。WebMCPの型は webmcp-types 0.2.1。IndexedDBのテストには開発用依存の fake-indexeddb 6.2.9 を使う。テストでは @w3c/webmcp-polyfill 0.2.2 を jsdom 上で使う（本番には含めない。happy-dom はポリフィルが前提とする `Document.prototype.defaultView` がないため使えない）。MCPはrmcp 3.16.0（既定featureを外し `macros`・`server`・`transport-io` のみ。chronoはRUSTSEC-2026-0543のため入れない）とtokioのシングルスレッドランタイム。テストはrmcpのクライアント（`client`・`transport-child-process`）でビルド済みバイナリを子プロセスとして起動する。cliはclap 4.6.10（既定featureを外し `std`・`derive`・`help`・`usage`・`error-context` のみ）、editor-filesはtempfile 3.27.0（既定featureなし）。ブリッジはtokio-tungstenite 0.30.0（WebSocket）、futures-util 0.3.34、getrandom 0.4.4（トークン）。webのブリッジのテストは ws 8 を偽のchiyogami-mcpとしてnode環境で使い、画面のテストは @testing-library/react 16 を使う（jsdom 31 のWebSocketは内部のundiciとjsdomのEventが合わず動かないため、画面のテストでは接続をモックする）。
+serde（MCPの引数とcoreのJSON v2）、serde_json（JSONの読み書き）、png 0.18.1（coreのPNG入出力）、base64 0.23.1（MCPの画像コンテンツ）。webのTypeScriptは `Uint8Array` の `toBase64`・`fromHex`・`toHex` を使うため lib を ES2026 にしている。`toBase64` はページのツール（WebMCPとブリッジ）の中だけで使うが、`fromHex` と `toHex` はパレットの作成と表示に使い、起動時にも必要になる。P2の対象ブラウザは[要件](requirements.md#非機能要件)を参照。Vite、pnpm、Vitestはリポジトリ作成時から使用。WebMCPの型は webmcp-types 0.2.1。IndexedDBのテストには開発用依存の fake-indexeddb 6.2.9 を使う。テストでは @w3c/webmcp-polyfill 0.2.2 を jsdom 上で使う（本番には含めない。happy-dom はポリフィルが前提とする `Document.prototype.defaultView` がないため使えない）。MCPはrmcp 3.16.0（既定featureを外し `server`・`transport-io` のみ。chronoはRUSTSEC-2026-0543のため入れない）とtokioのシングルスレッドランタイム。テストはrmcpのクライアント（`client`・`transport-child-process`）でビルド済みバイナリを子プロセスとして起動する。cliはclap 4.6.10（既定featureを外し `std`・`derive`・`help`・`usage`・`error-context` のみ）、editor-filesはtempfile 3.27.0（既定featureなし）。ブリッジはtokio-tungstenite 0.30.0（WebSocket）、futures-util 0.3.34、getrandom 0.4.4（トークン）。webのブリッジのテストは ws 8 を偽のchiyogami-mcpとしてnode環境で使い、画面のテストは @testing-library/react 16 を使う（jsdom 31 のWebSocketは内部のundiciとjsdomのEventが合わず動かないため、画面のテストでは接続をモックする）。
 
 ## P2の実装方針（編集セッション・描画・レイヤー・パレット・ファイル操作は実装済み）
 
@@ -70,7 +70,7 @@ REQ-011では App が初期化時に[保存データ](file-format.md)を読み�
 
 操作別の型付き入口でcoreの編集に変換する。入力は符号なし型やバイト配列への変換前に有限な整数と範囲を検査する。描画の開始位置は画像内に限る。`drag` は始点からの変位を符号付き32ビット整数として受ける。領域編集の浮動内容の原点にも負数を許す。編集エラーはjs-sysの `Error` の `name` に[coreの種別](editor-core.md#エラー)、`message` に表示文を入れる。数値が有限な整数でない場合や型の範囲外の場合は、Wasm側だけの種別 `InvalidNumber` を返す。画素番号はcoreに保ち、合成RGBAは変更矩形をJS所有の配列にコピーする。Wasmメモリ拡張で無効になるビューを保持しない。`takeDirty()` は前回取得後の変更を囲む矩形を `[x,y,幅,高さ]` で返し、変更なしなら空配列を返す。初回表示は全面を転送する。
 
-Viteの `base` は `./` とし、静的配信のサブパスからJS・CSS・Wasmを解決する。末尾のスラッシュの補完は配信サーバーに任せる。P0のWebMCP登録・ブリッジ・preview_celを維持し、接続なしで編集できるようにする。
+Viteの `base` は `./` とし、静的配信のサブパスからJS・CSS・Wasmを解決する。末尾のスラッシュの補完は配信サーバーに任せる。WebMCPやブリッジの接続がなくても編集できるようにする。
 
 開発用の `@playwright/test` は1.66.1に固定し、Chromiumで静的ビルドを検査する。
 
@@ -79,5 +79,6 @@ Viteの `base` は `./` とし、静的配信のサブパスからJS・CSS・Was
 操作の型、revisionの照合、パッチの適用、読み取り、エラーのJSONは[core](editor-core.md)に置き（実装済み）、mcp・cli・wasmは受け渡しだけを担う。ツールの契約は[AI連携設計](ai-integration.md)に置く。
 
 - 操作の型からMCPの引数の定義を作る `schemars` 1.2.3は、coreの任意のfeatureとし、mcpとテストだけで有効にする。wasmには入れない。mcpは、作成・Undoなど自分のツールの引数の定義も同じ方法で作る（実装済み）。
-- ページの読み取りツールの定義は、[coreのJSON](editor-core.md#作品の読み取りreq-016)（実装済み）をWasmから渡す。試作では、Wasmのgzip後の増加が、JSONを渡す方式で約4 KB、`schemars` で作る方式で約37 KBだった（2026-12-26、元は約170 KB）。
-- 読み取りツールは、`App` が持つ今の `WasmEditor` を呼び出し時に参照する。登録は作品の切替をまたいで維持し、解放済みのエディタを使わない。
+- ページの読み取りツールの定義は、[coreのJSON](editor-core.md#作品の読み取りreq-016)をWasmから渡す（実装済み）。`schemars` で作る方式は、試作でWasmがgzip後に約37 KB増えたため採らない。読み取りを加えたWasmは377 KBから443 KB、gzip後は171 KBから195 KBになった（2026-12-26）。増加の約7割は、JSONの引数の解釈による。
+- 読み取りツールは、`App` が持つ今の `WasmEditor` を呼び出し時に参照する（実装済み）。登録は作品の切替をまたいで維持する。参照は解放の前に外し、新しい作品が表示されるまでは `NoProject` を返すので、解放済みのエディタは使わない。
+- 最大の画像（1,024×1,024、7層のノイズ）の `preview_image` は、ブリッジ経由で約0.34秒かかり、その間ページの操作が約0.31秒止まる。1つのメッセージは約4.8 MBで、ブリッジの受信の上限（1フレーム16 MiB）に収まる（2026-12-26、画面なしのChromium）。

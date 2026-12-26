@@ -91,7 +91,7 @@ impl Bridge {
             answered
         };
         Some(match timeout(PAGE_ANSWER_TIMEOUT, answer).await {
-            Ok(Ok(Ok(value))) => CallToolResult::success(vec![content_of(value)]),
+            Ok(Ok(Ok(value))) => result_of(value),
             Ok(Ok(Err(reason))) => CallToolResult::error(vec![ContentBlock::text(reason)]),
             Ok(Err(_)) | Err(_) => CallToolResult::error(vec![ContentBlock::text("the page did not answer")]),
         })
@@ -160,8 +160,8 @@ impl Doorway {
     }
 }
 
-fn content_of(value: Value) -> ContentBlock {
-    serde_json::from_value(value.clone()).unwrap_or_else(|_| ContentBlock::text(value.to_string()))
+fn result_of(value: Value) -> CallToolResult {
+    serde_json::from_value(value).unwrap_or_else(|error| CallToolResult::error(vec![ContentBlock::text(format!("the page answered in another form: {error}"))]))
 }
 
 fn random_u64() -> std::io::Result<u64> {

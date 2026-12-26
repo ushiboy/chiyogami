@@ -31,7 +31,7 @@ UndoとRedoは1つの履歴を共有し、カーソルの前をUndo、後をRedo
 
 ## レンダリングと入出力（REQ-006、007）
 
-`Project::to_png()` は可視層を合成した原寸RGBAをPNGに符号化する。`cel_to_png(width, pixels, palette)` は幅と画素数から高さを求め、寸法・画素数を検査する。両者はRGBAからPNGへの符号化を共用する。単一celでは色数と色番号も検査し、インデックス0を含め、渡されたパレットのRGBAをそのまま出力する。[JSONとPNGの形式](file-format.md)はcoreで扱い、ファイル操作はアダプターが担う。
+`Project::to_png()` は可視層を合成した原寸RGBAをPNGに符号化する。符号化は[プレビュー](#作品の読み取りreq-016)と共用する。[JSONとPNGの形式](file-format.md)はcoreで扱い、ファイル操作はアダプターが担う。
 
 `Project::from_png(name, bytes)` は[PNG入力の規則](file-format.md#p2のpng入力req-024027)で新規作品を作り、`Project` と `PngPalette` を返す。`PngPalette` はパレット番号をどう変えたかを表す。
 
@@ -167,18 +167,14 @@ CLIの `apply` が使う。MCPは操作を1件ずつ `Operation::apply` に渡�
 
 `READ_TOOLS` は3つのツールの名前、説明、引数の定義、注釈のJSON。引数の定義が `Read` と一致することは、`schemars` で型から作った定義と比べるテストで確かめる。
 
+ツールの呼び出しは、MCPもページも `parse_call(ツール名, 引数のオブジェクト)` で型にする。ツール名を `op` に入れて読み、引数に `op` があれば知らない引数として拒否する。拒否は、理由と今のrevisionをまとめる `Refusal` で[共通のJSON](ai-integration.md#結果とエラー)にする。
+
 最大の画像のプレビューは、ノイズの7層でネイティブ約210 ms、Wasm約263 ms、何も描いていない1層でそれぞれ約30 ms、約47 ms（2026-12-26、1,024×1,024の1倍、9回の中央値、WasmはNode）。
 
 ## revisionの照合（REQ-028）
 
 `Editor::with_session(Project, u32)` は、呼び出し側が作品を作成・開くたびに作る乱数をセッション識別子として受け取る。coreは乱数を作らない。`revision_token()` は識別子の16進小文字8桁と番号を `-` でつないだ文字列を返す。`expect_revision(&str)` は、渡された文字列が今の文字列と完全に一致しなければ `RevisionConflict` を返す。解釈はしないため、古い番号、別のセッション、桁や大文字小文字の違い、前後の余分な文字はすべて不一致になる。呼び出し側は編集・Undo・Redo・保存の直前に照合する。
 
-`Editor::new(Project)` は照合をしない用途のもので、識別子はいつも0になる。画面は今もこれを使い、数値の `revision()` で変更と保存状態を判断する。ページの読み取りを作るときに、Wasmも乱数を渡すように変える。
-
-## P3で作るもの
-
-ツールとパッチの契約は[AI連携設計](ai-integration.md#ツールp3で作る)に置く。ここにはcoreの変更だけを書く。未実装。
-
-- P0の単一celのプレビュー（`cel_to_png`、`cel_to_rgba`）は、`preview_image` に置き換えて削除する。
+`Editor::new(Project)` は照合をしない用途のもので、識別子はいつも0になる。CLIのパッチの適用が使う。ページの `WasmEditor` は、新規・JSON・PNG・復元のどれも `Project` からの1つの変換を通り、そこで乱数を渡す。画面は数値の `revision()` で変更と保存状態を判断する。
 
 フレーム・タイル・マップ操作はP4で扱う。

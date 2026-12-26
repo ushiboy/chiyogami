@@ -3,13 +3,13 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use editor_core::{Editor, EditorError, EditorState, LayerId, Operation, Project, Read, Reading, Rejection};
+use editor_core::{Editor, EditorError, EditorState, LayerId, Operation, Project, Read, Reading, Refusal, Rejection};
 use editor_files::{Existing, Failure, FileErrorKind, parse_project, read_file, write};
 use serde::Serialize;
 
 use crate::{
     folder::{Folder, Place, access},
-    tools::{Change, HistoryTool, OpenTool, SaveTool, invalid_input},
+    tools::{Change, HistoryTool, OpenTool, SaveTool},
 };
 
 pub struct Session {
@@ -65,7 +65,7 @@ impl Session {
         self.opened.insert(Opened { saved_revision: editor.revision(), editor, file }).read(Read::GetProject {})
     }
 
-    pub fn refusal(&self, reason: Reason) -> Refusal {
+    pub fn refusal(&self, reason: Reason) -> Refusal<Reason> {
         Refusal { reason, revision: self.opened.as_ref().map(|opened| opened.editor.revision_token()) }
     }
 }
@@ -92,7 +92,7 @@ impl Opened {
 
     fn save(&mut self, folder: &Folder, path: Option<String>, overwrite: bool) -> Result<Answer, Reason> {
         let asked = path.map(PathBuf::from).or_else(|| self.file.as_ref().map(|file| file.name.clone()));
-        let asked = asked.ok_or_else(|| invalid_input("the project has no file yet; pass path, such as hero.chiyogami.json".into()))?;
+        let asked = asked.ok_or_else(|| Rejection::invalid_input("the project has no file yet; pass path, such as hero.chiyogami.json".into()))?;
         let place = folder.find(&asked)?;
         let own = self.file.as_ref().filter(|file| place.exists && file.name == place.name);
         let existing = match own {
@@ -159,14 +159,6 @@ impl Answer {
             _ => None,
         }
     }
-}
-
-#[derive(Serialize)]
-pub struct Refusal {
-    #[serde(flatten)]
-    reason: Reason,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    revision: Option<String>,
 }
 
 #[derive(Serialize)]
