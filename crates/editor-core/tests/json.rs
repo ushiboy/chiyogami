@@ -159,6 +159,10 @@ fn json_objects_cannot_be_replaced_by_positional_arrays() {
 #[test]
 fn loading_json_rejects_duplicate_ids_and_missing_or_extra_objects() {
     let document = parse(documented_example());
+    let frame = &document["images"][0]["frames"][0];
+    let mut second = frame.clone();
+    second["id"] = json!("68edd8b2-dadf-435c-87d8-007a99835d93");
+    assert_eq!(Project::from_json(modified("/images/0/frames", json!([frame, second]))), Err(EditorError::InvalidJson), "v2 requires one frame");
     for path in ["/palettes", "/images", "/images/0/layers", "/images/0/frames", "/images/0/frames/0/cels"] {
         let entry = &document.pointer(path).expect("a collection")[0];
         for invalid in [json!([]), json!([entry, entry])] {

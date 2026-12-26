@@ -34,7 +34,7 @@ impl Project {
         validate_project(name, colors)?;
         let palette = Palette { id: PaletteId(Uuid::new_v4()), colors: colors.to_vec() };
         let frame = Frame { id: FrameId(Uuid::new_v4()), cels: Vec::new() };
-        let mut image = Image { id: ImageId(Uuid::new_v4()), width, height, palette_id: palette.id, layers: Vec::new(), frame };
+        let mut image = Image { id: ImageId(Uuid::new_v4()), width, height, palette_id: palette.id, layers: Vec::new(), frames: vec![frame] };
         image.insert(0, image.blank_layer(None));
         Ok(Self { id: ProjectId(Uuid::new_v4()), name: name.to_owned(), palette, image })
     }
@@ -171,8 +171,8 @@ pub(crate) struct Image {
     palette_id: PaletteId,
     #[serde(deserialize_with = "json::layer_entries")]
     layers: Vec<Layer>,
-    #[serde(rename = "frames", with = "json::one")]
-    frame: Frame,
+    #[serde(deserialize_with = "json::frames")]
+    frames: Vec<Frame>,
 }
 
 impl Image {
@@ -180,14 +180,18 @@ impl Image {
         (self.width * self.height) as usize
     }
 
-    pub(crate) fn blank_layer(&self, id: Option<LayerId>) -> (Layer, Cel) {
+    pub(crate) fn blank_layer(&self, id: Option<LayerId>) -> (Layer, Vec<Cel>) {
         let layer = Layer::new(id, &self.layers);
         let cel = Cel { layer_id: layer.id, pixels: vec![0; self.pixel_count()] };
-        (layer, cel)
+        (layer, vec![cel; self.frames.len()])
+    }
+
+    pub(crate) fn layer_payload(&self, layer: &Layer) -> usize {
+        layer.name.len() + self.frames.len() * self.pixel_count() + (self.frames.len() - 1) * size_of::<Cel>()
     }
 
     pub(crate) fn pixels_mut(&mut self, index: usize) -> &mut [u8] {
-        &mut self.cels_mut()[index].pixels
+        &mut self.frames[0].cels[index].pixels
     }
 
     pub(crate) fn visible_cels(&self) -> impl DoubleEndedIterator<Item = (usize, &[u8])> {
@@ -195,20 +199,22 @@ impl Image {
     }
 
     fn cels(&self) -> &[Cel] {
-        &self.frame.cels
+        &self.frames[0].cels
     }
 
-    fn cels_mut(&mut self) -> &mut Vec<Cel> {
-        &mut self.frame.cels
+    fn all_cels_mut(&mut self) -> impl Iterator<Item = &mut Cel> {
+        self.frames.iter_mut().flat_map(|frame| &mut frame.cels)
     }
 
-    fn remove(&mut self, index: usize) -> (Layer, Cel) {
-        (self.layers.remove(index), self.cels_mut().remove(index))
+    fn remove(&mut self, index: usize) -> (Layer, Vec<Cel>) {
+        (self.layers.remove(index), self.frames.iter_mut().map(|frame| frame.cels.remove(index)).collect())
     }
 
-    fn insert(&mut self, index: usize, (layer, cel): (Layer, Cel)) {
+    fn insert(&mut self, index: usize, (layer, cels): (Layer, Vec<Cel>)) {
         self.layers.insert(index, layer);
-        self.cels_mut().insert(index, cel);
+        for (frame, cel) in self.frames.iter_mut().zip(cels) {
+            frame.cels.insert(index, cel);
+        }
     }
 }
 
@@ -340,7 +346,7 @@ pub(crate) enum LayerChange {
     Lock,
     Rename(String),
     Move(usize),
-    Presence(Option<(Layer, Cel)>),
+    Presence(Option<(Layer, Vec<Cel>)>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -401,6 +407,7 @@ impl LayerChange {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{Edit, Editor, LayerEdit};
 
     const COLORS: [[u8; 4]; 3] = [[1, 2, 3, 0], [0x33, 0x44, 0x55, 0xff], [0xaa, 0xbb, 0xcc, 0x80]];
 
@@ -449,6 +456,58 @@ mod tests {
         assert_eq!(project.colors(), COLORS, "all supplied RGBA values are preserved");
         assert_eq!(project.pixels(0).expect("first layer"), [0; 6], "the entire image is transparent");
         assert_eq!(image.palette_id, project.palette.id, "the image refers to the project palette");
-        assert_eq!(image.frame.cels[0].layer_id, image.layers[0].id, "the cel belongs to the image layer");
+        assert_eq!(image.frames[0].cels[0].layer_id, image.layers[0].id, "the cel belongs to the image layer");
+    }
+
+    fn two_frames(side: u32, layers: usize) -> Project {
+        let mut project = Project::new("Walk", side, side, &COLORS).expect("project");
+        let image = &mut project.image;
+        for i in 1..layers {
+            image.insert(i, image.blank_layer(None));
+        }
+        let mut second = image.frames[0].clone();
+        second.id = FrameId(Uuid::new_v4());
+        image.frames.push(second);
+        for (frame, colors) in image.frames.iter_mut().zip([[1, 2, 1], [2, 1, 2]]) {
+            for (cel, color) in frame.cels.iter_mut().zip(colors) {
+                cel.pixels.fill(color);
+            }
+        }
+        project
+    }
+
+    #[test]
+    fn req_017_layer_edits_and_history_keep_cels_with_their_layers_in_every_frame() {
+        for (edit, expected) in [
+            (LayerEdit::AddAbove(None), [&[1, 0, 2][..], &[2, 0, 1][..]]),
+            (LayerEdit::Delete, [&[2][..], &[1][..]]),
+            (LayerEdit::Reorder(1), [&[2, 1][..], &[1, 2][..]]),
+        ] {
+            let mut editor = Editor::new(two_frames(1, 2));
+            let check = |editor: &Editor, pixels: [&[u8]; 2]| {
+                let image = &editor.project().image;
+                assert_eq!(image.frames.len(), pixels.len());
+                for (frame, expected) in image.frames.iter().zip(pixels) {
+                    assert_eq!(frame.cels.iter().map(|cel| cel.pixels[0]).collect::<Vec<_>>(), expected);
+                    assert!(frame.cels.iter().map(|cel| cel.layer_id).eq(image.layers.iter().map(|layer| layer.id)));
+                }
+            };
+            editor.apply(Edit::Layer(0, edit)).expect("edit");
+            check(&editor, expected);
+            editor.undo().expect("undo");
+            check(&editor, [&[1, 2], &[2, 1]]);
+            editor.redo().expect("redo");
+            check(&editor, expected);
+        }
+    }
+
+    #[test]
+    fn req_006_an_oversized_layer_is_rejected_and_restores_pixels_in_every_frame() {
+        let before = two_frames(LIMITS.side_px, 3);
+        let mut editor = Editor::new(before.clone());
+        let state = editor.change_set();
+        assert_eq!(editor.apply(Edit::Layer(0, LayerEdit::AddAbove(None))), Err(EditorError::ResourceLimit));
+        assert_eq!(editor.project(), &before);
+        assert_eq!(editor.change_set(), state);
     }
 }

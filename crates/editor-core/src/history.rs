@@ -2,7 +2,7 @@ use std::collections::VecDeque;
 
 use crate::{
     EditorError,
-    model::{LIMITS, LayerChange, StructureChange},
+    model::{Cel, LIMITS, Layer, LayerChange, StructureChange},
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -84,7 +84,7 @@ impl Record {
         LIMITS.history_batch_overhead_bytes
             + match self {
                 Self::Pixels(_, changes) => size_of_val(changes.as_ref()),
-                Self::Structure(StructureChange::Layer { payload, .. }) => size_of::<LayerChange>() + payload,
+                Self::Structure(StructureChange::Layer { payload, .. }) => size_of::<(Layer, Cel)>() + payload,
                 Self::Structure(StructureChange::Color(..) | StructureChange::Append(_)) => size_of::<[u8; 4]>(),
             }
     }

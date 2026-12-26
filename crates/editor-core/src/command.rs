@@ -327,8 +327,9 @@ impl Editor {
             }
             PixelEdit::Region(region) => batch.region(region),
         }
+        let pixels = batch.project.image.pixels_mut(index);
         batch.changes.retain_mut(|change| {
-            change.after = batch.project.image.pixels_mut(index)[change.position as usize];
+            change.after = pixels[change.position as usize];
             change.before != change.after
         });
         let changes = batch.changes.into_boxed_slice();
@@ -345,10 +346,9 @@ impl Editor {
     }
 
     fn edit_layer(&mut self, mut index: usize, op: LayerEdit<'_>) -> Result<ChangeSet, EditorError> {
+        let image = &self.project.image;
         let layers = self.project.layers();
         let layer = layers.get(index).ok_or(EditorError::InvalidReference)?;
-        let count = self.project.image.pixel_count();
-        let payload = |l: &Layer| l.name.len() + count;
         let (change, payload) = match op {
             LayerEdit::AddAbove(id) => {
                 if layers.iter().any(|other| Some(other.id) == id) {
@@ -357,9 +357,9 @@ impl Editor {
                 if layers.len() == LIMITS.layers {
                     return Err(EditorError::ResourceLimit);
                 }
-                let pair = self.project.image.blank_layer(id);
+                let pair = image.blank_layer(id);
                 index += 1;
-                let bytes = payload(&pair.0);
+                let bytes = image.layer_payload(&pair.0);
                 (LayerChange::Presence(Some(pair)), bytes)
             }
             LayerEdit::Visible(value) if value == layer.visible => return Ok(self.change_set()),
@@ -387,7 +387,7 @@ impl Editor {
                 if layers.len() == 1 {
                     return Err(EditorError::LastLayer);
                 }
-                (LayerChange::Presence(None), payload(layer))
+                (LayerChange::Presence(None), image.layer_payload(layer))
             }
         };
         self.commit_structure(StructureChange::Layer { index, change: Box::new(change), payload })
@@ -864,7 +864,7 @@ mod tests {
 
     #[test]
     fn req_005_mixed_history_fits_exactly_and_evicts_the_oldest_batch_one_byte_over() {
-        let fixed = 64 + size_of::<LayerChange>();
+        let fixed = 64 + size_of::<(Layer, crate::model::Cel)>();
         let add = fixed + "Layer 2".len() + 3;
         let name = "星";
         let rename = fixed + "Layer 2".len() + name.len();
