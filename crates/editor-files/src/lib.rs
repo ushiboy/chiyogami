@@ -1,13 +1,17 @@
+mod sheet;
+
 use std::{
     fmt,
     fs::{self, File, OpenOptions, Permissions},
     io::{self, ErrorKind, Read, Write},
-    path::Path,
+    path::{Path, PathBuf},
 };
 
 use editor_core::{EditorError, Project, Rejection};
 use serde::Serialize;
 use tempfile::NamedTempFile;
+
+pub use sheet::write_sheet;
 
 const CHUNK_BYTES: u64 = 64 * 1024;
 
@@ -88,26 +92,44 @@ pub fn read(mut input: impl Read, name: impl fmt::Display) -> Result<Vec<u8>, Fa
 
 /// Puts complete contents under `path` or leaves what was there. A replaced file keeps its permissions, and links to it stay links.
 pub fn write(path: &Path, name: impl fmt::Display, contents: &[u8], existing: Existing) -> Result<(), Failure> {
-    put(path, contents, existing).map_err(|error| match error.kind() {
-        ErrorKind::AlreadyExists => Failure::File { error: FileErrorKind::FileExists, message: format!("{name} already exists") },
-        _ => Failure::access(name, error),
-    })
+    Completed::new(path, contents, existing).and_then(Completed::take_name).map_err(|error| cannot_write(name, error))
 }
 
-fn put(path: &Path, contents: &[u8], existing: Existing) -> io::Result<()> {
-    if fs::metadata(path).is_ok_and(|metadata| !metadata.is_file()) {
-        return Err(io::Error::other("not a regular file"));
+fn cannot_write(name: impl fmt::Display, error: io::Error) -> Failure {
+    match error.kind() {
+        ErrorKind::AlreadyExists => Failure::File { error: FileErrorKind::FileExists, message: format!("{name} already exists") },
+        _ => Failure::access(name, error),
     }
-    match existing {
-        Existing::Replace if fs::symlink_metadata(path).is_ok() => {
+}
+
+struct Completed {
+    file: NamedTempFile,
+    target: PathBuf,
+    existing: Existing,
+}
+
+impl Completed {
+    fn new(path: &Path, contents: &[u8], existing: Existing) -> io::Result<Self> {
+        if fs::metadata(path).is_ok_and(|metadata| !metadata.is_file()) {
+            return Err(io::Error::other("not a regular file"));
+        }
+        let (target, permissions) = if existing == Existing::Replace && fs::symlink_metadata(path).is_ok() {
             let target = fs::canonicalize(path)?;
             let permissions = OpenOptions::new().write(true).open(&target)?.metadata()?.permissions();
-            complete_beside(&target, contents, Some(permissions))?.persist(&target)
-        }
-        Existing::Replace => complete_beside(path, contents, None)?.persist(path),
-        Existing::Refuse => complete_beside(path, contents, None)?.persist_noclobber(path),
-    }?;
-    Ok(())
+            (target, Some(permissions))
+        } else {
+            (path.to_owned(), None)
+        };
+        Ok(Self { file: complete_beside(&target, contents, permissions)?, target, existing })
+    }
+
+    fn take_name(self) -> io::Result<()> {
+        match self.existing {
+            Existing::Replace => self.file.persist(self.target),
+            Existing::Refuse => self.file.persist_noclobber(self.target),
+        }?;
+        Ok(())
+    }
 }
 
 fn complete_beside(target: &Path, contents: &[u8], permissions: Option<Permissions>) -> io::Result<NamedTempFile> {

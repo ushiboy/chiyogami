@@ -171,18 +171,20 @@ WebMCPが使えなくても、画面の編集と独立編集は動く。
 chiyogami validate <PROJECT>
 chiyogami apply    <PROJECT> --patch <FILE|-> --output <FILE> [--force]
 chiyogami export   <PROJECT> [--frame UUID] --output <FILE.png> [--force]
+chiyogami export-sheet <PROJECT> [--columns N] --output <FILE.png> [--force]
 ```
 
 - `--version`（`-V`）は `chiyogami 0.0.1` の形で版を、`--help` は使い方を標準出力に出す。この2つだけはJSONにしない。
 - 終了コードは0が成功、1が処理の失敗、2が使い方の誤り。
-- 標準出力は成功でも失敗でも1行のJSON 1件。`apply` と `export` の成功は、書いたファイルを `{"output":"hero.png"}` で返す。失敗は[共通のエラー](#結果とエラー)で、`revision` は付かない。
+- 標準出力は成功でも失敗でも1行のJSON 1件。`apply` と `export` の成功は、書いたファイルを `{"output":"hero.png"}` で、`export-sheet` の成功は `{"output":"walk.png","json":"walk.json"}` で返す。失敗は[共通のエラー](#結果とエラー)で、`revision` は付かない。
 - 人向けの文は標準エラーに出し、成功なら何も出さない。使い方の誤りはclapの表示に従い、標準出力は空になる。
-- 標準出力に書けなければ（パイプの相手が先に閉じた場合など）、理由を標準エラーに出して1で終わる。呼び出し側に結果が届いていないため。`apply` と `export` の出力ファイルは、このとき既に書かれている。
+- 標準出力に書けなければ（パイプの相手が先に閉じた場合など）、理由を標準エラーに出して1で終わる。呼び出し側に結果が届いていないため。出力ファイルは、このとき既に書かれている。
 - 作品名やパスに含まれる制御文字（C0、DEL、C1）は、標準出力でも標準エラーでも `\u001b` の形で書く。端末でそのまま表示しても、文字の消去やタイトルの変更などの命令として働かないようにするため。JSONとしての値は変わらない。
 - 既存の出力先は `--force` がなければ拒否する。入力と同じファイルでも同じ。書き方は[保存の規則](file-format.md#mcpとcliの保存)に従う。
 - `validate` は作品の名前、寸法、パレット、下から順の層、コマ順の `frames`、`ranges` を返す。`get_project` と同じcoreの型 [`ProjectSummary`](editor-core.md#作品の要約req-015) を使う。
 - `export` の `--frame` には `validate` が返したコマのIDを指定する。省略の規則は[ツール](#引数の形)と同じ。
-- 触れる場所は呼び出した人の権限に従い、`--dir` は設けない。P3でのPNGの書き出しはCLIだけ。P4で独立MCPにもシートの書き出しを加える。
+- `export-sheet` は全コマを1枚のPNGに並べ、座標のJSONを隣に書く。1コマの作品でも使える。`--columns` を省くと[自動で配置](file-format.md#シートの配置と座標json)する。[出力先の検査と保存](file-format.md#cliとmcpのシート保存)では、どちらか片方でも既にあれば `--force` がない限り両方とも書かない。
+- 触れる場所は呼び出した人の権限に従い、`--dir` は設けない。PNGの書き出しは今はCLIだけ。P4で独立MCPにもシートの書き出しを加える。
 
 `--patch -` は標準入力から読む。上限を超えても、入力が閉じるか次の塊が届くまでは拒否を返さずに待つ（既知の制限）。パッチは[1つの定義](#操作の定義は1つ)の操作を並べ、`op` にツールと同じ名前を書く。
 
@@ -202,7 +204,7 @@ chiyogami export   <PROJECT> [--frame UUID] --output <FILE.png> [--force]
 
 独立MCPの `export_sheet` は `expected_revision`、PNGの `path`、任意の `columns` と `overwrite` を取る。成功時は両方のパス、寸法、コマ数、revisionを返す。保存した作品の上書き許可を出力に引き継がない。[書き出しの制限](requirements.md#p4の受入条件と上限)を守り、接続中もツール一覧を変えず、ページには読み取りだけを渡す。
 
-CLIは `chiyogami export-sheet PROJECT --columns 4 --output walk.png` でシートを書き出す。列数の指定は省略できる。シートの成功例は `{"output":"walk.png","json":"walk.json"}`。[出力先の検査と保存](file-format.md#cliとmcpのシート保存)はMCPと共通で、書き出しはパッチに含めない。
+[出力先の検査と保存](file-format.md#cliとmcpのシート保存)はCLIと共通で、書き出しはパッチに含めない。
 
 ## 共同編集（P5）
 

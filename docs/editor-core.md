@@ -68,7 +68,7 @@ UndoとRedoは1つの履歴を共有し、カーソルの前をUndo、後をRedo
 | `RevisionConflict` | 期待するrevisionの文字列が今の値と一致しない |
 | `InvalidInput` | 設定する範囲の名前がほかの範囲と同じ、操作の引数の型・名前・組み合わせ、またはパッチの形が定義に合わない |
 | `HistoryEmpty` | 指定方向にUndoまたはRedoできるバッチがない |
-| `ResourceLimit` | 寸法、ピクセル数、色数、層数、コマ数、名前付き範囲の数、JSONのバイト数、コマンド数または推定訪問数が上限を超える |
+| `ResourceLimit` | 寸法、ピクセル数、色数、層数、コマ数、名前付き範囲の数、JSONのバイト数、コマンド数、推定訪問数またはシートの大きさが上限を超える |
 | `PngTooLarge` | PNG入力ファイルのバイト数が上限を超える |
 | `PngDimensions` | PNG入力の寸法が0または上限を超える |
 | `AnimatedPng` | PNG入力がAPNG |
@@ -225,6 +225,10 @@ CLIの `apply` が使う。MCPは操作を1件ずつ `Operation::apply` に渡�
 | 保存容量を超える | `ResourceLimit` | 同じ |
 
 [構造の履歴](#確定と履歴)に、範囲の位置と、交換する範囲1件を持つ。容量には固定費と `size_of::<FrameRange>()`、前後で長い方の名前のバイト数を数え、UndoとRedoの間で変えない。
+
+## シート（REQ-018）
+
+`Project::sheet(列数)` は[配置](file-format.md#シートの配置と座標json)を決め、[上限](requirements.md#p4の受入条件と上限)を画素の確保より前に検査して `Sheet` を返す。`Sheet::to_png()` はコマごとに[可視層の合成](#レンダリングと入出力req-006007)を1枚に並べて符号化し、`Sheet::to_json(画像名)` は座標JSONを返す。どちらも同じ計算からコマの左上を求める。
 
 ## 再生位置
 

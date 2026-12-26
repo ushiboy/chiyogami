@@ -89,6 +89,6 @@ Viteの `base` は `./` とし、静的配信のサブパスからJS・CSS・Was
 
 再生中の表示位置は編集対象と分ける。画面は `requestAnimationFrame` の時刻と描画の予約だけを扱い、[表示するコマの決定](editor-core.md#再生位置)は毎回coreに任せる。合成とCanvasへの描画は、コマが変わったときだけ行う。合成済みの画像はためない。
 
-## P4のシート書き出し（未実装）
+## P4のシート書き出し
 
-coreは[シートの配置](file-format.md#シートの配置と座標json)を計算し、見本と出力で共用する。呼び出し側から受け取った画像名を座標JSONに入れ、PNGとJSONのバイト列を返す。ZIPを使うのは画面だけなので、Web側で `fflate` を使ってまとめる。CLIと独立MCPは `editor-files` で両ファイルを保存する。
+coreは[シートの配置](file-format.md#シートの配置と座標json)を計算し、見本と出力で共用する。呼び出し側から受け取った画像名を座標JSONに入れ、PNGとJSONを返す。CLIは `editor-files` で両ファイルを保存する。以下は未実装。独立MCPも `editor-files` で保存する。ZIPを使うのは画面だけなので、Web側で `fflate` を使ってまとめる。

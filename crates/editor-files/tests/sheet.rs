@@ -1,0 +1,141 @@
+#![cfg(test)]
+
+use std::{fs, path::Path};
+
+use editor_core::{Edit, Editor, FrameEdit, Project};
+use editor_files::{Existing, Failure, write_sheet};
+use tempfile::TempDir;
+
+fn project() -> Project {
+    let mut editor = Editor::new(Project::new("Walk", 2, 1, &[[0; 4]]).expect("a project"));
+    editor.apply(Edit::Frame(0, FrameEdit::AddAfter { id: None, duplicate: false })).expect("a second frame");
+    editor.project().clone()
+}
+
+fn files(entries: &[(&str, &[u8])]) -> TempDir {
+    let directory = tempfile::tempdir().expect("a temporary directory");
+    for (name, contents) in entries {
+        fs::write(directory.path().join(name), contents).expect("write");
+    }
+    directory
+}
+
+fn contents(directory: &TempDir) -> Vec<(String, Vec<u8>)> {
+    let mut contents: Vec<_> = fs::read_dir(directory.path())
+        .expect("list")
+        .map(|entry| entry.expect("entry"))
+        .map(|entry| (entry.file_name().into_string().expect("UTF-8"), fs::read(entry.path()).unwrap_or_default()))
+        .collect();
+    contents.sort();
+    contents
+}
+
+fn export(directory: &TempDir, name: impl AsRef<Path>, existing: Existing) -> Result<String, (String, String)> {
+    let written = write_sheet(&directory.path().join(name), &project().sheet(None).expect("a sheet"), existing);
+    let named = |path: &Path| path.strip_prefix(directory.path()).expect("beside the PNG").display().to_string();
+    written.map(|json| named(&json)).map_err(|failure: Failure| {
+        let error = serde_json::to_value(&failure).expect("JSON")["error"].as_str().expect("a kind").to_owned();
+        (error, failure.to_string().replace(&format!("{}/", directory.path().display()), ""))
+    })
+}
+
+#[track_caller]
+fn refused(directory: &TempDir, name: &str, existing: Existing, error: &str, reason: &str) {
+    let before = contents(directory);
+    let (kind, message) = export(directory, name, existing).expect_err("a refusal");
+    assert_eq!(kind, error, "{message}");
+    assert!(message.contains(reason), "{message}");
+    assert_eq!(contents(directory), before, "no file changes and none is left behind");
+}
+
+#[test]
+fn req_018_the_png_and_its_coordinates_are_written_side_by_side_under_one_name() {
+    let directory = files(&[]);
+    assert_eq!(export(&directory, "walk.v2.png", Existing::Refuse), Ok("walk.v2.json".into()), "only the last extension is replaced");
+    let project = project();
+    let sheet = project.sheet(None).expect("a sheet");
+    let expected = [("walk.v2.json", sheet.to_json("walk.v2.png").expect("JSON").into_bytes()), ("walk.v2.png", sheet.to_png().expect("PNG"))];
+    assert_eq!(contents(&directory), expected.map(|(name, bytes)| (name.to_owned(), bytes)));
+}
+
+#[test]
+fn req_018_neither_file_is_written_while_either_exists_unless_replacing_is_asked_for() {
+    for taken in [&["walk.png"][..], &["walk.json"], &["walk.png", "walk.json"]] {
+        let directory = files(&taken.iter().map(|&name| (name, &b"old"[..])).collect::<Vec<_>>());
+        refused(&directory, "walk.png", Existing::Refuse, "FileExists", &format!("{} already exists", taken[0]));
+        assert_eq!(export(&directory, "walk.png", Existing::Replace), Ok("walk.json".into()));
+        assert!(contents(&directory).iter().all(|(_, bytes)| bytes != b"old"), "both are new");
+        assert_eq!(export(&directory, "walk.png", Existing::Replace), Ok("walk.json".into()), "a sheet replaces a sheet");
+        assert_eq!(contents(&directory).len(), 2, "no temporary file");
+    }
+}
+
+#[test]
+fn req_018_a_name_that_is_no_png_or_would_become_a_project_is_refused_even_when_replacing() {
+    for existing in [Existing::Refuse, Existing::Replace] {
+        let directory = files(&[]);
+        for name in ["walk", "walk.json", "walk.PNG", ".png", "folder/.png"] {
+            refused(&directory, name, existing, "FileAccess", "ends in .png");
+        }
+        for name in ["hero.chiyogami.png", "Hero.Chiyogami.png", "HERO.CHIYOGAMI.png", ".chiyogami.png"] {
+            refused(&directory, name, existing, "FileAccess", "project");
+        }
+    }
+}
+
+#[test]
+fn req_018_a_project_under_any_name_is_never_replaced() {
+    let current = project().to_json().expect("save");
+    let older = br#"{"schema_version":2}"#;
+    for name in ["walk.json", "walk.png"] {
+        for project in [current.as_bytes(), &older[..]] {
+            let directory = files(&[(name, project)]);
+            refused(&directory, "walk.png", Existing::Replace, "FileAccess", &format!("{name} is a project"));
+        }
+    }
+}
+
+#[test]
+fn req_018_folders_and_missing_parents_are_refused() {
+    let directory = files(&[]);
+    fs::create_dir(directory.path().join("walk.json")).expect("a folder");
+    fs::create_dir(directory.path().join("run.png")).expect("a folder");
+    for existing in [Existing::Refuse, Existing::Replace] {
+        refused(&directory, "walk.png", existing, "FileAccess", "walk.json");
+        refused(&directory, "run.png", existing, "FileAccess", "run.png");
+        refused(&directory, "missing/walk.png", existing, "FileAccess", "missing/walk.png");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn req_018_links_and_pipes_are_refused_wherever_they_lead() {
+    use std::{os::unix::fs::symlink, process::Command};
+
+    for taken in ["walk.png", "walk.json"] {
+        for leads_to in ["old", "absent", taken] {
+            let directory = files(&[("old", b"old")]);
+            symlink(leads_to, directory.path().join(taken)).expect("a link");
+            for existing in [Existing::Refuse, Existing::Replace] {
+                refused(&directory, "walk.png", existing, "FileAccess", &format!("{taken} is not a regular file"));
+            }
+            assert_eq!(fs::read_link(directory.path().join(taken)).expect("still a link"), Path::new(leads_to));
+        }
+        let directory = tempfile::tempdir().expect("a temporary directory");
+        assert!(Command::new("mkfifo").arg(directory.path().join(taken)).status().expect("mkfifo").success(), "a named pipe");
+        let (error, _) = export(&directory, "walk.png", Existing::Replace).expect_err("a pipe");
+        assert_eq!((error.as_str(), fs::read_dir(directory.path()).expect("list").count()), ("FileAccess", 1), "{taken}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn req_018_a_protected_file_keeps_both_as_they_were() {
+    use std::{fs::Permissions, os::unix::fs::PermissionsExt};
+
+    for protected in ["walk.png", "walk.json"] {
+        let directory = files(&[("walk.png", b"old"), ("walk.json", b"old")]);
+        fs::set_permissions(directory.path().join(protected), Permissions::from_mode(0o444)).expect("protect");
+        refused(&directory, "walk.png", Existing::Replace, "FileAccess", protected);
+    }
+}

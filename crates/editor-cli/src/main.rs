@@ -5,8 +5,8 @@ use std::{
 };
 
 use clap::{Args, Parser};
-use editor_core::{Editor, FrameId, ProjectSummary};
-use editor_files::{Existing, Failure, FileErrorKind, read, read_file, read_project, write};
+use editor_core::{Editor, FrameId, ProjectSummary, Sheet};
+use editor_files::{Existing, Failure, FileErrorKind, read, read_file, read_project, write, write_sheet};
 use serde::Serialize;
 
 const STANDARD_INPUT: &str = "-";
@@ -35,6 +35,15 @@ enum Command {
         #[command(flatten)]
         destination: Destination,
     },
+    /// Write all frames as one PNG, and where each is as JSON beside it (walk.png and walk.json)
+    ExportSheet {
+        project: PathBuf,
+        /// Frames in a row, chosen to fit when left out
+        #[arg(long, value_name = "N")]
+        columns: Option<u32>,
+        #[command(flatten)]
+        destination: Destination,
+    },
 }
 
 impl Command {
@@ -50,6 +59,7 @@ impl Command {
                 let project = read_project(&project)?;
                 destination.write(&project.to_png(project.frame_position(frame)?)?)
             }
+            Self::ExportSheet { project, columns, destination } => destination.write_sheet(&read_project(&project)?.sheet(columns)?),
         }
     }
 }
@@ -66,14 +76,17 @@ struct Destination {
 
 impl Destination {
     fn write(&self, contents: &[u8]) -> Result<Success, Failure> {
-        let existing = if self.force { Existing::Replace } else { Existing::Refuse };
-        write(&self.output, self.output.display(), contents, existing).map_err(|failure| match failure {
-            Failure::File { error: error @ FileErrorKind::FileExists, message } => {
-                Failure::File { error, message: format!("{message}; pass --force to replace it") }
-            }
-            other => other,
-        })?;
-        Ok(Success::Written { output: self.output.display().to_string() })
+        write(&self.output, self.output.display(), contents, self.existing()).map_err(suggest_force)?;
+        Ok(Success::Written { output: self.output.display().to_string(), json: None })
+    }
+
+    fn write_sheet(&self, sheet: &Sheet) -> Result<Success, Failure> {
+        let json = write_sheet(&self.output, sheet, self.existing()).map_err(suggest_force)?;
+        Ok(Success::Written { output: self.output.display().to_string(), json: Some(json.display().to_string()) })
+    }
+
+    fn existing(&self) -> Existing {
+        if self.force { Existing::Replace } else { Existing::Refuse }
     }
 }
 
@@ -81,7 +94,11 @@ impl Destination {
 #[serde(untagged)]
 enum Success {
     Valid(ProjectSummary),
-    Written { output: String },
+    Written {
+        output: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        json: Option<String>,
+    },
 }
 
 fn main() -> ExitCode {
@@ -97,6 +114,15 @@ fn main() -> ExitCode {
     };
     let _ = writeln!(io::stderr(), "error: {}", escape_controls(&reason));
     ExitCode::FAILURE
+}
+
+fn suggest_force(failure: Failure) -> Failure {
+    match failure {
+        Failure::File { error: error @ FileErrorKind::FileExists, message } => {
+            Failure::File { error, message: format!("{message}; pass --force to replace it") }
+        }
+        other => other,
+    }
 }
 
 fn print(result: &impl Serialize) -> io::Result<()> {

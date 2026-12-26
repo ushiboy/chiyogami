@@ -4,7 +4,7 @@ A 2D graphics editor for retro-style game assets (sprites, tilesets, animations,
 
 The [Rust core (P1)](docs/roadmap.md#p1-コア基盤), the [web editor (P2)](docs/roadmap.md#p2-基本webエディタ) and the [AI integration (P3)](docs/roadmap.md#p3-ai連携) are complete. In the browser you can draw with a shared palette, edit layers and selections, add and play animation frames, undo and redo, import and export PNGs, and save projects as JSON. The latest project is autosaved in the browser. The [UI design](docs/ui-design.md) (Japanese) describes the screen, shortcuts and file actions.
 
-The MCP server (stdio) creates, opens, edits, previews and saves projects. The page lets agents read and preview the open project through WebMCP or the server. The command-line tool checks projects, applies patches and exports PNGs.
+The MCP server (stdio) creates, opens, edits, previews and saves projects. The page lets agents read and preview the open project through WebMCP or the server. The command-line tool checks projects, applies patches, and exports PNGs and sprite sheets.
 
 The requirements and the design are in [docs/](docs/README.md) (Japanese). [AGENTS.md](AGENTS.md) is how to work on the code, for people and agents alike.
 
@@ -58,7 +58,10 @@ To let the agent read the project open in the page, ask it to call `connect_brow
 chiyogami validate hero.chiyogami.json
 chiyogami apply hero.chiyogami.json --patch patch.json --output edited.chiyogami.json
 chiyogami export edited.chiyogami.json --output hero.png
+chiyogami export-sheet edited.chiyogami.json --columns 4 --output walk.png
 ```
+
+`export-sheet` puts all frames in one PNG and writes their coordinates, durations and ranges beside it (`walk.json`), in the array form of Aseprite.
 
 `validate` lists the frames and named frame ranges. Pass a frame ID to `export` with `--frame UUID` or to a pixel operation with `frame`; it is optional only while the project has one frame. `add_frame` adds an empty frame or a copy after another one, `delete_frame` deletes one, and `update_frame` moves one or changes how long it is shown. `set_range` names a run of frames or changes a named range, and `delete_range` deletes one. Project files use format version 3, and files from earlier versions cannot be opened.
 
