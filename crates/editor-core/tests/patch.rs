@@ -1,0 +1,108 @@
+#![cfg(test)]
+
+use editor_core::{Command, Edit, Editor, EditorError, Project, Rejection};
+
+const FILL: &str = r#"{"op":"flood_fill","layer":"layer-1","at":[0,0],"color":0}"#;
+const POINT: &str = r#"{"op":"draw_line","layer":"layer-1","from":[0,0],"to":[0,0],"color":0}"#;
+
+fn blank(width: u32, height: u32) -> Project {
+    Project::new("Star", width, height, &[[0; 4], [255; 4]]).expect("a two-color project")
+}
+
+fn patch(operations: &[&str]) -> String {
+    format!(r#"{{"operations":[{}]}}"#, operations.join(","))
+}
+
+fn refusal(result: Result<Project, Rejection>) -> (Option<usize>, EditorError) {
+    let rejection = result.expect_err("a refused patch");
+    (rejection.operation, rejection.error)
+}
+
+#[test]
+fn req_015_each_operation_of_a_patch_sees_the_results_of_those_before_it() {
+    let patched = blank(3, 1)
+        .apply_patch(patch(&[
+            r##"{"op":"add_color","rgba":"#11223344"}"##,
+            r#"{"op":"add_layer","above":"layer-1"}"#,
+            r#"{"op":"draw_line","layer":"layer-2","from":[0,0],"to":[1,0],"color":2}"#,
+            r#"{"op":"copy_region","layer":"layer-2","x":1,"y":0,"width":2,"height":1,"to":[0,0],"transform":"flip_x","erase_source":true}"#,
+            r#"{"op":"update_layer","layer":"layer-1","change":{"position":1}}"#,
+        ]))
+        .expect("a valid patch");
+    assert_eq!([0, 1].map(|position| patched.pixels(position)), [Some(&[2, 2, 0][..]), Some(&[0, 0, 0][..])], "the new layer is painted and moved down");
+    assert_eq!(patched.colors(), [[0; 4], [255; 4], [0x11, 0x22, 0x33, 0x44]], "the new color");
+}
+
+#[test]
+fn req_015_a_patch_without_operations_keeps_the_project() {
+    let mut editor = Editor::new(blank(2, 1));
+    editor.apply(Edit::Draw(0, &[Command::point((1, 0), 1)])).expect("a point");
+    let project = editor.project().clone();
+    assert_eq!(project.clone().apply_patch(patch(&[])), Ok(project), "nothing changes");
+}
+
+#[test]
+fn req_015_a_failing_third_operation_reports_its_number_and_returns_no_project() {
+    for (operation, error, reason) in [
+        (r#"{"op":"draw_line","layer":"layer-1","from":[0,0],"to":[2,0],"color":1}"#, EditorError::OutsideImage, "outside the image"),
+        (r#"{"op":"delete_layer","layer":"layer-1"}"#, EditorError::LastLayer, "last layer"),
+        (r#"{"op":"delete_layer","layer":"layer-7"}"#, EditorError::InvalidReference, r#"no layer has the ID "layer-7""#),
+        (r#"{"op":"draw_line","layer":"layer-1","colour":1}"#, EditorError::InvalidInput, "unknown field `colour`"),
+        (r#"{"op":"draw_line","layer":"layer-1","from":[0,0],"to":[1,0],"color":1,"color":1}"#, EditorError::InvalidInput, "duplicate field `color`"),
+        (r#"{"op":"draw_circle"}"#, EditorError::InvalidInput, "unknown variant `draw_circle`"),
+        (r#"["delete_layer","layer-1"]"#, EditorError::InvalidInput, "expected a JSON object"),
+        ("null", EditorError::InvalidInput, "expected a JSON object"),
+    ] {
+        let rejection = blank(2, 1).apply_patch(patch(&[POINT, POINT, operation, "{}"])).expect_err(operation);
+        assert_eq!((rejection.operation, rejection.error), (Some(2), error), "{operation}");
+        assert!(rejection.message.contains(reason), "{operation}: {}", rejection.message);
+    }
+}
+
+#[test]
+fn req_015_a_patch_holds_10_000_operations_and_one_more_is_refused_before_any_is_read() {
+    let mut operations = vec![POINT; 10_000];
+    assert_eq!(blank(1, 1).apply_patch(patch(&operations)), Ok(blank(1, 1)), "exactly 10,000 operations");
+    operations[0] = "{}";
+    operations.push("{}");
+    assert_eq!(refusal(blank(1, 1).apply_patch(patch(&operations))), (None, EditorError::ResourceLimit), "one more is refused as a whole");
+}
+
+#[test]
+fn req_028_a_patch_adds_up_the_pixel_visits_of_its_operations() {
+    let kept = format!(r#"{{"op":"set_pixels","layer":"layer-1","x":0,"y":0,"rows":["{}"]}}"#, "..".repeat(1024));
+    let row = r#"{"op":"draw_line","layer":"layer-1","from":[0,1],"to":[1023,1],"color":0}"#;
+    let rest = r#"{"op":"draw_rectangle","layer":"layer-1","from":[0,2],"to":[1023,1023],"color":0,"filled":true}"#;
+    let copy = r#"{"op":"copy_region","layer":"layer-1","x":0,"y":0,"width":512,"height":1024,"to":[512,0]}"#;
+    let cut = copy.replace("\"to\"", "\"erase_source\":true,\"to\"");
+    let add = r#"{"op":"add_layer","above":"layer-1"}"#;
+    for last in [vec![FILL], vec![kept.as_str(), row, rest], vec![copy], vec![&cut], vec![FILL, add]] {
+        let mut operations = [vec![FILL; 7], last].concat();
+        assert!(blank(1024, 1024).apply_patch(patch(&operations)).is_ok(), "exactly 8,388,608 visits with {:?}", operations.last());
+        let next = operations.len();
+        operations.push(POINT);
+        assert_eq!(refusal(blank(1024, 1024).apply_patch(patch(&operations))), (Some(next), EditorError::ResourceLimit), "one more visit is refused");
+    }
+}
+
+#[test]
+fn req_027_refuses_a_patch_file_that_is_too_large_or_malformed_without_an_operation_number() {
+    let mut text = patch(&[POINT]);
+    text.push_str(&" ".repeat(16 * 1024 * 1024 - text.len()));
+    assert!(blank(1, 1).apply_patch(&text).is_ok(), "exactly 16 MiB is allowed");
+    text.push('!');
+    assert_eq!(refusal(blank(1, 1).apply_patch(&text)), (None, EditorError::ResourceLimit), "the byte limit comes before the syntax");
+    for bytes in [
+        b"".as_slice(),
+        b"{}",
+        b"[[]]",
+        br#"{"operations":{}}"#,
+        br#"{"operations":[],"operation":[]}"#,
+        br#"{"operations":[],"operations":[]}"#,
+        br#"{"operations":[{"op":"add_layer","above":"layer-1"},]}"#,
+        br#"{"operations":[]} {}"#,
+        b"{\"operations\":[\"\xFF\"]}",
+    ] {
+        assert_eq!(refusal(blank(1, 1).apply_patch(bytes)), (None, EditorError::InvalidInput), "{}", String::from_utf8_lossy(bytes));
+    }
+}

@@ -1,10 +1,13 @@
+use std::marker::PhantomData;
+
 use serde::{Deserialize, Deserializer, de::Error};
+use serde_json::value::RawValue;
 
 use crate::{
-    ChangeSet, Command, Edit, Editor, EditorError, LayerEdit, LayerId, Rect, Region, Transform,
+    ChangeSet, Command, Edit, Editor, EditorError, LayerEdit, LayerId, Project, Rect, Region, Transform,
     model::{
         LIMITS,
-        json::{colors, pixels::index},
+        json::{Entries, Object, colors, pixels::index},
     },
 };
 
@@ -73,9 +76,14 @@ pub enum Operation {
 }
 
 impl Operation {
-    pub fn apply(self, editor: &mut Editor) -> Result<ChangeSet, EditorError> {
+    pub fn apply(self, editor: &mut Editor) -> Result<ChangeSet, Rejection> {
         let project = editor.project();
-        let position = |id: LayerId| project.layers().iter().position(|layer| layer.id == id).ok_or(EditorError::InvalidReference);
+        let position = |id: LayerId| {
+            project.layers().iter().position(|layer| layer.id == id).ok_or_else(|| Rejection {
+                message: format!("no layer has the ID {:?}; use an ID from the project's layer list", id.0),
+                ..EditorError::InvalidReference.into()
+            })
+        };
         let (commands, mut block, property): (Vec<_>, _, _);
         let edit = match self {
             Self::SetPixels { layer, x, y, rows } => {
@@ -119,8 +127,51 @@ impl Operation {
             Self::SetColor { index, rgba } => Edit::SetColor(index, rgba),
             Self::AddColor { rgba } => Edit::AppendColor(rgba),
         };
-        editor.apply(edit)
+        Ok(editor.apply(edit)?)
     }
+}
+
+impl Project {
+    /// Applies `{"operations": [...]}` in order, all or nothing.
+    pub fn apply_patch(self, json: impl AsRef<[u8]>) -> Result<Self, Rejection> {
+        Self::check_json_size_bytes(json.as_ref().len())?;
+        let Object(Patch { operations }) = serde_json::from_slice(json.as_ref()).map_err(Rejection::invalid_input)?;
+        if operations.len() > LIMITS.batch_commands {
+            return Err(EditorError::ResourceLimit.into());
+        }
+        let mut editor = Editor::new(self);
+        for (number, operation) in operations.into_iter().enumerate() {
+            apply_json(operation, &mut editor).map_err(|rejection| Rejection { operation: Some(number), ..rejection })?;
+        }
+        Ok(editor.into_project())
+    }
+}
+
+/// Why an operation or a patch was refused. `operation` counts from zero and is absent when the refusal is not about one operation of a patch.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Rejection {
+    pub operation: Option<usize>,
+    pub error: EditorError,
+    pub message: String,
+}
+
+impl Rejection {
+    fn invalid_input(error: serde_json::Error) -> Self {
+        Self { message: error.to_string(), ..EditorError::InvalidInput.into() }
+    }
+}
+
+impl From<EditorError> for Rejection {
+    fn from(error: EditorError) -> Self {
+        Self { operation: None, error, message: error.to_string() }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Patch<'a> {
+    #[serde(borrow, deserialize_with = "operations")]
+    operations: Vec<&'a RawValue>,
 }
 
 /// `Position` is the final place counted from zero at the bottom.
@@ -142,6 +193,19 @@ impl LayerProperty {
             Self::Position(position) => LayerEdit::Reorder(*position),
         }
     }
+}
+
+fn apply_json(operation: &RawValue, editor: &mut Editor) -> Result<(), Rejection> {
+    let Object(operation) = serde_json::from_str::<Object<Operation>>(operation.get()).map_err(Rejection::invalid_input)?;
+    operation.apply(editor)?;
+    if editor.pixel_visits > LIMITS.batch_pixel_visits {
+        return Err(EditorError::ResourceLimit.into());
+    }
+    Ok(())
+}
+
+fn operations<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<&'de RawValue>, D::Error> {
+    deserializer.deserialize_seq(Entries(LIMITS.batch_commands, PhantomData))
 }
 
 fn spanning(a: [u32; 2], b: [u32; 2]) -> Rect {

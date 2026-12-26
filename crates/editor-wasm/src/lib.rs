@@ -98,9 +98,7 @@ impl WasmEditor {
     #[wasm_bindgen(js_name=openJson)]
     pub fn open_json(bytes: &js_sys::Uint8Array) -> Result<Self, Error> {
         Project::check_json_size_bytes(bytes.length() as usize).map_err(error)?;
-        let data = bytes.to_vec();
-        let json = str::from_utf8(&data).map_err(|_| error(EditorError::InvalidJson))?;
-        Project::from_json(json).map(Self::from).map_err(error)
+        Project::from_json(bytes.to_vec()).map(Self::from).map_err(error)
     }
 
     pub fn selection(&mut self, index: f64, action: &str, x: f64, y: f64, width: f64, height: f64) -> Result<(), Error> {

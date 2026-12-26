@@ -34,8 +34,9 @@ impl Project {
         Ok(())
     }
 
-    pub fn from_json(json: &str) -> Result<Self, EditorError> {
-        Self::check_json_size_bytes(json.len())?;
+    pub fn from_json(bytes: impl AsRef<[u8]>) -> Result<Self, EditorError> {
+        Self::check_json_size_bytes(bytes.as_ref().len())?;
+        let json = str::from_utf8(bytes.as_ref()).map_err(|_| EditorError::InvalidJson)?;
         let Object(version) = serde_json::from_str::<Object<Version>>(json).map_err(|_| EditorError::InvalidJson)?;
         if version.schema_version != SCHEMA_VERSION {
             return Err(EditorError::UnsupportedFormat);
@@ -66,23 +67,30 @@ impl Project {
                 super::palette_entry(&palette.colors, index)?;
             }
         }
-        let project = Self { id: document.id.into_owned(), name: document.name.into_owned(), palette, image };
+        let mut project = Self { id: document.id.into_owned(), name: document.name.into_owned(), palette, image };
         project.check_json_size()?;
         Ok(project)
     }
 
     pub fn to_json(&self) -> Result<String, EditorError> {
         let mut output = Vec::new();
-        self.write_json(&mut output)?;
+        self.write_json(&mut output, LIMITS.json_bytes)?;
         let Ok(json) = String::from_utf8(output) else { unreachable!("serde_json writes valid UTF-8") };
         Ok(json)
     }
 
-    pub(crate) fn check_json_size(&self) -> Result<(), EditorError> {
-        self.write_json(io::sink())
+    pub(crate) fn check_json_size(&mut self) -> Result<(), EditorError> {
+        let detached: Vec<_> = self.image.frame.cels.iter_mut().map(|cel| std::mem::take(&mut cel.pixels)).collect();
+        let hex_digits = 2 * detached.iter().map(Vec::len).sum::<usize>();
+        let room = LIMITS.json_bytes.checked_sub(hex_digits).ok_or(EditorError::ResourceLimit);
+        let result = room.and_then(|room| self.write_json(io::sink(), room));
+        for (cel, pixels) in self.image.frame.cels.iter_mut().zip(detached) {
+            cel.pixels = pixels;
+        }
+        result
     }
 
-    fn write_json(&self, output: impl io::Write) -> Result<(), EditorError> {
+    fn write_json(&self, output: impl io::Write, remaining: usize) -> Result<(), EditorError> {
         let document = Document {
             schema_version: SCHEMA_VERSION,
             id: Cow::Borrowed(&self.id),
@@ -90,7 +98,7 @@ impl Project {
             palette: Cow::Borrowed(&self.palette),
             image: Cow::Borrowed(&self.image),
         };
-        serde_json::to_writer(JsonWriter { output, remaining: LIMITS.json_bytes }, &document).map_err(|_| EditorError::ResourceLimit)
+        serde_json::to_writer(JsonWriter { output, remaining }, &document).map_err(|_| EditorError::ResourceLimit)
     }
 }
 
@@ -114,7 +122,7 @@ impl<W: io::Write> io::Write for JsonWriter<W> {
     }
 }
 
-struct Object<T>(T);
+pub(crate) struct Object<T>(pub(crate) T);
 
 impl<'de, T: Deserialize<'de>> Deserialize<'de> for Object<T> {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
@@ -138,7 +146,7 @@ pub(super) fn layer_entries<'de, D: Deserializer<'de>, T: Deserialize<'de>>(dese
     deserializer.deserialize_seq(Entries::<Object<T>>(LIMITS.layers, PhantomData)).map(|entries| entries.into_iter().map(|Object(value)| value).collect())
 }
 
-struct Entries<T>(usize, PhantomData<T>);
+pub(crate) struct Entries<T>(pub(crate) usize, pub(crate) PhantomData<T>);
 
 impl<'de, T: Deserialize<'de>> Visitor<'de> for Entries<T> {
     type Value = Vec<T>;
@@ -228,7 +236,7 @@ pub(super) mod one {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{Cel, LIMITS, Palette};
+    use super::super::{Cel, EditorError, LIMITS, Layer, Palette, Project};
 
     #[test]
     fn req_027_decoding_keeps_one_extra_entry_to_detect_oversized_palettes_and_pixels() {
@@ -243,5 +251,26 @@ mod tests {
         let pixels = "00".repeat(LIMITS.pixels + 2);
         let cel = format!(r#"{{"layer_id":"l","pixels":"{pixels}"}}"#);
         assert_eq!(serde_json::from_str::<Cel>(&cel).expect("decode cel").pixels.len(), LIMITS.pixels + 1, "only the first excess pixel is retained");
+    }
+
+    #[test]
+    fn req_006_the_size_check_agrees_with_the_written_bytes_around_the_limit() {
+        let names = ["Star", "\"\\\u{1}\n\0\u{7f}", "星と\u{2028}", "🌟é"];
+        let mut project = Project::new(&names.concat(), 5, 3, &[[0; 4], [255; 4]]).expect("a project");
+        for number in 2..=LIMITS.layers {
+            let (mut layer, cel) = Layer::blank(number, project.pixel_count());
+            layer.name = names[number % names.len()].into();
+            layer.locked = number % 3 == 0;
+            project.insert(number - 1, (layer, cel));
+        }
+        let room = LIMITS.json_bytes - project.to_json().expect("measure").len();
+        let id = project.id.0.clone();
+        for (filler, expected) in [(room - 1, Ok(LIMITS.json_bytes - 1)), (room, Ok(LIMITS.json_bytes)), (room + 1, Err(EditorError::ResourceLimit))] {
+            project.id.0 = format!("{id}{}", "x".repeat(filler));
+            let before = project.clone();
+            assert_eq!(project.to_json().map(|json| json.len()), expected, "the written bytes");
+            assert_eq!(project.check_json_size(), expected.map(|_| ()), "the check without writing pixels");
+            assert_eq!(project, before, "checking leaves the project as it was");
+        }
     }
 }

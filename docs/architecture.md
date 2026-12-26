@@ -71,7 +71,7 @@ Viteの `base` は `./` とし、静的配信のサブパスからJS・CSS・Was
 
 ## P3の実装方針（未実装）
 
-操作の型、revisionの照合、読み取り、パッチの適用、エラーのJSONは[core](editor-core.md#p3で作るもの)に置き、mcp・cli・wasmは受け渡しだけを担う。ツールの契約は[AI連携設計](ai-integration.md)に置く。
+操作の型、revisionの照合、パッチの適用（ここまで実装済み）、読み取り、エラーのJSONは[core](editor-core.md)に置き、mcp・cli・wasmは受け渡しだけを担う。ツールの契約は[AI連携設計](ai-integration.md)に置く。
 
 - 操作の型からMCPの引数の定義を作る `schemars` は、coreの任意のfeatureとし、mcpとテストだけで有効にする。wasmには入れない。
 - ページの読み取りツールの定義は、coreのJSONをWasmから渡す。試作では、Wasmのgzip後の増加が、JSONを渡す方式で約4 KB、`schemars` で作る方式で約37 KBだった（2026-12-26、元は約170 KB）。

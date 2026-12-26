@@ -318,5 +318,5 @@ fn req_031_undo_and_redo_keep_added_colors_available_while_pixels_reference_them
     assert_eq!(editor.project(), &added, "color is restored before the drawing");
     editor.redo().expect("draw");
     assert_eq!(editor.project(), &painted, "both edits restored");
-    assert_eq!(Project::from_json(&editor.project().to_json().expect("save")), Ok(painted), "the index survives a round trip");
+    assert_eq!(Project::from_json(editor.project().to_json().expect("save")), Ok(painted), "the index survives a round trip");
 }

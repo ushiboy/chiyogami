@@ -14,17 +14,20 @@ pub enum Region<'a> {
 }
 
 impl<'a> Region<'a> {
-    pub(super) fn check(self, project: &Project) -> Result<(), EditorError> {
+    pub(super) fn checked_pixel_visits(self, project: &Project) -> Result<usize, EditorError> {
+        let mut visits = 0;
         if let Some((rect, color)) = self.fill() {
-            rect.area(project)?;
+            visits = rect.area(project)?;
             palette_entry(project.colors(), color)?;
         }
         if let Some((_, block)) = self.placement() {
             for &color in &block.pixels {
                 palette_entry(project.colors(), color)?;
             }
+            let source_and_destination = 2 * block.pixels.len();
+            visits = source_and_destination;
         }
-        Ok(())
+        Ok(visits)
     }
 
     fn fill(self) -> Option<(Rect, u8)> {

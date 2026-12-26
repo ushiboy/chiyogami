@@ -64,7 +64,7 @@ fn a_new_schema_version_takes_precedence_over_unknown_fields() {
     let mut document = parse(documented_example());
     document["schema_version"] = json!(3);
     document["new_field"] = json!(true);
-    assert_eq!(Project::from_json(&document.to_string()), Err(EditorError::UnsupportedFormat), "v3 need not conform to v2");
+    assert_eq!(Project::from_json(document.to_string()), Err(EditorError::UnsupportedFormat), "v3 need not conform to v2");
 }
 
 #[test]
@@ -72,7 +72,7 @@ fn loading_json_rejects_unknown_fields_at_every_level() {
     for path in ["", "/palettes/0", "/images/0", "/images/0/layers/0", "/images/0/frames/0", "/images/0/frames/0/cels/0"] {
         let mut document = parse(documented_example());
         document.pointer_mut(path).expect("an object in the example")["unexpected"] = json!(0);
-        assert_eq!(Project::from_json(&document.to_string()), Err(EditorError::InvalidJson), "unexpected field at {path}");
+        assert_eq!(Project::from_json(document.to_string()), Err(EditorError::InvalidJson), "unexpected field at {path}");
     }
 }
 
@@ -99,7 +99,7 @@ fn loading_json_rejects_zero_or_oversized_image_dimensions() {
         ("/images/0/height", u32::MAX, EditorError::ResourceLimit),
         ("/images/0/width", 0, EditorError::InvalidDimensions),
     ] {
-        assert_eq!(Project::from_json(&modified(path, json!(dimension))), Err(expected), "invalid {path}");
+        assert_eq!(Project::from_json(modified(path, json!(dimension))), Err(expected), "invalid {path}");
     }
 }
 
@@ -128,7 +128,7 @@ fn req_006_loading_json_rejects_an_index_outside_the_image_palette() {
 #[test]
 fn loading_json_rejects_dangling_palette_and_layer_references() {
     for path in ["/images/0/palette_id", "/images/0/frames/0/cels/0/layer_id"] {
-        assert_eq!(Project::from_json(&modified(path, json!("missing"))), Err(EditorError::InvalidReference), "dangling {path}");
+        assert_eq!(Project::from_json(modified(path, json!("missing"))), Err(EditorError::InvalidReference), "dangling {path}");
     }
 }
 
@@ -145,7 +145,7 @@ fn oversized_json_is_rejected_before_parsing() {
 fn json_objects_cannot_be_replaced_by_positional_arrays() {
     let document = parse(documented_example());
     let array = json!([2, "project-1", "星", document["palettes"], document["images"]]);
-    assert_eq!(Project::from_json(&array.to_string()), Err(EditorError::InvalidJson), "project keys are mandatory");
+    assert_eq!(Project::from_json(array.to_string()), Err(EditorError::InvalidJson), "project keys are mandatory");
     let layer = modified("/images/0/layers/0", json!(["layer-1", "Layer 1", true, false]));
     assert_eq!(Project::from_json(&layer), Err(EditorError::InvalidJson), "nested objects also require keys");
 }
@@ -156,7 +156,7 @@ fn loading_json_rejects_duplicate_ids_and_missing_or_extra_objects() {
     for path in ["/palettes", "/images", "/images/0/layers", "/images/0/frames", "/images/0/frames/0/cels"] {
         let entry = &document.pointer(path).expect("a collection")[0];
         for invalid in [json!([]), json!([entry, entry])] {
-            assert_eq!(Project::from_json(&modified(path, invalid)), Err(EditorError::InvalidJson), "{path} requires exactly one entry");
+            assert_eq!(Project::from_json(modified(path, invalid)), Err(EditorError::InvalidJson), "{path} requires exactly one entry");
         }
     }
 }
@@ -229,7 +229,7 @@ fn req_027_project_and_layer_names_hold_300_utf8_bytes_and_one_more_is_refused_e
         assert_eq!(editor.apply(Edit::Layer(0, LayerEdit::Rename(&long))), Err(EditorError::NameTooLong), "renaming");
         assert_eq!(editor.change_set(), before, "a refused name is not an edit");
         for path in ["/name", "/images/0/layers/0/name"] {
-            assert_eq!(Project::from_json(&modified(path, json!(long))), Err(EditorError::NameTooLong), "loading {path}");
+            assert_eq!(Project::from_json(modified(path, json!(long))), Err(EditorError::NameTooLong), "loading {path}");
         }
     }
     assert!(EditorError::NameTooLong.to_string().contains("name is too long"), "the user learns which input to shorten");
@@ -270,7 +270,7 @@ fn req_010_pairs_each_layer_with_its_cel_by_id_instead_of_array_position() {
     cels.push(json!({"layer_id":"sky","pixels":"010101010101"}));
     let expected = doc.clone();
     doc["images"][0]["frames"][0]["cels"].as_array_mut().expect("cels").reverse();
-    let project = Project::from_json(&doc.to_string()).expect("out-of-order cels");
+    let project = Project::from_json(doc.to_string()).expect("out-of-order cels");
     assert_eq!(parse(&project.to_json().expect("save")), expected, "cel order follows layers");
     for (path, value, error) in [
         ("/images/0/layers/1/id", json!("layer-1"), EditorError::InvalidJson),
@@ -281,14 +281,14 @@ fn req_010_pairs_each_layer_with_its_cel_by_id_instead_of_array_position() {
     ] {
         let mut invalid = doc.clone();
         *invalid.pointer_mut(path).expect("existing field") = value;
-        assert_eq!(Project::from_json(&invalid.to_string()), Err(error), "bad {path}");
+        assert_eq!(Project::from_json(invalid.to_string()), Err(error), "bad {path}");
     }
     for path in ["/images/0/layers", "/images/0/frames/0/cels"] {
         let mut invalid = doc.clone();
         invalid.pointer_mut(path).expect("array").as_array_mut().expect("list").pop();
-        assert_eq!(Project::from_json(&invalid.to_string()), Err(EditorError::InvalidJson), "unpaired {path}");
+        assert_eq!(Project::from_json(invalid.to_string()), Err(EditorError::InvalidJson), "unpaired {path}");
         *invalid.pointer_mut(path).expect("array") = json!(vec![doc.pointer(path).expect("list")[0].clone(); 17]);
-        assert_eq!(Project::from_json(&invalid.to_string()), Err(EditorError::ResourceLimit), "too many {path}");
+        assert_eq!(Project::from_json(invalid.to_string()), Err(EditorError::ResourceLimit), "too many {path}");
     }
 }
 
@@ -301,10 +301,30 @@ fn req_010_reserves_only_exact_generated_ids_and_keeps_them_reserved_after_delet
     assert_eq!(saved["images"][0]["layers"][1]["id"], "layer-1", "a different string does not reserve layer-1");
     saved["images"][0]["layers"][1]["id"] = json!("layer-2");
     saved["images"][0]["frames"][0]["cels"][1]["layer_id"] = json!("layer-2");
-    let mut editor = Editor::new(Project::from_json(&saved.to_string()).expect("load reserved ID"));
+    let mut editor = Editor::new(Project::from_json(saved.to_string()).expect("load reserved ID"));
     editor.apply(Edit::Layer(1, LayerEdit::Delete)).expect("delete reserved ID");
     for _ in 0..2 {
         editor.apply(Edit::Layer(0, LayerEdit::AddAbove)).expect("add");
     }
     assert_eq!(parse(&editor.project().to_json().expect("save"))["images"][0]["layers"][1]["id"], "layer-3", "deleted ID stays reserved");
+}
+
+#[test]
+fn req_006_json_bytes_are_checked_for_size_then_utf8_then_version() {
+    let old = modified("/schema_version", json!(1));
+    let broken = [old.as_bytes(), b"\xFF"].concat();
+    let unread = documented_example().replacen("\"schema_version\": 2,", "\"schema_version\": 1, \"note\": \"?\",", 1).into_bytes();
+    let unread: Vec<u8> = unread.into_iter().map(|byte| if byte == b'?' { 0xFF } else { byte }).collect();
+    let oversized = [broken.as_slice(), &vec![b' '; 16 * 1024 * 1024]].concat();
+    for (bytes, error) in [
+        (old.as_bytes(), EditorError::UnsupportedFormat),
+        (broken.as_slice(), EditorError::InvalidJson),
+        (unread.as_slice(), EditorError::InvalidJson),
+        (oversized.as_slice(), EditorError::ResourceLimit),
+        (b"\xEF\xBB\xBF{}".as_slice(), EditorError::InvalidJson),
+        (b"".as_slice(), EditorError::InvalidJson),
+    ] {
+        assert_eq!(Project::from_json(bytes), Err(error), "{} bytes", bytes.len());
+    }
+    assert!(Project::from_json(documented_example().as_bytes()).is_ok(), "valid bytes load");
 }

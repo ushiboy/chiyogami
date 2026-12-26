@@ -43,7 +43,7 @@ enum PixelEdit<'a> {
 }
 
 impl PixelEdit<'_> {
-    fn check(self, project: &Project) -> Result<(), EditorError> {
+    fn checked_pixel_visits(self, project: &Project) -> Result<usize, EditorError> {
         match self {
             Self::Draw(commands) => {
                 if commands.len() > LIMITS.batch_commands {
@@ -54,9 +54,9 @@ impl PixelEdit<'_> {
                     let visits = command.checked_pixel_visits(project)?;
                     remaining = remaining_visits(remaining, visits)?;
                 }
-                Ok(())
+                Ok(LIMITS.batch_pixel_visits - remaining)
             }
-            Self::Region(region) => region.check(project),
+            Self::Region(region) => region.checked_pixel_visits(project),
         }
     }
 }
@@ -128,6 +128,7 @@ pub struct Editor {
     history: History,
     preview: Option<Preview>,
     dirty: Option<Rect>,
+    pub(crate) pixel_visits: usize,
 }
 
 impl Editor {
@@ -139,11 +140,15 @@ impl Editor {
     /// `session` must be a fresh random number for each project created or opened, so that tokens of different sessions differ.
     pub fn with_session(project: Project, session: u32) -> Self {
         let reserved = project.layers().iter().filter_map(|l| l.id.number()).collect();
-        Self { dirty: None, preview: None, reserved, next: 1, project, session, revision: 0, history: History::new(LIMITS.history_bytes) }
+        Self { pixel_visits: 0, dirty: None, preview: None, reserved, next: 1, project, session, revision: 0, history: History::new(LIMITS.history_bytes) }
     }
 
     pub const fn project(&self) -> &Project {
         &self.project
+    }
+
+    pub(crate) fn into_project(self) -> Project {
+        self.project
     }
 
     pub const fn revision(&self) -> u64 {
@@ -308,7 +313,7 @@ impl Editor {
         if !layer.visible {
             return Err(EditorError::LayerHidden);
         }
-        edit.check(&self.project)?;
+        self.pixel_visits = self.pixel_visits.saturating_add(edit.checked_pixel_visits(&self.project)?);
         let count = self.project.pixel_count();
         let touched = vec![0; count.div_ceil(PIXELS_PER_WORD)];
         let mut batch = Batch { index, project: &mut self.project, touched, changes: Vec::new() };
@@ -571,7 +576,7 @@ mod tests {
     fn editor_with_json_room(bytes: usize, colors: &[[u8; 4]]) -> Editor {
         let small = Project::new("Star", 1, 1, colors).expect("a small project").to_json().expect("measure");
         let filler = "x".repeat(16 * 1024 * 1024 - bytes - small.len());
-        Editor::new(Project::from_json(&small.replacen("project-1", &format!("project-1{filler}"), 1)).expect("IDs are arbitrary strings"))
+        Editor::new(Project::from_json(small.replacen("project-1", &format!("project-1{filler}"), 1)).expect("IDs are arbitrary strings"))
     }
 
     pub(super) fn assert_rejected(editor: &mut Editor, edit: Edit<'_>, error: EditorError) {
@@ -829,7 +834,7 @@ mod tests {
         e.apply(Edit::Layer(0, LayerEdit::Delete)).expect("remove");
         e.undo().expect("restore at limit");
         assert_eq!(e.project.layers().len(), 16, "inclusive limit");
-        assert_eq!(Project::from_json(&e.project.to_json().expect("save sixteen layers")), Ok(e.project.clone()), "the maximum layer count reloads");
+        assert_eq!(Project::from_json(e.project.to_json().expect("save sixteen layers")), Ok(e.project.clone()), "the maximum layer count reloads");
         assert_rejected(&mut e, Edit::Layer(0, LayerEdit::AddAbove), EditorError::ResourceLimit);
     }
 

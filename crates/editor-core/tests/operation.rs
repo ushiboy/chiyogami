@@ -9,7 +9,7 @@ fn editor(width: u32, height: u32) -> Editor {
 }
 
 fn apply(editor: &mut Editor, json: &str) -> Result<ChangeSet, EditorError> {
-    serde_json::from_str::<Operation>(json).expect("a well-formed operation").apply(editor)
+    serde_json::from_str::<Operation>(json).expect("a well-formed operation").apply(editor).map_err(|rejection| rejection.error)
 }
 
 fn pixels(editor: &Editor) -> &[u8] {
@@ -256,4 +256,14 @@ fn req_028_a_refused_operation_leaves_the_project_history_and_revision_as_they_w
     }
     editor.redo().expect("the redo survives");
     assert_eq!(pixels(&editor), [1, 1], "the redo restores the fill");
+}
+
+#[test]
+fn req_012_an_unknown_layer_id_is_named_in_the_message() {
+    for operation in [r#""op":"add_layer","above":"sky""#, r#""op":"flood_fill","layer":"sky","at":[0,0],"color":1"#] {
+        let operation = serde_json::from_str::<Operation>(&format!("{{{operation}}}")).expect("a well-formed operation");
+        let rejection = operation.apply(&mut editor(1, 1)).expect_err("there is no such layer");
+        assert_eq!((rejection.operation, rejection.error), (None, EditorError::InvalidReference), "a single operation has no number");
+        assert_eq!(rejection.message, r#"no layer has the ID "sky"; use an ID from the project's layer list"#, "the caller learns which argument to fix");
+    }
 }
