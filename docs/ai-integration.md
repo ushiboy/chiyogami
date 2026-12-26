@@ -1,18 +1,20 @@
 # AI連携設計
 
-「P3で作る」と書いた章は設計で、coreにある操作の型 `Operation`、revisionの照合、読み取り3つを除いてまだ実装していない。CLIは実装済み。受入条件と上限の値は[要件](requirements.md#p3の受入条件と上限)に、選んだ理由は[決定事項](decisions.md#p3の決定事項未実装)にある。
+「P3で作る」と書いた章には、まだ実装していないものがある。実装済みなのは、CLIと、MCPの独立編集のうち作成・読み取り・編集・Undo・Redo。作品を開く・保存するツールと `--dir`、ページの読み取り、接続中の拒否はまだない。受入条件と上限の値は[要件](requirements.md#p3の受入条件と上限)に、選んだ理由は[決定事項](decisions.md#p3の決定事項未実装)にある。
 
 ## 2つの編集モード
 
-独立編集（CLIは実装済み、MCPはP3で作る）：chiyogami-mcp（stdio）またはCLIがローカルの作品を開き、Rustコアで操作し、明示保存する。ブラウザとはファイルで受け渡す。
+独立編集（CLIは実装済み、MCPは開く・保存を除いて実装済み）：chiyogami-mcp（stdio）またはCLIがローカルの作品を開き、Rustコアで操作し、明示保存する。ブラウザとはファイルで受け渡す。
 
 ページとの接続：WebMCPまたはchiyogami-mcpのブリッジで、ブラウザが開いている作品を扱う。P3では読み取りだけを作り、外部からの編集を画面に反映する共同編集はP5で作る。外部AIがWebMCPに直接対応することは前提にしない。
 
-## 現在の実装（P0の検証用）
+## P0の検証用ツール
 
-`preview_cel`（width, pixels, palette → RGBA PNG）だけを、MCPとWebMCPの両方に同じ名前・同じPNGで公開している。作品には触れない。MCPは画像コンテンツ（base64のPNG、`image/png`）で返す。WebMCPはそれと同じ形のオブジェクト `{ type: "image", mimeType: "image/png", data }` を返し、ブラウザがJSON文字列にする。WebMCPの幅は、wasmへ渡すと2^32で折り返されるため、渡す前に1〜2^32−1の整数かを確かめる。P3で `preview_image` に置き換えて削除する。
+`preview_cel`（width, pixels, palette → RGBA PNG）を、MCPとWebMCPの両方に同じ名前・同じPNGで公開している。作品には触れない。MCPは画像コンテンツ（base64のPNG、`image/png`）で返す。WebMCPはそれと同じ形のオブジェクト `{ type: "image", mimeType: "image/png", data }` を返し、ブラウザがJSON文字列にする。WebMCPの幅は、wasmへ渡すと2^32で折り返されるため、渡す前に1〜2^32−1の整数かを確かめる。ページで `preview_image` を使えるようにするときに削除する。引数の誤りと描けない内容は、ほかのツールと違いJSONではなく文だけのエラーで返す。
 
 ## ツール（P3で作る）
+
+`open_project` と `save_project` を除いて、chiyogami-mcpに実装済み。
 
 | ツール | 引数（`?` は省略可） | readOnly | destructive |
 |---|---|---|---|
@@ -37,13 +39,13 @@
 
 - `set_pixels` から `redo` までと `save_project` は、ほかに `expected_revision` を必須とする。
 - openWorldHintはすべてfalse。編集のdestructiveがfalseなのは、Undoで戻せるため。
-- 知らない引数は無視せず拒否する。
+- 知らない引数は無視せず拒否する。引数の誤りは、作品を開いていなくても先に `InvalidInput` を返す。
 - マップやフレームのツールはP4で決める。
 
 ### 引数の形
 
 - 層はID（`layer-1` など）で指定する。順序が変わっても対象がずれない。
-- 点は `[x, y]`、色は[ファイル](file-format.md)と同じ `#RRGGBBAA`、描画色はパレット番号とする。
+- 点は `[x, y]` で、左上の画素を `[0, 0]` とし、xは右、yは下へ増える。色は[ファイル](file-format.md)と同じ `#RRGGBBAA`、描画色はパレット番号とする。
 - `rows` は1行を1つの文字列とし、1画素を16進2桁の番号で表す。`00` は消去、`..` はその画素を変えない。行の長さはすべて同じにする。`get_pixels` も同じ形で返す（`..` は使わない）。
 - `draw_rectangle` は外周だけを描き、`filled: true` で中も塗る。0番なら消去になる。
 - `copy_region` は同じ層の中で複製し、0番は配置先を残す。`transform` は `flip_x`、`flip_y`、`rotate_right` のどれか。`erase_source: true` で移動になり、`to` を元の左上にするとその場で反転・回転する。
@@ -52,7 +54,7 @@
 
 ### 操作の定義は1つ
 
-`set_pixels` から `add_color` までの10種類は、coreの1つの型 [`Operation`](editor-core.md#jsonの操作req-012015)（実装済み）で定義する。MCPのツールの名前・説明・引数の定義はこの型から生成し、共通の `expected_revision` だけを足す。CLIのパッチと、形が未決のバッチも同じ型を読む。
+`set_pixels` から `add_color` までの10種類は、coreの1つの型 [`Operation`](editor-core.md#jsonの操作req-012015)（実装済み）で定義する。MCPのツールの名前・説明・引数の定義は、この型と型に付けた英語の説明から起動時に生成し、共通の `expected_revision` と、1回が1つのUndoになることの説明だけを足す。最も大きい定義は `copy_region` の約1.9 KBで、Codex CLIが削る5,000バイトに届かない（2026-12-26）。CLIのパッチと、形が未決のバッチも同じ型を読む。
 
 読み取り3つの名前・説明・引数の定義は、coreの1つのJSON（`crates/editor-core/src/read_tools.json`、実装済み）とする。MCPはそのまま使い、ページはWasmから受け取るため、TypeScriptに同じ定義を書かない。引数を解釈する型 [`Read`](editor-core.md#作品の読み取りreq-016) とJSONが一致することはcoreのテストで確かめる。
 
@@ -64,16 +66,16 @@
 
 ### revision
 
-revisionは `7f3a91c2-12` のような1つの文字列とし、作品を作成・開くたびに変わる32ビットの乱数と、[編集セッションの番号](editor-core.md#バッチと履歴)をつなぐ。乱数はMCPサーバーとページが作り、照合は[core](editor-core.md#revisionの照合req-028)が行う（実装済み）。一致しなければ何も変えず、今の値を添えて `RevisionConflict` を返す。同じrevisionで編集を2つ送ると、先に届いた方だけが成功する。
+revisionは `7f3a91c2-12` のような1つの文字列とし、作品を作成・開くたびに変わる32ビットの乱数と、[編集セッションの番号](editor-core.md#バッチと履歴)をつなぐ。乱数はMCPサーバー（実装済み）とページが作り、照合は[core](editor-core.md#revisionの照合req-028)が行う（実装済み）。一致しなければ何も変えず、今の値を添えて `RevisionConflict` を返す。同じrevisionで編集を2つ送ると、先に届いた方だけが成功する。
 
 ### 結果とエラー
 
 | ツール | 成功の結果 |
 |---|---|
-| `get_project`、`create_project`、`open_project` | revision、保存先と未保存の有無、名前、寸法、パレット、下から順の層、次の層ID、Undo・Redoの可否 |
+| `get_project`、`create_project`、`open_project` | revision、保存先（ファイルのツールと一緒に作る）、未保存の有無 `unsaved_changes`、名前、寸法、パレット、下から順の層、次の層ID、Undo・Redoの可否 |
 | `get_pixels` | revisionと `rows` |
 | `preview_image` | PNG画像と、revision・範囲・倍率 |
-| 編集、`undo`、`redo` | revisionとUndo・Redoの可否。`add_layer` は新しい層のID、`add_color` は新しい番号も返す |
+| 編集、`undo`、`redo` | revisionとUndo・Redoの可否。`add_layer` は新しい層のID `layer_id`、`add_color` は新しい番号 `color_index` も返す |
 | `save_project` | revisionと保存先 |
 
 保存先と未保存の有無は、ファイルを扱うMCPが足す。ページにはファイルがないため足さない。残りはcoreが返す。
@@ -86,7 +88,7 @@ revisionは `7f3a91c2-12` のような1つの文字列とし、作品を作成�
 {"error":"LayerLocked","message":"the layer is locked","revision":"7f3a91c2-4"}
 ```
 
-`error` は種別、`message` は理由と次にすること、`revision` は作品が開いているときの今の値。種別は[coreのもの](editor-core.md#エラー)に、次の表のものを加える。`FileAccess` と `FileExists` は `editor-files` にあり、CLIが使っている。残りはMCPと一緒に作る。
+`error` は種別、`message` は理由と次にすること、`revision` は作品が開いているときの今の値。種別は[coreのもの](editor-core.md#エラー)に、次の表のものを加える。`FileAccess` と `FileExists` は `editor-files` にあり、CLIが使っている。`NoProject` と `UnsavedChanges` はchiyogami-mcpにある。`PageConnected` と `FileChanged` はまだない。
 
 | 種別 | 返す条件 |
 |---|---|
@@ -100,7 +102,7 @@ MCPは `isError: true` で返し、知らないツール名だけをJSON-RPCの�
 
 ### 作品とファイル
 
-同時に開く作品は1つ。最後の保存または開いた時から編集していれば未保存とみなし、`create_project` と `open_project` を拒否する。`discard_changes: true` で捨てる。開くことに失敗したら今の作品を残す。複数の案は、別の名前で保存してファイルに分ける。作品を選ぶ引数は設けず、必要になったら省略可能な引数として足す。
+同時に開く作品は1つ。最後の保存または開いた時から編集していれば未保存とみなし（Undoで元に戻しても未保存のまま）、`create_project` と `open_project` を拒否する。`discard_changes: true` で捨てる。開くことに失敗したら今の作品を残す。複数の案は、別の名前で保存してファイルに分ける。作品を選ぶ引数は設けず、必要になったら省略可能な引数として足す。
 
 開く・保存する場所は、`chiyogami-mcp --dir <ディレクトリ>` で1つだけ許可する。指定がなければ開く・保存を拒否し、作成・編集・プレビューだけを使える。保存の規則は[ファイル形式](file-format.md#mcpとcliの保存)に置く。
 
@@ -124,6 +126,8 @@ MCPは `isError: true` で返し、知らないツール名だけをJSON-RPCの�
 
 ブリッジはchiyogami-mcpに内蔵する。`connect_browser` が返す接続コード（`ポート-トークン`）を人がページの接続欄に貼ると、ページが `ws://127.0.0.1:ポート/トークン` へ接続する。ページがつながっている間は `connect_browser` 以外の呼び出しを同じ名前のままページへ転送し、つながっていなければchiyogami-mcpの中で実行する。ツール一覧の変更通知に応じないクライアント（Codex CLI）があるため、接続によって一覧を変えない。ページはWebMCPと同じツール一覧（`apps/web/src/webmcp/tools.ts` の `EDITOR_TOOLS`）で実行し、MCPの内容の形の結果（画像を含む）はそのまま返す。接続コードはタブのsessionStorageに置き、再読み込み後につなぎ直す。chiyogami-mcpが終わるとコードは使えなくなる。
 
+今のページは `preview_cel` しか持たないため、接続中はほかのツールがページのエラーになり、作品の作成・編集は切断してから行う。
+
 P3では、接続中はreadOnlyがtrueのツールだけをページで実行する。ほかは `connect_browser` を除いて `PageConnected` で拒否し、切断すれば続けられることを伝える。切断はページのボタンで人が行い、切断用のツールは設けない。ページを閉じたときも切れる。判断にはreadOnlyの値だけを使い、ツール名の一覧を別に持たない。chiyogami-mcpが開いている作品は接続中も保ち、切断後にそのまま使える。
 
 ### WebMCP（読み取りはP3で作る）
@@ -146,9 +150,9 @@ WebMCPが使えなくても、画面の編集と独立編集は動く。
 
 ## 安全性
 
-実装済み：接続コードを貼る操作（接続許可）、chiyogami-mcpの起動ごとのトークン、127.0.0.1での待ち受け、Origin検証（ループバックのhttpと `--allow-origin` で渡したもの）、ページの切断ボタン。
+実装済み：接続コードを貼る操作（接続許可）、chiyogami-mcpの起動ごとのトークン、127.0.0.1での待ち受け、Origin検証（ループバックのhttpと `--allow-origin` で渡したもの）、ページの切断ボタン、MCPの編集での[操作の上限](requirements.md#p3の受入条件と上限)とrevisionの照合。
 
-P3で作る：[操作の上限](requirements.md#p3の受入条件と上限)、revisionの照合、`--dir` によるファイルの制限、明示指定のない上書きの拒否。任意のコードを実行するツールは公開しない。
+P3で作る：保存でのrevisionの照合、`--dir` によるファイルの制限、明示指定のない上書きの拒否。任意のコードを実行するツールは公開しない。
 
 ## CLI（REQ-015）
 

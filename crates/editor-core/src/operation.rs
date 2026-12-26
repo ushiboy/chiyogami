@@ -13,64 +13,110 @@ use crate::{
 
 /// One edit received as JSON. Applying it makes at most one undo step.
 /// A `None` in `rows`, written as `..`, leaves the pixel as it is.
+/// AI agents read the documentation of the variants and fields as the description of each tool.
 #[derive(Debug, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Operation {
+    /// Write a block of pixels on one layer, up to 10000 pixels (100x100) in one call. Best for anything detailed.
     SetPixels {
+        /// Layer ID from get_project, such as layer-1
         layer: LayerId,
+        /// Left edge of the block; 0 is the leftmost column
         x: u32,
+        /// Top edge of the block; 0 is the top row
         y: u32,
+        /// One string per row, top to bottom, all of the same length. Each pixel is two hex digits of its palette index: 00 erases to transparent, and .. keeps the pixel as it is
         #[serde(deserialize_with = "rows")]
+        #[cfg_attr(feature = "schemars", schemars(with = "Vec<String>"))]
         rows: Vec<Vec<Option<u8>>>,
     },
+    /// Draw a line one pixel wide, both ends included. Equal ends draw a single pixel.
     DrawLine {
+        /// Layer ID from get_project, such as layer-1
         layer: LayerId,
+        /// One end as [x, y]; [0, 0] is the top-left pixel
         from: [u32; 2],
+        /// The other end as [x, y]
         to: [u32; 2],
+        /// Palette index; 0 erases to transparent
         color: u8,
     },
+    /// Draw a rectangle, both corners included: its outline one pixel wide, or the whole area when filled.
     DrawRectangle {
+        /// Layer ID from get_project, such as layer-1
         layer: LayerId,
+        /// One corner as [x, y]; [0, 0] is the top-left pixel
         from: [u32; 2],
+        /// The opposite corner as [x, y]
         to: [u32; 2],
+        /// Palette index; 0 erases to transparent
         color: u8,
+        /// true fills the inside too; only the outline if omitted
         #[serde(default)]
         filled: bool,
     },
+    /// Recolor the pixel at a point and all pixels of the same index joined to it up, down, left or right. Only this layer is looked at.
     FloodFill {
+        /// Layer ID from get_project, such as layer-1
         layer: LayerId,
+        /// Starting point as [x, y]; [0, 0] is the top-left pixel
         at: [u32; 2],
+        /// Palette index; 0 erases to transparent
         color: u8,
     },
+    /// Copy an area to another place on the same layer, flipped or rotated if wanted. Transparent source pixels leave the destination as it is, and parts outside the image are cut off. With erase_source it becomes a move, and with `to` at the source's own top-left corner it flips or rotates in place.
     CopyRegion {
+        /// Layer ID from get_project, such as layer-1
         layer: LayerId,
+        /// Left edge of the source; 0 is the leftmost column
         x: u32,
+        /// Top edge of the source; 0 is the top row
         y: u32,
+        /// Width of the source in pixels
         width: u32,
+        /// Height of the source in pixels
         height: u32,
+        /// Top-left corner of the result as [x, y]; may be negative
         to: [i32; 2],
+        /// flip_x mirrors left and right, flip_y mirrors top and bottom, rotate_right turns a quarter clockwise and swaps width and height
         transform: Option<Transform>,
+        /// true clears the source first; it stays if omitted
         #[serde(default)]
         erase_source: bool,
     },
+    /// Add an empty, visible layer directly above another one.
     AddLayer {
+        /// ID of the layer below the new one
         above: LayerId,
     },
+    /// Delete a layer with its pixels. A locked layer and the last layer cannot be deleted.
     DeleteLayer {
+        /// Layer ID from get_project, such as layer-1
         layer: LayerId,
     },
+    /// Change one property of a layer: name, visible, locked or position. Hidden and locked layers refuse drawing. Changing visible, or locked, of the same layer several times in a row makes a single undo step.
     UpdateLayer {
+        /// Layer ID from get_project, such as layer-1
         layer: LayerId,
+        /// Exactly one property with its new value, such as {"visible": false}
         #[serde(deserialize_with = "one_property")]
         change: LayerProperty,
     },
+    /// Change an existing palette color, and with it every pixel of that index. Index 0 is always transparent and cannot be changed.
     SetColor {
+        /// Palette index, 1 or more
         index: u8,
+        /// The new color as #RRGGBBAA
         #[serde(deserialize_with = "colors::deserialize_one")]
+        #[cfg_attr(feature = "schemars", schemars(with = "String"))]
         rgba: [u8; 4],
     },
+    /// Add a color to the end of the palette, which holds up to 256 colors.
     AddColor {
+        /// The color as #RRGGBBAA
         #[serde(deserialize_with = "colors::deserialize_one")]
+        #[cfg_attr(feature = "schemars", schemars(with = "String"))]
         rgba: [u8; 4],
     },
 }
@@ -122,7 +168,15 @@ impl Operation {
             Self::SetColor { index, rgba } => Edit::SetColor(index, rgba),
             Self::AddColor { rgba } => Edit::AppendColor(rgba),
         };
-        Ok(editor.apply(edit)?)
+        let top = project.layers().len() - 1;
+        let position_hint = match edit {
+            Edit::Layer(_, LayerEdit::Reorder(to)) => Some(format!("position {to} is out of range; use 0 (bottom) to {top} (top)")),
+            _ => None,
+        };
+        editor.apply(edit).map_err(|error| match position_hint {
+            Some(message) if error == EditorError::InvalidReference => Rejection { message, ..error.into() },
+            _ => error.into(),
+        })
     }
 }
 
@@ -130,7 +184,7 @@ impl Project {
     /// Applies `{"operations": [...]}` in order, all or nothing.
     pub fn apply_patch(self, json: impl AsRef<[u8]>) -> Result<Self, Rejection> {
         Self::check_json_size_bytes(json.as_ref().len())?;
-        let Object(Patch { operations }) = serde_json::from_slice(json.as_ref()).map_err(Rejection::invalid_input)?;
+        let Object(Patch { operations }) = serde_json::from_slice(json.as_ref())?;
         if operations.len() > LIMITS.batch_commands {
             return Err(EditorError::ResourceLimit.into());
         }
@@ -158,15 +212,15 @@ pub struct Rejection {
     pub operation: Option<usize>,
 }
 
-impl Rejection {
-    fn invalid_input(error: serde_json::Error) -> Self {
-        Self { message: error.to_string(), ..EditorError::InvalidInput.into() }
-    }
-}
-
 impl From<EditorError> for Rejection {
     fn from(error: EditorError) -> Self {
         Self { operation: None, error, message: error.to_string() }
+    }
+}
+
+impl From<serde_json::Error> for Rejection {
+    fn from(error: serde_json::Error) -> Self {
+        Self { message: error.to_string(), ..EditorError::InvalidInput.into() }
     }
 }
 
@@ -177,13 +231,17 @@ struct Patch<'a> {
     operations: Vec<&'a RawValue>,
 }
 
-/// `Position` is the final place counted from zero at the bottom.
 #[derive(Debug, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
 pub enum LayerProperty {
+    /// New name, up to 300 bytes
     Name(String),
+    /// false hides the layer from previews and exports
     Visible(bool),
+    /// true protects the layer from drawing and deletion
     Locked(bool),
+    /// Final place in the stack, counted from 0 at the bottom
     Position(usize),
 }
 
@@ -199,7 +257,7 @@ impl LayerProperty {
 }
 
 fn apply_json(operation: &RawValue, editor: &mut Editor) -> Result<(), Rejection> {
-    let Object(operation) = serde_json::from_str::<Object<Operation>>(operation.get()).map_err(Rejection::invalid_input)?;
+    let Object(operation) = serde_json::from_str::<Object<Operation>>(operation.get())?;
     operation.apply(editor)?;
     if editor.pixel_visits > LIMITS.batch_pixel_visits {
         return Err(EditorError::ResourceLimit.into());

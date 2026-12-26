@@ -77,6 +77,6 @@ Viteの `base` は `./` とし、静的配信のサブパスからJS・CSS・Was
 
 操作の型、revisionの照合、パッチの適用、読み取り、エラーのJSONは[core](editor-core.md)に置き（実装済み）、mcp・cli・wasmは受け渡しだけを担う。ツールの契約は[AI連携設計](ai-integration.md)に置く。
 
-- 操作の型からMCPの引数の定義を作る `schemars` 1.2.3は、coreの任意のfeatureとし、mcpとテストだけで有効にする。wasmには入れない。読み取りの引数の型とテストは実装済みで、操作の型には、mcpで使うときに付ける。
+- 操作の型からMCPの引数の定義を作る `schemars` 1.2.3は、coreの任意のfeatureとし、mcpとテストだけで有効にする。wasmには入れない。mcpは、作成・Undoなど自分のツールの引数の定義も同じ方法で作る（実装済み）。
 - ページの読み取りツールの定義は、[coreのJSON](editor-core.md#作品の読み取りreq-016)（実装済み）をWasmから渡す。試作では、Wasmのgzip後の増加が、JSONを渡す方式で約4 KB、`schemars` で作る方式で約37 KBだった（2026-12-26、元は約170 KB）。
 - 読み取りツールは、`App` が持つ今の `WasmEditor` を呼び出し時に参照する。登録は作品の切替をまたいで維持し、解放済みのエディタを使わない。

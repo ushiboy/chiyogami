@@ -9,7 +9,7 @@ mod summary;
 
 pub use codec::{PngPalette, cel_to_png};
 pub use command::{Block, ChangeSet, Command, Edit, Editor, LayerEdit, Rect, Region, Tool, Transform};
-pub use model::{EditorError, Layer, LayerId, Project};
+pub use model::{EditorError, Layer, LayerId, Project, json::colors::deserialize as deserialize_colors};
 pub use operation::{LayerProperty, Operation, Rejection};
 pub use read::{READ_TOOLS, Read, Reading};
-pub use summary::ProjectSummary;
+pub use summary::{EditorState, ProjectSummary};

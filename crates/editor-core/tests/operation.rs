@@ -267,3 +267,18 @@ fn req_012_an_unknown_layer_id_is_named_in_the_message() {
         assert_eq!(rejection.message, r#"no layer has the ID "sky"; use an ID from the project's layer list"#, "the caller learns which argument to fix");
     }
 }
+
+#[test]
+fn req_012_a_layer_position_out_of_range_is_refused_with_the_usable_range() {
+    let move_to = |editor: &mut Editor, position: usize| {
+        let text = format!(r#"{{"op":"update_layer","layer":"layer-1","change":{{"position":{position}}}}}"#);
+        let operation = serde_json::from_str::<Operation>(&text).expect("a well-formed operation");
+        operation.apply(editor).map(|_| ()).map_err(|rejection| (rejection.error, rejection.message))
+    };
+    let refused = |text: &str| Err((EditorError::InvalidReference, text.to_owned()));
+    let mut editor = editor(1, 1);
+    assert_eq!(move_to(&mut editor, 1), refused("position 1 is out of range; use 0 (bottom) to 0 (top)"), "one layer");
+    apply(&mut editor, r#"{"op":"add_layer","above":"layer-1"}"#).expect("a second layer");
+    assert_eq!(move_to(&mut editor, 2), refused("position 2 is out of range; use 0 (bottom) to 1 (top)"), "one past the top");
+    assert_eq!(move_to(&mut editor, 1), Ok(()), "the top itself");
+}

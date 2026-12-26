@@ -3,7 +3,7 @@ use std::num::NonZeroU32;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Editor, EditorError, LayerId, ProjectSummary, Rect, Rejection,
+    Editor, EditorError, EditorState, LayerId, ProjectSummary, Rect, Rejection,
     model::{LIMITS, json::pixels::hex},
 };
 
@@ -26,11 +26,10 @@ pub enum Read {
 #[serde(untagged)]
 pub enum Reading {
     Project {
-        revision: String,
+        #[serde(flatten)]
+        state: EditorState,
         #[serde(flatten)]
         summary: ProjectSummary,
-        can_undo: bool,
-        can_redo: bool,
     },
     Pixels {
         revision: String,
@@ -53,10 +52,7 @@ impl Editor {
         let project = self.project();
         let revision = self.revision_token();
         match read {
-            Read::GetProject {} => {
-                let state = self.change_set();
-                Ok(Reading::Project { revision, summary: self.summary(), can_undo: state.can_undo, can_redo: state.can_redo })
-            }
+            Read::GetProject {} => Ok(Reading::Project { state: self.state(), summary: self.summary() }),
             Read::GetPixels { layer, x, y, width, height } => {
                 let layer = project.pixels(project.layer_position(&layer)?).ok_or(EditorError::InvalidReference)?;
                 let rect = Rect { x, y, width: width.get(), height: height.get() };

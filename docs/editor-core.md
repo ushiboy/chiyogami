@@ -123,7 +123,9 @@ REQ-031では `Edit::SetColor(番号, RGBA)` で既存色を変更し、`Edit::A
 
 `Operation` は、JSONから読む編集1件の型で、[ツールの引数の形](ai-integration.md#引数の形)に従う。`op` で10種類を区別し、知らないキー、長さの違う行、2桁の16進数でも `..` でもない画素、`#RRGGBBAA` でない色、ちょうど1つでない `change` は、読み込みの時点でserdeのエラーになる。16進数の読み取りはJSON v2と共用する。
 
-`Operation::apply(&mut Editor)` は、層のIDを位置に直し、`Edit` 1件に変換して `Editor::apply` を1回だけ呼ぶ。編集の規則、検査、履歴は `Editor` だけが持つ。失敗は `Rejection` で返す。`error` は[種別](#エラー)、`message` は理由、`operation` はパッチの中の番号で、パッチでなければ `None`。serdeで[共通のエラーのJSON](ai-integration.md#結果とエラー)になり、`None` のキーは書かない。該当するIDの層がなければ `InvalidReference` とし、`message` に渡されたIDと、層の一覧のIDを使うことを書く。
+`Operation::apply(&mut Editor)` は、層のIDを位置に直し、`Edit` 1件に変換して `Editor::apply` を1回だけ呼ぶ。編集の規則、検査、履歴は `Editor` だけが持つ。失敗は `Rejection` で返す。`error` は[種別](#エラー)、`message` は理由、`operation` はパッチの中の番号で、パッチでなければ `None`。serdeで[共通のエラーのJSON](ai-integration.md#結果とエラー)になり、`None` のキーは書かない。該当するIDの層がなければ `InvalidReference` とし、`message` に渡されたIDと、層の一覧のIDを使うことを書く。`position` が範囲外なら、使える範囲を `message` に書く。
+
+型と項目に付けた説明は、MCPのツールの説明になる。引数の定義は、任意のfeature `schemars` で型から作る。このfeatureはmcpとテストだけで有効にし、Wasmには入れない。
 
 | 操作 | 変換先 |
 |---|---|
@@ -145,7 +147,7 @@ REQ-031では `Edit::SetColor(番号, RGBA)` で既存色を変更し、`Edit::A
 
 引数は適用の直前に読むので、前の操作の失敗が、後の操作の引数の誤りより先に返る。
 
-CLIの `apply` が使う。MCPからはまだ使っていない。
+CLIの `apply` が使う。MCPは操作を1件ずつ `Operation::apply` に渡す。
 
 ### 作品の要約（REQ-015）
 
@@ -157,13 +159,13 @@ CLIの `apply` が使う。MCPからはまだ使っていない。
 
 | ツール | 処理 |
 |---|---|
-| `get_project` | [作品の要約](#作品の要約req-015)に、revisionの文字列とUndo・Redoの可否を足す |
+| `get_project` | [作品の要約](#作品の要約req-015)に、revisionの文字列とUndo・Redoの可否（`Editor::state()` の `EditorState`。MCPの編集の結果も同じ）を足す |
 | `get_pixels` | 1行を1つの16進文字列にする。上限は1バッチのコマンド数と同じ値を使い、読んだ範囲を `set_pixels` でそのまま書き戻せる。ロック中・非表示の層も読める |
 | `preview_image` | 可視層の合成結果を拡大し、[市松模様](ai-integration.md#プレビュー)に重ねる。PNGは不透明な8ビットRGBA |
 
 どれも確定済みの画素だけを読み、仮表示は含めない。幅・高さ・倍率の0は引数の読み取りで拒否する。画像の外にかかる範囲は `OutsideImage`、上限を超える大きさは `ResourceLimit` で、`message` に上限と、読める大きさにする方法を書く。
 
-`READ_TOOLS` は3つのツールの名前、説明、引数の定義、注釈のJSON。引数の定義が `Read` と一致することは、任意のfeature `schemars` で型から作った定義と比べるテストで確かめる。このfeatureはテストだけで有効にしており、Wasmには入らない。
+`READ_TOOLS` は3つのツールの名前、説明、引数の定義、注釈のJSON。引数の定義が `Read` と一致することは、`schemars` で型から作った定義と比べるテストで確かめる。
 
 最大の画像のプレビューは、ノイズの7層でネイティブ約210 ms、Wasm約263 ms、何も描いていない1層でそれぞれ約30 ms、約47 ms（2026-12-26、1,024×1,024の1倍、9回の中央値、WasmはNode）。
 

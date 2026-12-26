@@ -1,6 +1,6 @@
 use serde::Serialize;
 
-use crate::{Editor, Layer, LayerId, model::json::colors};
+use crate::{ChangeSet, Editor, Layer, LayerId, model::json::colors};
 
 /// What a caller needs to know before editing a project. The layers run from the bottom up.
 #[derive(Debug, Serialize)]
@@ -14,7 +14,24 @@ pub struct ProjectSummary {
     next_layer_id: LayerId,
 }
 
+/// What a caller needs to know after every step: the revision to send next and which way the history can go.
+#[derive(Debug, Serialize)]
+pub struct EditorState {
+    revision: String,
+    can_undo: bool,
+    can_redo: bool,
+}
+
 impl Editor {
+    pub fn state(&self) -> EditorState {
+        let ChangeSet { can_undo, can_redo, .. } = self.change_set();
+        EditorState { revision: self.revision_token(), can_undo, can_redo }
+    }
+
+    pub fn next_layer_id(&self) -> LayerId {
+        LayerId::numbered(self.next_layer_number())
+    }
+
     pub fn summary(&self) -> ProjectSummary {
         let project = self.project();
         ProjectSummary {
@@ -23,7 +40,7 @@ impl Editor {
             height: project.height(),
             palette: project.colors().to_vec(),
             layers: project.layers().to_vec(),
-            next_layer_id: LayerId::numbered(self.next_layer_number()),
+            next_layer_id: self.next_layer_id(),
         }
     }
 }
