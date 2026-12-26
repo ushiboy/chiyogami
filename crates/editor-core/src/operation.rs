@@ -78,12 +78,7 @@ pub enum Operation {
 impl Operation {
     pub fn apply(self, editor: &mut Editor) -> Result<ChangeSet, Rejection> {
         let project = editor.project();
-        let position = |id: LayerId| {
-            project.layers().iter().position(|layer| layer.id == id).ok_or_else(|| Rejection {
-                message: format!("no layer has the ID {:?}; use an ID from the project's layer list", id.0),
-                ..EditorError::InvalidReference.into()
-            })
-        };
+        let position = |id: LayerId| project.layer_position(&id);
         let (commands, mut block, property): (Vec<_>, _, _);
         let edit = match self {
             Self::SetPixels { layer, x, y, rows } => {
@@ -144,6 +139,13 @@ impl Project {
             apply_json(operation, &mut editor).map_err(|rejection| Rejection { operation: Some(number), ..rejection })?;
         }
         Ok(editor.into_project())
+    }
+
+    pub(crate) fn layer_position(&self, id: &LayerId) -> Result<usize, Rejection> {
+        self.layers().iter().position(|layer| layer.id == *id).ok_or_else(|| Rejection {
+            message: format!("no layer has the ID {:?}; use an ID from the project's layer list", id.0),
+            ..EditorError::InvalidReference.into()
+        })
     }
 }
 

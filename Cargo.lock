@@ -214,7 +214,9 @@ dependencies = [
 name = "editor-core"
 version = "0.0.1"
 dependencies = [
+ "editor-core",
  "png",
+ "schemars",
  "serde",
  "serde_json",
 ]

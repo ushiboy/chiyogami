@@ -4,6 +4,8 @@ use crate::{
     model::{palette_entry, validate_palette},
 };
 
+const CHECKERBOARD: [[u8; 4]; 2] = [[0x99, 0x99, 0x99, 255], [0xCC, 0xCC, 0xCC, 255]];
+
 impl Project {
     pub fn pick(&self, at: (u32, u32)) -> Result<u8, EditorError> {
         if !self.contains(at) {
@@ -33,6 +35,29 @@ impl Project {
         }
         Ok(rgba.into_flattened())
     }
+
+    pub(crate) fn enlarge_over_checkerboard(&self, rect: Rect, scale: u32) -> Result<Vec<u8>, EditorError> {
+        let rgba = self.composite_rect(rect, None)?;
+        let over_grays = |&color: &[u8; 4]| {
+            CHECKERBOARD.map(|mut gray| {
+                composite(&mut gray, color);
+                gray
+            })
+        };
+        let pixels: Vec<_> = rgba.as_chunks().0.iter().map(over_grays).collect();
+        let columns = enlarged_side(rect.x, rect.width, scale);
+        let mut enlarged = Vec::with_capacity(pixels.len() * (scale * scale) as usize);
+        for (y, below) in enlarged_side(rect.y, rect.height, scale) {
+            let row = &pixels[y * rect.width as usize..];
+            enlarged.extend(columns.iter().map(|&(x, right)| row[x][(right + below) % 2]));
+        }
+        Ok(enlarged.into_flattened())
+    }
+}
+
+fn enlarged_side(start: u32, length: u32, scale: u32) -> Vec<(usize, usize)> {
+    let gray = |at: u32| if scale == 1 { at } else { u32::from(at % scale >= scale / 2) };
+    (start * scale..(start + length) * scale).map(|at| ((at / scale - start) as usize, gray(at) as usize)).collect()
 }
 
 fn composite(bottom: &mut [u8; 4], top: [u8; 4]) {

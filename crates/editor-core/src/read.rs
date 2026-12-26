@@ -1,0 +1,96 @@
+use std::num::NonZeroU32;
+
+use serde::{Deserialize, Serialize};
+
+use crate::{
+    Editor, EditorError, LayerId, ProjectSummary, Rect, Rejection,
+    model::{LIMITS, json::pixels::hex},
+};
+
+/// A JSON array of tools as MCP lists them. `inputSchema` describes the fields of [`Read`] without `op`, which holds the name of the tool.
+pub const READ_TOOLS: &str = include_str!("read_tools.json");
+
+/// One question about the committed project, received as JSON.
+/// An omitted range of `PreviewImage` reaches to the edges of the image, and an omitted `scale` is the largest one allowed.
+#[derive(Debug, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Read {
+    GetProject {},
+    GetPixels { layer: LayerId, x: u32, y: u32, width: NonZeroU32, height: NonZeroU32 },
+    PreviewImage { x: Option<u32>, y: Option<u32>, width: Option<NonZeroU32>, height: Option<NonZeroU32>, scale: Option<NonZeroU32> },
+}
+
+/// Serializes to the JSON answer. The PNG travels beside it and is left out.
+#[derive(Debug, Serialize)]
+#[serde(untagged)]
+pub enum Reading {
+    Project {
+        revision: String,
+        #[serde(flatten)]
+        summary: ProjectSummary,
+        can_undo: bool,
+        can_redo: bool,
+    },
+    Pixels {
+        revision: String,
+        rows: Vec<String>,
+    },
+    Image {
+        #[serde(skip)]
+        png: Vec<u8>,
+        revision: String,
+        x: u32,
+        y: u32,
+        width: u32,
+        height: u32,
+        scale: u32,
+    },
+}
+
+impl Editor {
+    pub fn read(&self, read: Read) -> Result<Reading, Rejection> {
+        let project = self.project();
+        let revision = self.revision_token();
+        match read {
+            Read::GetProject {} => {
+                let state = self.change_set();
+                Ok(Reading::Project { revision, summary: self.summary(), can_undo: state.can_undo, can_redo: state.can_redo })
+            }
+            Read::GetPixels { layer, x, y, width, height } => {
+                let layer = project.pixels(project.layer_position(&layer)?).ok_or(EditorError::InvalidReference)?;
+                let rect = Rect { x, y, width: width.get(), height: height.get() };
+                if rect.area(project)? > LIMITS.batch_commands {
+                    return Err(too_large(format!("at most {} pixels can be read at once; read a smaller area", LIMITS.batch_commands)));
+                }
+                let columns = x as usize..(x + rect.width) as usize;
+                let rows = layer.chunks(project.width() as usize).skip(y as usize).take(rect.height as usize);
+                Ok(Reading::Pixels { revision, rows: rows.map(|row| hex(&row[columns.clone()])).collect() })
+            }
+            Read::PreviewImage { x, y, width, height, scale } => {
+                let (x, width) = span(x, width, project.width());
+                let (y, height) = span(y, height, project.height());
+                let rect = Rect { x, y, width, height };
+                rect.area(project)?;
+                let largest = LIMITS.preview_side_px / width.max(height);
+                let scale = scale.map_or(largest, NonZeroU32::get);
+                if scale > largest {
+                    return Err(too_large(format!(
+                        "a preview is at most {} pixels on each side, so this area allows a scale up to {largest}; lower the scale or preview a smaller area",
+                        LIMITS.preview_side_px
+                    )));
+                }
+                Ok(Reading::Image { png: project.preview_png(rect, scale)?, revision, x, y, width, height, scale })
+            }
+        }
+    }
+}
+
+fn span(start: Option<u32>, length: Option<NonZeroU32>, side: u32) -> (u32, u32) {
+    let start = start.unwrap_or(0);
+    (start, length.map_or(side.saturating_sub(start).max(1), NonZeroU32::get))
+}
+
+fn too_large(message: String) -> Rejection {
+    Rejection { message, ..EditorError::ResourceLimit.into() }
+}

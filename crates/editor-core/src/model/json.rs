@@ -171,13 +171,17 @@ pub(crate) mod pixels {
     use serde::{Deserialize, Deserializer, Serializer, de::Error};
 
     pub fn serialize<S: Serializer>(pixels: &[u8], serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&hex(pixels))
+    }
+
+    pub(crate) fn hex(pixels: &[u8]) -> String {
         const HEX: &[u8; 16] = b"0123456789ABCDEF";
         let mut text = String::with_capacity(pixels.len() * 2);
         for &pixel in pixels {
             text.push(char::from(HEX[usize::from(pixel >> 4)]));
             text.push(char::from(HEX[usize::from(pixel & 15)]));
         }
-        serializer.serialize_str(&text)
+        text
     }
 
     pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<u8>, D::Error> {

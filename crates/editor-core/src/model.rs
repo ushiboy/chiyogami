@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 const SIDE_PX: u32 = 1024;
 pub(crate) const LIMITS: Limits = Limits {
     side_px: SIDE_PX,
+    preview_side_px: 1024,
     pixels: (SIDE_PX * SIDE_PX) as usize,
     palette_entries: 256,
     layers: 16,
@@ -159,6 +160,7 @@ impl std::error::Error for EditorError {}
 
 pub(crate) struct Limits {
     side_px: u32,
+    pub(crate) preview_side_px: u32,
     pub(crate) pixels: usize,
     pub(crate) palette_entries: usize,
     pub(crate) layers: usize,
@@ -247,6 +249,7 @@ struct PaletteId(String);
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct ImageId(String);
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 pub struct LayerId(pub(crate) String);
 impl LayerId {
     pub(crate) fn numbered(number: usize) -> Self {

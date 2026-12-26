@@ -149,7 +149,23 @@ CLIの `apply` が使う。MCPからはまだ使っていない。
 
 ### 作品の要約（REQ-015）
 
-`Editor::summary()` は、名前、寸法、パレット、下から順の層、次に足す層のIDを `ProjectSummary` で返す。確定済みの内容だけを含み、serdeでJSONになる。次のIDは、層の追加と同じ計算で求める。CLIの `validate` が使い、`get_project` もこれにrevisionなどを足して返す。
+`Editor::summary()` は、名前、寸法、パレット、下から順の層、次に足す層のIDを `ProjectSummary` で返す。確定済みの内容だけを含み、serdeでJSONになる。次のIDは、層の追加と同じ計算で求める。CLIの `validate` と[`get_project`](#作品の読み取りreq-016)が使う。
+
+## 作品の読み取り（REQ-016）
+
+`Read` は、JSONから読む[読み取り3つ](ai-integration.md#ツールp3で作る)の引数の型で、`Operation` と同じく `op` にツールの名前を入れて区別する。`Editor::read(Read)` は `Reading` を返す。`Reading` はserdeで結果のJSONになり、プレビューのPNGはJSONに入れず別に持つ。保存先など `Editor` が知らない値は、呼び出し側が足す。
+
+| ツール | 処理 |
+|---|---|
+| `get_project` | [作品の要約](#作品の要約req-015)に、revisionの文字列とUndo・Redoの可否を足す |
+| `get_pixels` | 1行を1つの16進文字列にする。上限は1バッチのコマンド数と同じ値を使い、読んだ範囲を `set_pixels` でそのまま書き戻せる。ロック中・非表示の層も読める |
+| `preview_image` | 可視層の合成結果を拡大し、[市松模様](ai-integration.md#プレビュー)に重ねる。PNGは不透明な8ビットRGBA |
+
+どれも確定済みの画素だけを読み、仮表示は含めない。幅・高さ・倍率の0は引数の読み取りで拒否する。画像の外にかかる範囲は `OutsideImage`、上限を超える大きさは `ResourceLimit` で、`message` に上限と、読める大きさにする方法を書く。
+
+`READ_TOOLS` は3つのツールの名前、説明、引数の定義、注釈のJSON。引数の定義が `Read` と一致することは、任意のfeature `schemars` で型から作った定義と比べるテストで確かめる。このfeatureはテストだけで有効にしており、Wasmには入らない。
+
+最大の画像のプレビューは、ノイズの7層でネイティブ約210 ms、Wasm約263 ms、何も描いていない1層でそれぞれ約30 ms、約47 ms（2026-12-26、1,024×1,024の1倍、9回の中央値、WasmはNode）。
 
 ## revisionの照合（REQ-028）
 
@@ -159,9 +175,8 @@ CLIの `apply` が使う。MCPからはまだ使っていない。
 
 ## P3で作るもの
 
-ツールとパッチの契約は[AI連携設計](ai-integration.md#ツールp3で作る)に置く。ここにはcoreの変更だけを書く。どれも未実装。履歴の作りは変えない。
+ツールとパッチの契約は[AI連携設計](ai-integration.md#ツールp3で作る)に置く。ここにはcoreの変更だけを書く。未実装。
 
-- 読み取り（REQ-016）：[作品の要約](#作品の要約req-015)を使う `get_project` と、`get_pixels`・`preview_image` の引数の解釈と実行。結果はJSONと、プレビューではPNG。確定済みの内容だけを読む。
 - P0の単一celのプレビュー（`cel_to_png`、`cel_to_rgba`）は、`preview_image` に置き換えて削除する。
 
 フレーム・タイル・マップ操作はP4で扱う。

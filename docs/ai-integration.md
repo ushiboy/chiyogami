@@ -1,6 +1,6 @@
 # AI連携設計
 
-「P3で作る」と書いた章は設計で、coreにある操作の型 `Operation` とrevisionの照合を除いてまだ実装していない。CLIは実装済み。受入条件と上限の値は[要件](requirements.md#p3の受入条件と上限)に、選んだ理由は[決定事項](decisions.md#p3の決定事項未実装)にある。
+「P3で作る」と書いた章は設計で、coreにある操作の型 `Operation`、revisionの照合、読み取り3つを除いてまだ実装していない。CLIは実装済み。受入条件と上限の値は[要件](requirements.md#p3の受入条件と上限)に、選んだ理由は[決定事項](decisions.md#p3の決定事項未実装)にある。
 
 ## 2つの編集モード
 
@@ -54,7 +54,7 @@
 
 `set_pixels` から `add_color` までの10種類は、coreの1つの型 [`Operation`](editor-core.md#jsonの操作req-012015)（実装済み）で定義する。MCPのツールの名前・説明・引数の定義はこの型から生成し、共通の `expected_revision` だけを足す。CLIのパッチと、形が未決のバッチも同じ型を読む。
 
-読み取り3つの名前・説明・引数の定義は、coreに置く1つのJSONとする。MCPはそのまま使い、ページはWasmから受け取るため、TypeScriptに同じ定義を書かない。引数を解釈する型とJSONが一致することはcoreのテストで確かめる。
+読み取り3つの名前・説明・引数の定義は、coreの1つのJSON（`crates/editor-core/src/read_tools.json`、実装済み）とする。MCPはそのまま使い、ページはWasmから受け取るため、TypeScriptに同じ定義を書かない。引数を解釈する型 [`Read`](editor-core.md#作品の読み取りreq-016) とJSONが一致することはcoreのテストで確かめる。
 
 ### 1回の呼び出しとUndo
 
@@ -75,6 +75,8 @@ revisionは `7f3a91c2-12` のような1つの文字列とし、作品を作成�
 | `preview_image` | PNG画像と、revision・範囲・倍率 |
 | 編集、`undo`、`redo` | revisionとUndo・Redoの可否。`add_layer` は新しい層のID、`add_color` は新しい番号も返す |
 | `save_project` | revisionと保存先 |
+
+保存先と未保存の有無は、ファイルを扱うMCPが足す。ページにはファイルがないため足さない。残りはcoreが返す。
 
 結果はテキスト1件のJSONとし、プレビューだけは画像を先に置く。`structuredContent` は使わない。Codex CLI 0.180.0は、これがあると画像を含む `content` を使わないため（2026-12-25にソースで確認）。
 
@@ -104,7 +106,7 @@ MCPは `isError: true` で返し、知らないツール名だけをJSON-RPCの�
 
 ### プレビュー
 
-`preview_image` は確定済みの可視層を合成し、範囲を整数倍に拡大する。ドラッグ中の線や浮いた内容は含めない。範囲を省くと画像全体、倍率を省くと[上限](requirements.md#p3の受入条件と上限)に収まる最大の整数倍とする。上限を超える倍率の指定は `ResourceLimit` で拒否する。
+`preview_image` は確定済みの可視層を合成し、範囲を整数倍に拡大する。ドラッグ中の線や浮いた内容は含めない。範囲を省くと画像全体、倍率を省くと[上限](requirements.md#p3の受入条件と上限)に収まる最大の整数倍とする。一部だけ省いたときは、`x`・`y` は0、`width`・`height` は画像の端までとする。上限を超える倍率の指定は `ResourceLimit` で拒否する。
 
 透明な所には、いつも灰色2色の市松模様を敷く。半透明の画素はその上に合成する。マスは絵の1画素の半分とし、絵の画素が必ず2色のマスを含むようにする。
 
@@ -158,6 +160,7 @@ chiyogami apply    <PROJECT> --patch <FILE|-> --output <FILE> [--force]
 chiyogami export   <PROJECT> --output <FILE.png> [--force]
 ```
 
+- `--version`（`-V`）は `chiyogami 0.0.1` の形で版を、`--help` は使い方を標準出力に出す。この2つだけはJSONにしない。
 - 終了コードは0が成功、1が処理の失敗、2が使い方の誤り。
 - 標準出力は成功でも失敗でも1行のJSON 1件。`apply` と `export` の成功は、書いたファイルを `{"output":"hero.png"}` で返す。失敗は[共通のエラー](#結果とエラー)で、`revision` は付かない。
 - 人向けの文は標準エラーに出し、成功なら何も出さない。使い方の誤りはclapの表示に従い、標準出力は空になる。

@@ -183,6 +183,16 @@ fn req_015_a_usage_error_exits_with_two_and_leaves_standard_output_empty() {
 }
 
 #[test]
+fn req_015_the_version_is_printed_on_request() {
+    let directory = workspace();
+    for flag in ["--version", "-V"] {
+        let output = run(directory.path(), &[flag]);
+        let text = String::from_utf8_lossy(&output.stdout);
+        assert_eq!((output.status.code(), text.as_ref()), (Some(0), concat!("chiyogami ", env!("CARGO_PKG_VERSION"), "\n")), "{flag}");
+    }
+}
+
+#[test]
 fn req_015_control_characters_never_reach_the_terminal() {
     let directory = workspace();
     let name = "Hero\u{1b}[2J\u{7f}\u{9b}31m星";

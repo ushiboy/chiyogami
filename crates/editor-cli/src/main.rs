@@ -13,7 +13,7 @@ const STANDARD_INPUT: &str = "-";
 
 /// Check, edit and export chiyogami projects. Prints one line of JSON.
 #[derive(Parser)]
-#[command(name = "chiyogami")]
+#[command(name = "chiyogami", version)]
 enum Command {
     /// Check a project and print its size, palette and layers
     Validate { project: PathBuf },
