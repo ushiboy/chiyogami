@@ -1,53 +1,23 @@
 #![cfg(test)]
 
 mod common;
+#[path = "common/page.rs"]
+mod page;
 
 use common::{Client, connect, within};
-use futures_util::{SinkExt, StreamExt};
+use futures_util::StreamExt;
+use page::{DEV_SERVER_ORIGIN, Page, connection_code, next_call, open_page, open_page_from_dev_server, send};
 use rmcp::model::{CallToolRequestParams, CallToolResult};
 use serde_json::{Value, json};
-use tokio::net::TcpStream;
-use tokio_tungstenite::{
-    MaybeTlsStream, WebSocketStream, connect_async,
-    tungstenite::{Message, client::IntoClientRequest},
-};
 
-const DEV_SERVER_ORIGIN: &str = "http://localhost:5173";
 const PAGES_ORIGIN: &str = "https://chiyogami.example";
 const PNG_BASE64: &str = "iVBORw0KGgo=";
-type Page = WebSocketStream<MaybeTlsStream<TcpStream>>;
-
-async fn connection_code(client: &Client) -> String {
-    let result = within(client.call_tool(CallToolRequestParams::new("connect_browser"))).await.expect("call connect_browser");
-    result.content[0].as_text().expect("a text result").text.clone()
-}
-
-async fn open_page(code: &str, origin: &str) -> Result<Page, tokio_tungstenite::tungstenite::Error> {
-    let (port, token) = code.split_once('-').expect("a code of the form port-token");
-    let mut request = format!("ws://127.0.0.1:{port}/{token}").into_client_request()?;
-    request.headers_mut().insert("Origin", origin.parse().expect("an origin header"));
-    within(connect_async(request)).await.map(|(page, _)| page)
-}
-
-async fn open_page_from_dev_server(client: &Client) -> Page {
-    open_page(&connection_code(client).await, DEV_SERVER_ORIGIN).await.expect("the page connects")
-}
-
 async fn tool_names(client: &Client) -> Vec<String> {
     within(client.list_all_tools()).await.expect("list tools").into_iter().map(|tool| tool.name.into_owned()).collect()
 }
 
 async fn preview_image(client: &Client) -> CallToolResult {
     within(client.call_tool(CallToolRequestParams::new("preview_image").with_arguments(rmcp::object!({ "scale": 2 })))).await.expect("call preview_image")
-}
-
-async fn send(page: &mut Page, message: Value) {
-    page.send(Message::text(message.to_string())).await.expect("the page sends");
-}
-
-async fn next_call(page: &mut Page) -> Value {
-    let message = within(page.next()).await.expect("a message for the page").expect("a readable message");
-    serde_json::from_str(message.to_text().expect("a text message")).expect("a JSON message")
 }
 
 async fn call_through(client: &Client, page: &mut Page, answer: impl FnOnce(&Value) -> Value) -> (Value, CallToolResult) {
@@ -117,23 +87,28 @@ async fn connect_browser_still_answers_in_the_server_while_a_page_is_connected()
 }
 
 #[tokio::test]
-async fn after_the_page_closes_calls_run_in_the_server_again() {
+async fn req_028_a_read_the_page_leaves_unanswered_fails_when_the_page_closes() {
     let client = connect(&[]).await;
     let mut page = open_page_from_dev_server(&client).await;
+    let page_side = async {
+        next_call(&mut page).await;
+        let edit = within(client.call_tool(CallToolRequestParams::new("undo"))).await.expect("call undo");
+        assert!(edit.content[0].as_text().is_some_and(|text| text.text.contains("PageConnected")), "refused at once while the page is still busy: {edit:?}");
+        page.close(None).await.expect("the page closes");
+    };
+    let (unanswered, ()) = tokio::join!(preview_image(&client), page_side);
+    assert_eq!(unanswered.is_error, Some(true), "the server does not answer for the page with its own project");
+}
 
-    page.close(None).await.expect("the page closes");
+#[tokio::test]
+async fn req_028_a_page_that_gives_way_to_another_one_is_disconnected() {
+    let client = connect(&[]).await;
+    let mut first = open_page_from_dev_server(&client).await;
+    let mut second = open_page_from_dev_server(&client).await;
 
-    let own_answer = within(async {
-        loop {
-            let result = preview_image(&client).await;
-            match result.content[0].as_text() {
-                Some(text) if text.text.contains("NoProject") => break result,
-                _ => tokio::task::yield_now().await,
-            }
-        }
-    })
-    .await;
-    assert_eq!(own_answer.is_error, Some(true), "the server has no project of its own open");
+    assert!(!matches!(within(first.next()).await, Some(Ok(_))), "it is told that no more calls come");
+    let (request, _) = call_through(&client, &mut second, |request| json!({ "type": "failed", "id": request["id"], "error": "busy" })).await;
+    assert_eq!(request["name"], "preview_image", "calls keep going to the new page");
 }
 
 #[tokio::test]

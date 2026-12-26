@@ -17,11 +17,10 @@ use rmcp::{
     service::RequestContext,
     transport::stdio,
 };
-use session::Session;
+use session::{Reason, Session};
 use tokio::sync::{Mutex, OnceCell};
-use tools::{Kind, PageTool, Request, definitions};
+use tools::{Kind, PageTool, Request, definitions, is_read_only};
 
-const CONNECT_BROWSER: &str = "connect_browser";
 const INSTRUCTIONS: &str = "Draws retro game art in palette colors. Start with create_project or open_project, or with get_project if a project is open. \
     Pixels are palette indices, and index 0 is transparent. Coordinates start at [0, 0] in the top-left corner; x grows to the right and y downwards. \
     Every answer has the revision; pass the latest one as expected_revision to edit, undo, redo or save. One edit call is one undo step. \
@@ -48,9 +47,11 @@ impl EditorServer {
         }
     }
 
-    async fn run(&self, kind: Kind, tool: &str, arguments: JsonObject) -> Result<CallToolResult, ErrorData> {
+    async fn run(&self, kind: Kind, tool: &Tool, arguments: JsonObject) -> Result<CallToolResult, ErrorData> {
         let mut session = self.session.lock().await;
-        let answer = match Request::parse(kind, tool, arguments) {
+        let is_refused = kind != Kind::Page && !is_read_only(tool) && self.bridge.get().is_some_and(Bridge::has_page);
+        let answer = match Request::parse(kind, &tool.name, arguments) {
+            _ if is_refused => Err(Reason::PAGE_CONNECTED),
             Ok(Request::Page(PageTool::ConnectBrowser {})) => return Ok(self.connect_browser().await),
             Ok(Request::Read(read)) => session.read(read),
             Ok(Request::Change { expected_revision, change }) => session.change(&expected_revision, change),
@@ -79,16 +80,15 @@ impl ServerHandler for EditorServer {
     }
 
     async fn call_tool(&self, request: CallToolRequestParams, _context: RequestContext<RoleServer>) -> Result<CallToolResponse, ErrorData> {
-        if request.name != CONNECT_BROWSER
+        let (kind, tool) = self.tools.iter().find(|(_, tool)| tool.name == request.name).ok_or(ErrorData::invalid_params("tool not found", None))?;
+        let arguments = request.arguments.unwrap_or_default();
+        if is_read_only(tool)
             && let Some(bridge) = self.bridge.get()
-            && let Some(result) = bridge.call(&request.name, &request.arguments.clone().unwrap_or_default()).await
+            && let Some(result) = bridge.call(&tool.name, &arguments).await
         {
             return Ok(result.into());
         }
-        match self.tools.iter().find(|(_, tool)| tool.name == request.name) {
-            Some((kind, tool)) => Ok(self.run(*kind, &tool.name, request.arguments.unwrap_or_default()).await?.into()),
-            None => Err(ErrorData::invalid_params("tool not found", None)),
-        }
+        Ok(self.run(*kind, tool, arguments).await?.into())
     }
 }
 

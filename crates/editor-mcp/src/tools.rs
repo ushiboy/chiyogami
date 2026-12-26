@@ -87,7 +87,7 @@ pub enum OpenTool {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum PageTool {
-    /// Get the connection code for a chiyogami page open in the user's browser. Give it to the user to paste into the page; while it is connected, the other tools run in that page
+    /// Get the connection code for a chiyogami page open in the user's browser. Give it to the user to paste into the page. While it is connected, the reading tools answer from the project in that page, and every other tool is refused until the user presses Disconnect there
     ConnectBrowser {},
 }
 
@@ -100,6 +100,10 @@ pub fn definitions() -> serde_json::Result<Vec<(Kind, Tool)>> {
     tools.extend(generated::<OpenTool>(Kind::Open));
     tools.extend(generated::<PageTool>(Kind::Page));
     Ok(tools)
+}
+
+pub fn is_read_only(tool: &Tool) -> bool {
+    tool.annotations.as_ref().and_then(|hints| hints.read_only_hint) == Some(true)
 }
 
 pub enum Request {

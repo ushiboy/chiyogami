@@ -3,10 +3,13 @@
 #[path = "common/calls.rs"]
 mod calls;
 mod common;
+#[path = "common/page.rs"]
+mod page;
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use calls::{at_revision, call, edit, failure, new_project, success, text};
 use common::{Client, connect, within};
+use page::{next_call, open_page_from_dev_server, send};
 use rmcp::{
     ServiceError,
     model::{CallToolRequestParams, Tool},
@@ -60,8 +63,16 @@ async fn tools(client: &Client) -> Vec<Tool> {
     within(client.list_all_tools()).await.expect("list tools")
 }
 
+fn is_read_only(tool: &Tool) -> bool {
+    tool.annotations.as_ref().and_then(|hints| hints.read_only_hint) == Some(true)
+}
+
 fn is_change(tool: &Tool) -> bool {
-    !WITHOUT_PROJECT.contains(&tool.name.as_ref()) && tool.annotations.as_ref().and_then(|hints| hints.read_only_hint) != Some(true)
+    !WITHOUT_PROJECT.contains(&tool.name.as_ref()) && !is_read_only(tool)
+}
+
+async fn until_the_server_answers_itself(client: &Client) {
+    within(async { while call(client, "get_project", &json!({})).await.is_error == Some(true) {} }).await;
 }
 
 #[tokio::test]
@@ -129,6 +140,74 @@ async fn req_028_every_changing_tool_refuses_revisions_that_are_not_the_current_
         }
         let accepted = success(&client, name, &at_revision(example(name), current)).await;
         assert_eq!(&accepted["revision"] == current, name == "save_project", "{name} works at the current revision, and only saving keeps it");
+    }
+}
+
+#[tokio::test]
+async fn req_028_editing_while_a_page_is_connected_is_refused_and_continues_after_it_closes() {
+    const PAGE_REVISION: &str = "11111111-4";
+    let folder = tempfile::tempdir().expect("a temporary directory");
+    let client = connect(&["--dir", folder.path().to_str().expect("UTF-8")]).await;
+    project_with_undo_and_redo(&client).await;
+    edit(&client, "save_project", example("save_project")).await;
+    edit(&client, "undo", json!({})).await;
+    let before = state(&client).await;
+    let file = folder.path().join("star.chiyogami.json");
+    let saved = std::fs::read(&file).expect("the saved project");
+    let mut page = open_page_from_dev_server(&client).await;
+
+    let tools = tools(&client).await;
+    let refused: Vec<_> = tools.iter().filter(|tool| !is_read_only(tool) && tool.name != "connect_browser").collect();
+    assert_eq!(refused.len(), 15, "ten edits, undo, redo, save, create and open");
+    for tool in refused {
+        let mut possible = example(&tool.name);
+        possible[if is_change(tool) { "expected_revision" } else { "discard_changes" }] =
+            if is_change(tool) { before.0["revision"].clone() } else { true.into() };
+        for arguments in [possible, json!({})] {
+            let error = failure(&client, &tool.name, &arguments).await;
+            assert_eq!((&error["error"], error.get("revision")), (&json!("PageConnected"), None), "{} with {arguments}: {error}", tool.name);
+            assert!(error["message"].as_str().is_some_and(|message| message.contains("Disconnect")), "the way out: {error}");
+        }
+    }
+    let unknown = within(client.call_tool(CallToolRequestParams::new("format_disk"))).await;
+    assert!(matches!(unknown, Err(ServiceError::McpError(_))), "still a protocol error: {unknown:?}");
+
+    let (answer, nothing) = (json!({"revision": PAGE_REVISION}).to_string(), json!({}));
+    let page_side = async {
+        let request = next_call(&mut page).await;
+        send(&mut page, json!({"type": "done", "id": request["id"], "value": {"content": [{"type": "text", "text": answer}], "isError": false}})).await;
+        request
+    };
+    let (read, request) = tokio::join!(success(&client, "get_project", &nothing), page_side);
+    assert_eq!((&request["name"], &request["id"]), (&json!("get_project"), &json!(1)), "the first call the page ever got");
+    assert_eq!(read["revision"], PAGE_REVISION, "the project of the page");
+
+    page.close(None).await.expect("the page closes");
+    until_the_server_answers_itself(&client).await;
+    assert_eq!(state(&client).await, before, "the project, its history and its unsaved change are still there");
+    assert_eq!((std::fs::read(&file).expect("the file"), folder.path().read_dir().expect("list").count()), (saved, 1), "no file was touched");
+    let fill = |revision: &Value| at_revision(example("flood_fill"), revision);
+    let error = failure(&client, "flood_fill", &fill(&json!(PAGE_REVISION))).await;
+    assert_eq!((&error["error"], &error["revision"]), (&json!("RevisionConflict"), &before.0["revision"]), "a revision of the page does not fit here");
+    success(&client, "flood_fill", &fill(&before.0["revision"])).await;
+}
+
+#[tokio::test]
+async fn req_028_edits_sent_as_a_page_connects_and_leaves_are_made_once_or_refused() {
+    let client = connect(&[]).await;
+    success(&client, "create_project", &new_project()).await;
+    for round in 0..10 {
+        let before = success(&client, "get_project", &json!({})).await["revision"].clone();
+        let fill = at_revision(json!({"layer": "layer-1", "at": [0, 0], "color": (round + 1) % 2}), &before);
+        let edits = async { tokio::join!(call(&client, "flood_fill", &fill), call(&client, "flood_fill", &fill), call(&client, "flood_fill", &fill)) };
+        let visit = async { open_page_from_dev_server(&client).await.close(None).await.expect("the page closes") };
+        let ((first, second, third), ()) = tokio::join!(edits, visit);
+        until_the_server_answers_itself(&client).await;
+
+        let made = [&first, &second, &third].into_iter().filter(|result| result.is_error == Some(false)).map(text).collect::<Vec<_>>();
+        let after = success(&client, "get_project", &json!({})).await["revision"].clone();
+        assert!(made.len() <= 1, "one revision allows one edit");
+        assert_eq!(&after, made.first().map_or(&before, |answer| &answer["revision"]), "only what was reported as made is there");
     }
 }
 

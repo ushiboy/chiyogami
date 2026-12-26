@@ -66,7 +66,11 @@ impl Session {
     }
 
     pub fn refusal(&self, reason: Reason) -> Refusal<Reason> {
-        Refusal { reason, revision: self.opened.as_ref().map(|opened| opened.editor.revision_token()) }
+        let revision = match reason {
+            Reason::Session { error: SessionError::PageConnected, .. } => None,
+            _ => self.opened.as_ref().map(|opened| opened.editor.revision_token()),
+        };
+        Refusal { reason, revision }
     }
 }
 
@@ -168,6 +172,13 @@ pub enum Reason {
     Session { error: SessionError, message: &'static str },
 }
 
+impl Reason {
+    pub const PAGE_CONNECTED: Self = Self::Session {
+        error: SessionError::PageConnected,
+        message: "a chiyogami page is connected, so only the project in that page can be read and nothing can be changed or saved; to go on here, ask the user to press Disconnect in the page, then call get_project",
+    };
+}
+
 impl From<Failure> for Reason {
     fn from(failure: Failure) -> Self {
         Self::Shared(failure)
@@ -189,6 +200,7 @@ impl From<EditorError> for Reason {
 #[derive(Serialize)]
 pub enum SessionError {
     NoProject,
+    PageConnected,
     UnsavedChanges,
 }
 

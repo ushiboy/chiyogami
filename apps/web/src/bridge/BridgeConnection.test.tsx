@@ -47,7 +47,7 @@ describe('BridgeConnection', () => {
     bridge.open();
 
     expect(connectBridge).toHaveBeenCalledWith(CODE, TOOLS, expect.anything());
-    expect(screen.getByText('Connected to chiyogami-mcp')).toBeDefined();
+    expect(screen.getByText(/^Connected to chiyogami-mcp/)).toBeDefined();
   });
 
   it('connects again with the same code after the page reloads', () => {
@@ -57,7 +57,7 @@ describe('BridgeConnection', () => {
     render(<BridgeConnection tools={TOOLS} />);
     bridge.open();
 
-    expect(screen.getByText('Connected to chiyogami-mcp')).toBeDefined();
+    expect(screen.getByText(/^Connected to chiyogami-mcp/)).toBeDefined();
   });
 
   it('disconnects on request and forgets the code', () => {
@@ -113,8 +113,62 @@ describe('BridgeConnection', () => {
     replaced.close();
 
     expect(replaced.disconnect).toHaveBeenCalled();
-    expect(screen.getByText('Connected to chiyogami-mcp')).toBeDefined();
+    expect(screen.getByText(/^Connected to chiyogami-mcp/)).toBeDefined();
     expect(sessionStorage.getItem(STORED_CODE_KEY)).toBe(CODE);
+  });
+
+  it('REQ-013 says while connected that agents can read but not edit the project', () => {
+    const bridge = connectedWith(CODE);
+    render(<BridgeConnection tools={TOOLS} />);
+    pasteAndConnect(CODE);
+    expect(screen.queryByText(/read/)).toBeNull();
+    bridge.open();
+
+    expect(screen.getByText(/read this project, not edit it/)).toBeDefined();
+    fireEvent.click(screen.getByRole('button', { name: 'Disconnect' }));
+    expect(screen.queryByText(/read this project/)).toBeNull();
+  });
+
+  it.each(['pasted', 'stored'])('REQ-028 says what to check when a %s code does not connect', (origin) => {
+    const bridge = connectedWith(CODE);
+    if (origin === 'stored') sessionStorage.setItem(STORED_CODE_KEY, CODE);
+    render(<BridgeConnection tools={TOOLS} />);
+    if (origin === 'pasted') pasteAndConnect(CODE);
+    expect(screen.queryByRole('alert')).toBeNull();
+
+    bridge.close();
+
+    const reason = screen.getByRole('alert').textContent;
+    for (const check of [/connection code/, /chiyogami-mcp is running/, /browser allows/])
+      expect(reason).toMatch(check);
+    expect(sessionStorage.getItem(STORED_CODE_KEY)).toBeNull();
+  });
+
+  it('REQ-028 clears the reason when the code is tried again and connects', () => {
+    const refused = connectedWith(CODE);
+    render(<BridgeConnection tools={TOOLS} />);
+    pasteAndConnect(CODE);
+    refused.close();
+    const allowed = connectedWith(CODE);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Connect' }));
+    expect(screen.queryByRole('alert')).toBeNull();
+    allowed.open();
+
+    expect(screen.getByText(/^Connected to chiyogami-mcp/)).toBeDefined();
+  });
+
+  it.each(['waiting', 'connected'])('REQ-028 shows no reason after the user stops a %s connection', (state) => {
+    const bridge = connectedWith(CODE);
+    render(<BridgeConnection tools={TOOLS} />);
+    pasteAndConnect(CODE);
+    if (state === 'connected') bridge.open();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Disconnect' }));
+    bridge.close();
+
+    expect(screen.getByRole('button', { name: 'Connect' })).toBeDefined();
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 
   it('says what is wrong with a code that is not a connection code', () => {

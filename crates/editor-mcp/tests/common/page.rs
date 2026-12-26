@@ -1,0 +1,38 @@
+use futures_util::{SinkExt, StreamExt};
+use rmcp::model::CallToolRequestParams;
+use serde_json::Value;
+use tokio::net::TcpStream;
+use tokio_tungstenite::{
+    MaybeTlsStream, WebSocketStream, connect_async,
+    tungstenite::{Message, client::IntoClientRequest},
+};
+
+use crate::common::{Client, within};
+
+pub const DEV_SERVER_ORIGIN: &str = "http://localhost:5173";
+pub type Page = WebSocketStream<MaybeTlsStream<TcpStream>>;
+
+pub async fn connection_code(client: &Client) -> String {
+    let result = within(client.call_tool(CallToolRequestParams::new("connect_browser"))).await.expect("call connect_browser");
+    result.content[0].as_text().expect("a text result").text.clone()
+}
+
+pub async fn open_page(code: &str, origin: &str) -> Result<Page, tokio_tungstenite::tungstenite::Error> {
+    let (port, token) = code.split_once('-').expect("a code of the form port-token");
+    let mut request = format!("ws://127.0.0.1:{port}/{token}").into_client_request()?;
+    request.headers_mut().insert("Origin", origin.parse().expect("an origin header"));
+    within(connect_async(request)).await.map(|(page, _)| page)
+}
+
+pub async fn open_page_from_dev_server(client: &Client) -> Page {
+    open_page(&connection_code(client).await, DEV_SERVER_ORIGIN).await.expect("the page connects")
+}
+
+pub async fn send(page: &mut Page, message: Value) {
+    page.send(Message::text(message.to_string())).await.expect("the page sends");
+}
+
+pub async fn next_call(page: &mut Page) -> Value {
+    let message = within(page.next()).await.expect("a message for the page").expect("a readable message");
+    serde_json::from_str(message.to_text().expect("a text message")).expect("a JSON message")
+}

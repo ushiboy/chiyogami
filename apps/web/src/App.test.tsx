@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { crc32, deflateSync } from 'node:zlib';
 
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { IDBFactory, IDBObjectStore } from 'fake-indexeddb';
 import { StrictMode } from 'react';
 import { beforeEach, afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
@@ -35,6 +35,7 @@ afterEach(() => {
   Reflect.deleteProperty(HTMLDialogElement.prototype, 'showModal');
   Reflect.deleteProperty(HTMLDialogElement.prototype, 'close');
   cleanup();
+  sessionStorage.clear();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -405,6 +406,27 @@ it('REQ-016 lends the page tools to chiyogami-mcp as they are registered with We
   fireEvent.click(button('Connect'));
   expect(connect.mock.calls[0]?.[1]).toEqual([...tools.values()]);
   expect([...tools.keys()]).toEqual(['get_project', 'get_pixels', 'preview_image']);
+});
+
+it('REQ-028 keeps drawing and its history while a connection opens, fails and is tried again', async () => {
+  const connect = vi.spyOn(bridge, 'connectBridge').mockReturnValue(() => {});
+  const { canvas } = await workspace();
+  const enter = () => {
+    fireEvent.change(screen.getByLabelText('Connection code'), { target: { value: '1-f00d' } });
+    fireEvent.click(button('Connect'));
+    return connect.mock.calls.at(-1)?.[2];
+  };
+  dot(canvas, 0);
+  const point = { pointerId: 1, button: 0, clientX: 25, clientY: 25 };
+  fireEvent.pointerDown(canvas, point);
+  const failing = enter();
+  act(() => failing?.onClose());
+  expect(screen.getByRole('alert')).toBeDefined();
+  act(() => enter()?.onOpen());
+  fireEvent.pointerUp(canvas, point);
+  expect(screen.queryByRole('alert')).toBeNull();
+  for (const name of ['Undo', 'Undo', 'Redo', 'Redo']) fireEvent.click(button(name));
+  expect(await screen.findByText('Saved · revision 6')).toBeDefined();
 });
 
 it.each(['Undo', 'Redo'])(

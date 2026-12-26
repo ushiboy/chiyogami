@@ -5,6 +5,8 @@ import { connectBridge } from './connectBridge';
 
 const STORED_CODE_KEY = 'chiyogami.bridgeCode';
 const NOT_CONNECTED = () => {};
+const NOT_OPENED =
+  'Could not connect. Check that the connection code is the latest one, that chiyogami-mcp is running, and that the browser allows this page to connect to apps on this device.';
 
 type Connection = { kind: 'disconnected'; problem?: string } | { kind: 'connecting' } | { kind: 'connected' };
 
@@ -30,7 +32,10 @@ export function BridgeConnection({ tools }: Props) {
           if (disconnectCurrent.current !== disconnect) return;
           disconnectCurrent.current = NOT_CONNECTED;
           sessionStorage.removeItem(STORED_CODE_KEY);
-          setConnection({ kind: 'disconnected' });
+          setConnection(({ kind }) => ({
+            kind: 'disconnected',
+            problem: kind === 'connecting' ? NOT_OPENED : undefined,
+          }));
         },
       });
       disconnectCurrent.current = disconnect;
@@ -58,6 +63,11 @@ export function BridgeConnection({ tools }: Props) {
     }
   }
 
+  function stop() {
+    setConnection({ kind: 'disconnected' });
+    disconnectCurrent.current();
+  }
+
   switch (connection.kind) {
     case 'disconnected':
       return (
@@ -73,8 +83,12 @@ export function BridgeConnection({ tools }: Props) {
     case 'connected':
       return (
         <p>
-          {connection.kind === 'connected' ? 'Connected to chiyogami-mcp' : 'Connecting…'}{' '}
-          <button type="button" onClick={() => disconnectCurrent.current()}>
+          <span>
+            {connection.kind === 'connected'
+              ? 'Connected to chiyogami-mcp. AI agents can read this project, not edit it.'
+              : 'Connecting…'}
+          </span>
+          <button type="button" onClick={stop}>
             Disconnect
           </button>
         </p>

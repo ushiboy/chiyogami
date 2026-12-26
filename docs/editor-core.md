@@ -155,7 +155,7 @@ CLIの `apply` が使う。MCPは操作を1件ずつ `Operation::apply` に渡�
 
 ## 作品の読み取り（REQ-016）
 
-`Read` は、JSONから読む[読み取り3つ](ai-integration.md#ツールp3で作る)の引数の型で、`Operation` と同じく `op` にツールの名前を入れて区別する。`Editor::read(Read)` は `Reading` を返す。`Reading` はserdeで結果のJSONになり、プレビューのPNGはJSONに入れず別に持つ。保存先など `Editor` が知らない値は、呼び出し側が足す。
+`Read` は、JSONから読む[読み取り3つ](ai-integration.md#ツール)の引数の型で、`Operation` と同じく `op` にツールの名前を入れて区別する。`Editor::read(Read)` は `Reading` を返す。`Reading` はserdeで結果のJSONになり、プレビューのPNGはJSONに入れず別に持つ。保存先など `Editor` が知らない値は、呼び出し側が足す。
 
 | ツール | 処理 |
 |---|---|
