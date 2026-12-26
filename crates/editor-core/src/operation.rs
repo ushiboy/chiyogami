@@ -259,6 +259,23 @@ impl Project {
         }
     }
 
+    /// The position among all frames of the one shown `elapsed_ms` after playback of the named range, or of every frame, began. Playback repeats.
+    pub fn frame_at(&self, range: Option<&str>, elapsed_ms: u64) -> Result<usize, Rejection> {
+        let span = match range {
+            Some(name) => self.image.span(&self.image.ranges[self.range_position(name)?]),
+            None => 0..=self.image.frames.len() - 1,
+        };
+        let first = *span.start();
+        let durations = self.image.frames[span].iter().map(|frame| u64::from(frame.duration_ms));
+        let elapsed_in_loop = elapsed_ms % durations.clone().sum::<u64>();
+        let mut end = 0;
+        let is_over = |duration: &u64| {
+            end += duration;
+            end <= elapsed_in_loop
+        };
+        Ok(first + durations.take_while(is_over).count())
+    }
+
     pub(crate) fn cel_position(&self, frame: Option<FrameId>, layer: LayerId) -> Result<CelPosition, Rejection> {
         Ok(CelPosition { frame: self.frame_position(frame)?, layer: self.layer_position(layer)? })
     }

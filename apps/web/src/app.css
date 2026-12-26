@@ -51,7 +51,8 @@ button {
 button:disabled {
   cursor: default;
 }
-button[aria-pressed='true'] {
+button[aria-pressed='true'],
+.frames .stop {
   background: #1d3557;
   color: white;
 }
@@ -232,6 +233,16 @@ canvas {
 .frame-list + fieldset {
   flex-basis: 100%;
 }
+.workspace:has(.stop) > aside {
+  opacity: 0.53;
+}
+.frames > .playing {
+  color: #9b3700;
+  font-weight: 600;
+}
+.frames > .editing {
+  margin-left: auto;
+}
 .frames > form {
   display: flex;
   align-items: center;
@@ -258,6 +269,15 @@ canvas {
   font-size: 10px;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
+}
+.frame-list [data-playing] {
+  box-shadow:
+    inset 0 0 0 3px #b94700,
+    0 2px 0 4px #e8e8e4;
+  -webkit-text-stroke: 0.4px;
+}
+.frame-list [data-playing]:not([aria-pressed='true']) {
+  color: #9b3700;
 }
 .frame-list canvas {
   width: 48px;

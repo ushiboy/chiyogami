@@ -187,6 +187,12 @@ impl WasmEditor {
         self.editor.project().durations_ms().collect()
     }
 
+    /// The index in [`Self::frames`] of the one shown `elapsed_ms` after playback of the named range, or of every frame, began.
+    #[wasm_bindgen(js_name=frameAt)]
+    pub fn frame_at(&self, range: Option<String>, elapsed_ms: f64) -> Result<usize, Error> {
+        self.editor.project().frame_at(range.as_deref(), elapsed_ms as u64).map_err(error)
+    }
+
     pub fn layers(&self) -> Result<String, JsError> {
         Ok(serde_json::to_string(self.editor.project().layers())?)
     }

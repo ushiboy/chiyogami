@@ -265,7 +265,7 @@ impl Image {
             .collect()
     }
 
-    fn span(&self, range: &FrameRange) -> RangeInclusive<usize> {
+    pub(crate) fn span(&self, range: &FrameRange) -> RangeInclusive<usize> {
         let [from, to] = [range.from, range.to].map(|end| self.frames.iter().take_while(|frame| frame.id != end).count());
         from..=to
     }

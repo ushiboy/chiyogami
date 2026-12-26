@@ -27,10 +27,11 @@ const PROJECT_WITH_NUMBERED_IDS = JSON.stringify({
     },
   ],
 });
-const LONG_NAME_PROJECT = PROJECT_WITH_NUMBERED_IDS.replace('Star', 'x'.repeat(301)).replaceAll(
+const PROJECT_WITH_UUIDS = PROJECT_WITH_NUMBERED_IDS.replaceAll(
   /"(?:project|palette|image|layer|frame)-1"/gu,
   '"e3a8447a-d4c1-4dbb-bd57-2d0acce10ac4"',
 );
+const LONG_NAME_PROJECT = PROJECT_WITH_UUIDS.replace('Star', 'x'.repeat(301));
 
 const resizeObservers = new Set<() => void>();
 
@@ -2194,4 +2195,295 @@ it('REQ-017 applies a floating edit before the ranges are edited', async () => {
   expect([bands(), painted(canvas)]).toEqual([[], [31]]);
   fireEvent.click(button('Undo'));
   expect(painted(canvas)).toEqual([0]);
+});
+
+function animationFrames() {
+  const waiting = new Map<number, FrameRequestCallback>();
+  let requests = 0;
+  let nowMs = 5000.25;
+  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+    waiting.set(++requests, callback);
+    return requests;
+  });
+  vi.stubGlobal('cancelAnimationFrame', (request: number) => waiting.delete(request));
+  return {
+    waiting,
+    pass(milliseconds: number) {
+      nowMs += milliseconds;
+      const due = [...waiting.values()];
+      waiting.clear();
+      act(() => due.forEach((callback) => callback(nowMs)));
+    },
+  };
+}
+
+async function openPlayable(count: number, ranges: Parameters<typeof openFrames>[1] = [], durationsMs: number[] = []) {
+  const frames = await openFrames(count, ranges);
+  for (const [index, milliseconds] of durationsMs.entries()) {
+    fireEvent.click(button(`Frame ${index + 1}`));
+    durationInput().valueAsNumber = milliseconds;
+    fireEvent.click(button('Apply'));
+  }
+  if (durationsMs.length) fireEvent.click(button('Frame 1'));
+  return { ...frames, ...animationFrames() };
+}
+
+function played() {
+  return screen.queryByText(/^Playing \d/)?.textContent;
+}
+
+function playingThumbnail() {
+  return document.querySelector('[data-playing]')?.getAttribute('aria-label');
+}
+
+function pressKey(key: string, init: KeyboardEventInit = {}) {
+  return fireEvent.keyDown(document.activeElement ?? document, { key, ...init });
+}
+
+describe('REQ-017 playback', () => {
+  it('shows each frame for its time, repeats, and catches up after late drawing without carrying the delay', async () => {
+    const { canvas, painted, pass } = await openPlayable(3, [], [120, 80, 1]);
+    fireEvent.click(button('Frame 3'));
+    dot(canvas, 7);
+    fireEvent.click(button('Play'));
+    expect([played(), painted(canvas)]).toEqual(['Playing 1 / 3', []]);
+    pass(40);
+    const seen = [119, 1, 79, 1, 1, 120 + 80, 1, 201 * 50 + 120, 80].map((milliseconds) => {
+      pass(milliseconds);
+      return [played()?.split(' ')[1], painted(canvas)];
+    });
+    expect(seen).toEqual([
+      ['1', []],
+      ['2', []],
+      ['2', []],
+      ['3', [7]],
+      ['1', []],
+      ['3', [7]],
+      ['1', []],
+      ['2', []],
+      ['3', [7]],
+    ]);
+  });
+
+  it('plays the chosen range only, both ends included, including one frame and overlaps', async () => {
+    const { pass } = await openPlayable(5, [
+      { name: 'walk', first: 1, last: 3 },
+      { name: 'run', first: 2, last: 4 },
+      { name: 'stand', first: 3, last: 3 },
+    ]);
+    const steps = (name: string) => {
+      fireEvent.change(rangeSelect(), { target: { value: name } });
+      fireEvent.click(button('Play'));
+      const shown = [0, 100, 100, 100].map((milliseconds) => {
+        pass(milliseconds);
+        return played();
+      });
+      fireEvent.click(button('Stop'));
+      return shown.map((text) => Number(text?.split(' ')[1]));
+    };
+    expect([steps('walk'), steps('run'), steps('stand'), steps('')]).toEqual([
+      [2, 3, 4, 2],
+      [3, 4, 5, 3],
+      [4, 4, 4, 4],
+      [1, 2, 3, 4],
+    ]);
+  });
+
+  it('marks the playing frame apart from the edited one, and returns to it when stopped', async () => {
+    const { canvas, painted, pass, waiting } = await openPlayable(3);
+    fireEvent.click(button('Frame 3'));
+    dot(canvas, 4);
+    fireEvent.click(button('Play'));
+    pass(0);
+    pass(100);
+    expect([selectedFrame(), playingThumbnail(), screen.getByText('Editing frame 3')]).toEqual([
+      '3',
+      'Frame 2',
+      expect.anything(),
+    ]);
+    fireEvent.click(button('Stop'));
+    expect([selectedFrame(), playingThumbnail(), played(), painted(canvas), waiting.size]).toEqual([
+      '3',
+      undefined,
+      undefined,
+      [4],
+      0,
+    ]);
+    expect(screen.getByRole('region', { name: 'Frames' }).textContent).toContain('3 of 3');
+  });
+
+  it('refuses edits, frame and tool changes from buttons, keys and the canvas, but still zooms and pans', async () => {
+    const tools = agent();
+    const { canvas, pass } = await openPlayable(3);
+    dot(canvas, 4);
+    dot(canvas, 5);
+    fireEvent.click(button('Undo'));
+    fireEvent.keyDown(document, { key: 'a', ctrlKey: true });
+    fireEvent.keyDown(document, { key: 'c', ctrlKey: true });
+    const before = tools.everything();
+    fireEvent.click(button('Play'), { detail: 1 });
+    pass(0);
+    const available = [...document.querySelectorAll<HTMLButtonElement>('.workspace button')].filter(
+      (entry) => !entry.matches(':disabled'),
+    );
+    expect(available.map((entry) => entry.textContent)).toEqual(['■ Stop']);
+    expect(rangeSelect().disabled).toBe(true);
+    for (const [key, init] of [
+      ['z', { ctrlKey: true }],
+      ['y', { ctrlKey: true }],
+      ['x', { ctrlKey: true }],
+      ['v', { ctrlKey: true }],
+      ['Delete', {}],
+      ['ArrowRight', {}],
+      ['.', {}],
+      ['l', {}],
+    ] as const)
+      pressKey(key, init);
+    dot(canvas, 9);
+    expect(played()).toBe('Playing 1 / 3');
+    const zoom = screen.getByLabelText('Zoom').textContent;
+    pressKey('+');
+    expect(screen.getByLabelText('Zoom').textContent).not.toBe(zoom);
+    vi.spyOn(screen.getByLabelText('Viewport'), 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 640, 576));
+    const left = canvas.style.left;
+    pressKey(' ');
+    fireEvent.pointerDown(canvas, { button: 0, pointerId: 1, clientX: 0, clientY: 0 });
+    fireEvent.pointerMove(canvas, { pointerId: 1, clientX: -50, clientY: 0 });
+    fireEvent.pointerUp(canvas, { pointerId: 1, clientX: -50, clientY: 0 });
+    expect(canvas.style.left).not.toBe(left);
+    pass(100);
+    expect(played()).toBe('Playing 2 / 3');
+    pressKey('Escape');
+    expect(tools.everything()).toEqual(before);
+    expect([selectedFrame(), button('Pencil').getAttribute('aria-pressed')]).toEqual(['1', 'false']);
+    expect(screen.getByLabelText('Selection')).toBeDefined();
+    expect([button('Undo'), button('Redo')].map((entry) => entry.matches(':disabled'))).toEqual([false, false]);
+  });
+
+  it('starts and stops with P, ignoring its repeats, and stops with Escape, leaving nothing scheduled', async () => {
+    const { pass, waiting } = await openPlayable(2);
+    for (const stop of ['p', 'Escape', 'P']) {
+      pressKey('p');
+      pass(0);
+      pressKey('p', { repeat: true });
+      expect([played(), waiting.size]).toEqual(['Playing 1 / 2', 1]);
+      pressKey(stop);
+      expect([played(), waiting.size]).toEqual([undefined, 0]);
+    }
+    pressKey('p', { ctrlKey: true });
+    pressKey('p', { isComposing: true });
+    durationInput().focus();
+    pressKey('p');
+    durationInput().blur();
+    fireEvent.click(button('Edit ranges…'));
+    pressKey('p');
+    fireEvent.click(button('Cancel'));
+    expect([played(), waiting.size]).toEqual([undefined, 0]);
+  });
+
+  it('stops when the page is hidden, does not resume, and stops before a file is handled', async () => {
+    const { pass, waiting } = await openPlayable(2);
+    const { names } = downloads();
+    fireEvent.click(button('Play'));
+    pass(0);
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    fireEvent(document, new Event('visibilitychange'));
+    visibility.mockReturnValue('visible');
+    fireEvent(document, new Event('visibilitychange'));
+    expect([played(), waiting.size]).toEqual([undefined, 0]);
+    visibility.mockRestore();
+    for (const name of ['New', 'Open JSON', 'Import PNG', 'Download JSON', 'Export PNG']) {
+      fireEvent.click(button('Play'));
+      pass(0);
+      expect(waiting.size).toBe(1);
+      fireEvent.click(button(name));
+      expect([name, played(), waiting.size]).toEqual([name, undefined, 0]);
+      if (name === 'New') fireEvent.click(button('Cancel'));
+    }
+    expect(names).toEqual(['Walk.chiyogami.json', 'Walk.png']);
+  });
+
+  it('stays stopped when the next frame is due before the stop has been drawn', async () => {
+    const { pass, waiting } = await openPlayable(2);
+    fireEvent.click(button('Play'));
+    pass(0);
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    act(() => {
+      document.dispatchEvent(new Event('visibilitychange'));
+      pass(100);
+    });
+    pass(100);
+    expect([played(), waiting.size]).toEqual([undefined, 0]);
+  });
+
+  it('leaves nothing scheduled when another project replaces the playing one or the page is taken away', async () => {
+    const { pass, waiting } = await openPlayable(2);
+    fireEvent.click(button('Open JSON'));
+    pressKey('p');
+    pass(0);
+    expect(waiting.size).toBe(1);
+    fireEvent.change(screen.getByLabelText('Project JSON'), {
+      target: { files: [new File([PROJECT_WITH_UUIDS], 'star.json')] },
+    });
+    fireEvent.click(await screen.findByRole('button', { name: 'Replace' }));
+    expect(waiting.size).toBe(0);
+    fireEvent.click(button('Add frame'));
+    pressKey('p');
+    pass(0);
+    expect([played(), waiting.size]).toEqual(['Playing 1 / 2', 1]);
+    cleanup();
+    expect(waiting.size).toBe(0);
+  });
+
+  it('settles a floating edit before playing, and does not play while the pointer draws', async () => {
+    const { canvas, painted, waiting } = await openPlayable(2);
+    dot(canvas, 0);
+    fireEvent.keyDown(document, { key: 'a', ctrlKey: true });
+    fireEvent.click(button('Flip horizontal'));
+    pressKey('p');
+    expect(played()).toBe('Playing 1 / 2');
+    pressKey('p');
+    expect(painted(canvas)).toEqual([31]);
+    fireEvent.click(button('Undo'));
+    expect(painted(canvas)).toEqual([0]);
+    fireEvent.click(button('Pencil'));
+    fireEvent.pointerDown(canvas, { button: 0, pointerId: 1, clientX: 3, clientY: 0 });
+    pressKey('p');
+    expect([played(), waiting.size]).toEqual([undefined, 0]);
+  });
+
+  it('does not play when the floating edit cannot be settled', async () => {
+    const { canvas, waiting } = await openPlayable(2);
+    dot(canvas, 0);
+    fireEvent.keyDown(document, { key: 'a', ctrlKey: true });
+    fireEvent.click(button('Flip horizontal'));
+    vi.spyOn(core.WasmEditor.prototype, 'commit').mockImplementationOnce(() => {
+      throw new Error('no room');
+    });
+    pressKey('p');
+    expect([played(), waiting.size, screen.getByRole('alert').textContent]).toEqual([
+      undefined,
+      0,
+      expect.stringContaining('no room'),
+    ]);
+  });
+
+  it('plays with P right after a range is chosen by pointer, and leaves the list to those who use its keys', async () => {
+    await openPlayable(3, [{ name: 'walk', first: 1, last: 2 }]);
+    const list = rangeSelect();
+    list.focus();
+    fireEvent.keyDown(list, { key: 'ArrowDown' });
+    fireEvent.change(list, { target: { value: 'walk' } });
+    expect(document.activeElement).toBe(list);
+    expect(pressKey('p')).toBe(true);
+    expect(played()).toBeUndefined();
+
+    fireEvent.pointerDown(list);
+    fireEvent.change(list, { target: { value: '' } });
+    fireEvent.pointerDown(list);
+    fireEvent.change(list, { target: { value: 'walk' } });
+    expect(document.activeElement).toBe(screen.getByLabelText('Viewport'));
+    pressKey('p');
+    expect(played()).toBe('Playing 2 / 3');
+  });
 });

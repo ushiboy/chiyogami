@@ -473,3 +473,22 @@ it('REQ-017 adds, changes and deletes a named range by frame ID and lists it, on
   editor.setRange('stand', 'stand', first, first);
   expect([editor.json(), editor.revision(), editor.canUndo(), editor.canRedo()]).toEqual(before);
 });
+
+it('REQ-017 answers the frame shown at a time of playback, dropping parts of a millisecond, and changes nothing', () => {
+  const editor = releasing(new WasmEditor('Walk', 1, 1, PALETTE));
+  const [first] = editor.frames();
+  editor.frame(first, 'addFrame');
+  const [, second] = editor.frames();
+  editor.setDuration(first, 120);
+  editor.setDuration(second, 80);
+  editor.setRange(undefined, 'stand', second, second);
+  editor.undo();
+  editor.redo();
+  const before = [editor.json(), editor.revision(), editor.canUndo(), editor.canRedo()];
+  expect([0, 119.99, 120, 199.9, 200, 1e15 + 119].map((elapsedMs) => editor.frameAt(undefined, elapsedMs))).toEqual([
+    0, 0, 1, 1, 0, 0,
+  ]);
+  expect([0, 80, 12_345.6].map((elapsedMs) => editor.frameAt('stand', elapsedMs))).toEqual([1, 1, 1]);
+  expect(() => editor.frameAt('walk', 0)).toThrow(expect.objectContaining({ name: 'InvalidReference' }));
+  expect([editor.json(), editor.revision(), editor.canUndo(), editor.canRedo()]).toEqual(before);
+});
