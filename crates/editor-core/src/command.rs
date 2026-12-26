@@ -3,7 +3,7 @@ mod region;
 use std::collections::HashMap;
 
 use crate::{
-    EditorError, Layer, LayerId, Project,
+    Added, EditorError, Layer, LayerId, Project,
     history::{Direction, History, PixelChange, Record},
     model::{LIMITS, LayerChange, StructureChange, palette_entry},
 };
@@ -163,7 +163,7 @@ impl Editor {
     }
 
     pub fn change_set(&self) -> ChangeSet {
-        ChangeSet { revision: self.revision, can_undo: self.history.can_undo(), can_redo: self.history.can_redo() }
+        ChangeSet { revision: self.revision, can_undo: self.history.can_undo(), can_redo: self.history.can_redo(), added: None }
     }
 
     pub fn apply(&mut self, edit: Edit<'_>) -> Result<ChangeSet, EditorError> {
@@ -394,13 +394,13 @@ impl Editor {
     }
 
     fn commit_structure(&mut self, mut change: StructureChange) -> Result<ChangeSet, EditorError> {
-        change.swap(&mut self.project);
+        let added = change.swap(&mut self.project);
         if let Err(error) = self.project.check_json_size() {
             change.swap(&mut self.project);
             return Err(error);
         }
         self.history.record(Record::Structure(change));
-        Ok(self.advance_revision(Some(self.project.rect())))
+        Ok(ChangeSet { added, ..self.advance_revision(Some(self.project.rect())) })
     }
 
     fn step(&mut self, direction: Direction) -> Result<ChangeSet, EditorError> {
@@ -521,6 +521,7 @@ pub struct ChangeSet {
     pub revision: u64,
     pub can_undo: bool,
     pub can_redo: bool,
+    pub added: Option<Added>,
 }
 
 fn wide((x, y): (u32, u32)) -> Point {

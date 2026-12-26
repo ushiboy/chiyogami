@@ -72,7 +72,7 @@ revisionは `7f3a91c2-12` のような1つの文字列とし、作品を作成�
 | `get_project`、`create_project`、`open_project` | revision、保存先 `path`（`--dir` からの相対パス。まだなければnull）、未保存の有無 `unsaved_changes`、名前、寸法、パレット、下から順の層、Undo・Redoの可否 |
 | `get_pixels` | revisionと `rows` |
 | `preview_image` | PNG画像と、revision・範囲・倍率 |
-| 編集、`undo`、`redo` | revisionとUndo・Redoの可否。`add_layer` は新しい層のID `layer_id`、`add_color` は新しい番号 `color_index` も返す |
+| 編集、`undo`、`redo` | revisionとUndo・Redoの可否。[coreの適用結果](editor-core.md#p1の編集単位req-001003005027)に追加があれば、`add_layer` は新しい層のID `layer_id`、`add_color` は新しい番号 `color_index` も返す |
 | `save_project` | revision（保存では変わらない）と保存先 `path` |
 
 保存先と未保存の有無は、ファイルを扱うMCPが足す。ページにはファイルがないため足さない。残りはcoreが返す。

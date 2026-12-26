@@ -124,6 +124,33 @@ async fn req_012_added_layers_and_colors_are_named_in_the_answer() {
 }
 
 #[tokio::test]
+async fn req_012_only_successful_additions_end_the_answer_with_the_new_id_or_index() {
+    let client = connect(&[]).await;
+    let created = success(&client, "create_project", &new_project()).await;
+    let layer = bottom(&created);
+    let id = "5b0f7a52-3c1e-4f0a-9a57-0c5d1f0e6b11";
+    let mut revision = created["revision"].clone();
+    for (tool, args, added, redo) in [
+        ("add_layer", json!({"above":layer,"id":id}), format!(r#","layer_id":"{id}""#), false),
+        ("add_color", example("add_color", layer), String::from(r#","color_index":2"#), false),
+        ("add_color", example("add_color", layer), String::from(r#","color_index":3"#), false),
+        ("undo", json!({}), String::new(), true),
+        ("redo", json!({}), String::new(), false),
+    ] {
+        let answer = call(&client, tool, &at_revision(args, &revision)).await;
+        revision = text(&answer)["revision"].clone();
+        assert_eq!(
+            answer.content[0].as_text().expect("JSON text").text,
+            format!(r#"{{"revision":{revision},"can_undo":true,"can_redo":{redo}{added}}}"#),
+            "the exact fields and their order after {tool}"
+        );
+    }
+    let refused = failure(&client, "add_layer", &at_revision(json!({"above":layer,"id":id}), &revision)).await;
+    assert_eq!(refused["error"], "InvalidReference", "a duplicate layer ID");
+    assert_eq!((refused.get("layer_id"), refused.get("color_index")), (None, None), "a refusal adds nothing");
+}
+
+#[tokio::test]
 async fn req_028_every_changing_tool_refuses_revisions_that_are_not_the_current_one() {
     let folder = tempfile::tempdir().expect("a temporary directory");
     let client = connect(&["--dir", folder.path().to_str().expect("UTF-8")]).await;

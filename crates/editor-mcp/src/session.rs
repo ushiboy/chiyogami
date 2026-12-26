@@ -3,7 +3,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use editor_core::{Editor, EditorError, EditorState, LayerId, Operation, Project, Read, Reading, Refusal, Rejection};
+use editor_core::{Added, Editor, EditorError, EditorState, Project, Read, Reading, Refusal, Rejection};
 use editor_files::{Existing, Failure, FileErrorKind, parse_project, read_file, write};
 use serde::Serialize;
 
@@ -30,16 +30,13 @@ impl Session {
         let opened = opened(&mut self.opened)?;
         let editor = &mut opened.editor;
         editor.expect_revision(revision)?;
-        let below_added = if let Change::Edit(Operation::AddLayer { above, .. }) = change { Some(above) } else { None };
-        let color_index = matches!(change, Change::Edit(Operation::AddColor { .. })).then(|| editor.project().colors().len());
-        match change {
+        let result = match change {
             Change::Edit(operation) => operation.apply(editor)?,
             Change::History(HistoryTool::Undo {}) => editor.undo()?,
             Change::History(HistoryTool::Redo {}) => editor.redo()?,
             Change::Save(SaveTool::SaveProject { path, overwrite }) => return opened.save(allowed(self.folder.as_ref())?, path, overwrite),
         };
-        let layer_id = below_added.and_then(|below| editor.project().layers().iter().skip_while(|layer| layer.id != below).nth(1)).map(|added| added.id);
-        Ok(Answer::Changed { state: editor.state(), layer_id, color_index })
+        Ok(Answer::Changed { state: editor.state(), added: result.added })
     }
 
     /// `session_number` is a new random number that tells the revisions of the opened project from those of every other one.
@@ -146,10 +143,8 @@ pub enum Answer {
     Changed {
         #[serde(flatten)]
         state: EditorState,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        layer_id: Option<LayerId>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        color_index: Option<usize>,
+        #[serde(flatten)]
+        added: Option<Added>,
     },
     Saved {
         revision: String,

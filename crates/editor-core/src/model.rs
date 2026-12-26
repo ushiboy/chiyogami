@@ -343,24 +343,33 @@ pub(crate) enum LayerChange {
     Presence(Option<(Layer, Cel)>),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Added {
+    LayerId(LayerId),
+    ColorIndex(usize),
+}
+
 impl StructureChange {
-    pub(crate) fn swap(&mut self, project: &mut Project) {
+    pub(crate) fn swap(&mut self, project: &mut Project) -> Option<Added> {
         match self {
             Self::Append(entry) => {
                 if let Some(color) = entry.take() {
+                    let index = project.palette.colors.len();
                     project.palette.colors.push(color);
-                } else {
-                    *entry = project.palette.colors.pop();
+                    return Some(Added::ColorIndex(index));
                 }
+                *entry = project.palette.colors.pop();
             }
             Self::Color(index, color) => std::mem::swap(color, &mut project.palette.colors[usize::from(*index)]),
-            Self::Layer { index, change, .. } => change.swap(&mut project.image, index),
+            Self::Layer { index, change, .. } => return change.swap(&mut project.image, index),
         }
+        None
     }
 }
 
 impl LayerChange {
-    fn swap(&mut self, image: &mut Image, index: &mut usize) {
+    fn swap(&mut self, image: &mut Image, index: &mut usize) -> Option<Added> {
         match self {
             Self::Visibility => {
                 let layer = &mut image.layers[*index];
@@ -378,12 +387,14 @@ impl LayerChange {
             }
             Self::Presence(stored) => {
                 if let Some(pair) = stored.take() {
+                    let id = pair.0.id;
                     image.insert(*index, pair);
-                } else {
-                    *stored = Some(image.remove(*index));
+                    return Some(Added::LayerId(id));
                 }
+                *stored = Some(image.remove(*index));
             }
         }
+        None
     }
 }
 

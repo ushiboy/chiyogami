@@ -6,6 +6,8 @@ P1では `Project::new` による画像とパレットの作成・入力検査�
 
 `Editor` が[プロジェクト](data-model.md)、revision、Undo/Redo履歴をまとめて所有する。描画は `apply(Edit::Draw(層位置, &[Command]))` で行い、単独のコマンドも1件のバッチとして渡す。`apply`、`undo`、`redo` は `Result<ChangeSet, EditorError>` を返す。`ChangeSet` には操作後の `revision` と、次にUndo・Redoできるかを示す `can_undo`・`can_redo` が入る。UndoまたはRedoの対象がない場合は状態を変えず `HistoryEmpty` を返す。
 
+層や色を追加すると、挿入時に決まった層のIDか色の番号が、その操作の `ChangeSet` の `added` に入る。ほかの編集、Undo・Redo、現在の状態を読む `change_set()` では `None` とし、`Editor` に直前の追加結果を残さない。
+
 入力の[上限](requirements.md#非機能要件)はcoreの1つの定数表にまとめる。幅・高さ・総ピクセル数、JSONのバイト数、配列の要素数、バッチのコマンド数と推定処理量を、入力に応じたメモリ確保や重い処理の前に検査する。不正な外部入力でpanicしない。
 
 ## 描画
