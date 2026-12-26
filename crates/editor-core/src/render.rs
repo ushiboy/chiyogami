@@ -3,22 +3,18 @@ use crate::{EditorError, Project, Rect, command::Preview};
 const CHECKERBOARD: [[u8; 4]; 2] = [[0x99, 0x99, 0x99, 255], [0xCC, 0xCC, 0xCC, 255]];
 
 impl Project {
-    pub fn pick(&self, at: (u32, u32)) -> Result<u8, EditorError> {
+    pub fn pick(&self, frame: usize, at: (u32, u32)) -> Result<u8, EditorError> {
         if !self.contains(at) {
             return Err(EditorError::OutsideImage);
         }
         let position = self.position(at) as usize;
-        Ok(self.image.visible_cels().rev().map(|(_, pixels)| pixels[position]).find(|&index| self.colors()[usize::from(index)][3] != 0).unwrap_or(0))
+        Ok(self.image.visible_cels(frame)?.rev().map(|(_, pixels)| pixels[position]).find(|&index| self.colors()[usize::from(index)][3] != 0).unwrap_or(0))
     }
 
-    pub(crate) fn composite_rgba(&self) -> Result<Vec<u8>, EditorError> {
-        self.composite_rect(self.rect(), None)
-    }
-
-    pub(crate) fn composite_rect(&self, rect: Rect, preview: Option<&Preview>) -> Result<Vec<u8>, EditorError> {
+    pub(crate) fn composite_rect(&self, frame: usize, rect: Rect, preview: Option<&Preview>) -> Result<Vec<u8>, EditorError> {
         let mut rgba = vec![[0; 4]; rect.area(self)?];
-        for (order, (index, layer)) in self.image.visible_cels().enumerate() {
-            let overlay = preview.filter(|p| p.index == index);
+        for (order, (index, layer)) in self.image.visible_cels(frame)?.enumerate() {
+            let overlay = preview.filter(|p| p.index.frame == frame && p.index.layer == index);
             for (pixel, pos) in rgba.iter_mut().zip(rect.positions(self)) {
                 let color = overlay.and_then(|p| p.pixels.get(&pos)).copied().unwrap_or(layer[pos as usize]);
                 let value = self.colors()[usize::from(color)];
@@ -32,8 +28,8 @@ impl Project {
         Ok(rgba.into_flattened())
     }
 
-    pub(crate) fn enlarge_over_checkerboard(&self, rect: Rect, scale: u32) -> Result<Vec<u8>, EditorError> {
-        let rgba = self.composite_rect(rect, None)?;
+    pub(crate) fn enlarge_over_checkerboard(&self, frame: usize, rect: Rect, scale: u32) -> Result<Vec<u8>, EditorError> {
+        let rgba = self.composite_rect(frame, rect, None)?;
         let over_grays = |&color: &[u8; 4]| {
             CHECKERBOARD.map(|mut gray| {
                 composite(&mut gray, color);

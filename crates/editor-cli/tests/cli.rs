@@ -90,6 +90,7 @@ fn req_015_validate_prints_the_project_as_json() {
         success(&output),
         json!({
             "name": "Hero", "width": 2, "height": 1, "palette": ["#00000000", "#1D2B53FF"],
+            "frames": [{"id": known_ids("frame-1")}],
             "layers": [{"id": known_ids("layer-1"), "name": "Layer 1", "visible": true, "locked": false}]
         }),
         "the summary"
@@ -156,7 +157,7 @@ fn req_015_an_existing_output_needs_force_even_when_it_is_the_input() {
     assert_eq!(fs::read(&path).expect("read"), before, "the input is kept");
     success(&run_with_input(directory.path(), &[&arguments[..], &["--force"]].concat(), &patch(&[FILL])));
     let written = Project::from_json(fs::read(&path).expect("read")).expect("a project");
-    assert_eq!(written.pixels(0), Some(&[1, 1][..]), "the input is replaced in place");
+    assert_eq!(written.pixels(editor_core::CelPosition::FIRST), Some(&[1, 1][..]), "the input is replaced in place");
 }
 
 #[test]
@@ -176,8 +177,21 @@ fn req_027_a_patch_from_standard_input_stops_at_the_byte_limit() {
 fn req_007_export_writes_the_png_of_the_visible_layers() {
     let directory = workspace();
     assert_eq!(success(&run(directory.path(), &["export", PROJECT, "--output", "hero.png"])), json!({"output": "hero.png"}), "the written file");
-    assert_eq!(fs::read(directory.path().join("hero.png")).expect("read"), project(2, 1).to_png().expect("encode"), "the core's PNG");
+    assert_eq!(fs::read(directory.path().join("hero.png")).expect("read"), project(2, 1).to_png(0).expect("encode"), "the core's PNG");
     assert_eq!(failure(&run(directory.path(), &["export", PROJECT, "--output", "hero.png"]))["error"], "FileExists", "the same rule as for projects");
+}
+
+#[test]
+fn req_017_export_accepts_the_listed_frame_and_refuses_an_unknown_id_before_writing() {
+    let directory = workspace();
+    let export = |frame: &str| run(directory.path(), &["export", PROJECT, "--frame", frame, "--output", "hero.png"]);
+    let unknown = known_ids("layer-1");
+    let error = failure(&export(&unknown));
+    assert_eq!(error["error"], "InvalidReference");
+    assert!(error["message"].as_str().expect("message").contains(&unknown));
+    assert_eq!(names(&directory), [PROJECT]);
+    success(&export(&known_ids("frame-1")));
+    assert_eq!(fs::read(directory.path().join("hero.png")).expect("read"), project(2, 1).to_png(0).expect("encode"));
 }
 
 #[test]

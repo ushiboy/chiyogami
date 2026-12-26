@@ -3,7 +3,7 @@
 #[path = "common/ids.rs"]
 mod ids;
 
-use editor_core::{Command, Edit, Editor, EditorError, LayerEdit, Project};
+use editor_core::{CelPosition, Command, Edit, Editor, EditorError, LayerEdit, Project};
 use ids::{known_ids, known_project};
 use serde_json::{Value, json};
 
@@ -27,7 +27,7 @@ fn modified(path: &str, value: Value) -> String {
 #[test]
 fn req_006_the_documented_json_v2_example_round_trips_without_losing_data() {
     let project = Project::from_json(documented_example()).expect("load the documented example");
-    assert_eq!(project.pixels(0).expect("first layer"), [2, 0, 1, 1, 2, 0], "the example's row-major indices");
+    assert_eq!(project.pixels(CelPosition::FIRST).expect("first layer"), [2, 0, 1, 1, 2, 0], "the example's row-major indices");
     assert_eq!(project.colors(), [[0; 4], [51, 68, 85, 255], [170, 187, 204, 128]], "all RGBA bytes");
     let json = project.to_json().expect("save the example");
     let compact = known_ids(concat!(
@@ -174,8 +174,8 @@ fn loading_json_rejects_duplicate_ids_and_missing_or_extra_objects() {
 #[test]
 fn req_027_a_failed_json_load_leaves_the_active_project_revision_and_history_intact() {
     let mut editor = Editor::new(Project::from_json(documented_example()).expect("a project"));
-    editor.apply(Edit::Draw(0, &[Command::point((0, 0), 0)])).expect("an edit to undo");
-    editor.apply(Edit::Draw(0, &[Command::point((0, 1), 0)])).expect("an edit to redo");
+    editor.apply(Edit::Draw(CelPosition::FIRST, &[Command::point((0, 0), 0)])).expect("an edit to undo");
+    editor.apply(Edit::Draw(CelPosition::FIRST, &[Command::point((0, 1), 0)])).expect("an edit to redo");
     editor.undo().expect("leave both history directions available");
     let before = editor.project().clone();
     let revision = editor.revision();
@@ -194,10 +194,10 @@ fn req_027_a_failed_json_load_leaves_the_active_project_revision_and_history_int
     assert_eq!(editor.project(), &before, "the active project is intact");
     assert_eq!(editor.revision(), revision, "loading did not consume a revision");
     editor.redo().expect("redo remains available");
-    assert_eq!(editor.project().pixels(0).expect("first layer"), [0, 0, 1, 0, 2, 0], "redo restores the second edit");
+    assert_eq!(editor.project().pixels(CelPosition::FIRST).expect("first layer"), [0, 0, 1, 0, 2, 0], "redo restores the second edit");
     editor.undo().expect("undo the second edit");
     editor.undo().expect("the first edit is still in history");
-    assert_eq!(editor.project().pixels(0).expect("first layer"), [2, 0, 1, 1, 2, 0], "the original pixels are recoverable");
+    assert_eq!(editor.project().pixels(CelPosition::FIRST).expect("first layer"), [2, 0, 1, 1, 2, 0], "the original pixels are recoverable");
 }
 
 #[test]
@@ -271,7 +271,7 @@ fn req_027_a_document_that_fills_the_json_budget_stays_editable_and_reloads() {
     let room = 16 * 1024 * 1024 - editor.project().to_json().expect("measure").len() + "Layer 1".len();
     let name = "\0".repeat(room / r"\u0000".len()) + &"x".repeat(room % r"\u0000".len());
     editor.apply(Edit::Layer(0, LayerEdit::Rename(&name))).expect("exactly 16 MiB is allowed");
-    editor.apply(Edit::Draw(0, &[Command::point((0, 0), 255)])).expect("an edit at the limit");
+    editor.apply(Edit::Draw(CelPosition::FIRST, &[Command::point((0, 0), 255)])).expect("an edit at the limit");
     let edited = editor.project().to_json().expect("the edited image still fits");
     assert_eq!(edited.len(), 16 * 1024 * 1024, "pixel changes preserve size");
     assert!(edited.contains(r#""pixels":"FF00"#), "the highest index uses two uppercase digits");
@@ -282,7 +282,7 @@ fn req_027_a_document_that_fills_the_json_budget_stays_editable_and_reloads() {
 fn a_json_round_trip_preserves_the_edited_projects_logical_data() {
     let project = Project::new("星 \"A\"", 3, 2, &[[1, 2, 3, 0], [4, 5, 6, 128]]).expect("a valid project");
     let mut editor = Editor::new(project);
-    editor.apply(Edit::Draw(0, &[Command::point((2, 1), 1)])).expect("an edit with history");
+    editor.apply(Edit::Draw(CelPosition::FIRST, &[Command::point((2, 1), 1)])).expect("an edit with history");
 
     let json = editor.project().to_json().expect("serialize the project");
     let restored = Project::from_json(&json).expect("read the saved project");

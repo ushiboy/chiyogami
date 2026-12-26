@@ -60,6 +60,8 @@ chiyogami apply hero.chiyogami.json --patch patch.json --output edited.chiyogami
 chiyogami export edited.chiyogami.json --output hero.png
 ```
 
+`validate` lists frame IDs. Pass one to `export` with `--frame UUID` or to a pixel operation with `frame`. The current v2 format holds one frame, so the ID is optional.
+
 For end-to-end tests, install Chromium once with `pnpm --filter web exec playwright install --only-shell chromium`. Run `pnpm build` after source changes, then `pnpm test:e2e`. Playwright starts Vite preview on port 4173 and serves the existing build under `/some/path/`. The files in `apps/web/dist` can be served from a directory on a static host. No backend is required.
 
 CI (`.github/workflows/check.yml`) runs `fmt:check`, `lint`, `test:rust`, `test:web`, `build` and `test:e2e` on pushes to `main` and on pull requests. After changing a workflow, run `gh actions-lock` (the [gh-actions-lock](https://github.com/github/gh-actions-lock) extension) to update the pins in `.github/workflows/actions.lock`.

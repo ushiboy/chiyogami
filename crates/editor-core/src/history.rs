@@ -1,7 +1,7 @@
 use std::collections::VecDeque;
 
 use crate::{
-    EditorError,
+    CelPosition, EditorError,
     model::{Cel, LIMITS, Layer, LayerChange, StructureChange},
 };
 
@@ -76,7 +76,7 @@ pub(crate) struct PixelChange {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Record {
-    Pixels(usize, Box<[PixelChange]>),
+    Pixels(CelPosition, Box<[PixelChange]>),
     Structure(StructureChange),
 }
 impl Record {

@@ -3,7 +3,7 @@
 #[path = "common/ids.rs"]
 mod ids;
 
-use editor_core::{EditorError, PngPalette, Project};
+use editor_core::{CelPosition, EditorError, PngPalette, Project};
 use ids::known_project;
 use png::{BitDepth::*, ColorType::*};
 
@@ -14,8 +14,8 @@ fn req_024_rgba_import_preserves_visible_colors_in_first_use_order() {
     let (project, change) = Project::from_png("sprite", &png).unwrap();
     assert_eq!(change, PngPalette::Created);
     assert_eq!(project.colors(), &[[0; 4], [3, 4, 5, 255], [1, 2, 3, 128]]);
-    assert_eq!(project.pixels(0).unwrap(), [1, 2, 0, 0, 1, 2]);
-    assert_eq!(known_project(&Project::from_png("sprite", &project.to_png().unwrap()).unwrap().0), known_project(&project));
+    assert_eq!(project.pixels(CelPosition::FIRST).unwrap(), [1, 2, 0, 0, 1, 2]);
+    assert_eq!(known_project(&Project::from_png("sprite", &project.to_png(0).unwrap()).unwrap().0), known_project(&project));
 }
 
 fn image(size: (u32, u32), kind: png::ColorType, depth: png::BitDepth, palette: &[u8], alpha: &[u8], data: &[u8]) -> Vec<u8> {
@@ -45,7 +45,7 @@ fn req_024_only_the_first_transparent_index_moves_and_padding_never_becomes_a_pi
         let png = image((3, 2), Indexed, Two, &[1, 2, 3, 4, 5, 6, 4, 5, 6], alpha, &[0x1b, 0x93]);
         let (p, c) = Project::from_png("", &png).unwrap();
         assert_eq!(c, change);
-        assert_eq!(p.pixels(0).unwrap(), expected);
+        assert_eq!(p.pixels(CelPosition::FIRST).unwrap(), expected);
         for (i, [r, g, b]) in [[1, 2, 3], [4, 5, 6], [4, 5, 6]].into_iter().enumerate() {
             assert_eq!(p.colors()[expected[i] as usize], [r, g, b, alpha.get(i).copied().unwrap_or(255)]);
         }
@@ -60,7 +60,7 @@ fn req_024_only_the_last_unused_color_can_make_room_for_transparency() {
         let (p, c) = Project::from_png("", &png).unwrap();
         assert_eq!(c, if n == 255 { PngPalette::Shifted } else { PngPalette::Removed(254, [254, 1, 2, 255]) });
         assert_eq!(p.colors().len(), 256);
-        assert_eq!(p.pixels(0).unwrap(), [1, 255]);
+        assert_eq!(p.pixels(CelPosition::FIRST).unwrap(), [1, 255]);
     }
     let png = image((256, 1), Indexed, Eight, &palette, &[], &(0..=255).collect::<Vec<_>>());
     assert_eq!(Project::from_png("", &png), Err(EditorError::PaletteFull));
@@ -111,7 +111,7 @@ fn req_024_transparency_is_compared_before_scaling_or_truncation() {
     ] {
         let (p, _) = Project::from_png("", &image((2, 1), kind, depth, &[], alpha, data)).unwrap();
         assert_eq!(p.colors(), &[[0; 4], expected], "{kind:?} {depth:?}");
-        assert_eq!(p.pixels(0).unwrap(), [1, 0]);
+        assert_eq!(p.pixels(CelPosition::FIRST).unwrap(), [1, 0]);
     }
 }
 
@@ -135,9 +135,9 @@ const ADAM7: &[u8] = &[
 
 #[test]
 fn req_024_adam7_reassembles_packed_rows() {
-    assert_eq!(Project::from_png("", ADAM7).unwrap().0.pixels(0).unwrap(), [2, 1, 2, 1, 2, 1]);
+    assert_eq!(Project::from_png("", ADAM7).unwrap().0.pixels(CelPosition::FIRST).unwrap(), [2, 1, 2, 1, 2, 1]);
     let png = image((1, 1), Indexed, Four, &[1, 2, 3], &[], &[15]);
-    assert_eq!(Project::from_png("", &png).unwrap().0.pixels(0).unwrap(), [1]);
+    assert_eq!(Project::from_png("", &png).unwrap().0.pixels(CelPosition::FIRST).unwrap(), [1]);
 }
 
 #[test]
@@ -163,5 +163,5 @@ fn req_027_truncation_and_corruption_do_not_panic() {
     assert!(Project::from_png("", &missing).is_err());
     let mut extra = ADAM7.to_vec();
     extra.splice(79..79, ADAM7[51..79].iter().copied());
-    assert_eq!(Project::from_png("", &extra).unwrap().0.pixels(0).unwrap(), [2, 1, 2, 1, 2, 1], "a second copy of the pixels is ignored");
+    assert_eq!(Project::from_png("", &extra).unwrap().0.pixels(CelPosition::FIRST).unwrap(), [2, 1, 2, 1, 2, 1], "a second copy of the pixels is ignored");
 }

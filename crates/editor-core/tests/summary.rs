@@ -15,6 +15,7 @@ fn req_015_a_summary_lists_the_project_and_its_layers() {
         serde_json::to_value(editor.summary()).expect("a summary as JSON"),
         json!({
             "name": "星", "width": 3, "height": 2, "palette": ["#00000000", "#11AB00FF"],
+            "frames": [{"id": known_ids("frame-1")}],
             "layers": [{"id": known_ids("layer-1"), "name": "Layer 1", "visible": false, "locked": false}]
         }),
         "nothing else is told"

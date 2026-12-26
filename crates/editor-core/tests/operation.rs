@@ -3,7 +3,7 @@
 #[path = "common/ids.rs"]
 mod ids;
 
-use editor_core::{ChangeSet, Editor, EditorError, Operation, Project, Rejection};
+use editor_core::{CelPosition, ChangeSet, Editor, EditorError, Operation, Project, Rejection};
 use ids::{known_ids, known_project};
 
 const COLORS: [[u8; 4]; 4] = [[0; 4], [255; 4], [128; 4], [64; 4]];
@@ -25,7 +25,7 @@ fn apply(editor: &mut Editor, json: &str) -> Result<ChangeSet, EditorError> {
 }
 
 fn pixels(editor: &Editor) -> &[u8] {
-    editor.project().pixels(0).expect("first layer")
+    editor.project().pixels(CelPosition::FIRST).expect("first layer")
 }
 
 #[test]
@@ -224,7 +224,11 @@ fn req_012_a_layer_keeps_its_id_as_the_target_after_the_order_changes() {
     apply(&mut editor, r#"{"op":"add_layer","above":"layer-1","id":"layer-2"}"#).expect("a second layer");
     apply(&mut editor, r#"{"op":"update_layer","layer":"layer-1","change":{"position":1}}"#).expect("the first layer moves up");
     apply(&mut editor, r#"{"op":"flood_fill","layer":"layer-1","at":[0,0],"color":1}"#).expect("a fill by ID");
-    assert_eq!([0, 1].map(|position| editor.project().pixels(position)), [Some(&[0][..]), Some(&[1][..])], "the moved layer is painted");
+    assert_eq!(
+        [0, 1].map(|position| editor.project().pixels(CelPosition { frame: 0, layer: position })),
+        [Some(&[0][..]), Some(&[1][..])],
+        "the moved layer is painted"
+    );
 }
 
 #[test]

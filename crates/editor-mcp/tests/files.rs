@@ -108,7 +108,7 @@ async fn req_012_a_saved_project_can_be_checked_by_the_command_line_and_opened_a
     let saved = project(&client).await;
     assert_eq!(json!([saved["path"], saved["unsaved_changes"], saved["can_undo"]]), json!([STAR, false, true]), "the history stays");
     let file = read_project(&folder.path().join(STAR)).expect("what chiyogami validate reads");
-    assert_eq!((file.name(), file.pixels(0).expect("a layer")), ("Star", &[1; 6][..]), "the drawing");
+    assert_eq!((file.name(), file.pixels(editor_core::CelPosition::FIRST).expect("a layer")), ("Star", &[1; 6][..]), "the drawing");
 
     edit(&client, "undo", json!({})).await;
     assert_eq!(project(&client).await["unsaved_changes"], true, "undone after saving");
@@ -153,7 +153,7 @@ async fn req_012_saving_goes_on_in_the_file_saved_last() {
     assert_eq!(save(&client, json!({})).await["path"], "second.chiyogami.json", "the later file goes on");
     assert_eq!(fs::read(folder.path().join(STAR)).expect("read"), first, "the earlier one is left alone");
     let second = read_project(&folder.path().join("second.chiyogami.json")).expect("a project");
-    assert_eq!(second.pixels(0).expect("a layer"), [0, 1, 1, 1, 1, 1], "the last edit");
+    assert_eq!(second.pixels(editor_core::CelPosition::FIRST).expect("a layer"), [0, 1, 1, 1, 1, 1], "the last edit");
     assert_eq!(names(folder.path()), ["second.chiyogami.json", STAR], "no other files");
 }
 

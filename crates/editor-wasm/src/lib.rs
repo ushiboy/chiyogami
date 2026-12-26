@@ -1,5 +1,6 @@
 use editor_core::{
-    Block, Edit, Editor, EditorError, LayerEdit, PngPalette, Project, READ_TOOLS, Reading, Rect, Refusal, Region, Rejection, Tool, Transform, parse_call,
+    Block, CelPosition, Edit, Editor, EditorError, LayerEdit, PngPalette, Project, READ_TOOLS, Reading, Rect, Refusal, Region, Rejection, Tool, Transform,
+    parse_call,
 };
 use js_sys::Error;
 use wasm_bindgen::prelude::*;
@@ -79,7 +80,7 @@ impl WasmEditor {
         self.editor.project().height()
     }
     pub fn png(&self) -> Result<Vec<u8>, Error> {
-        self.editor.project().to_png().map_err(error)
+        self.editor.project().to_png(0).map_err(error)
     }
 
     pub fn json(&self) -> Result<Vec<u8>, Error> {
@@ -111,7 +112,7 @@ impl WasmEditor {
     }
 
     pub fn selection(&mut self, index: f64, action: &str, x: f64, y: f64, width: f64, height: f64) -> Result<(), Error> {
-        let index: usize = integer(index)?;
+        let index = CelPosition { frame: 0, layer: integer(index)? };
         let source = rect(x, y, width, height)?;
         match action {
             "float" => {
@@ -129,7 +130,7 @@ impl WasmEditor {
     }
 
     pub fn paste(&mut self, index: f64, x: f64, y: f64) -> Result<(), Error> {
-        let index: usize = integer(index)?;
+        let index = CelPosition { frame: 0, layer: integer(index)? };
         let block = self.clipboard.clone().ok_or_else(|| error(EditorError::InvalidReference))?;
         self.floating = Some(Floating::start(&mut self.editor, index, None, block, (integer(x)?, integer(y)?))?);
         Ok(())
@@ -159,7 +160,7 @@ impl WasmEditor {
     }
 
     pub fn pick(&self, x: f64, y: f64) -> Result<u8, Error> {
-        self.editor.project().pick((integer(x)?, integer(y)?)).map_err(error)
+        self.editor.project().pick(0, (integer(x)?, integer(y)?)).map_err(error)
     }
 
     pub fn colors(&self) -> Vec<u8> {
@@ -208,7 +209,7 @@ impl WasmEditor {
             "fill" => Tool::Fill,
             _ => return Err(Error::new("unknown tool")),
         };
-        self.editor.begin(integer(layer)?, tool, (integer(x)?, integer(y)?), integer(color)?).map_err(error)
+        self.editor.begin(CelPosition { frame: 0, layer: integer(layer)? }, tool, (integer(x)?, integer(y)?), integer(color)?).map_err(error)
     }
 
     pub fn drag(&mut self, dx: f64, dy: f64) -> Result<(), Error> {
@@ -253,7 +254,7 @@ impl WasmEditor {
     }
 
     pub fn rgba(&self, x: f64, y: f64, width: f64, height: f64) -> Result<Vec<u8>, Error> {
-        self.editor.rgba(rect(x, y, width, height)?).map_err(error)
+        self.editor.rgba(0, rect(x, y, width, height)?).map_err(error)
     }
 }
 
@@ -265,14 +266,14 @@ impl From<Project> for WasmEditor {
 }
 
 struct Floating {
-    index: usize,
+    index: CelPosition,
     source: Option<Rect>,
     block: Block,
     at: (i32, i32),
 }
 
 impl Floating {
-    fn start(editor: &mut Editor, index: usize, source: Option<Rect>, block: Block, at: (i32, i32)) -> Result<Self, Error> {
+    fn start(editor: &mut Editor, index: CelPosition, source: Option<Rect>, block: Block, at: (i32, i32)) -> Result<Self, Error> {
         let mut next = Self { index, source, block, at };
         next.place(editor, at)?;
         Ok(next)

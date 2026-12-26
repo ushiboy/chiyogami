@@ -440,7 +440,7 @@ async fn req_012_the_tool_list_states_what_each_tool_changes_and_stays_small() {
         assert_eq!(tool.input_schema.get("additionalProperties"), Some(&json!(false)), "{} refuses unknown arguments", tool.name);
         for (argument, schema) in tool.input_schema.get("properties").and_then(Value::as_object).into_iter().flatten() {
             assert!(schema["description"].as_str().is_some_and(|text| !text.is_empty()), "{} explains {argument}", tool.name);
-            let is_id = ["layer", "above", "id"].contains(&argument.as_str());
+            let is_id = ["frame", "layer", "above", "id"].contains(&argument.as_str());
             assert_eq!(schema.get("format") == Some(&json!("uuid")), is_id, "{} announces a UUID for an ID, {argument}", tool.name);
         }
         let revision_type = tool.input_schema["properties"].get("expected_revision").map(|schema| &schema["type"]);

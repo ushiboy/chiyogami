@@ -3,7 +3,7 @@ use std::num::NonZeroU32;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Editor, EditorError, EditorState, LayerId, ProjectSummary, Rect, Rejection,
+    Editor, EditorError, EditorState, FrameId, LayerId, ProjectSummary, Rect, Rejection,
     model::{LIMITS, json::pixels::hex},
 };
 
@@ -17,8 +17,8 @@ pub const READ_TOOLS: &str = include_str!("read_tools.json");
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Read {
     GetProject {},
-    GetPixels { layer: LayerId, x: u32, y: u32, width: NonZeroU32, height: NonZeroU32 },
-    PreviewImage { x: Option<u32>, y: Option<u32>, width: Option<NonZeroU32>, height: Option<NonZeroU32>, scale: Option<NonZeroU32> },
+    GetPixels { frame: Option<FrameId>, layer: LayerId, x: u32, y: u32, width: NonZeroU32, height: NonZeroU32 },
+    PreviewImage { frame: Option<FrameId>, x: Option<u32>, y: Option<u32>, width: Option<NonZeroU32>, height: Option<NonZeroU32>, scale: Option<NonZeroU32> },
 }
 
 /// Serializes to the JSON answer. The PNG travels beside it and is left out.
@@ -53,8 +53,8 @@ impl Editor {
         let revision = self.revision_token();
         match read {
             Read::GetProject {} => Ok(Reading::Project { state: self.state(), summary: self.summary() }),
-            Read::GetPixels { layer, x, y, width, height } => {
-                let layer = project.pixels(project.layer_position(layer)?).ok_or(EditorError::InvalidReference)?;
+            Read::GetPixels { frame, layer, x, y, width, height } => {
+                let layer = project.pixels(project.cel_position(frame, layer)?).ok_or(EditorError::InvalidReference)?;
                 let rect = Rect { x, y, width: width.get(), height: height.get() };
                 match rect.area(project) {
                     Ok(pixels) if pixels <= LIMITS.batch_commands => {}
@@ -71,7 +71,8 @@ impl Editor {
                 let rows = layer.chunks(project.width() as usize).skip(y as usize).take(rect.height as usize);
                 Ok(Reading::Pixels { revision, rows: rows.map(|row| hex(&row[columns.clone()])).collect() })
             }
-            Read::PreviewImage { x, y, width, height, scale } => {
+            Read::PreviewImage { frame, x, y, width, height, scale } => {
+                let frame = project.frame_position(frame)?;
                 let (x, width) = span(x, width, project.width());
                 let (y, height) = span(y, height, project.height());
                 let rect = Rect { x, y, width, height };
@@ -90,7 +91,7 @@ impl Editor {
                     );
                     return Err(Rejection::new(EditorError::ResourceLimit, message));
                 }
-                Ok(Reading::Image { png: project.preview_png(rect, scale)?, revision, x, y, width, height, scale })
+                Ok(Reading::Image { png: project.preview_png(frame, rect, scale)?, revision, x, y, width, height, scale })
             }
         }
     }

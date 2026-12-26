@@ -5,7 +5,7 @@ use std::{
 };
 
 use clap::{Args, Parser};
-use editor_core::{Editor, ProjectSummary};
+use editor_core::{Editor, FrameId, ProjectSummary};
 use editor_files::{Existing, Failure, FileErrorKind, read, read_file, read_project, write};
 use serde::Serialize;
 
@@ -15,7 +15,7 @@ const STANDARD_INPUT: &str = "-";
 #[derive(Parser)]
 #[command(name = "chiyogami", version)]
 enum Command {
-    /// Check a project and print its size, palette and layers
+    /// Check a project and print its size, palette, layers and frames
     Validate { project: PathBuf },
     /// Apply every operation of a patch, or none, and write the result as a project
     Apply {
@@ -29,6 +29,9 @@ enum Command {
     /// Write the visible layers as a PNG at their original size
     Export {
         project: PathBuf,
+        /// Frame ID from validate, required for multiple frames
+        #[arg(long, value_name = "UUID")]
+        frame: Option<FrameId>,
         #[command(flatten)]
         destination: Destination,
     },
@@ -43,7 +46,10 @@ impl Command {
                 let patch = if patch == Path::new(STANDARD_INPUT) { read(io::stdin().lock(), "standard input") } else { read_file(&patch, patch.display()) }?;
                 destination.write(project.apply_patch(patch)?.to_json()?.as_bytes())
             }
-            Self::Export { project, destination } => destination.write(&read_project(&project)?.to_png()?),
+            Self::Export { project, frame, destination } => {
+                let project = read_project(&project)?;
+                destination.write(&project.to_png(project.frame_position(frame)?)?)
+            }
         }
     }
 }

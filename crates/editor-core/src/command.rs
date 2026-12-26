@@ -3,7 +3,7 @@ mod region;
 use std::collections::HashMap;
 
 use crate::{
-    Added, EditorError, Layer, LayerId, Project,
+    Added, CelPosition, EditorError, Layer, LayerId, Project,
     history::{Direction, History, PixelChange, Record},
     model::{LIMITS, LayerChange, StructureChange, palette_entry},
 };
@@ -15,8 +15,8 @@ const PIXELS_PER_WORD: usize = u64::BITS as usize;
 pub enum Edit<'a> {
     SetColor(u8, [u8; 4]),
     AppendColor([u8; 4]),
-    Region(usize, Region<'a>),
-    Draw(usize, &'a [Command]),
+    Region(CelPosition, Region<'a>),
+    Draw(CelPosition, &'a [Command]),
     Layer(usize, LayerEdit<'a>),
 }
 
@@ -25,7 +25,7 @@ impl Project {
         Rect { x: 0, y: 0, width: self.width(), height: self.height() }
     }
 
-    fn replay(&mut self, index: usize, changes: &[PixelChange], direction: Direction) {
+    fn replay(&mut self, index: CelPosition, changes: &[PixelChange], direction: Direction) {
         let pixels = self.image.pixels_mut(index);
         for change in changes {
             pixels[change.position as usize] = match direction {
@@ -115,7 +115,7 @@ struct Stroke {
 }
 pub(crate) struct Preview {
     stroke: Option<Stroke>,
-    pub(crate) index: usize,
+    pub(crate) index: CelPosition,
     pub(crate) pixels: HashMap<u32, u8>,
 }
 
@@ -200,11 +200,11 @@ impl Editor {
         self.dirty.take()
     }
 
-    pub fn rgba(&self, rect: Rect) -> Result<Vec<u8>, EditorError> {
-        self.project.composite_rect(rect, self.preview.as_ref())
+    pub fn rgba(&self, frame: usize, rect: Rect) -> Result<Vec<u8>, EditorError> {
+        self.project.composite_rect(frame, rect, self.preview.as_ref())
     }
 
-    pub fn begin(&mut self, index: usize, tool: Tool, at: (u32, u32), color: u8) -> Result<(), EditorError> {
+    pub fn begin(&mut self, index: CelPosition, tool: Tool, at: (u32, u32), color: u8) -> Result<(), EditorError> {
         self.require_idle()?;
         let (tool, color) = match tool {
             Tool::Eraser => (Tool::Pencil, 0),
@@ -218,7 +218,7 @@ impl Editor {
         )
     }
 
-    pub fn preview(&mut self, index: usize, region: Region<'_>) -> Result<(), EditorError> {
+    pub fn preview(&mut self, index: CelPosition, region: Region<'_>) -> Result<(), EditorError> {
         self.stage(index, PixelEdit::Region(region), None)
     }
 
@@ -256,7 +256,7 @@ impl Editor {
         Ok(())
     }
 
-    fn stage(&mut self, index: usize, edit: PixelEdit<'_>, stroke: Option<Stroke>) -> Result<(), EditorError> {
+    fn stage(&mut self, index: CelPosition, edit: PixelEdit<'_>, stroke: Option<Stroke>) -> Result<(), EditorError> {
         let (changes, _) = self.execute(index, edit)?;
         self.project.replay(index, &changes, Direction::Undo);
         self.cancel();
@@ -304,13 +304,16 @@ impl Editor {
         Ok(())
     }
 
-    fn edit_pixels(&mut self, index: usize, edit: PixelEdit<'_>) -> Result<(ChangeSet, usize), EditorError> {
+    fn edit_pixels(&mut self, index: CelPosition, edit: PixelEdit<'_>) -> Result<(ChangeSet, usize), EditorError> {
         let (changes, visits) = self.execute(index, edit)?;
         Ok((self.record_pixels(index, changes), visits))
     }
 
-    fn execute(&mut self, index: usize, edit: PixelEdit<'_>) -> Result<(Box<[PixelChange]>, usize), EditorError> {
-        let layer = self.project.layers().get(index).ok_or(EditorError::InvalidReference)?;
+    fn execute(&mut self, index: CelPosition, edit: PixelEdit<'_>) -> Result<(Box<[PixelChange]>, usize), EditorError> {
+        let layer = self.project.layers().get(index.layer).ok_or(EditorError::InvalidReference)?;
+        if self.project.pixels(index).is_none() {
+            return Err(EditorError::InvalidReference);
+        }
         layer.require_unlocked()?;
         if !layer.visible {
             return Err(EditorError::LayerHidden);
@@ -337,7 +340,7 @@ impl Editor {
         Ok((changes, visits))
     }
 
-    fn record_pixels(&mut self, index: usize, changes: Box<[PixelChange]>) -> ChangeSet {
+    fn record_pixels(&mut self, index: CelPosition, changes: Box<[PixelChange]>) -> ChangeSet {
         if changes.is_empty() {
             return self.change_set();
         }
@@ -425,7 +428,7 @@ impl Editor {
 }
 
 struct Batch<'a> {
-    index: usize,
+    index: CelPosition,
     project: &'a mut Project,
     touched: Vec<u64>,
     changes: Vec<PixelChange>,
@@ -599,16 +602,16 @@ mod tests {
 
     fn assert_drawing(width: u32, height: u32, command: Command, expected: &[u8]) {
         let mut editor = blank_editor(width, height);
-        let change = editor.apply(Edit::Draw(0, &[command])).expect("a valid drawing command");
-        assert_eq!(editor.project().pixels(0).expect("first layer"), expected, "exact pixels for {command:?}");
+        let change = editor.apply(Edit::Draw(CelPosition::FIRST, &[command])).expect("a valid drawing command");
+        assert_eq!(editor.project().pixels(CelPosition::FIRST).expect("first layer"), expected, "exact pixels for {command:?}");
         assert_eq!(change.revision, 1, "one revision for the entire drawing");
     }
 
     fn assert_outside_image(command: Command) {
         let mut editor = blank_editor(2, 1);
-        let result = editor.apply(Edit::Draw(0, &[command]));
+        let result = editor.apply(Edit::Draw(CelPosition::FIRST, &[command]));
         assert_eq!(result, Err(EditorError::OutsideImage), "{command:?} is outside");
-        assert_eq!(editor.project().pixels(0).expect("first layer"), [0, 0], "no pixels were drawn");
+        assert_eq!(editor.project().pixels(CelPosition::FIRST).expect("first layer"), [0, 0], "no pixels were drawn");
         assert_eq!(editor.revision(), 0, "rejection keeps the revision");
         assert_eq!(editor.history, History::new(LIMITS.history_bytes), "rejection keeps the history");
     }
@@ -618,10 +621,10 @@ mod tests {
         let mut editor = blank_editor(2, 1);
         let fill = Command::fill((0, 0), 1);
         let clear = Command::fill((1, 0), 0);
-        editor.apply(Edit::Draw(0, &[fill, clear, Command::point((1, 0), 1)])).expect("overlapping writes");
+        editor.apply(Edit::Draw(CelPosition::FIRST, &[fill, clear, Command::point((1, 0), 1)])).expect("overlapping writes");
         assert_eq!(
             editor.history.step(Direction::Undo).expect("one recorded batch"),
-            &Record::Pixels(0, Box::new([PixelChange { position: 1, before: 0, after: 1 }])),
+            &Record::Pixels(CelPosition::FIRST, Box::new([PixelChange { position: 1, before: 0, after: 1 }])),
             "only the final change survives"
         );
     }
@@ -631,9 +634,9 @@ mod tests {
         for (budget, retained) in [(71, false), (72, true)] {
             let mut editor = blank_editor(1, 1);
             editor.history = History::new(budget);
-            let edit = editor.apply(Edit::Draw(0, &[Command::point((0, 0), 1)])).expect("the point is applied");
+            let edit = editor.apply(Edit::Draw(CelPosition::FIRST, &[Command::point((0, 0), 1)])).expect("the point is applied");
             assert_eq!(edit.can_undo, retained, "one batch needs exactly 72 bytes with a {budget}-byte budget");
-            assert_eq!(editor.project().pixels(0).expect("first layer"), [1], "the edit survives eviction");
+            assert_eq!(editor.project().pixels(CelPosition::FIRST).expect("first layer"), [1], "the edit survives eviction");
         }
     }
 
@@ -643,30 +646,30 @@ mod tests {
         editor.history = History::new(2 * 64 + 3 * 8);
         let first = Command::line((0, 0), (1, 0), 1);
         let second = Command::point((2, 0), 1);
-        editor.apply(Edit::Draw(0, &[first])).expect("two records");
-        editor.apply(Edit::Draw(0, &[second])).expect("exactly three records");
+        editor.apply(Edit::Draw(CelPosition::FIRST, &[first])).expect("two records");
+        editor.apply(Edit::Draw(CelPosition::FIRST, &[second])).expect("exactly three records");
         editor.undo().expect("undo the second batch");
         editor.undo().expect("the first batch fits at the exact limit");
         editor.redo().expect("redo the first batch");
         editor.redo().expect("redo the second batch");
-        editor.apply(Edit::Draw(0, &[Command::point((0, 0), 0)])).expect("evict the oldest batch");
+        editor.apply(Edit::Draw(CelPosition::FIRST, &[Command::point((0, 0), 0)])).expect("evict the oldest batch");
         editor.undo().expect("the newest batch is retained");
         editor.undo().expect("the second batch is retained");
         assert_eq!(editor.undo(), Err(EditorError::HistoryEmpty), "the entire oldest batch was evicted");
-        assert_eq!(editor.project().pixels(0).expect("first layer"), [1, 1, 0], "eviction preserves the first batch's effect");
+        assert_eq!(editor.project().pixels(CelPosition::FIRST).expect("first layer"), [1, 1, 0], "eviction preserves the first batch's effect");
     }
 
     #[test]
     fn a_batch_over_the_history_budget_applies_but_reports_undo_unavailable_and_clears_both_directions() {
         let mut editor = blank_editor(12, 1);
         editor.history = History::new(2 * 72);
-        editor.apply(Edit::Draw(0, &[Command::point((0, 0), 1)])).expect("one undo record");
-        editor.apply(Edit::Draw(0, &[Command::point((11, 0), 1)])).expect("a second record");
+        editor.apply(Edit::Draw(CelPosition::FIRST, &[Command::point((0, 0), 1)])).expect("one undo record");
+        editor.apply(Edit::Draw(CelPosition::FIRST, &[Command::point((11, 0), 1)])).expect("a second record");
         let before = editor.undo().expect("one undo and one redo record");
         assert!(before.can_undo, "the first edit remains available before the fill");
 
-        let applied = editor.apply(Edit::Draw(0, &[Command::fill((1, 0), 1)])).expect("a 152-byte batch exceeds the 144-byte budget");
-        assert_eq!(editor.project().pixels(0).expect("first layer"), [1; 12], "the oversized fill is applied");
+        let applied = editor.apply(Edit::Draw(CelPosition::FIRST, &[Command::fill((1, 0), 1)])).expect("a 152-byte batch exceeds the 144-byte budget");
+        assert_eq!(editor.project().pixels(CelPosition::FIRST).expect("first layer"), [1; 12], "the oversized fill is applied");
         assert_eq!(applied.revision, before.revision + 1, "the fill counts as a successful edit");
         assert!(!applied.can_undo, "the result tells the caller the fill cannot be undone");
         assert_eq!(editor.undo(), Err(EditorError::HistoryEmpty), "the prior undo was discarded");
@@ -678,13 +681,13 @@ mod tests {
         let mut editor = blank_editor(3, 1);
         editor.history = History::new(2 * 72);
         for x in [0, 1] {
-            editor.apply(Edit::Draw(0, &[Command::point((x, 0), 1)])).expect("one record");
+            editor.apply(Edit::Draw(CelPosition::FIRST, &[Command::point((x, 0), 1)])).expect("one record");
         }
         editor.undo().expect("leave the second edit in redo");
-        editor.apply(Edit::Draw(0, &[Command::point((2, 0), 1)])).expect("replace the second edit");
+        editor.apply(Edit::Draw(CelPosition::FIRST, &[Command::point((2, 0), 1)])).expect("replace the second edit");
         editor.undo().expect("undo the replacement");
         editor.undo().expect("the original first edit still fits");
-        assert_eq!(editor.project().pixels(0).expect("first layer"), [0, 0, 0], "both retained batches were undone");
+        assert_eq!(editor.project().pixels(CelPosition::FIRST).expect("first layer"), [0, 0, 0], "both retained batches were undone");
     }
 
     #[test]
@@ -731,10 +734,14 @@ mod tests {
     fn a_fill_changes_only_the_four_connected_region_of_the_starting_index() {
         let mut editor = blank_editor(4, 3);
         for (x, y) in [(1, 0), (2, 1), (1, 2)] {
-            editor.apply(Edit::Draw(0, &[Command::point((x, y), 1)])).expect("a boundary pixel");
+            editor.apply(Edit::Draw(CelPosition::FIRST, &[Command::point((x, y), 1)])).expect("a boundary pixel");
         }
-        let change = editor.apply(Edit::Draw(0, &[Command::fill((1, 1), 1)])).expect("a fill inside the image");
-        assert_eq!(editor.project().pixels(0).expect("first layer"), [1, 1, 0, 0, 1, 1, 1, 0, 1, 1, 0, 0], "the fill cannot cross a diagonal gap");
+        let change = editor.apply(Edit::Draw(CelPosition::FIRST, &[Command::fill((1, 1), 1)])).expect("a fill inside the image");
+        assert_eq!(
+            editor.project().pixels(CelPosition::FIRST).expect("first layer"),
+            [1, 1, 0, 0, 1, 1, 1, 0, 1, 1, 0, 0],
+            "the fill cannot cross a diagonal gap"
+        );
         assert_eq!(change.revision, 4, "the fill advances the revision once");
     }
 
@@ -742,10 +749,10 @@ mod tests {
     fn drawing_the_same_color_again_keeps_the_revision_and_history() {
         for command in [Command::point((1, 1), 1), Command::line((0, 2), (1, 0), 1), Command::rectangle((1, 2), (0, 0), 1), Command::fill((0, 0), 1)] {
             let mut editor = blank_editor(2, 3);
-            let change = editor.apply(Edit::Draw(0, &[command])).expect("a valid drawing command");
+            let change = editor.apply(Edit::Draw(CelPosition::FIRST, &[command])).expect("a valid drawing command");
             let before = editor.project().clone();
             let history = editor.history.clone();
-            let repeated = editor.apply(Edit::Draw(0, &[command])).expect("a same-color overwrite succeeds");
+            let repeated = editor.apply(Edit::Draw(CelPosition::FIRST, &[command])).expect("a same-color overwrite succeeds");
             assert_eq!(editor.project(), &before, "{command:?} leaves the image unchanged");
             assert_eq!(repeated.revision, change.revision, "{command:?} keeps the revision");
             assert_eq!(editor.history, history, "{command:?} keeps the history");
@@ -762,33 +769,38 @@ mod tests {
     #[test]
     fn a_fill_reaches_every_pixel_of_the_largest_empty_image() {
         let mut editor = blank_editor(1024, 1024);
-        editor.apply(Edit::Draw(0, &[Command::fill((0, 0), 1)])).expect("a full-size fill");
-        assert!(editor.project().pixels(0).expect("first layer").iter().all(|&index| index == 1), "every pixel is connected to the starting corner");
-        let Record::Pixels(0, changes) = editor.history.step(Direction::Undo).expect("the fill is recorded") else { panic!("expected a pixel batch") };
-        assert_eq!(changes.len(), editor.project().pixels(0).expect("first layer").len(), "each pixel changes once");
+        editor.apply(Edit::Draw(CelPosition::FIRST, &[Command::fill((0, 0), 1)])).expect("a full-size fill");
+        assert!(
+            editor.project().pixels(CelPosition::FIRST).expect("first layer").iter().all(|&index| index == 1),
+            "every pixel is connected to the starting corner"
+        );
+        let Record::Pixels(CelPosition::FIRST, changes) = editor.history.step(Direction::Undo).expect("the fill is recorded") else {
+            panic!("expected a pixel batch")
+        };
+        assert_eq!(changes.len(), editor.project().pixels(CelPosition::FIRST).expect("first layer").len(), "each pixel changes once");
     }
 
     #[test]
     fn a_fill_stops_at_a_different_index_even_when_the_rgba_values_match() {
         let project = Project::new("Star", 3, 1, &[[0; 4], [0; 4], [255; 4]]).expect("two transparent entries");
         let mut editor = Editor::new(project);
-        editor.apply(Edit::Draw(0, &[Command::point((1, 0), 1)])).expect("a transparent boundary");
-        editor.apply(Edit::Draw(0, &[Command::fill((0, 0), 2)])).expect("a fill beside the boundary");
-        assert_eq!(editor.project().pixels(0).expect("first layer"), [2, 1, 0], "index 1 separates the two regions of index 0");
+        editor.apply(Edit::Draw(CelPosition::FIRST, &[Command::point((1, 0), 1)])).expect("a transparent boundary");
+        editor.apply(Edit::Draw(CelPosition::FIRST, &[Command::fill((0, 0), 2)])).expect("a fill beside the boundary");
+        assert_eq!(editor.project().pixels(CelPosition::FIRST).expect("first layer"), [2, 1, 0], "index 1 separates the two regions of index 0");
     }
 
     #[test]
     fn drawing_with_an_index_outside_the_palette_leaves_the_project_unchanged() {
         let mut editor = blank_editor(2, 2);
-        let change = editor.apply(Edit::Draw(0, &[Command::point((1, 0), 1)])).expect("a valid edit");
+        let change = editor.apply(Edit::Draw(CelPosition::FIRST, &[Command::point((1, 0), 1)])).expect("a valid edit");
         assert_eq!(change.revision, 1, "the first edit advanced the revision");
-        assert_eq!(editor.project().pixels(0).expect("first layer"), [0, 1, 0, 0], "the prior edit is visible");
+        assert_eq!(editor.project().pixels(CelPosition::FIRST).expect("first layer"), [0, 1, 0, 0], "the prior edit is visible");
         let before = editor.project().clone();
         let history = editor.history.clone();
-        assert!(matches!(history.clone().step(Direction::Undo), Ok(Record::Pixels(0, changes)) if changes.len() == 1), "one recorded pixel");
+        assert!(matches!(history.clone().step(Direction::Undo), Ok(Record::Pixels(CelPosition::FIRST, changes)) if changes.len() == 1), "one recorded pixel");
 
         for command in [Command::point((1, 0), 2), Command::line((0, 0), (1, 0), 2), Command::rectangle((0, 0), (1, 1), 2), Command::fill((0, 0), 2)] {
-            assert_eq!(editor.apply(Edit::Draw(0, &[command])), Err(EditorError::IndexOutsidePalette), "{command:?} has no palette entry");
+            assert_eq!(editor.apply(Edit::Draw(CelPosition::FIRST, &[command])), Err(EditorError::IndexOutsidePalette), "{command:?} has no palette entry");
             assert_eq!(editor.project(), &before, "the entire project is unchanged");
             assert_eq!(editor.revision(), change.revision, "a rejected edit does not advance the revision");
             assert_eq!(editor.history, history, "the prior history is intact");
@@ -803,7 +815,7 @@ mod tests {
             e.apply(Edit::Layer(1, op)).expect("protect");
             e.apply(Edit::Layer(1, LayerEdit::Rename("Sky"))).expect("can rename");
             e.undo().expect("leave redo");
-            assert_rejected(&mut e, Edit::Draw(1, &[Command::point((0, 0), 1)]), error);
+            assert_rejected(&mut e, Edit::Draw(CelPosition { frame: 0, layer: 1 }, &[Command::point((0, 0), 1)]), error);
             if error == EditorError::LayerLocked {
                 assert_rejected(&mut e, Edit::Layer(1, LayerEdit::Delete), error);
             } else {
@@ -833,7 +845,7 @@ mod tests {
         {
             assert_rejected(&mut e, Edit::Layer(1, op), EditorError::InvalidReference);
         }
-        assert_rejected(&mut e, Edit::Draw(1, &[]), EditorError::InvalidReference);
+        assert_rejected(&mut e, Edit::Draw(CelPosition { frame: 0, layer: 1 }, &[]), EditorError::InvalidReference);
         assert_eq!(e.apply(Edit::Layer(0, LayerEdit::Reorder(0))), Ok(e.change_set()), "same position is unchanged");
         e.redo().expect("the original redo remains");
         for _ in 2..16 {
@@ -849,8 +861,8 @@ mod tests {
     #[test]
     fn req_010_oversized_layer_edits_preserve_the_project_revision_undo_and_redo() {
         let mut e = editor_with_json_room(0, &[[0; 4], [255; 4]]);
-        e.apply(Edit::Draw(0, &[Command::point((0, 0), 1)])).expect("draw");
-        e.apply(Edit::Draw(0, &[Command::point((0, 0), 0)])).expect("erase");
+        e.apply(Edit::Draw(CelPosition::FIRST, &[Command::point((0, 0), 1)])).expect("draw");
+        e.apply(Edit::Draw(CelPosition::FIRST, &[Command::point((0, 0), 0)])).expect("erase");
         e.undo().expect("keep redo");
         for op in [LayerEdit::AddAbove(None), LayerEdit::Rename("Layer 12"), LayerEdit::Rename("\0\0"), LayerEdit::Visible(false)] {
             assert_rejected(&mut e, Edit::Layer(0, op), EditorError::ResourceLimit);
@@ -873,14 +885,14 @@ mod tests {
             let mut e = blank_editor(3, 1);
             e.history = History::new(add + 72 + rename + delete - excess);
             e.apply(Edit::Layer(0, LayerEdit::AddAbove(None))).expect("add");
-            e.apply(Edit::Draw(1, &[Command::point((0, 0), 1)])).expect("one pixel");
+            e.apply(Edit::Draw(CelPosition { frame: 0, layer: 1 }, &[Command::point((0, 0), 1)])).expect("one pixel");
             for visible in [false, true] {
                 e.apply(Edit::Layer(1, LayerEdit::Visible(visible))).expect("a pair of toggles costs nothing");
             }
             e.apply(Edit::Layer(1, LayerEdit::Rename(name))).expect("rename");
             e.apply(Edit::Layer(1, LayerEdit::Delete)).expect("delete");
             e.undo().expect("restore layer");
-            assert_eq!(e.project.pixels(1), Some([1, 0, 0].as_slice()), "deleted pixels survive");
+            assert_eq!(e.project.pixels(CelPosition { frame: 0, layer: 1 }), Some([1, 0, 0].as_slice()), "deleted pixels survive");
             e.undo().expect("undo rename");
             e.undo().expect("undo drawing");
             assert_eq!(e.undo().is_ok(), excess == 0, "only the exact fit retains the addition");
@@ -890,8 +902,8 @@ mod tests {
     #[test]
     fn req_031_rejects_changes_to_entry_zero_without_altering_the_project_revision_or_history() {
         let mut editor = blank_editor(1, 1);
-        editor.apply(Edit::Draw(0, &[Command::point((0, 0), 1)])).expect("draw");
-        editor.apply(Edit::Draw(0, &[Command::point((0, 0), 0)])).expect("erase");
+        editor.apply(Edit::Draw(CelPosition::FIRST, &[Command::point((0, 0), 1)])).expect("draw");
+        editor.apply(Edit::Draw(CelPosition::FIRST, &[Command::point((0, 0), 0)])).expect("erase");
         editor.undo().expect("keep redo");
         assert_rejected(&mut editor, Edit::SetColor(2, [5; 4]), EditorError::IndexOutsidePalette);
         for color in [[1, 2, 3, 0], [255; 4], [0; 4]] {
@@ -903,11 +915,11 @@ mod tests {
     fn req_031_rejects_a_257th_color_without_altering_the_project_revision_or_history() {
         let mut editor = Editor::new(Project::new("Star", 1, 1, &[[0; 4]; 255]).expect("one free entry"));
         editor.apply(Edit::AppendColor([255; 4])).expect("fill palette");
-        editor.apply(Edit::Draw(0, &[Command::point((0, 0), 255)])).expect("use the last color");
+        editor.apply(Edit::Draw(CelPosition::FIRST, &[Command::point((0, 0), 255)])).expect("use the last color");
         editor.undo().expect("leave a drawing to redo");
         assert_rejected(&mut editor, Edit::AppendColor([3; 4]), EditorError::ResourceLimit);
         editor.redo().expect("draw again");
-        assert_eq!(editor.project().pixels(0), Some([255].as_slice()), "redo still uses the last color");
+        assert_eq!(editor.project().pixels(CelPosition::FIRST), Some([255].as_slice()), "redo still uses the last color");
     }
 
     #[test]
@@ -939,7 +951,7 @@ mod tests {
             editor.history = History::new(2 * (64 + 4) + 64 + 8 - excess);
             editor.apply(Edit::SetColor(1, [1; 4])).expect("change");
             editor.apply(Edit::AppendColor([2; 4])).expect("append");
-            editor.apply(Edit::Draw(0, &[Command::point((0, 0), 2)])).expect("draw");
+            editor.apply(Edit::Draw(CelPosition::FIRST, &[Command::point((0, 0), 2)])).expect("draw");
             editor.undo().expect("undo drawing");
             editor.undo().expect("undo append");
             assert_eq!(editor.project.colors(), [[0; 4], [1; 4]], "only the first edit remains applied");
@@ -951,50 +963,50 @@ mod tests {
     fn req_008_composites_a_rectangular_preview_before_committing_one_point() {
         let mut e = blank_editor(3, 2);
         let rect = Rect { x: 1, y: 0, width: 2, height: 2 };
-        e.begin(0, Tool::Pencil, (2, 1), 1).expect("start");
-        assert_eq!(e.rgba(rect).expect("crop"), [[0; 4], [0; 4], [0; 4], [255; 4]].concat(), "two rows");
-        assert_eq!(e.project().pixels(0).expect("layer"), [0; 6], "still floating");
+        e.begin(CelPosition::FIRST, Tool::Pencil, (2, 1), 1).expect("start");
+        assert_eq!(e.rgba(0, rect).expect("crop"), [[0; 4], [0; 4], [0; 4], [255; 4]].concat(), "two rows");
+        assert_eq!(e.project().pixels(CelPosition::FIRST).expect("layer"), [0; 6], "still floating");
         assert_eq!(e.commit().revision, 1, "commit once");
-        assert_eq!(e.project().pixels(0).expect("layer"), [0, 0, 0, 0, 0, 1], "committed");
+        assert_eq!(e.project().pixels(CelPosition::FIRST).expect("layer"), [0, 0, 0, 0, 0, 1], "committed");
     }
 
     #[test]
     fn req_008_pencil_updates_only_the_new_segment_and_undo_restores_the_whole_stroke() {
         let mut e = blank_editor(4, 2);
-        e.begin(0, Tool::Pencil, (0, 0), 1).expect("start");
+        e.begin(CelPosition::FIRST, Tool::Pencil, (0, 0), 1).expect("start");
         e.drag((3, 0)).expect("across");
         e.take_dirty();
         e.drag((3, 1)).expect("down");
         let dirty = e.take_dirty();
         assert_eq!(dirty, Some(Rect { x: 3, y: 1, width: 1, height: 1 }), "new pixel only");
-        assert_eq!(e.project().pixels(0).expect("committed"), [0; 8], "floating");
+        assert_eq!(e.project().pixels(CelPosition::FIRST).expect("committed"), [0; 8], "floating");
         let change = e.commit();
         assert_eq!(change.revision, 1, "one edit");
-        assert_eq!(e.project().pixels(0).expect("row"), [1, 1, 1, 1, 0, 0, 0, 1], "connected");
+        assert_eq!(e.project().pixels(CelPosition::FIRST).expect("row"), [1, 1, 1, 1, 0, 0, 0, 1], "connected");
         e.take_dirty();
         let undo = e.undo().expect("undo");
         assert_eq!(e.take_dirty(), Some(Rect { x: 0, y: 0, width: 4, height: 2 }), "whole stroke");
         assert!(undo.can_redo, "one redo");
-        assert_eq!(e.project().pixels(0).expect("undone"), [0; 8], "all restored");
+        assert_eq!(e.project().pixels(CelPosition::FIRST).expect("undone"), [0; 8], "all restored");
         assert!(!e.redo().expect("redo").can_redo, "redo consumed");
     }
 
     #[test]
     fn req_008_clips_each_segment_even_when_both_ends_are_outside() {
         let mut e = blank_editor(4, 3);
-        e.begin(0, Tool::Pencil, (0, 0), 1).expect("start");
+        e.begin(CelPosition::FIRST, Tool::Pencil, (0, 0), 1).expect("start");
         for offset in [(-2, 1), (5, 1), (5, 3), (2, 2)] {
             e.drag(offset).expect("captured pointer");
         }
         e.commit();
-        assert_eq!(e.project().pixels(0).expect("layer"), [1, 0, 0, 0, 1, 1, 1, 1, 0, 0, 1, 1], "no line along the right edge");
+        assert_eq!(e.project().pixels(CelPosition::FIRST).expect("layer"), [1, 0, 0, 0, 1, 1, 1, 1, 0, 0, 1, 1], "no line along the right edge");
     }
 
     #[test]
     fn req_008_replaces_the_previous_outline_with_the_clipped_shape_from_the_start() {
         for (tool, expected) in [(Tool::Line, [1, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 1]), (Tool::Rectangle, [1, 1, 1, 1, 1, 0, 0, 1, 1, 1, 1, 1])] {
             let mut e = blank_editor(4, 3);
-            e.begin(0, tool, (0, 0), 1).expect("start");
+            e.begin(CelPosition::FIRST, tool, (0, 0), 1).expect("start");
             e.drag((0, 2)).expect("first");
             e.take_dirty();
             e.drag((3, 2)).expect("reshape");
@@ -1003,23 +1015,23 @@ mod tests {
             assert_eq!(e.take_dirty(), Some(e.project.rect()), "repaint everything the longer shape covered");
             e.drag((3, 2)).expect("reshape again");
             e.commit();
-            assert_eq!(e.project().pixels(0).expect("layer"), expected, "{tool:?}");
+            assert_eq!(e.project().pixels(CelPosition::FIRST).expect("layer"), expected, "{tool:?}");
         }
     }
 
     #[test]
     fn req_008_rejected_segments_leave_the_current_preview_and_both_history_directions_intact() {
         let mut e = blank_editor(2, 1);
-        e.apply(Edit::Draw(0, &[Command::point((0, 0), 1)])).expect("first");
-        e.apply(Edit::Draw(0, &[Command::point((1, 0), 1)])).expect("second");
+        e.apply(Edit::Draw(CelPosition::FIRST, &[Command::point((0, 0), 1)])).expect("first");
+        e.apply(Edit::Draw(CelPosition::FIRST, &[Command::point((1, 0), 1)])).expect("second");
         e.undo().expect("create redo");
         let history = e.history.clone();
         let before = e.project.clone();
-        e.begin(0, Tool::Pencil, (1, 0), 1).expect("start");
-        assert_eq!(e.begin(0, Tool::Fill, (0, 0), 0), Err(EditorError::PreviewActive), "one stroke at a time");
+        e.begin(CelPosition::FIRST, Tool::Pencil, (1, 0), 1).expect("start");
+        assert_eq!(e.begin(CelPosition::FIRST, Tool::Fill, (0, 0), 0), Err(EditorError::PreviewActive), "one stroke at a time");
         assert_eq!(e.drag((i32::MAX, i32::MIN)), Err(EditorError::ResourceLimit), "bounded work");
-        assert_eq!(e.rgba(e.project.rect()).expect("preview"), [255; 8], "unchanged preview");
-        assert_eq!(e.rgba(Rect { x: u32::MAX, y: 0, width: 2, height: 1 }), Err(EditorError::OutsideImage), "checked before indexing");
+        assert_eq!(e.rgba(0, e.project.rect()).expect("preview"), [255; 8], "unchanged preview");
+        assert_eq!(e.rgba(0, Rect { x: u32::MAX, y: 0, width: 2, height: 1 }), Err(EditorError::OutsideImage), "checked before indexing");
         e.cancel();
         assert_eq!(e.project, before, "no changes");
         assert_eq!(e.history, history, "history unchanged");
@@ -1033,7 +1045,7 @@ mod tests {
             [(Tool::Pencil, vec![limit / 2 - 2, 0], 1), (Tool::Line, vec![limit - 1, 0, limit - 1], limit), (Tool::Rectangle, vec![limit - 1], limit)]
         {
             let mut e = blank_editor(2, 1);
-            e.begin(0, tool, (0, 0), 1).expect("start");
+            e.begin(CelPosition::FIRST, tool, (0, 0), 1).expect("start");
             for x in longest {
                 e.drag((x, 0)).expect("within the limit");
             }
@@ -1044,14 +1056,14 @@ mod tests {
     #[test]
     fn req_008_more_than_ten_thousand_moves_commit_as_one_stroke() {
         let mut e = blank_editor(3, 1);
-        e.begin(0, Tool::Pencil, (0, 0), 1).expect("start");
+        e.begin(CelPosition::FIRST, Tool::Pencil, (0, 0), 1).expect("start");
         for i in 0..10_001 {
             e.drag((1 - i % 2, 0)).expect("short segment");
         }
         e.drag((2, 0)).expect("final pixel");
         assert_eq!(e.commit().revision, 1, "one commit");
-        assert_eq!(e.project().pixels(0).expect("row"), [1, 1, 1], "first and last pixels retained");
+        assert_eq!(e.project().pixels(CelPosition::FIRST).expect("row"), [1, 1, 1], "first and last pixels retained");
         assert!(!e.undo().expect("undo stroke").can_undo, "one history entry");
-        assert_eq!(e.project().pixels(0).expect("row"), [0, 0, 0], "blank again");
+        assert_eq!(e.project().pixels(CelPosition::FIRST).expect("row"), [0, 0, 0], "blank again");
     }
 }

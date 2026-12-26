@@ -7,7 +7,7 @@ use serde::{
 use serde_json::{Map, Value, value::RawValue};
 
 use crate::{
-    ChangeSet, Command, Edit, Editor, EditorError, LayerEdit, LayerId, Project, Rect, Region, Transform,
+    CelPosition, ChangeSet, Command, Edit, Editor, EditorError, FrameId, LayerEdit, LayerId, Project, Rect, Region, Transform,
     command::remaining_visits,
     model::{
         LIMITS,
@@ -24,6 +24,7 @@ use crate::{
 pub enum Operation {
     /// Write a block of pixels on one layer, up to 10000 pixels (100x100) in one call. Best for anything detailed.
     SetPixels {
+        frame: Option<FrameId>,
         layer: LayerId,
         /// Left edge of the block; 0 is the leftmost column
         x: u32,
@@ -36,6 +37,7 @@ pub enum Operation {
     },
     /// Draw a line one pixel wide, both ends included. Equal ends draw a single pixel.
     DrawLine {
+        frame: Option<FrameId>,
         layer: LayerId,
         /// One end as [x, y]; [0, 0] is the top-left pixel
         from: [u32; 2],
@@ -46,6 +48,7 @@ pub enum Operation {
     },
     /// Draw a rectangle, both corners included: its outline one pixel wide, or the whole area when filled.
     DrawRectangle {
+        frame: Option<FrameId>,
         layer: LayerId,
         /// One corner as [x, y]; [0, 0] is the top-left pixel
         from: [u32; 2],
@@ -59,14 +62,16 @@ pub enum Operation {
     },
     /// Recolor the pixel at a point and all pixels of the same index joined to it up, down, left or right. Only this layer is looked at.
     FloodFill {
+        frame: Option<FrameId>,
         layer: LayerId,
         /// Starting point as [x, y]; [0, 0] is the top-left pixel
         at: [u32; 2],
         /// Palette index; 0 erases to transparent
         color: u8,
     },
-    /// Copy an area to another place on the same layer, flipped or rotated if wanted. Source pixels of index 0 leave the destination as it is; every other index is copied, even one whose color is fully transparent. Parts outside the image are cut off. With erase_source it becomes a move, and with `to` at the source's own top-left corner it flips or rotates in place.
+    /// Copy an area to another place on the same layer in the same frame, flipped or rotated if wanted. Source pixels of index 0 leave the destination as it is; every other index is copied, even one whose color is fully transparent. Parts outside the image are cut off. With erase_source it becomes a move, and with `to` at the source's own top-left corner it flips or rotates in place.
     CopyRegion {
+        frame: Option<FrameId>,
         layer: LayerId,
         /// Left edge of the source; 0 is the leftmost column
         x: u32,
@@ -125,46 +130,47 @@ impl Operation {
 
     fn apply_with_visits(self, editor: &mut Editor) -> Result<(ChangeSet, usize), Rejection> {
         let project = editor.project();
-        let position = |id| project.layer_position(id);
         let (commands, mut block, property): (Vec<_>, _, _);
         let edit = match self {
-            Self::SetPixels { layer, x, y, rows } => {
-                let layer = position(layer)?;
+            Self::SetPixels { frame, layer, x, y, rows } => {
+                let cel = project.cel_position(frame, layer)?;
                 commands = (0..)
                     .zip(rows)
                     .flat_map(|(dy, row)| (0..).zip(row).map(move |(dx, color)| ((x.saturating_add(dx), y.saturating_add(dy)), color)))
                     .take(LIMITS.batch_commands + 1)
-                    .map(|(point, color)| Command::point(point, color.or_else(|| project.pixel(layer, point)).unwrap_or(0)))
+                    .map(|(point, color)| Command::point(point, color.or_else(|| project.pixel(cel, point)).unwrap_or(0)))
                     .collect();
-                Edit::Draw(layer, &commands)
+                Edit::Draw(cel, &commands)
             }
-            Self::DrawLine { layer, from, to, color } => {
+            Self::DrawLine { frame, layer, from, to, color } => {
                 commands = vec![Command::line(from.into(), to.into(), color)];
-                Edit::Draw(position(layer)?, &commands)
+                Edit::Draw(project.cel_position(frame, layer)?, &commands)
             }
-            Self::DrawRectangle { layer, from, to, color, filled: false } => {
+            Self::DrawRectangle { frame, layer, from, to, color, filled: false } => {
                 commands = vec![Command::rectangle(from.into(), to.into(), color)];
-                Edit::Draw(position(layer)?, &commands)
+                Edit::Draw(project.cel_position(frame, layer)?, &commands)
             }
-            Self::DrawRectangle { layer, from, to, color, filled: true } => Edit::Region(position(layer)?, Region::Fill(spanning(from, to), color)),
-            Self::FloodFill { layer, at, color } => {
+            Self::DrawRectangle { frame, layer, from, to, color, filled: true } => {
+                Edit::Region(project.cel_position(frame, layer)?, Region::Fill(spanning(from, to), color))
+            }
+            Self::FloodFill { frame, layer, at, color } => {
                 commands = vec![Command::fill(at.into(), color)];
-                Edit::Draw(position(layer)?, &commands)
+                Edit::Draw(project.cel_position(frame, layer)?, &commands)
             }
-            Self::CopyRegion { layer, x, y, width, height, to, transform, erase_source } => {
-                let layer = position(layer)?;
+            Self::CopyRegion { frame, layer, x, y, width, height, to, transform, erase_source } => {
+                let cel = project.cel_position(frame, layer)?;
                 let source = Rect { x, y, width, height };
-                block = project.copy(layer, source)?;
+                block = project.copy(cel, source)?;
                 if let Some(transform) = transform {
                     block.transform(transform);
                 }
-                Edit::Region(layer, if erase_source { Region::Move(source, to.into(), &block) } else { Region::Paste(to.into(), &block) })
+                Edit::Region(cel, if erase_source { Region::Move(source, to.into(), &block) } else { Region::Paste(to.into(), &block) })
             }
-            Self::AddLayer { above, id } => Edit::Layer(position(above)?, LayerEdit::AddAbove(id)),
-            Self::DeleteLayer { layer } => Edit::Layer(position(layer)?, LayerEdit::Delete),
+            Self::AddLayer { above, id } => Edit::Layer(project.layer_position(above)?, LayerEdit::AddAbove(id)),
+            Self::DeleteLayer { layer } => Edit::Layer(project.layer_position(layer)?, LayerEdit::Delete),
             Self::UpdateLayer { layer, change } => {
                 property = change;
-                Edit::Layer(position(layer)?, property.edit())
+                Edit::Layer(project.layer_position(layer)?, property.edit())
             }
             Self::SetColor { index, rgba } => Edit::SetColor(index, rgba),
             Self::AddColor { rgba } => Edit::AppendColor(rgba),
@@ -198,7 +204,21 @@ impl Project {
         Ok(editor.into_project())
     }
 
-    pub(crate) fn layer_position(&self, id: LayerId) -> Result<usize, Rejection> {
+    pub fn frame_position(&self, frame: Option<FrameId>) -> Result<usize, Rejection> {
+        match frame {
+            Some(id) => self.frame_ids().position(|other| other == id).ok_or_else(|| {
+                Rejection::new(EditorError::InvalidReference, format!("no frame has the ID \"{}\"; use a frame ID from get_project or validate", id.0))
+            }),
+            None if self.frame_ids().len() == 1 => Ok(0),
+            None => Err(Rejection::new(EditorError::InvalidInput, "specify a frame ID from get_project or validate")),
+        }
+    }
+
+    pub(crate) fn cel_position(&self, frame: Option<FrameId>, layer: LayerId) -> Result<CelPosition, Rejection> {
+        Ok(CelPosition { frame: self.frame_position(frame)?, layer: self.layer_position(layer)? })
+    }
+
+    fn layer_position(&self, id: LayerId) -> Result<usize, Rejection> {
         self.layers()
             .iter()
             .position(|layer| layer.id == id)

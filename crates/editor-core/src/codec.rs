@@ -60,7 +60,7 @@ impl Project {
         };
         validate_pixels(width, height, &pixels)?;
         let mut project = Self::new(name, width, height, &colors)?;
-        project.image.pixels_mut(0).copy_from_slice(&pixels);
+        project.image.pixels_mut(crate::CelPosition::FIRST).copy_from_slice(&pixels);
         Ok((project, change))
     }
 }
@@ -123,12 +123,12 @@ fn indexed_palette(info: &png::Info<'_>, pixels: &mut [u8]) -> Result<(Vec<[u8; 
 }
 
 impl Project {
-    pub fn to_png(&self) -> Result<Vec<u8>, EditorError> {
-        encode_png(self.width(), self.height(), &self.composite_rgba()?)
+    pub fn to_png(&self, frame: usize) -> Result<Vec<u8>, EditorError> {
+        encode_png(self.width(), self.height(), &self.composite_rect(frame, self.rect(), None)?)
     }
 
-    pub(crate) fn preview_png(&self, rect: Rect, scale: u32) -> Result<Vec<u8>, EditorError> {
-        encode_png(rect.width * scale, rect.height * scale, &self.enlarge_over_checkerboard(rect, scale)?)
+    pub(crate) fn preview_png(&self, frame: usize, rect: Rect, scale: u32) -> Result<Vec<u8>, EditorError> {
+        encode_png(rect.width * scale, rect.height * scale, &self.enlarge_over_checkerboard(frame, rect, scale)?)
     }
 }
 

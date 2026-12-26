@@ -3,7 +3,7 @@
 #[path = "common/ids.rs"]
 mod ids;
 
-use editor_core::{Command, Edit, Editor, EditorError, Project, Rejection};
+use editor_core::{CelPosition, Command, Edit, Editor, EditorError, Project, Rejection};
 use ids::{known_ids, known_project};
 
 const FILL: &str = r#"{"op":"flood_fill","layer":"layer-1","at":[0,0],"color":0}"#;
@@ -33,14 +33,18 @@ fn req_015_each_operation_of_a_patch_sees_the_results_of_those_before_it() {
             r#"{"op":"update_layer","layer":"layer-1","change":{"position":1}}"#,
         ]))
         .expect("a valid patch");
-    assert_eq!([0, 1].map(|position| patched.pixels(position)), [Some(&[2, 2, 0][..]), Some(&[0, 0, 0][..])], "the new layer is painted and moved down");
+    assert_eq!(
+        [0, 1].map(|position| patched.pixels(CelPosition { frame: 0, layer: position })),
+        [Some(&[2, 2, 0][..]), Some(&[0, 0, 0][..])],
+        "the new layer is painted and moved down"
+    );
     assert_eq!(patched.colors(), [[0; 4], [255; 4], [0x11, 0x22, 0x33, 0x44]], "the new color");
 }
 
 #[test]
 fn req_015_a_patch_without_operations_keeps_the_project() {
     let mut editor = Editor::new(blank(2, 1));
-    editor.apply(Edit::Draw(0, &[Command::point((1, 0), 1)])).expect("a point");
+    editor.apply(Edit::Draw(CelPosition::FIRST, &[Command::point((1, 0), 1)])).expect("a point");
     let project = editor.project().clone();
     assert_eq!(project.clone().apply_patch(patch(&[])), Ok(project), "nothing changes");
 }

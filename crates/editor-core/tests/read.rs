@@ -3,7 +3,9 @@
 #[path = "common/ids.rs"]
 mod ids;
 
-use editor_core::{Block, Command, Edit, Editor, EditorError, LayerEdit, Operation, Project, READ_TOOLS, Read, Reading, Rect, Region, Rejection, Tool};
+use editor_core::{
+    Block, CelPosition, Command, Edit, Editor, EditorError, LayerEdit, Operation, Project, READ_TOOLS, Read, Reading, Rect, Region, Rejection, Tool,
+};
 use ids::{known_ids, known_project};
 use serde_json::{Value, json};
 
@@ -15,7 +17,7 @@ const COLORS: [[u8; 4]; 3] = [[7, 8, 9, 0], RED, [200, 0, 100, 128]];
 fn editor(width: u32, height: u32, pixels: &[u8]) -> Editor {
     let mut editor = Editor::with_session(known_project(&Project::new("Star", width, height, &COLORS).expect("a project")), 0x7f3a_91c2);
     let points: Vec<_> = (0..).zip(pixels).map(|(at, &color)| Command::point((at % width, at / width), color)).collect();
-    editor.apply(Edit::Draw(0, &points)).expect("draw");
+    editor.apply(Edit::Draw(CelPosition::FIRST, &points)).expect("draw");
     editor
 }
 
@@ -98,7 +100,7 @@ fn req_016_translucent_pixels_are_blended_over_each_gray() {
 fn req_016_visible_layers_are_composited_and_hidden_ones_leave_the_checkerboard() {
     let mut editor = editor(2, 1, &[1, 1]);
     editor.apply(Edit::Layer(0, LayerEdit::AddAbove(None))).expect("add a layer");
-    editor.apply(Edit::Draw(1, &[Command::point((0, 0), 2)])).expect("draw above");
+    editor.apply(Edit::Draw(CelPosition { frame: 0, layer: 1 }, &[Command::point((0, 0), 2)])).expect("draw above");
     assert_eq!(preview(&editor, json!({"scale": 1})), [[[227, 0, 50, 255], RED]], "the upper layer is blended over the lower one");
     editor.apply(Edit::Layer(0, LayerEdit::Visible(false))).expect("hide");
     editor.apply(Edit::Layer(1, LayerEdit::Visible(false))).expect("hide");
@@ -215,13 +217,13 @@ fn req_016_only_committed_pixels_are_read_during_a_stroke_or_a_floating_selectio
         (letters(editor, json!({"scale": 1})), answer(editor, "get_pixels", area), answer(editor, "get_project", json!({})))
     };
     let committed = all(&editor);
-    editor.begin(0, Tool::Pencil, (1, 0), 1).expect("start a stroke");
+    editor.begin(CelPosition::FIRST, Tool::Pencil, (1, 0), 1).expect("start a stroke");
     editor.drag((1, 0)).expect("continue");
     assert_eq!(all(&editor), committed, "during a stroke");
     editor.cancel();
     let whole = Rect { x: 0, y: 0, width: 3, height: 1 };
-    let block: Block = editor.project().copy(0, whole).expect("copy");
-    editor.preview(0, Region::Move(whole, (2, 0), &block)).expect("float");
+    let block: Block = editor.project().copy(CelPosition::FIRST, whole).expect("copy");
+    editor.preview(CelPosition::FIRST, Region::Move(whole, (2, 0), &block)).expect("float");
     assert_eq!(all(&editor), committed, "during a floating selection");
     editor.commit();
     assert_eq!(letters(&editor, json!({"scale": 1})), ["DLR"], "after the commit");
