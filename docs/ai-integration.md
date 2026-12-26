@@ -22,7 +22,7 @@ CLI、MCPの独立編集、ページの読み取り、接続中の拒否まで�
 | `draw_rectangle` | layer, from, to, color, filled? | false | false |
 | `flood_fill` | layer, at, color | false | false |
 | `copy_region` | layer, x, y, width, height, to, transform?, erase_source? | false | false |
-| `add_layer` | above | false | false |
+| `add_layer` | above, id? | false | false |
 | `delete_layer` | layer | false | false |
 | `update_layer` | layer, change | false | false |
 | `set_color` | index, rgba | false | false |
@@ -40,7 +40,7 @@ CLI、MCPの独立編集、ページの読み取り、接続中の拒否まで�
 
 ### 引数の形
 
-- 層はID（`layer-1` など）で指定する。順序が変わっても対象がずれない。
+- 層はID（`7c9e6679-7425-40de-944b-e07fc1f90ae7` のようなUUID）で指定する。順序が変わっても対象がずれない。
 - 点は `[x, y]` で、左上の画素を `[0, 0]` とし、xは右、yは下へ増える。色は[ファイル](file-format.md)と同じ `#RRGGBBAA`、描画色はパレット番号とする。
 - `rows` は1行を1つの文字列とし、1画素を16進2桁の番号で表す。`00` は消去、`..` はその画素を変えない。行の長さはすべて同じにする。`get_pixels` も同じ形で返す（`..` は使わない）。
 - `rows` の誤りは、行と画素を0から数えた位置（`rows[2]` など）と、行の長さの違いなら実際の長さと `rows[0]` の長さを `message` に書く。
@@ -69,7 +69,7 @@ revisionは `7f3a91c2-12` のような1つの文字列とし、作品を作成�
 
 | ツール | 成功の結果 |
 |---|---|
-| `get_project`、`create_project`、`open_project` | revision、保存先 `path`（`--dir` からの相対パス。まだなければnull）、未保存の有無 `unsaved_changes`、名前、寸法、パレット、下から順の層、次の層ID、Undo・Redoの可否 |
+| `get_project`、`create_project`、`open_project` | revision、保存先 `path`（`--dir` からの相対パス。まだなければnull）、未保存の有無 `unsaved_changes`、名前、寸法、パレット、下から順の層、Undo・Redoの可否 |
 | `get_pixels` | revisionと `rows` |
 | `preview_image` | PNG画像と、revision・範囲・倍率 |
 | 編集、`undo`、`redo` | revisionとUndo・Redoの可否。`add_layer` は新しい層のID `layer_id`、`add_color` は新しい番号 `color_index` も返す |
@@ -171,16 +171,16 @@ chiyogami export   <PROJECT> --output <FILE.png> [--force]
 - 標準出力に書けなければ（パイプの相手が先に閉じた場合など）、理由を標準エラーに出して1で終わる。呼び出し側に結果が届いていないため。`apply` と `export` の出力ファイルは、このとき既に書かれている。
 - 作品名やパスに含まれる制御文字（C0、DEL、C1）は、標準出力でも標準エラーでも `\u001b` の形で書く。端末でそのまま表示しても、文字の消去やタイトルの変更などの命令として働かないようにするため。JSONとしての値は変わらない。
 - 既存の出力先は `--force` がなければ拒否する。入力と同じファイルでも同じ。書き方は[保存の規則](file-format.md#mcpとcliの保存)に従う。
-- `validate` は作品の名前、寸法、パレット、下から順の層と、次の層IDを返す。`get_project` と同じcoreの型 [`ProjectSummary`](editor-core.md#作品の要約req-015) を使う。
+- `validate` は作品の名前、寸法、パレット、下から順の層を返す。`get_project` と同じcoreの型 [`ProjectSummary`](editor-core.md#作品の要約req-015) を使う。
 - 触れる場所は呼び出した人の権限に従い、`--dir` は設けない。PNGの書き出しはCLIだけに設ける。
 
 `--patch -` は標準入力から読む。上限を超えても、入力が閉じるか次の塊が届くまでは拒否を返さずに待つ（既知の制限）。パッチは[1つの定義](#操作の定義は1つ)の操作を並べ、`op` にツールと同じ名前を書く。
 
 ```json
-{"operations":[{"op":"add_layer","above":"layer-1"},{"op":"flood_fill","layer":"layer-2","at":[0,0],"color":1}]}
+{"operations":[{"op":"add_layer","above":"e3a8447a-d4c1-4dbb-bd57-2d0acce10ac4","id":"84a3ed87-a6c9-4b91-991f-aa967e1946c8"},{"op":"flood_fill","layer":"84a3ed87-a6c9-4b91-991f-aa967e1946c8","at":[0,0],"color":1}]}
 ```
 
-操作は順に適用し、後の操作は前の結果を使える。足した層は `validate` が返す次の層IDで指定する。1つでも失敗したら出力ファイルを書かず、エラーに0から数えた番号 `operation` を加える。途中までの変更は、履歴で戻すのではなく、使い捨ての `Editor` ごと捨てる。
+操作は順に適用し、後の操作は前の結果を使える。足した層に続けて描くときは、パッチを書く側がUUIDを決めて `id` に渡し、後の操作で使う。`id` を省くと自動で付く。1つでも失敗したら出力ファイルを書かず、エラーに0から数えた番号 `operation` を加える。途中までの変更は、履歴で戻すのではなく、使い捨ての `Editor` ごと捨てる。
 
 読み取りと適用は[core](editor-core.md#パッチreq-015)が行う。[パッチ全体の上限](requirements.md#p3の受入条件と上限)は、適用しながら訪問数を足して検査する。線・矩形・塗りつぶしは[描画の推定訪問数](editor-core.md#描画)、`set_pixels` は画素数、塗った矩形は面積、`copy_region` は元と先の面積の和とする。層とパレットの操作は件数だけを数える。
 

@@ -7,6 +7,10 @@ pub fn new_project() -> Value {
     json!({"name": "Star", "width": 3, "height": 2, "palette": ["#00000000", "#334455FF"]})
 }
 
+pub fn bottom(project: &Value) -> &Value {
+    &project["layers"][0]["id"]
+}
+
 pub async fn call(client: &Client, tool: &str, arguments: &Value) -> CallToolResult {
     let arguments = arguments.as_object().expect("an object").clone();
     let result = within(client.call_tool(CallToolRequestParams::new(tool.to_owned()).with_arguments(arguments))).await.expect("a known tool");

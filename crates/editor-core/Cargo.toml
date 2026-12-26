@@ -11,9 +11,10 @@ workspace = true
 
 [dependencies]
 png = "0.18.1"
-schemars = { version = "1.2.3", optional = true }
+schemars = { version = "1.2.3", features = ["uuid1"], optional = true }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["raw_value"] }
+uuid = { version = "1.29.3", features = ["serde", "v4"] }
 
 [dev-dependencies]
 editor-core = { path = ".", features = ["schemars"] }

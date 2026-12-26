@@ -3,7 +3,7 @@ mod region;
 use std::collections::HashMap;
 
 use crate::{
-    EditorError, Layer, Project,
+    EditorError, Layer, LayerId, Project,
     history::{Direction, History, PixelChange, Record},
     model::{LIMITS, LayerChange, StructureChange, palette_entry},
 };
@@ -61,12 +61,12 @@ impl PixelEdit<'_> {
     }
 }
 
-/// Reorder takes the final zero-based position, counted from the bottom.
+/// `Reorder` takes the final zero-based position, counted from the bottom. `AddAbove` takes the ID of the new layer, or `None` for a random one.
 pub enum LayerEdit<'a> {
     Visible(bool),
     Locked(bool),
     Rename(&'a str),
-    AddAbove,
+    AddAbove(Option<LayerId>),
     Delete,
     Reorder(usize),
 }
@@ -120,8 +120,6 @@ pub(crate) struct Preview {
 }
 
 pub struct Editor {
-    reserved: Vec<usize>,
-    next: usize,
     project: Project,
     session: u32,
     revision: u64,
@@ -139,8 +137,7 @@ impl Editor {
 
     /// `session` must be a fresh random number for each project created or opened, so that tokens of different sessions differ.
     pub fn with_session(project: Project, session: u32) -> Self {
-        let reserved = project.layers().iter().filter_map(|l| l.id.number()).collect();
-        Self { pixel_visits: 0, dirty: None, preview: None, reserved, next: 1, project, session, revision: 0, history: History::new(LIMITS.history_bytes) }
+        Self { pixel_visits: 0, dirty: None, preview: None, project, session, revision: 0, history: History::new(LIMITS.history_bytes) }
     }
 
     pub const fn project(&self) -> &Project {
@@ -343,15 +340,19 @@ impl Editor {
     }
 
     fn edit_layer(&mut self, mut index: usize, op: LayerEdit<'_>) -> Result<ChangeSet, EditorError> {
-        let layer = self.project.layers().get(index).ok_or(EditorError::InvalidReference)?;
+        let layers = self.project.layers();
+        let layer = layers.get(index).ok_or(EditorError::InvalidReference)?;
         let count = self.project.pixel_count();
-        let payload = |l: &Layer| l.id.0.len() * 2 + l.name.len() + count;
+        let payload = |l: &Layer| l.name.len() + count;
         let (change, payload) = match op {
-            LayerEdit::AddAbove => {
-                if self.project.layers().len() == LIMITS.layers {
+            LayerEdit::AddAbove(id) => {
+                if layers.iter().any(|other| Some(other.id) == id) {
+                    return Err(EditorError::InvalidReference);
+                }
+                if layers.len() == LIMITS.layers {
                     return Err(EditorError::ResourceLimit);
                 }
-                let pair = Layer::blank(self.next_layer_number(), count);
+                let pair = Layer::blank(id, layers, count);
                 index += 1;
                 let bytes = payload(&pair.0);
                 (LayerChange::Presence(Some(pair)), bytes)
@@ -368,7 +369,7 @@ impl Editor {
                 (LayerChange::Rename(name.into()), name.len() + layer.name.len())
             }
             LayerEdit::Reorder(to) => {
-                if to >= self.project.layers().len() {
+                if to >= layers.len() {
                     return Err(EditorError::InvalidReference);
                 }
                 if to == index {
@@ -378,21 +379,13 @@ impl Editor {
             }
             LayerEdit::Delete => {
                 layer.require_unlocked()?;
-                if self.project.layers().len() == 1 {
+                if layers.len() == 1 {
                     return Err(EditorError::LastLayer);
                 }
                 (LayerChange::Presence(None), payload(layer))
             }
         };
-        let result = self.commit_structure(StructureChange::Layer { index, change: Box::new(change), payload })?;
-        if matches!(op, LayerEdit::AddAbove) {
-            self.next = self.next_layer_number() + 1;
-        }
-        Ok(result)
-    }
-
-    pub(crate) fn next_layer_number(&self) -> usize {
-        (self.next..).find(|number| !self.reserved.contains(number)).unwrap_or(self.next)
+        self.commit_structure(StructureChange::Layer { index, change: Box::new(change), payload })
     }
 
     fn commit_structure(&mut self, mut change: StructureChange) -> Result<ChangeSet, EditorError> {
@@ -575,9 +568,15 @@ mod tests {
     }
 
     fn editor_with_json_room(bytes: usize, colors: &[[u8; 4]]) -> Editor {
-        let small = Project::new("Star", 1, 1, colors).expect("a small project").to_json().expect("measure");
-        let filler = "x".repeat(16 * 1024 * 1024 - bytes - small.len());
-        Editor::new(Project::from_json(small.replacen("project-1", &format!("project-1{filler}"), 1)).expect("IDs are arbitrary strings"))
+        let mut editor = Editor::new(Project::new("Star", 1001, 931, colors).expect("a large project"));
+        for _ in 1..9 {
+            editor.apply(Edit::Layer(0, LayerEdit::AddAbove(None))).expect("nine layers of 931,931 pixels");
+        }
+        let used = editor.project.to_json().expect("measure").len() - editor.project.layers()[8].name.len();
+        let filler = 16 * 1024 * 1024 - bytes - used;
+        let name = "\0".repeat(filler / r"\u0000".len()) + &"x".repeat(filler % r"\u0000".len());
+        editor.apply(Edit::Layer(8, LayerEdit::Rename(&name))).expect("one name fills what the pixels leave");
+        Editor::new(editor.project)
     }
 
     pub(super) fn assert_rejected(editor: &mut Editor, edit: Edit<'_>, error: EditorError) {
@@ -794,7 +793,7 @@ mod tests {
     fn req_010_protected_layers_reject_writes_without_losing_undo_or_redo() {
         for (op, error) in [(LayerEdit::Locked(true), EditorError::LayerLocked), (LayerEdit::Visible(false), EditorError::LayerHidden)] {
             let mut e = blank_editor(1, 1);
-            e.apply(Edit::Layer(0, LayerEdit::AddAbove)).expect("add");
+            e.apply(Edit::Layer(0, LayerEdit::AddAbove(None))).expect("add");
             e.apply(Edit::Layer(1, op)).expect("protect");
             e.apply(Edit::Layer(1, LayerEdit::Rename("Sky"))).expect("can rename");
             e.undo().expect("leave redo");
@@ -813,7 +812,7 @@ mod tests {
     fn req_010_invalid_layer_edits_preserve_both_history_directions() {
         let mut e = blank_editor(1, 1);
         e.apply(Edit::Layer(0, LayerEdit::Rename("A"))).expect("rename");
-        e.apply(Edit::Layer(0, LayerEdit::AddAbove)).expect("second");
+        e.apply(Edit::Layer(0, LayerEdit::AddAbove(None))).expect("second");
         e.undo().expect("one layer and redo");
         for (op, error) in [
             (LayerEdit::Delete, EditorError::LastLayer),
@@ -823,20 +822,22 @@ mod tests {
         ] {
             assert_rejected(&mut e, Edit::Layer(0, op), error);
         }
-        for op in [LayerEdit::AddAbove, LayerEdit::Delete, LayerEdit::Reorder(0), LayerEdit::Rename("A"), LayerEdit::Visible(false), LayerEdit::Locked(true)] {
+        for op in
+            [LayerEdit::AddAbove(None), LayerEdit::Delete, LayerEdit::Reorder(0), LayerEdit::Rename("A"), LayerEdit::Visible(false), LayerEdit::Locked(true)]
+        {
             assert_rejected(&mut e, Edit::Layer(1, op), EditorError::InvalidReference);
         }
         assert_rejected(&mut e, Edit::Draw(1, &[]), EditorError::InvalidReference);
         assert_eq!(e.apply(Edit::Layer(0, LayerEdit::Reorder(0))), Ok(e.change_set()), "same position is unchanged");
         e.redo().expect("the original redo remains");
         for _ in 2..16 {
-            e.apply(Edit::Layer(0, LayerEdit::AddAbove)).expect("up to the layer limit");
+            e.apply(Edit::Layer(0, LayerEdit::AddAbove(None))).expect("up to the layer limit");
         }
         e.apply(Edit::Layer(0, LayerEdit::Delete)).expect("remove");
         e.undo().expect("restore at limit");
         assert_eq!(e.project.layers().len(), 16, "inclusive limit");
         assert_eq!(Project::from_json(e.project.to_json().expect("save sixteen layers")), Ok(e.project.clone()), "the maximum layer count reloads");
-        assert_rejected(&mut e, Edit::Layer(0, LayerEdit::AddAbove), EditorError::ResourceLimit);
+        assert_rejected(&mut e, Edit::Layer(0, LayerEdit::AddAbove(None)), EditorError::ResourceLimit);
     }
 
     #[test]
@@ -845,7 +846,7 @@ mod tests {
         e.apply(Edit::Draw(0, &[Command::point((0, 0), 1)])).expect("draw");
         e.apply(Edit::Draw(0, &[Command::point((0, 0), 0)])).expect("erase");
         e.undo().expect("keep redo");
-        for op in [LayerEdit::AddAbove, LayerEdit::Rename("Layer 12"), LayerEdit::Rename("\0\0"), LayerEdit::Visible(false)] {
+        for op in [LayerEdit::AddAbove(None), LayerEdit::Rename("Layer 12"), LayerEdit::Rename("\0\0"), LayerEdit::Visible(false)] {
             assert_rejected(&mut e, Edit::Layer(0, op), EditorError::ResourceLimit);
         }
         e.apply(Edit::Layer(0, LayerEdit::Locked(true))).expect("true takes one byte less than false");
@@ -858,14 +859,14 @@ mod tests {
     #[test]
     fn req_005_mixed_history_fits_exactly_and_evicts_the_oldest_batch_one_byte_over() {
         let fixed = 64 + size_of::<LayerChange>();
-        let add = fixed + 2 * "layer-2".len() + "Layer 2".len() + 3;
+        let add = fixed + "Layer 2".len() + 3;
         let name = "星";
         let rename = fixed + "Layer 2".len() + name.len();
-        let delete = fixed + 2 * "layer-2".len() + name.len() + 3;
+        let delete = fixed + name.len() + 3;
         for excess in [0, 1] {
             let mut e = blank_editor(3, 1);
             e.history = History::new(add + 72 + rename + delete - excess);
-            e.apply(Edit::Layer(0, LayerEdit::AddAbove)).expect("add");
+            e.apply(Edit::Layer(0, LayerEdit::AddAbove(None))).expect("add");
             e.apply(Edit::Draw(1, &[Command::point((0, 0), 1)])).expect("one pixel");
             for visible in [false, true] {
                 e.apply(Edit::Layer(1, LayerEdit::Visible(visible))).expect("a pair of toggles costs nothing");

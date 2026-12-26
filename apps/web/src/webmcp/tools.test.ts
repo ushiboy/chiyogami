@@ -11,6 +11,8 @@ const PNG_FROM_THE_SERVER =
   'iVBORw0KGgoAAAANSUhEUgAAAAgAAAAECAYAAACzzX7wAAAANklEQVR4nIXMOw0AMBACUNKcI0TVQi1UAqLQ1M/QpMMl9xYWICQtHCRvoI+JX0Mh3tJ2WigfNgNHB9hM0gMeAAAAAElFTkSuQmCC';
 const PALETTE = new Uint8Array([0, 0, 0, 0, 0x33, 0x44, 0x55, 0xff]);
 
+const ABSENT_LAYER = '45ec890c-788e-4a34-bfa7-7bd9ac8cd36b';
+
 let open: WasmEditor | null = null;
 
 function modelContext(): WebMCP.ModelContext {
@@ -21,6 +23,10 @@ function modelContext(): WebMCP.ModelContext {
 
 async function pageTools() {
   return (await modelContext().getTools()).filter(({ name }) => NAMES.includes(name));
+}
+
+function bottomLayer(): string {
+  return JSON.parse(open?.layers() ?? '')[0].id;
 }
 
 async function call(name: string, input: object = {}) {
@@ -78,7 +84,7 @@ describe('editorTools', () => {
       height: 1,
       scale: 4,
     });
-    const pixels = await call('get_pixels', { layer: 'layer-1', x: 0, y: 0, width: 2, height: 1 });
+    const pixels = await call('get_pixels', { layer: bottomLayer(), x: 0, y: 0, width: 2, height: 1 });
     expect(pixels.content).toHaveLength(1);
     expect(JSON.parse(pixels.content[0].text).rows).toEqual(['0001']);
   });
@@ -87,8 +93,8 @@ describe('editorTools', () => {
     const tools = editorTools(() => open);
     for (const [name, input] of [
       ['get_project', {}],
-      ['get_pixels', { layer: 'layer-1', x: 1, y: 0, width: 1, height: 1 }],
-      ['get_pixels', { layer: 'nowhere', x: 1, y: 0, width: 1, height: 1 }],
+      ['get_pixels', { layer: bottomLayer(), x: 1, y: 0, width: 1, height: 1 }],
+      ['get_pixels', { layer: ABSENT_LAYER, x: 1, y: 0, width: 1, height: 1 }],
       ['preview_image', { scale: 3 }],
     ] as const) {
       const bridged = tools
@@ -98,7 +104,7 @@ describe('editorTools', () => {
     }
   });
 
-  const pixels = { layer: 'layer-1', x: 0, y: 0, width: 1, height: 1 };
+  const pixels = { layer: ABSENT_LAYER, x: 0, y: 0, width: 1, height: 1 };
   it.each([
     ['get_project', { extra: 1 }, 'InvalidInput', /extra/],
     ['get_project', { op: 'get_pixels' }, 'InvalidInput', /op/],
@@ -108,8 +114,9 @@ describe('editorTools', () => {
     ['preview_image', { scale: 0 }, 'InvalidInput', /nonzero/],
     ['preview_image', { scale: 10_000 }, 'ResourceLimit', /scale/],
     ['preview_image', { x: 2 }, 'OutsideImage', /./],
-    ['get_pixels', { ...pixels, layer: 'nowhere' }, 'InvalidReference', /nowhere/],
-    ['get_pixels', { layer: 'layer-1' }, 'InvalidInput', /missing/],
+    ['get_pixels', pixels, 'InvalidReference', new RegExp(ABSENT_LAYER, 'u')],
+    ['get_pixels', { ...pixels, layer: 'layer-1' }, 'InvalidInput', /UUID/],
+    ['get_pixels', { layer: ABSENT_LAYER }, 'InvalidInput', /missing/],
   ])('REQ-013 gives the refusal of %s with %j as a value', async (name, input, error, message) => {
     const refusal = await call(name, input);
     expect(refusal).toEqual({ content: [{ type: 'text', text: expect.any(String) }], isError: true });

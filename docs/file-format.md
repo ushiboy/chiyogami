@@ -6,34 +6,34 @@
 
 P1のv1はv2に置き換えた。読み書きはv2だけで、v1の移行は行わない。
 
-次は3×2の画像を持つプロジェクトの全体例。各キーは必須で、`schema_version` は整数の2とする。`name` と各ID・参照は文字列、幅・高さは正の整数、色はRGBA順の16進表記 `#RRGGBBAA` とする。[レイヤー](data-model.md)とcelは同数とし、各層に対応するcelをIDで特定する。並びが異なっても読み込める。出力はどちらも下層から順に並べる。
+次は3×2の画像を持つプロジェクトの全体例。各キーは必須で、`schema_version` は整数の2とする。`name` は文字列、各ID・参照は[UUID](data-model.md)の文字列、幅・高さは正の整数、色はRGBA順の16進表記 `#RRGGBBAA` とする。[レイヤー](data-model.md)とcelは同数とし、各層に対応するcelをIDで特定する。並びが異なっても読み込める。出力はどちらも下層から順に並べる。
 
 ```json
 {
   "schema_version": 2,
-  "id": "project-1",
+  "id": "7ef25b72-e430-4777-b083-a3eceed53a96",
   "name": "星",
   "palettes": [
     {
-      "id": "palette-1",
+      "id": "ab7f0e7a-8cab-4bc0-8e64-9aa9cfd81fd1",
       "colors": ["#00000000", "#334455FF", "#AABBCC80"]
     }
   ],
   "images": [
     {
-      "id": "image-1",
+      "id": "9de102c3-2d79-4e06-b13a-18b7d412f71c",
       "width": 3,
       "height": 2,
-      "palette_id": "palette-1",
+      "palette_id": "ab7f0e7a-8cab-4bc0-8e64-9aa9cfd81fd1",
       "layers": [
-        { "id": "layer-1", "name": "Layer 1", "visible": true, "locked": false }
+        { "id": "e3a8447a-d4c1-4dbb-bd57-2d0acce10ac4", "name": "Layer 1", "visible": true, "locked": false }
       ],
       "frames": [
         {
-          "id": "frame-1",
+          "id": "8ae226ed-b6a8-4695-adfa-cba293d36485",
           "cels": [
             {
-              "layer_id": "layer-1",
+              "layer_id": "e3a8447a-d4c1-4dbb-bd57-2d0acce10ac4",
               "pixels": "020001010200"
             }
           ]
@@ -48,7 +48,7 @@ pixelsは行優先、番号ごとにASCIIの16進2桁を連結した文字列。
 
 `Project::from_json(バイト列)` は、入力の[バイト上限](requirements.md#非機能要件)、UTF-8の順に検査し、`schema_version` だけを先に読む。UTF-8でなければ `InvalidJson` を返す。v1を含む未対応の版なら、新しいフィールドがあっても `UnsupportedFormat` を返す。解析では未知のフィールドを拒否する。色・ピクセル・層の配列は上限を超えた最初の1件までを保持し、残りは読み飛ばす。解析後の検査で上限超過を検出したら `ResourceLimit` を返す。
 
-パレット、画像、フレームは各1件とし、過不足を拒否する。層IDの重複、参照切れ、画像サイズと合わないピクセル数、パレット外の番号も拒否する。作品名、画像サイズ、パレットには新規作成時と同じ検査を、層名には改名時と同じ検査を行う。[名前の上限](requirements.md#非機能要件)を超えたら `NameTooLong`、層名が空白だけなら `InvalidJson` を返す。
+パレット、画像、フレームは各1件とし、過不足を拒否する。UUIDでないID、層IDの重複、参照切れ、画像サイズと合わないピクセル数、パレット外の番号も拒否する。UUIDは `uuid` クレートが読める書き方（大文字、ハイフンなしなど）を受け付け、出力では小文字・ハイフン付きの36文字に揃える。連番のID（`layer-1` など）で書いていた公開前のファイルは `InvalidJson` になり、変換は用意しない。作品名、画像サイズ、パレットには新規作成時と同じ検査を、層名には改名時と同じ検査を行う。[名前の上限](requirements.md#非機能要件)を超えたら `NameTooLong`、層名が空白だけなら `InvalidJson` を返す。
 
 読み込みは編集中の `Editor` を受け取らず、すべての検証を通過した場合だけ新しい `Project` を返す。呼び出し側は成功時にだけ編集対象を切り替える。失敗時は編集中の内容・履歴・revisionを保持する。
 

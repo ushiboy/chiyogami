@@ -1,6 +1,6 @@
 use serde::Serialize;
 
-use crate::{ChangeSet, Editor, Layer, LayerId, model::json::colors};
+use crate::{ChangeSet, Editor, Layer, model::json::colors};
 
 /// The layers run from the bottom up.
 #[derive(Debug, Serialize)]
@@ -11,7 +11,6 @@ pub struct ProjectSummary {
     #[serde(serialize_with = "colors::serialize")]
     palette: Vec<[u8; 4]>,
     layers: Vec<Layer>,
-    next_layer_id: LayerId,
 }
 
 /// What a caller needs to know after every step: the revision to send next and which way the history can go.
@@ -28,10 +27,6 @@ impl Editor {
         EditorState { revision: self.revision_token(), can_undo, can_redo }
     }
 
-    pub fn next_layer_id(&self) -> LayerId {
-        LayerId::numbered(self.next_layer_number())
-    }
-
     pub fn summary(&self) -> ProjectSummary {
         let project = self.project();
         ProjectSummary {
@@ -40,7 +35,6 @@ impl Editor {
             height: project.height(),
             palette: project.colors().to_vec(),
             layers: project.layers().to_vec(),
-            next_layer_id: self.next_layer_id(),
         }
     }
 }

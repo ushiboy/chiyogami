@@ -191,7 +191,7 @@ impl WasmEditor {
             "up" => LayerEdit::Reorder(index + 1),
             "down" => LayerEdit::Reorder(index.checked_sub(1).ok_or_else(|| error(EditorError::InvalidReference))?),
             "delete" => LayerEdit::Delete,
-            "add" => LayerEdit::AddAbove,
+            "add" => LayerEdit::AddAbove(None),
             "lock" => LayerEdit::Locked(!layer.locked),
             "visibility" => LayerEdit::Visible(!layer.visible),
             _ => return Err(Error::new("unknown layer action")),

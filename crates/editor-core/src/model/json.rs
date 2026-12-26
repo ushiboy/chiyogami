@@ -245,7 +245,8 @@ mod tests {
     #[test]
     fn req_027_decoding_keeps_one_extra_entry_to_detect_oversized_palettes_and_pixels() {
         let colors = r##""#00000000","##.repeat(LIMITS.palette_entries + 1);
-        let palette = format!(r##"{{"id":"p","colors":[{colors}"#00000000"]}}"##);
+        let id = "ab7f0e7a-8cab-4bc0-8e64-9aa9cfd81fd1";
+        let palette = format!(r##"{{"id":"{id}","colors":[{colors}"#00000000"]}}"##);
         assert_eq!(
             serde_json::from_str::<Palette>(&palette).expect("decode palette").colors.len(),
             LIMITS.palette_entries + 1,
@@ -253,7 +254,7 @@ mod tests {
         );
 
         let pixels = "00".repeat(LIMITS.pixels + 2);
-        let cel = format!(r#"{{"layer_id":"l","pixels":"{pixels}"}}"#);
+        let cel = format!(r#"{{"layer_id":"{id}","pixels":"{pixels}"}}"#);
         assert_eq!(serde_json::from_str::<Cel>(&cel).expect("decode cel").pixels.len(), LIMITS.pixels + 1, "only the first excess pixel is retained");
     }
 
@@ -262,15 +263,15 @@ mod tests {
         let names = ["Star", "\"\\\u{1}\n\0\u{7f}", "星と\u{2028}", "🌟é"];
         let mut project = Project::new(&names.concat(), 5, 3, &[[0; 4], [255; 4]]).expect("a project");
         for number in 2..=LIMITS.layers {
-            let (mut layer, cel) = Layer::blank(number, project.pixel_count());
+            let (mut layer, cel) = Layer::blank(None, project.layers(), project.pixel_count());
             layer.name = names[number % names.len()].into();
             layer.locked = number % 3 == 0;
             project.insert(number - 1, (layer, cel));
         }
         let room = LIMITS.json_bytes - project.to_json().expect("measure").len();
-        let id = project.id.0.clone();
+        let name = project.name.clone();
         for (filler, expected) in [(room - 1, Ok(LIMITS.json_bytes - 1)), (room, Ok(LIMITS.json_bytes)), (room + 1, Err(EditorError::ResourceLimit))] {
-            project.id.0 = format!("{id}{}", "x".repeat(filler));
+            project.name = format!("{name}{}", "x".repeat(filler));
             let before = project.clone();
             assert_eq!(project.to_json().map(|json| json.len()), expected, "the written bytes");
             assert_eq!(project.check_json_size(), expected.map(|_| ()), "the check without writing pixels");

@@ -1,5 +1,8 @@
 #![cfg(test)]
 
+#[path = "../../editor-core/tests/common/ids.rs"]
+mod ids;
+
 use std::{
     fs,
     io::{Write, pipe},
@@ -8,6 +11,7 @@ use std::{
 };
 
 use editor_core::Project;
+use ids::{known_ids, known_project};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
@@ -64,7 +68,7 @@ fn workspace() -> TempDir {
 }
 
 fn project(width: u32, height: u32) -> Project {
-    Project::new("Hero", width, height, &[[0; 4], [0x1D, 0x2B, 0x53, 0xFF]]).expect("a project")
+    known_project(&Project::new("Hero", width, height, &[[0; 4], [0x1D, 0x2B, 0x53, 0xFF]]).expect("a project"))
 }
 
 fn names(directory: &TempDir) -> Vec<String> {
@@ -75,7 +79,7 @@ fn names(directory: &TempDir) -> Vec<String> {
 }
 
 fn patch(operations: &[&str]) -> Vec<u8> {
-    format!(r#"{{"operations":[{}]}}"#, operations.join(",")).into_bytes()
+    known_ids(&format!(r#"{{"operations":[{}]}}"#, operations.join(","))).into_bytes()
 }
 
 #[test]
@@ -86,7 +90,7 @@ fn req_015_validate_prints_the_project_as_json() {
         success(&output),
         json!({
             "name": "Hero", "width": 2, "height": 1, "palette": ["#00000000", "#1D2B53FF"],
-            "layers": [{"id": "layer-1", "name": "Layer 1", "visible": true, "locked": false}], "next_layer_id": "layer-2"
+            "layers": [{"id": known_ids("layer-1"), "name": "Layer 1", "visible": true, "locked": false}]
         }),
         "the summary"
     );
@@ -110,7 +114,7 @@ fn req_015_validate_refuses_missing_broken_and_oversized_projects() {
 #[test]
 fn req_015_apply_writes_the_patched_project_from_a_file_or_standard_input() {
     let directory = workspace();
-    let operations = patch(&[r#"{"op":"add_layer","above":"layer-1"}"#, r#"{"op":"flood_fill","layer":"layer-2","at":[0,0],"color":1}"#]);
+    let operations = patch(&[r#"{"op":"add_layer","above":"layer-1","id":"layer-2"}"#, r#"{"op":"flood_fill","layer":"layer-2","at":[0,0],"color":1}"#]);
     fs::write(directory.path().join("patch.json"), &operations).expect("write");
     let expected = project(2, 1).apply_patch(&operations).expect("a valid patch").to_json().expect("save");
     let from_file = run(directory.path(), &["apply", PROJECT, "--patch", "patch.json", "--output", "file"]);
@@ -125,7 +129,7 @@ fn req_015_apply_writes_the_patched_project_from_a_file_or_standard_input() {
 fn req_015_a_failed_patch_writes_no_output_file_and_exits_with_one() {
     let directory = workspace();
     let before = fs::read(directory.path().join(PROJECT)).expect("read");
-    let missing = r#"{"op":"delete_layer","layer":"layer-7"}"#;
+    let missing = r#"{"op":"delete_layer","layer":"layer-9"}"#;
     for (operations, expected) in [
         (patch(&[FILL, missing]), json!(["InvalidReference", 1])),
         (patch(&[FILL, FILL, r#"{"op":"flood_fill"}"#]), json!(["InvalidInput", 2])),

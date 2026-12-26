@@ -87,6 +87,8 @@ pub enum Operation {
     AddLayer {
         /// ID of the layer below the new one
         above: LayerId,
+        /// UUID for the new layer, not used by any other layer; a random one if omitted. The answer gives it as layer_id
+        id: Option<LayerId>,
     },
     /// Delete a layer with its pixels. A locked layer and the last layer cannot be deleted.
     DeleteLayer { layer: LayerId },
@@ -118,7 +120,7 @@ pub enum Operation {
 impl Operation {
     pub fn apply(self, editor: &mut Editor) -> Result<ChangeSet, Rejection> {
         let project = editor.project();
-        let position = |id: LayerId| project.layer_position(&id);
+        let position = |id| project.layer_position(id);
         let (commands, mut block, property): (Vec<_>, _, _);
         let edit = match self {
             Self::SetPixels { layer, x, y, rows } => {
@@ -153,7 +155,7 @@ impl Operation {
                 }
                 Edit::Region(layer, if erase_source { Region::Move(source, to.into(), &block) } else { Region::Paste(to.into(), &block) })
             }
-            Self::AddLayer { above } => Edit::Layer(position(above)?, LayerEdit::AddAbove),
+            Self::AddLayer { above, id } => Edit::Layer(position(above)?, LayerEdit::AddAbove(id)),
             Self::DeleteLayer { layer } => Edit::Layer(position(layer)?, LayerEdit::Delete),
             Self::UpdateLayer { layer, change } => {
                 property = change;
@@ -163,11 +165,12 @@ impl Operation {
             Self::AddColor { rgba } => Edit::AppendColor(rgba),
         };
         let top = project.layers().len() - 1;
-        let position_hint = match edit {
+        let reference_hint = match edit {
             Edit::Layer(_, LayerEdit::Reorder(to)) => Some(format!("position {to} is out of range; use 0 (bottom) to {top} (top)")),
+            Edit::Layer(_, LayerEdit::AddAbove(Some(LayerId(id)))) => Some(format!("a layer already has the ID \"{id}\"; leave id out or use a new UUID")),
             _ => None,
         };
-        editor.apply(edit).map_err(|error| match position_hint {
+        editor.apply(edit).map_err(|error| match reference_hint {
             Some(message) if error == EditorError::InvalidReference => Rejection::new(error, message),
             _ => error.into(),
         })
@@ -189,11 +192,11 @@ impl Project {
         Ok(editor.into_project())
     }
 
-    pub(crate) fn layer_position(&self, id: &LayerId) -> Result<usize, Rejection> {
+    pub(crate) fn layer_position(&self, id: LayerId) -> Result<usize, Rejection> {
         self.layers()
             .iter()
-            .position(|layer| layer.id == *id)
-            .ok_or_else(|| Rejection::new(EditorError::InvalidReference, format!("no layer has the ID {:?}; use an ID from the project's layer list", id.0)))
+            .position(|layer| layer.id == id)
+            .ok_or_else(|| Rejection::new(EditorError::InvalidReference, format!("no layer has the ID \"{}\"; use an ID from the project's layer list", id.0)))
     }
 }
 

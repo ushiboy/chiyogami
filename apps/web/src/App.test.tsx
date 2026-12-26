@@ -10,10 +10,10 @@ import { App } from './App';
 import * as bridge from './bridge/connectBridge';
 import * as core from './editor/core';
 
-const LONG_NAME_PROJECT = JSON.stringify({
+const PROJECT_WITH_NUMBERED_IDS = JSON.stringify({
   schema_version: 2,
   id: 'project-1',
-  name: 'x'.repeat(301),
+  name: 'Star',
   palettes: [{ id: 'palette-1', colors: ['#00000000'] }],
   images: [
     {
@@ -26,6 +26,10 @@ const LONG_NAME_PROJECT = JSON.stringify({
     },
   ],
 });
+const LONG_NAME_PROJECT = PROJECT_WITH_NUMBERED_IDS.replace('Star', 'x'.repeat(301)).replaceAll(
+  /"(?:project|palette|image|layer|frame)-1"/gu,
+  '"e3a8447a-d4c1-4dbb-bd57-2d0acce10ac4"',
+);
 
 beforeEach(() => {
   vi.stubGlobal('indexedDB', new IDBFactory());
@@ -218,7 +222,7 @@ it('REQ-008 displays Canvas errors while keeping the bridge available', async ()
   expect((await screen.findByRole('alert')).textContent).toContain('Canvas rendering is unavailable');
   expect(screen.getByRole('textbox', { name: 'Connection code' })).toBeDefined();
 });
-type Reply = { isError: boolean; image?: string; answer: Record<string, unknown> };
+type Reply = { isError: boolean; image?: string; answer: { layers?: { id: string }[] } & Record<string, unknown> };
 
 function agent() {
   const tools = new Map<string, WebMCP.ModelContextTool>();
@@ -238,9 +242,10 @@ function agent() {
     };
     return { isError, image: content.at(-2)?.data, answer: JSON.parse(content.at(-1)?.text ?? '') };
   };
+  const bottomLayer = () => call('get_project').answer.layers?.[0].id;
   const everything = () => [
     call('get_project'),
-    call('get_pixels', { layer: 'layer-1', x: 0, y: 0, width: 32, height: 32 }),
+    call('get_pixels', { layer: bottomLayer(), x: 0, y: 0, width: 32, height: 32 }),
     call('preview_image'),
   ];
   return { tools, signals, call, everything };
@@ -1455,6 +1460,7 @@ it.each([
   new TextEncoder().encode('{"schema_version":1}'),
   new Uint8Array(16 * 1024 * 1024 + 1),
   new TextEncoder().encode(LONG_NAME_PROJECT),
+  new TextEncoder().encode(PROJECT_WITH_NUMBERED_IDS),
 ])('REQ-011 and REQ-027 preserve rejected autosaves for download until explicit deletion %#', async (bytes) => {
   canvasApi();
   const { create } = downloads();

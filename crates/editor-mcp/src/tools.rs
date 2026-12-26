@@ -58,7 +58,7 @@ pub enum SaveTool {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum OpenTool {
-    /// Create a project with one empty layer, layer-1, and open it in place of the open one. Answers like get_project. Only one project is open at a time.
+    /// Create a project with one empty layer and open it in place of the open one. Answers like get_project. Only one project is open at a time.
     CreateProject {
         /// Name of the project, up to 300 bytes
         name: String,

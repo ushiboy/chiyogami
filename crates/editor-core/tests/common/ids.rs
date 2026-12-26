@@ -1,0 +1,32 @@
+use editor_core::Project;
+use serde_json::Value;
+
+const IDS: [(&str, &str); 7] = [
+    ("project-1", "7ef25b72-e430-4777-b083-a3eceed53a96"),
+    ("palette-1", "ab7f0e7a-8cab-4bc0-8e64-9aa9cfd81fd1"),
+    ("image-1", "9de102c3-2d79-4e06-b13a-18b7d412f71c"),
+    ("frame-1", "8ae226ed-b6a8-4695-adfa-cba293d36485"),
+    ("layer-1", "e3a8447a-d4c1-4dbb-bd57-2d0acce10ac4"),
+    ("layer-2", "84a3ed87-a6c9-4b91-991f-aa967e1946c8"),
+    ("layer-9", "45ec890c-788e-4a34-bfa7-7bd9ac8cd36b"),
+];
+
+pub fn known_ids(json: &str) -> String {
+    IDS.iter().fold(json.to_owned(), |text, (name, id)| text.replace(name, id))
+}
+
+pub fn known_project(project: &Project) -> Project {
+    let mut document: Value = serde_json::from_str(&project.to_json().expect("save")).expect("JSON");
+    for (path, name) in [
+        ("/id", "project-1"),
+        ("/palettes/0/id", "palette-1"),
+        ("/images/0/id", "image-1"),
+        ("/images/0/palette_id", "palette-1"),
+        ("/images/0/layers/0/id", "layer-1"),
+        ("/images/0/frames/0/id", "frame-1"),
+        ("/images/0/frames/0/cels/0/layer_id", "layer-1"),
+    ] {
+        *document.pointer_mut(path).expect("an ID") = known_ids(name).into();
+    }
+    Project::from_json(document.to_string()).expect("the same project with known IDs")
+}

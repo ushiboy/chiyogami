@@ -3,6 +3,8 @@
 #[path = "common/calls.rs"]
 mod calls;
 mod common;
+#[path = "../../editor-core/tests/common/ids.rs"]
+mod ids;
 
 use std::{
     fs,
@@ -10,10 +12,11 @@ use std::{
     process::{Command, Stdio},
 };
 
-use calls::{at_revision, edit, failure, new_project, success};
+use calls::{at_revision, bottom, edit, failure, new_project, success};
 use common::{Client, connect};
 use editor_core::Project;
 use editor_files::read_project;
+use ids::known_project;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
@@ -41,7 +44,8 @@ async fn create(client: &Client) {
 }
 
 async fn draw(client: &Client, x: u32) {
-    edit(client, "flood_fill", json!({"layer": "layer-1", "at": [x, 0], "color": 1})).await;
+    let layer = bottom(&project(client).await).clone();
+    edit(client, "flood_fill", json!({"layer": layer, "at": [x, 0], "color": 1})).await;
 }
 
 async fn save(client: &Client, arguments: Value) -> Value {
@@ -70,7 +74,7 @@ fn names(folder: &Path) -> Vec<String> {
 }
 
 fn stored(name: &str) -> String {
-    Project::new(name, 3, 2, &[[0; 4], [9, 9, 9, 255]]).expect("a project").to_json().expect("JSON")
+    known_project(&Project::new(name, 3, 2, &[[0; 4], [9, 9, 9, 255]]).expect("a project")).to_json().expect("JSON")
 }
 
 #[tokio::test]
@@ -111,7 +115,7 @@ async fn req_012_a_saved_project_can_be_checked_by_the_command_line_and_opened_a
     let opened = success(&client, "open_project", &json!({"path": STAR, "discard_changes": true})).await;
     assert_eq!(json!([opened["name"], opened["path"], opened["unsaved_changes"], opened["can_undo"]]), json!(["Star", STAR, false, false]), "a fresh start");
     assert_ne!(opened["revision"], saved["revision"], "revisions of the time before do not fit");
-    let rows = success(&client, "get_pixels", &json!({"layer": "layer-1", "x": 0, "y": 0, "width": 3, "height": 2})).await["rows"].clone();
+    let rows = success(&client, "get_pixels", &json!({"layer": bottom(&opened), "x": 0, "y": 0, "width": 3, "height": 2})).await["rows"].clone();
     assert_eq!(rows, json!(["010101", "010101"]), "the saved drawing");
 }
 
@@ -145,7 +149,7 @@ async fn req_012_saving_goes_on_in_the_file_saved_last() {
     draw(&client, 0).await;
     assert_eq!(save(&client, json!({"path": "second.chiyogami.json"})).await["path"], "second.chiyogami.json", "saved under another name");
     draw(&client, 1).await;
-    edit(&client, "set_pixels", json!({"layer": "layer-1", "x": 0, "y": 0, "rows": ["00"]})).await;
+    edit(&client, "set_pixels", json!({"layer": bottom(&project(&client).await), "x": 0, "y": 0, "rows": ["00"]})).await;
     assert_eq!(save(&client, json!({})).await["path"], "second.chiyogami.json", "the later file goes on");
     assert_eq!(fs::read(folder.path().join(STAR)).expect("read"), first, "the earlier one is left alone");
     let second = read_project(&folder.path().join("second.chiyogami.json")).expect("a project");
@@ -162,7 +166,7 @@ async fn req_028_an_existing_file_is_replaced_only_on_request_and_a_deleted_one_
     draw(&client, 0).await;
     save(&client, json!({"path": STAR})).await;
     draw(&client, 1).await;
-    edit(&client, "add_layer", json!({"above": "layer-1"})).await;
+    edit(&client, "add_layer", json!({"above": bottom(&project(&client).await)})).await;
     let error = refused(&client, "save_project", json!({"path": "other.chiyogami.json"})).await;
     assert_eq!(error["error"], "FileExists", "{error}");
     assert!(["another path", "overwrite: true", "user"].iter().all(|way| message(&error).contains(way)), "what to do next: {error}");
@@ -377,7 +381,7 @@ mod unix {
         let absolute = |path: PathBuf| path.to_str().expect("UTF-8").to_owned();
         for path in ["near.chiyogami.json".to_owned(), format!("short/{STAR}"), absolute(at("allowed").join(&target)), absolute(at("real").join(&target))] {
             assert_eq!(success(&client, "open_project", &json!({"path": path})).await["path"], target.as_str(), "{path} names the real file");
-            edit(&client, "add_layer", json!({"above": "layer-1"})).await;
+            edit(&client, "add_layer", json!({"above": bottom(&project(&client).await)})).await;
             save(&client, json!({})).await;
             edit(&client, "undo", json!({})).await;
             save(&client, json!({"path": path})).await;

@@ -54,7 +54,7 @@ impl Editor {
         match read {
             Read::GetProject {} => Ok(Reading::Project { state: self.state(), summary: self.summary() }),
             Read::GetPixels { layer, x, y, width, height } => {
-                let layer = project.pixels(project.layer_position(&layer)?).ok_or(EditorError::InvalidReference)?;
+                let layer = project.pixels(project.layer_position(layer)?).ok_or(EditorError::InvalidReference)?;
                 let rect = Rect { x, y, width: width.get(), height: height.get() };
                 match rect.area(project) {
                     Ok(pixels) if pixels <= LIMITS.batch_commands => {}

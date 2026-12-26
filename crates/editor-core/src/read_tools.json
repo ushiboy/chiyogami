@@ -1,7 +1,7 @@
 [
   {
     "name": "get_project",
-    "description": "Read the open project: revision, name, size, palette, layers from bottom to top, next_layer_id (the ID the next added layer gets), and whether undo and redo are possible. Call it first, and again when a revision is refused.",
+    "description": "Read the open project: revision, name, size, palette, layers from bottom to top, and whether undo and redo are possible. Call it first, and again when a revision is refused.",
     "annotations": { "readOnlyHint": true, "openWorldHint": false, "untrustedContentHint": true },
     "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false }
   },
@@ -12,7 +12,11 @@
     "inputSchema": {
       "type": "object",
       "properties": {
-        "layer": { "type": "string", "description": "Layer ID from get_project, such as layer-1" },
+        "layer": {
+          "type": "string",
+          "format": "uuid",
+          "description": "Layer ID from get_project, a UUID such as 7c9e6679-7425-40de-944b-e07fc1f90ae7"
+        },
         "x": { "type": "integer", "minimum": 0, "description": "Left edge in pixels; 0 is the leftmost column" },
         "y": { "type": "integer", "minimum": 0, "description": "Top edge in pixels; 0 is the top row" },
         "width": { "type": "integer", "minimum": 1, "description": "Width in pixels" },

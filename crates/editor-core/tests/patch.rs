@@ -1,16 +1,20 @@
 #![cfg(test)]
 
+#[path = "common/ids.rs"]
+mod ids;
+
 use editor_core::{Command, Edit, Editor, EditorError, Project, Rejection};
+use ids::{known_ids, known_project};
 
 const FILL: &str = r#"{"op":"flood_fill","layer":"layer-1","at":[0,0],"color":0}"#;
 const POINT: &str = r#"{"op":"draw_line","layer":"layer-1","from":[0,0],"to":[0,0],"color":0}"#;
 
 fn blank(width: u32, height: u32) -> Project {
-    Project::new("Star", width, height, &[[0; 4], [255; 4]]).expect("a two-color project")
+    known_project(&Project::new("Star", width, height, &[[0; 4], [255; 4]]).expect("a two-color project"))
 }
 
 fn patch(operations: &[&str]) -> String {
-    format!(r#"{{"operations":[{}]}}"#, operations.join(","))
+    known_ids(&format!(r#"{{"operations":[{}]}}"#, operations.join(",")))
 }
 
 fn refusal(result: Result<Project, Rejection>) -> (Option<usize>, EditorError) {
@@ -23,7 +27,7 @@ fn req_015_each_operation_of_a_patch_sees_the_results_of_those_before_it() {
     let patched = blank(3, 1)
         .apply_patch(patch(&[
             r##"{"op":"add_color","rgba":"#11223344"}"##,
-            r#"{"op":"add_layer","above":"layer-1"}"#,
+            r#"{"op":"add_layer","above":"layer-1","id":"layer-2"}"#,
             r#"{"op":"draw_line","layer":"layer-2","from":[0,0],"to":[1,0],"color":2}"#,
             r#"{"op":"copy_region","layer":"layer-2","x":1,"y":0,"width":2,"height":1,"to":[0,0],"transform":"flip_x","erase_source":true}"#,
             r#"{"op":"update_layer","layer":"layer-1","change":{"position":1}}"#,
@@ -46,7 +50,9 @@ fn req_015_a_failing_third_operation_reports_its_number_and_returns_no_project()
     for (operation, error, reason) in [
         (r#"{"op":"draw_line","layer":"layer-1","from":[0,0],"to":[2,0],"color":1}"#, EditorError::OutsideImage, "outside the image"),
         (r#"{"op":"delete_layer","layer":"layer-1"}"#, EditorError::LastLayer, "last layer"),
-        (r#"{"op":"delete_layer","layer":"layer-7"}"#, EditorError::InvalidReference, r#"no layer has the ID "layer-7""#),
+        (r#"{"op":"delete_layer","layer":"layer-9"}"#, EditorError::InvalidReference, r#"no layer has the ID "layer-9""#),
+        (r#"{"op":"add_layer","above":"layer-1","id":"layer-1"}"#, EditorError::InvalidReference, r#"a layer already has the ID "layer-1""#),
+        (r#"{"op":"add_layer","above":"layer-1","id":"sky"}"#, EditorError::InvalidInput, "UUID"),
         (r#"{"op":"draw_line","layer":"layer-1","colour":1}"#, EditorError::InvalidInput, "unknown field `colour`"),
         (r#"{"op":"draw_line","layer":"layer-1","from":[0,0],"to":[1,0],"color":1,"color":1}"#, EditorError::InvalidInput, "duplicate field `color`"),
         (r#"{"op":"draw_circle"}"#, EditorError::InvalidInput, "unknown variant `draw_circle`"),
@@ -55,7 +61,7 @@ fn req_015_a_failing_third_operation_reports_its_number_and_returns_no_project()
     ] {
         let rejection = blank(2, 1).apply_patch(patch(&[POINT, POINT, operation, "{}"])).expect_err(operation);
         assert_eq!((rejection.operation, rejection.error), (Some(2), error), "{operation}");
-        assert!(rejection.message.contains(reason), "{operation}: {}", rejection.message);
+        assert!(rejection.message.contains(&known_ids(reason)), "{operation}: {}", rejection.message);
     }
 }
 

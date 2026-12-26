@@ -1,6 +1,7 @@
 pub(crate) mod json;
 
 use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
 const SIDE_PX: u32 = 1024;
 pub(crate) const LIMITS: Limits = Limits {
@@ -31,11 +32,11 @@ impl Project {
     pub fn new(name: &str, width: u32, height: u32, colors: &[[u8; 4]]) -> Result<Self, EditorError> {
         let count = pixel_count(width, height)?;
         validate_project(name, colors)?;
-        let palette = Palette { id: PaletteId("palette-1".into()), colors: colors.to_vec() };
-        let (layer, cel) = Layer::blank(1, count);
-        let frame = Frame { id: FrameId("frame-1".into()), cels: vec![cel] };
-        let image = Image { id: ImageId("image-1".into()), width, height, palette_id: palette.id.clone(), layers: vec![layer], frame };
-        Ok(Self { id: ProjectId("project-1".into()), name: name.to_owned(), palette, image })
+        let palette = Palette { id: PaletteId(Uuid::new_v4()), colors: colors.to_vec() };
+        let (layer, cel) = Layer::blank(None, &[], count);
+        let frame = Frame { id: FrameId(Uuid::new_v4()), cels: vec![cel] };
+        let image = Image { id: ImageId(Uuid::new_v4()), width, height, palette_id: palette.id, layers: vec![layer], frame };
+        Ok(Self { id: ProjectId(Uuid::new_v4()), name: name.to_owned(), palette, image })
     }
 
     pub fn name(&self) -> &str {
@@ -219,10 +220,15 @@ impl Layer {
         }
         Ok(())
     }
-    pub(crate) fn blank(number: usize, count: usize) -> (Self, Cel) {
-        let id = LayerId::numbered(number);
-        let cel = Cel { layer_id: id.clone(), pixels: vec![0; count] };
-        (Self { id, name: format!("Layer {number}"), visible: true, locked: false }, cel)
+
+    pub(crate) fn blank(id: Option<LayerId>, others: &[Self], count: usize) -> (Self, Cel) {
+        let id = id.unwrap_or_else(|| LayerId(Uuid::new_v4()));
+        let mut number = others.len() + 1;
+        while others.iter().any(|other| other.name == format!("Layer {number}")) {
+            number += 1;
+        }
+        let name = format!("Layer {number}");
+        (Self { id, name, visible: true, locked: false }, Cel { layer_id: id, pixels: vec![0; count] })
     }
 }
 
@@ -242,27 +248,18 @@ pub(crate) struct Cel {
     pixels: Vec<u8>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-struct ProjectId(String);
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-struct PaletteId(String);
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-struct ImageId(String);
-/// Layer ID from get_project, such as layer-1
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct ProjectId(Uuid);
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct PaletteId(Uuid);
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct ImageId(Uuid);
+/// Layer ID from get_project, a UUID such as 7c9e6679-7425-40de-944b-e07fc1f90ae7
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
-pub struct LayerId(pub(crate) String);
-impl LayerId {
-    pub(crate) fn numbered(number: usize) -> Self {
-        Self(format!("layer-{number}"))
-    }
-    pub(crate) fn number(&self) -> Option<usize> {
-        let number = self.0.strip_prefix("layer-")?.parse().ok()?;
-        (Self::numbered(number) == *self).then_some(number)
-    }
-}
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-struct FrameId(String);
+pub struct LayerId(pub(crate) Uuid);
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct FrameId(Uuid);
 
 pub(crate) fn palette_entry(colors: &[[u8; 4]], index: u8) -> Result<[u8; 4], EditorError> {
     colors.get(usize::from(index)).copied().ok_or(EditorError::IndexOutsidePalette)

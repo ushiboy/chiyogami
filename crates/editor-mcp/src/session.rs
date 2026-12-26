@@ -30,7 +30,7 @@ impl Session {
         let opened = opened(&mut self.opened)?;
         let editor = &mut opened.editor;
         editor.expect_revision(revision)?;
-        let layer_id = matches!(change, Change::Edit(Operation::AddLayer { .. })).then(|| editor.next_layer_id());
+        let below_added = if let Change::Edit(Operation::AddLayer { above, .. }) = change { Some(above) } else { None };
         let color_index = matches!(change, Change::Edit(Operation::AddColor { .. })).then(|| editor.project().colors().len());
         match change {
             Change::Edit(operation) => operation.apply(editor)?,
@@ -38,6 +38,7 @@ impl Session {
             Change::History(HistoryTool::Redo {}) => editor.redo()?,
             Change::Save(SaveTool::SaveProject { path, overwrite }) => return opened.save(allowed(self.folder.as_ref())?, path, overwrite),
         };
+        let layer_id = below_added.and_then(|below| editor.project().layers().iter().skip_while(|layer| layer.id != below).nth(1)).map(|added| added.id);
         Ok(Answer::Changed { state: editor.state(), layer_id, color_index })
     }
 

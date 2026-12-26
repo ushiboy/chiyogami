@@ -1,6 +1,10 @@
 #![cfg(test)]
 
+#[path = "common/ids.rs"]
+mod ids;
+
 use editor_core::{Block, Command, Edit, Editor, EditorError, LayerEdit, Operation, Project, READ_TOOLS, Read, Reading, Rect, Region, Rejection, Tool};
+use ids::{known_ids, known_project};
 use serde_json::{Value, json};
 
 const DARK: [u8; 4] = [0x99, 0x99, 0x99, 255];
@@ -9,7 +13,7 @@ const RED: [u8; 4] = [255, 0, 0, 255];
 const COLORS: [[u8; 4]; 3] = [[7, 8, 9, 0], RED, [200, 0, 100, 128]];
 
 fn editor(width: u32, height: u32, pixels: &[u8]) -> Editor {
-    let mut editor = Editor::with_session(Project::new("Star", width, height, &COLORS).expect("a project"), 0x7f3a_91c2);
+    let mut editor = Editor::with_session(known_project(&Project::new("Star", width, height, &COLORS).expect("a project")), 0x7f3a_91c2);
     let points: Vec<_> = (0..).zip(pixels).map(|(at, &color)| Command::point((at % width, at / width), color)).collect();
     editor.apply(Edit::Draw(0, &points)).expect("draw");
     editor
@@ -93,7 +97,7 @@ fn req_016_translucent_pixels_are_blended_over_each_gray() {
 #[test]
 fn req_016_visible_layers_are_composited_and_hidden_ones_leave_the_checkerboard() {
     let mut editor = editor(2, 1, &[1, 1]);
-    editor.apply(Edit::Layer(0, LayerEdit::AddAbove)).expect("add a layer");
+    editor.apply(Edit::Layer(0, LayerEdit::AddAbove(None))).expect("add a layer");
     editor.apply(Edit::Draw(1, &[Command::point((0, 0), 2)])).expect("draw above");
     assert_eq!(preview(&editor, json!({"scale": 1})), [[[227, 0, 50, 255], RED]], "the upper layer is blended over the lower one");
     editor.apply(Edit::Layer(0, LayerEdit::Visible(false))).expect("hide");
@@ -155,10 +159,10 @@ fn req_016_a_preview_of_the_largest_image_keeps_its_size() {
 #[test]
 fn req_016_pixels_are_read_as_rows_that_set_pixels_writes_back() {
     let mut editor = editor(3, 3, &[0, 1, 2, 2, 1, 0, 1, 2, 2]);
-    let area = json!({"layer": "layer-1", "x": 1, "y": 1, "width": 2, "height": 2});
+    let area = json!({"layer": known_ids("layer-1"), "x": 1, "y": 1, "width": 2, "height": 2});
     let result = answer(&editor, "get_pixels", area);
     assert_eq!(result, json!({"revision": "7f3a91c2-1", "rows": ["0100", "0202"]}), "two hex digits per pixel");
-    let write = json!({"op": "set_pixels", "layer": "layer-1", "x": 1, "y": 1, "rows": result["rows"]});
+    let write = json!({"op": "set_pixels", "layer": known_ids("layer-1"), "x": 1, "y": 1, "rows": result["rows"]});
     let unchanged = serde_json::from_value::<Operation>(write).expect("an operation").apply(&mut editor).expect("write back");
     assert_eq!(unchanged.revision, 1, "nothing changes");
 }
@@ -168,13 +172,17 @@ fn req_016_pixels_of_hidden_and_locked_layers_can_be_read() {
     let mut editor = editor(1, 1, &[1]);
     editor.apply(Edit::Layer(0, LayerEdit::Locked(true))).expect("lock");
     editor.apply(Edit::Layer(0, LayerEdit::Visible(false))).expect("hide");
-    assert_eq!(answer(&editor, "get_pixels", json!({"layer": "layer-1", "x": 0, "y": 0, "width": 1, "height": 1}))["rows"], json!(["01"]), "the pixel");
+    assert_eq!(
+        answer(&editor, "get_pixels", json!({"layer": known_ids("layer-1"), "x": 0, "y": 0, "width": 1, "height": 1}))["rows"],
+        json!(["01"]),
+        "the pixel"
+    );
 }
 
 #[test]
 fn req_016_refuses_unknown_layers_and_areas_too_large_to_write_back() {
     let editor = editor(137, 101, &[]);
-    let area = |width: u32, height: u32| json!({"layer": "layer-1", "x": 0, "y": 0, "width": width, "height": height});
+    let area = |width: u32, height: u32| json!({"layer": known_ids("layer-1"), "x": 0, "y": 0, "width": width, "height": height});
     assert_eq!(answer(&editor, "get_pixels", area(100, 100))["rows"].as_array().map(Vec::len), Some(100), "exactly 10,000 pixels");
     for (width, height) in [(137, 73), (1025, 1), (1, 1025)] {
         let (error, message) = refusal(&editor, "get_pixels", area(width, height));
@@ -182,8 +190,8 @@ fn req_016_refuses_unknown_layers_and_areas_too_large_to_write_back() {
         assert!(message.contains("10000") && message.contains("smaller area"), "the limit and the way out: {message}");
     }
     assert_eq!(refusal(&editor, "get_pixels", area(1, 102)).0, EditorError::OutsideImage, "below the image");
-    let (error, message) = refusal(&editor, "get_pixels", json!({"layer": "sky", "x": 0, "y": 0, "width": 1, "height": 1}));
-    assert_eq!((error, message.contains("\"sky\"")), (EditorError::InvalidReference, true), "the unknown ID is named: {message}");
+    let (error, message) = refusal(&editor, "get_pixels", json!({"layer": known_ids("layer-9"), "x": 0, "y": 0, "width": 1, "height": 1}));
+    assert_eq!((error, message.contains(&known_ids("\"layer-9\""))), (EditorError::InvalidReference, true), "the unknown ID is named: {message}");
 }
 
 #[test]
@@ -203,7 +211,7 @@ fn req_016_a_project_is_read_with_its_revision_and_the_directions_of_its_history
 fn req_016_only_committed_pixels_are_read_during_a_stroke_or_a_floating_selection() {
     let mut editor = editor(3, 1, &[1, 0, 0]);
     let all = |editor: &Editor| {
-        let area = json!({"layer": "layer-1", "x": 0, "y": 0, "width": 3, "height": 1});
+        let area = json!({"layer": known_ids("layer-1"), "x": 0, "y": 0, "width": 3, "height": 1});
         (letters(editor, json!({"scale": 1})), answer(editor, "get_pixels", area), answer(editor, "get_project", json!({})))
     };
     let committed = all(&editor);

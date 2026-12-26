@@ -1,6 +1,10 @@
 #![cfg(test)]
 
+#[path = "common/ids.rs"]
+mod ids;
+
 use editor_core::{EditorError, PngPalette, Project};
+use ids::known_project;
 use png::{BitDepth::*, ColorType::*};
 
 #[test]
@@ -11,7 +15,7 @@ fn req_024_rgba_import_preserves_visible_colors_in_first_use_order() {
     assert_eq!(change, PngPalette::Created);
     assert_eq!(project.colors(), &[[0; 4], [3, 4, 5, 255], [1, 2, 3, 128]]);
     assert_eq!(project.pixels(0).unwrap(), [1, 2, 0, 0, 1, 2]);
-    assert_eq!(Project::from_png("sprite", &project.to_png().unwrap()).unwrap().0, project);
+    assert_eq!(known_project(&Project::from_png("sprite", &project.to_png().unwrap()).unwrap().0), known_project(&project));
 }
 
 fn image(size: (u32, u32), kind: png::ColorType, depth: png::BitDepth, palette: &[u8], alpha: &[u8], data: &[u8]) -> Vec<u8> {
