@@ -3,12 +3,12 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use editor_core::{Added, Editor, EditorError, EditorState, Project, Read, Reading, Refusal, Rejection};
-use editor_files::{Existing, Failure, FileErrorKind, parse_project, read_file, write, write_sheet};
+use editor_core::{Added, Editor, EditorError, EditorState, Project, Read, Reading, Refusal, Rejection, SheetLayout};
+use editor_files::{Existing, Failure, FileErrorKind, Place, parse_project, read_file, write, write_sheet};
 use serde::Serialize;
 
 use crate::{
-    folder::{Folder, Place, access},
+    folder::Folder,
     tools::{Change, HistoryTool, OpenTool, SaveTool},
 };
 
@@ -56,7 +56,7 @@ impl Session {
             OpenTool::OpenProject { path, .. } => {
                 let place = allowed(self.folder.as_ref())?.find_project(Path::new(&path))?;
                 if !place.path.exists() {
-                    return Err(access(format!("{path} does not exist; use the path of an existing file")).into());
+                    return Err(Failure::refused(path, "does not exist; use the path of an existing file").into());
                 }
                 let contents = read_file(&place.path, place.name.display())?;
                 (parse_project(&contents, place.name.display())?, Some(OwnFile::new(place, &contents)))
@@ -121,17 +121,8 @@ impl Opened {
         let place = folder.find(Path::new(path))?;
         let sheet = self.editor.project().sheet(columns)?;
         let existing = if overwrite { Existing::Replace } else { Existing::Refuse };
-        let json = write_sheet(&place.path, &place.name, &sheet, existing).map_err(suggest_overwrite)?;
-        Ok(Answer::Exported {
-            revision: self.editor.revision_token(),
-            path: shown(&place.name),
-            json_path: shown(&json),
-            width: sheet.width(),
-            height: sheet.height(),
-            columns: sheet.columns(),
-            rows: sheet.rows(),
-            frame_count: sheet.frame_count(),
-        })
+        let json = write_sheet(&place, &sheet, existing).map_err(suggest_overwrite)?;
+        Ok(Answer::Exported { revision: self.editor.revision_token(), path: shown(&place.name), json_path: shown(&json), layout: sheet.layout() })
     }
 }
 
@@ -174,11 +165,8 @@ pub enum Answer {
         revision: String,
         path: String,
         json_path: String,
-        width: u32,
-        height: u32,
-        columns: u32,
-        rows: u32,
-        frame_count: u32,
+        #[serde(flatten)]
+        layout: SheetLayout,
     },
 }
 
@@ -237,13 +225,13 @@ fn opened(opened: &mut Option<Opened>) -> Result<&mut Opened, Reason> {
 }
 
 fn allowed(folder: Option<&Folder>) -> Result<&Folder, Failure> {
-    folder.ok_or_else(|| access("files are not available; ask the user to start chiyogami-mcp with --dir and the directory that may be used".into()))
+    folder.ok_or_else(|| Failure::refused("files", "are not available; ask the user to start chiyogami-mcp with --dir and the directory that may be used"))
 }
 
 fn suggest_overwrite(failure: Failure) -> Failure {
     match failure {
         Failure::File { error: error @ (FileErrorKind::FileExists | FileErrorKind::FileChanged), message } => {
-            let message = format!("{message}; use another path, or pass overwrite: true only if the user agrees to lose what is in the file");
+            let message = format!("{message}; use another path, or pass overwrite: true only if the user agrees to lose the existing contents");
             Failure::File { error, message }
         }
         other => other,

@@ -452,9 +452,9 @@ fn check_name_size(name: &str) -> Result<(), EditorError> {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum StructureChange {
-    Layer { index: usize, change: Box<LayerChange>, payload: usize },
-    Frame { index: usize, change: FrameChange, payload: usize },
-    Range { index: usize, change: RangeChange, payload: usize },
+    Layer { index: usize, change: Box<LayerChange> },
+    Frame { index: usize, change: FrameChange },
+    Range { index: usize, change: RangeChange },
     Color(u8, [u8; 4]),
     Append(Option<[u8; 4]>),
 }
@@ -508,9 +508,9 @@ impl StructureChange {
                 *entry = project.palette.colors.pop();
             }
             Self::Color(index, color) => std::mem::swap(color, &mut project.palette.colors[usize::from(*index)]),
-            Self::Layer { index, change, .. } => return change.swap(&mut project.image, index),
-            Self::Frame { index, change, .. } => return change.swap(&mut project.image, index),
-            Self::Range { index, change, .. } => change.swap(&mut project.image.ranges, *index),
+            Self::Layer { index, change } => return change.swap(&mut project.image, index),
+            Self::Frame { index, change } => return change.swap(&mut project.image, index),
+            Self::Range { index, change } => change.swap(&mut project.image.ranges, *index),
         }
         None
     }

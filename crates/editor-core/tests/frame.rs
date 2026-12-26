@@ -40,8 +40,7 @@ fn range(name: &str, from: &str, to: &str) -> [String; 3] {
     [name.to_owned(), known_ids(from), known_ids(to)]
 }
 
-/// Fills the project name and the layer name until the file holds exactly the largest number of bytes.
-fn filled(editor: &Editor) -> Editor {
+fn with_names_filling_the_file(editor: &Editor) -> Editor {
     let mut document: Value = serde_json::from_str(&editor.project().to_json().expect("save")).expect("JSON");
     for path in ["/name", "/images/0/layers/0/name"] {
         let taken = Project::from_json(document.to_string()).expect("within the limit").to_json().expect("save").len();
@@ -197,6 +196,29 @@ fn req_017_history_restores_every_cel_across_mixed_frame_layer_and_pixel_edits()
 }
 
 #[test]
+fn req_017_every_drawing_operation_changes_only_the_frame_it_names() {
+    let mut base = editor(3, 3);
+    apply(&mut base, SECOND);
+    let draw = |editor: &mut Editor, frame: &str, name: &str, fields: &str| {
+        apply(editor, &format!(r#"{{"op":"{name}","frame":"{frame}","layer":"layer-1",{fields}}}"#));
+    };
+    draw(&mut base, "frame-1", "flood_fill", r#""at":[0,0],"color":1"#);
+    draw(&mut base, "frame-2", "draw_line", r#""from":[0,0],"to":[0,0],"color":2"#);
+    for (name, fields, expected) in [
+        ("set_pixels", r#""x":0,"y":0,"rows":["..03"]"#, "020300000000000000"),
+        ("draw_line", r#""from":[2,0],"to":[2,2],"color":3"#, "020003000003000003"),
+        ("draw_rectangle", r#""from":[0,0],"to":[2,2],"color":3"#, "030303030003030303"),
+        ("draw_rectangle", r#""from":[0,0],"to":[2,2],"color":3,"filled":true"#, "030303030303030303"),
+        ("flood_fill", r#""at":[2,2],"color":3"#, "020303030303030303"),
+        ("copy_region", r#""x":0,"y":0,"width":1,"height":1,"to":[1,1]"#, "020000000200000000"),
+    ] {
+        let mut editor = Editor::new(base.project().clone());
+        draw(&mut editor, "frame-2", name, fields);
+        assert_eq!(frames(&editor), [frame("frame-1", 100, &["010101010101010101"]), frame("frame-2", 100, &[expected])], "{name} {fields}");
+    }
+}
+
+#[test]
 fn req_017_frames_added_or_deleted_inside_a_range_keep_its_ends() {
     let mut editor = editor(1, 1);
     apply(&mut editor, SECOND);
@@ -225,7 +247,7 @@ fn req_017_a_refused_deletion_says_what_to_fix_and_changes_nothing() {
         image["layers"][1]["visible"] = false.into();
     });
     leave_an_undo_and_a_redo(&mut locked);
-    assert_refused(&mut locked, DELETE_FIRST, EditorError::LayerLocked, &["\"Layer 1\"", "unlock"]);
+    assert_refused(&mut locked, DELETE_FIRST, EditorError::LayerLocked, &["(\"Layer 1\")", "unlock"]);
 
     let mut ranged = changed(&editor, |image| {
         let (first, second) = (known_ids("frame-1"), known_ids("frame-2"));
@@ -234,9 +256,7 @@ fn req_017_a_refused_deletion_says_what_to_fix_and_changes_nothing() {
         ]);
     });
     leave_an_undo_and_a_redo(&mut ranged);
-    assert_refused(&mut ranged, DELETE_FIRST, EditorError::InvalidReference, &["\"both\", \"start\"", "range"]);
-    let rejection = answer(&mut ranged, DELETE_FIRST).expect_err("an end of two ranges");
-    assert!(!rejection.message.contains("\"end\""), "a range that does not end here is not named: {}", rejection.message);
+    assert_refused(&mut ranged, DELETE_FIRST, EditorError::InvalidReference, &["(\"both\", \"start\")", "range"]);
 }
 
 #[test]
@@ -264,11 +284,11 @@ fn req_017_a_257th_frame_and_one_that_cannot_be_saved_are_refused_before_committ
     for _ in 1..7 {
         apply(&mut largest, r#"{"op":"add_frame","after":"frame-1"}"#);
     }
-    for editor in [&mut most, &mut largest] {
+    for (editor, reasons) in [(&mut most, ["at most 256 frames", "delete one first"]), (&mut largest, ["another frame", "16 MiB"])] {
         leave_an_undo_and_a_redo(editor);
         for duplicate in [false, true] {
             let operation = json!({"op": "add_frame", "after": known_ids("frame-1"), "duplicate": duplicate}).to_string();
-            assert_refused(editor, &operation, EditorError::ResourceLimit, &[]);
+            assert_refused(editor, &operation, EditorError::ResourceLimit, &reasons);
         }
     }
 }
@@ -363,7 +383,7 @@ fn req_017_a_time_with_more_digits_than_the_file_has_room_for_is_refused() {
         apply(&mut largest, r#"{"op":"add_frame","after":"frame-1"}"#);
     }
     apply(&mut largest, &update("frame-1", "duration_ms", 99));
-    let mut editor = filled(&largest);
+    let mut editor = with_names_filling_the_file(&largest);
     for duration_ms in [98, 97] {
         apply(&mut editor, &update("frame-1", "duration_ms", duration_ms));
     }
@@ -494,6 +514,26 @@ fn req_017_a_refused_range_says_what_to_fix_and_changes_nothing() {
 }
 
 #[test]
+fn req_017_a_refusal_shows_where_each_name_begins_and_ends() {
+    let mut editor = editor(1, 1);
+    let name = "歩く\" and\n\"stand";
+    let quoted = r#""歩く\" and\n\"stand""#;
+    leave_an_undo_and_a_redo(&mut editor);
+    assert_refused(&mut editor, &delete_range(name), EditorError::InvalidReference, &[&format!("name {quoted};")]);
+    apply(&mut editor, SECOND);
+    apply(&mut editor, &set_range(name, "frame-1", "frame-1"));
+    leave_an_undo_and_a_redo(&mut editor);
+    assert_refused(&mut editor, &set_range(name, "frame-1", "frame-1"), EditorError::InvalidInput, &[&format!("name {quoted};")]);
+    assert_refused(&mut editor, DELETE_FIRST, EditorError::InvalidReference, &[&format!("({quoted})")]);
+    let mut editor = changed(&editor, |image| {
+        image["layers"][0]["name"] = name.into();
+        image["layers"][0]["locked"] = true.into();
+    });
+    leave_an_undo_and_a_redo(&mut editor);
+    assert_refused(&mut editor, DELETE_FIRST, EditorError::LayerLocked, &[&format!("({quoted})")]);
+}
+
+#[test]
 fn req_017_a_65th_range_is_refused_while_the_64_can_still_be_changed() {
     let mut editor = editor(1, 1);
     for number in 1..=64 {
@@ -512,7 +552,7 @@ fn req_017_a_range_the_file_has_no_room_for_is_refused() {
         apply(&mut largest, r#"{"op":"add_frame","after":"frame-1"}"#);
     }
     apply(&mut largest, &set_range("walk", "frame-1", "frame-1"));
-    let mut editor = filled(&largest);
+    let mut editor = with_names_filling_the_file(&largest);
     for name in ["walx", "waly"] {
         apply(&mut editor, &change_range(if name == "walx" { "walk" } else { "walx" }, name, "frame-1", "frame-1"));
     }

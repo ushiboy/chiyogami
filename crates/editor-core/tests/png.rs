@@ -1,16 +1,10 @@
 #![cfg(test)]
 
-use editor_core::{CelPosition, Command, Edit, Editor, EditorError, LayerEdit, Project};
+#[path = "common/png.rs"]
+mod picture;
 
-fn decode(png: &[u8]) -> (u32, u32, Vec<u8>) {
-    let mut reader = png::Decoder::new(std::io::Cursor::new(png)).read_info().expect("a readable PNG");
-    let mut rgba = vec![0; reader.output_buffer_size().expect("a bounded image")];
-    let frame = reader.next_frame(&mut rgba).expect("one frame");
-    assert_eq!(frame.color_type, png::ColorType::Rgba, "the PNG stores RGBA samples");
-    assert_eq!(frame.bit_depth, png::BitDepth::Eight, "each channel occupies eight bits");
-    rgba.truncate(frame.buffer_size());
-    (frame.width, frame.height, rgba)
-}
+use editor_core::{CelPosition, Command, Edit, Editor, EditorError, LayerEdit, Project};
+use picture::decode;
 
 #[test]
 fn exporting_an_edited_project_preserves_image_size_colours_and_transparency() {
@@ -22,7 +16,7 @@ fn exporting_an_edited_project_preserves_image_size_colours_and_transparency() {
 
     assert_eq!(
         decode(&png),
-        (3, 2, [[1, 2, 3, 0], [1, 2, 3, 0], [70, 80, 90, 128], [40, 50, 60, 255], [1, 2, 3, 0], [1, 2, 3, 0]].concat()),
+        (3, 2, vec![[1, 2, 3, 0], [1, 2, 3, 0], [70, 80, 90, 128], [40, 50, 60, 255], [1, 2, 3, 0], [1, 2, 3, 0]]),
         "the PNG preserves the two edited rows including RGB under full transparency",
     );
 }
@@ -34,9 +28,9 @@ fn req_007_exports_the_visible_layers_in_stacking_order() {
     editor.apply(Edit::Draw(CelPosition::FIRST, &[Command::point((0, 0), 1)])).expect("blue");
     editor.apply(Edit::Layer(0, LayerEdit::AddAbove(None))).expect("add layer");
     editor.apply(Edit::Draw(CelPosition { frame: 0, layer: 1 }, &[Command::point((0, 0), 2)])).expect("red");
-    assert_eq!(decode(&editor.project().to_png(0).expect("export")), (1, 1, vec![170, 0, 85, 192]), "red over blue");
+    assert_eq!(decode(&editor.project().to_png(0).expect("export")), (1, 1, vec![[170, 0, 85, 192]]), "red over blue");
     editor.apply(Edit::Layer(1, LayerEdit::Reorder(0))).expect("move red below blue");
-    assert_eq!(decode(&editor.project().to_png(0).expect("export")), (1, 1, vec![85, 0, 170, 192]), "blue over red");
+    assert_eq!(decode(&editor.project().to_png(0).expect("export")), (1, 1, vec![[85, 0, 170, 192]]), "blue over red");
 }
 
 #[test]
@@ -71,7 +65,7 @@ fn req_007_rounds_every_stage_before_compositing_the_next_layer() {
     editor.apply(Edit::Draw(CelPosition { frame: 0, layer: 2 }, &[Command::point((1, 0), 4)])).expect("opaque white");
     assert_eq!(
         decode(&editor.project().to_png(0).expect("export")),
-        (2, 1, vec![1, 0, 0, 255, 255, 255, 255, 255]),
+        (2, 1, vec![[1, 0, 0, 255], [255; 4]]),
         "red rounds up to one twice and white replaces the lower layers"
     );
 }
@@ -86,8 +80,8 @@ fn req_007_preserves_the_lowest_visible_transparent_rgb_until_all_layers_are_hid
     editor.apply(Edit::Draw(CelPosition { frame: 0, layer: 1 }, &[Command::point((0, 0), 1)])).expect("transparent color");
     editor.apply(Edit::Layer(1, LayerEdit::AddAbove(None))).expect("transparent top layer");
     for layer in [2, 1] {
-        assert_eq!(decode(&editor.project().to_png(0).expect("export")).2, [4, 5, 6, 0], "keep the middle layer's RGB");
+        assert_eq!(decode(&editor.project().to_png(0).expect("export")).2, [[4, 5, 6, 0]], "keep the middle layer's RGB");
         editor.apply(Edit::Layer(layer, LayerEdit::Visible(false))).expect("hide");
     }
-    assert_eq!(decode(&editor.project().to_png(0).expect("export")).2, [0; 4], "no visible layers");
+    assert_eq!(decode(&editor.project().to_png(0).expect("export")).2, [[0; 4]], "no visible layers");
 }

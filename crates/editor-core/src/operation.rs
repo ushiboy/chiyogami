@@ -282,7 +282,7 @@ impl Project {
 
     fn range_position(&self, name: &str) -> Result<usize, Rejection> {
         self.image.ranges.iter().position(|range| range.name == name).ok_or_else(|| {
-            Rejection::new(EditorError::InvalidReference, format!("no range has the name \"{name}\"; use a range name from get_project or validate"))
+            Rejection::new(EditorError::InvalidReference, format!("no range has the name {}; use a range name from get_project or validate", quoted(name)))
         })
     }
 
@@ -398,8 +398,12 @@ fn reason(edit: Edit<'_>, error: EditorError, project: &Project) -> String {
         }
         (Edit::Layer(_, LayerEdit::AddAbove(Some(LayerId(id)))), EditorError::InvalidReference) => taken_id("layer", &id),
         (Edit::Frame(_, FrameEdit::AddAfter { id: Some(id), .. }), EditorError::InvalidReference) => taken_id("frame", &id),
+        (Edit::Frame(_, FrameEdit::AddAfter { .. }), EditorError::ResourceLimit) if image.frames.len() == LIMITS.frames => {
+            format!("an image holds at most {} frames; delete one first", LIMITS.frames)
+        }
+        (Edit::Frame(_, FrameEdit::AddAfter { .. }), EditorError::ResourceLimit) => over_file_size("another frame"),
         (Edit::Frame(_, FrameEdit::Delete), EditorError::LayerLocked) => {
-            let locked = quoted(image.locked_layers().map(|layer| &layer.name));
+            let locked = listed(image.locked_layers().map(|layer| &layer.name));
             format!("a frame cannot be deleted while a layer is locked ({locked}); unlock it first")
         }
         (Edit::Frame(index, FrameEdit::Delete), EditorError::InvalidReference) => held_by(image.ranges_ending_at(image.frames[index].id)),
@@ -412,7 +416,7 @@ fn reason(edit: Edit<'_>, error: EditorError, project: &Project) -> String {
         }
         (Edit::Frame(_, FrameEdit::Duration(_)), EditorError::ResourceLimit) => over_file_size("a longer number"),
         (Edit::Range(_, RangeEdit::Set { name, .. }), EditorError::InvalidInput) => {
-            format!("a range already has the name \"{name}\"; use another name, or change that range")
+            format!("a range already has the name {}; use another name, or change that range", quoted(name))
         }
         (Edit::Range(..), EditorError::InvalidLayerName) => "a range name needs non-whitespace text".into(),
         (Edit::Range(index, _), EditorError::ResourceLimit) if index == LIMITS.ranges => {
@@ -432,7 +436,7 @@ fn over_file_size(addition: &str) -> String {
 }
 
 fn held_by<'a>(ranges: impl Iterator<Item = &'a FrameRange>) -> String {
-    let names = quoted(ranges.map(|range| &range.name));
+    let names = listed(ranges.map(|range| &range.name));
     format!("the frame is at an end of a named range ({names}); change the ends of that range or delete it first")
 }
 
@@ -440,8 +444,12 @@ fn taken_id(kind: &str, id: &impl std::fmt::Display) -> String {
     format!("a {kind} already has the ID \"{id}\"; leave id out or use a new UUID")
 }
 
-fn quoted<'a>(names: impl Iterator<Item = &'a String>) -> String {
-    names.map(|name| format!("\"{name}\"")).collect::<Vec<_>>().join(", ")
+fn listed<'a>(names: impl Iterator<Item = &'a String>) -> String {
+    names.map(|name| quoted(name)).collect::<Vec<_>>().join(", ")
+}
+
+fn quoted(name: &str) -> String {
+    Value::from(name).to_string()
 }
 
 fn spanning(a: [u32; 2], b: [u32; 2]) -> Rect {

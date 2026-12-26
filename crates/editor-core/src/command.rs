@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use crate::{
     Added, CelPosition, EditorError, FrameId, Layer, LayerId, Project,
     history::{Direction, History, PixelChange, Record},
-    model::{Frame, FrameChange, FrameRange, LIMITS, LayerChange, RangeChange, StructureChange, palette_entry},
+    model::{Cel, Frame, FrameChange, FrameRange, LIMITS, LayerChange, RangeChange, StructureChange, palette_entry},
 };
 pub use region::{Block, Rect, Region, Transform};
 
@@ -203,7 +203,7 @@ impl Editor {
                 if self.project.colors().len() == LIMITS.palette_entries {
                     return Err(EditorError::ResourceLimit);
                 }
-                self.commit_structure(StructureChange::Append(Some(color)))
+                self.commit_structure(StructureChange::Append(Some(color)), size_of_val(&color))
             }
             Edit::SetColor(index, color) => {
                 if index == 0 {
@@ -212,7 +212,7 @@ impl Editor {
                 if palette_entry(self.project.colors(), index)? == color {
                     Ok(self.change_set())
                 } else {
-                    self.commit_structure(StructureChange::Color(index, color))
+                    self.commit_structure(StructureChange::Color(index, color), size_of_val(&color))
                 }
             }
         }?;
@@ -321,7 +321,7 @@ impl Editor {
         }
         self.require_idle()?;
         let (dirty, frame) = match self.history.step(direction)? {
-            Record::Structure(change) => {
+            Record::Structure { change, .. } => {
                 change.swap(&mut self.project);
                 (Some(self.project.rect()), None)
             }
@@ -433,7 +433,7 @@ impl Editor {
                 (LayerChange::Presence(None), image.layer_payload(layer))
             }
         };
-        self.commit_structure(StructureChange::Layer { index, change: Box::new(change), payload })
+        self.commit_structure(StructureChange::Layer { index, change: Box::new(change) }, size_of::<(Layer, Cel)>() + payload)
     }
 
     fn edit_frame(&mut self, index: usize, op: FrameEdit) -> Result<(ChangeSet, usize), EditorError> {
@@ -483,7 +483,7 @@ impl Editor {
                 (index, FrameChange::Duration(duration_ms), 0, 0)
             }
         };
-        Ok((self.commit_structure(StructureChange::Frame { index, change, payload })?, visits))
+        Ok((self.commit_structure(StructureChange::Frame { index, change }, size_of::<Frame>() + payload)?, visits))
     }
 
     fn edit_range(&mut self, index: usize, op: RangeEdit<'_>) -> Result<ChangeSet, EditorError> {
@@ -508,16 +508,16 @@ impl Editor {
                 (RangeChange::Presence(None), name_bytes)
             }
         };
-        self.commit_structure(StructureChange::Range { index, change, payload })
+        self.commit_structure(StructureChange::Range { index, change }, size_of::<FrameRange>() + payload)
     }
 
-    fn commit_structure(&mut self, mut change: StructureChange) -> Result<ChangeSet, EditorError> {
+    fn commit_structure(&mut self, mut change: StructureChange, bytes: usize) -> Result<ChangeSet, EditorError> {
         let added = change.swap(&mut self.project);
         if let Err(error) = self.project.check_json_size() {
             change.swap(&mut self.project);
             return Err(error);
         }
-        self.history.record(Record::Structure(change));
+        self.history.record(Record::Structure { change, bytes });
         Ok(ChangeSet { added, ..self.advance_revision(Some(self.project.rect())) })
     }
 
@@ -978,12 +978,15 @@ mod tests {
     #[test]
     fn req_005_mixed_history_fits_exactly_and_evicts_the_oldest_batch_one_byte_over() {
         let fixed = 64 + size_of::<(Layer, crate::model::Cel)>();
-        let add = fixed + "Layer 2".len() + 3;
         let name = "星";
         let rename = fixed + "Layer 2".len() + name.len();
-        let delete = fixed + name.len() + 3;
-        for excess in [0, 1] {
+        for (frames, excess) in [(1, 0), (1, 1), (2, 0), (2, 1)] {
+            let cels = 3 * frames + (frames - 1) * size_of::<crate::model::Cel>();
+            let (add, delete) = (fixed + "Layer 2".len() + cels, fixed + name.len() + cels);
             let mut e = blank_editor(3, 1);
+            for _ in 1..frames {
+                e.apply(Edit::Frame(0, FrameEdit::AddAfter { id: None, duplicate: false })).expect("another frame");
+            }
             e.history = History::new(add + 72 + rename + delete - excess);
             e.apply(Edit::Layer(0, LayerEdit::AddAbove(None))).expect("add");
             e.apply(Edit::Draw(CelPosition { frame: 0, layer: 1 }, &[Command::point((0, 0), 1)])).expect("one pixel");

@@ -3,7 +3,7 @@
 use std::{fs, path::Path};
 
 use editor_core::{Edit, Editor, FrameEdit, Project};
-use editor_files::{Existing, Failure, write_sheet};
+use editor_files::{Existing, Failure, Place, write_sheet};
 use tempfile::TempDir;
 
 fn project() -> Project {
@@ -31,8 +31,8 @@ fn contents(directory: &TempDir) -> Vec<(String, Vec<u8>)> {
 }
 
 fn export(directory: &TempDir, name: impl AsRef<Path>, existing: Existing) -> Result<String, (String, String)> {
-    let name = name.as_ref();
-    let written = write_sheet(&directory.path().join(name), name, &project().sheet(None).expect("a sheet"), existing);
+    let place = Place { path: directory.path().join(&name), name: name.as_ref().into() };
+    let written = write_sheet(&place, &project().sheet(None).expect("a sheet"), existing);
     written.map(|json| json.display().to_string()).map_err(|failure: Failure| {
         assert!(!failure.to_string().contains(directory.path().to_str().expect("UTF-8")), "only the given name is told: {failure}");
         let error = serde_json::to_value(&failure).expect("JSON")["error"].as_str().expect("a kind").to_owned();
@@ -61,14 +61,25 @@ fn req_018_the_png_and_its_coordinates_are_written_side_by_side_under_one_name()
 
 #[test]
 fn req_018_neither_file_is_written_while_either_exists_unless_replacing_is_asked_for() {
-    for taken in [&["walk.png"][..], &["walk.json"], &["walk.png", "walk.json"]] {
+    for (taken, reason) in [
+        (&["walk.png"][..], "walk.png already exists"),
+        (&["walk.json"], "walk.json already exists"),
+        (&["walk.png", "walk.json"], "walk.png and walk.json already exist"),
+    ] {
         let directory = files(&taken.iter().map(|&name| (name, &b"old"[..])).collect::<Vec<_>>());
-        refused(&directory, "walk.png", Existing::Refuse, "FileExists", &format!("{} already exists", taken[0]));
+        refused(&directory, "walk.png", Existing::Refuse, "FileExists", reason);
         assert_eq!(export(&directory, "walk.png", Existing::Replace), Ok("walk.json".into()));
         assert!(contents(&directory).iter().all(|(_, bytes)| bytes != b"old"), "both are new");
         assert_eq!(export(&directory, "walk.png", Existing::Replace), Ok("walk.json".into()), "a sheet replaces a sheet");
         assert_eq!(contents(&directory).len(), 2, "no temporary file");
     }
+}
+
+#[test]
+fn req_018_a_png_larger_than_any_project_is_replaced_too() {
+    let directory = files(&[("walk.png", &vec![0; 16 * 1024 * 1024 + 1])]);
+    assert_eq!(export(&directory, "walk.png", Existing::Replace), Ok("walk.json".into()));
+    assert!(fs::read(directory.path().join("walk.png")).expect("read").starts_with(b"\x89PNG"), "the new sheet");
 }
 
 #[test]

@@ -14,7 +14,7 @@ The requirements and the design are in [docs/](docs/README.md) (Japanese). [AGEN
 crates/editor-core   editing model and rules, independent of any environment
 crates/editor-wasm   WebAssembly bindings for the browser
 crates/editor-mcp    MCP server (the chiyogami-mcp command)
-crates/editor-files  reading and safe saving of project files
+crates/editor-files  reading and safe saving of project files, and saving of sprite sheets
 crates/editor-cli    command-line tool (the chiyogami command)
 apps/web             React web app
 docs/                requirements and design

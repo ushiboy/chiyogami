@@ -165,7 +165,7 @@ fn req_015_an_existing_output_needs_force_even_when_it_is_the_input() {
     let before = fs::read(&path).expect("read");
     let arguments = ["apply", PROJECT, "--patch", "-", "--output", PROJECT];
     let refused = failure(&run_with_input(directory.path(), &arguments, &patch(&[FILL])));
-    assert_eq!(refused, json!({"error": "FileExists", "message": format!("{PROJECT} already exists; pass --force to replace it")}), "the way out");
+    assert_eq!(refused, json!({"error": "FileExists", "message": format!("{PROJECT} already exists; pass --force to overwrite")}), "the way out");
     assert_eq!(fs::read(&path).expect("read"), before, "the input is kept");
     success(&run_with_input(directory.path(), &[&arguments[..], &["--force"]].concat(), &patch(&[FILL])));
     let written = Project::from_json(fs::read(&path).expect("read")).expect("a project");
@@ -194,16 +194,20 @@ fn req_007_export_writes_the_png_of_the_visible_layers() {
 }
 
 #[test]
-fn req_017_export_accepts_the_listed_frame_and_refuses_an_unknown_id_before_writing() {
-    let directory = workspace();
-    let export = |frame: &str| run(directory.path(), &["export", PROJECT, "--frame", frame, "--output", "hero.png"]);
+fn req_017_export_writes_the_listed_frame_and_refuses_an_unknown_or_missing_id_before_writing() {
+    let (directory, project) = sheet_workspace();
+    let export = |frame: &[&str]| run(directory.path(), &[&["export", PROJECT, "--force", "--output", "hero.png"], frame].concat());
     let unknown = known_ids("layer-1");
-    let error = failure(&export(&unknown));
-    assert_eq!(error["error"], "InvalidReference");
-    assert!(error["message"].as_str().expect("message").contains(&unknown));
-    assert_eq!(names(&directory), [PROJECT]);
-    success(&export(&known_ids("frame-1")));
-    assert_eq!(fs::read(directory.path().join("hero.png")).expect("read"), project(2, 1).to_png(0).expect("encode"));
+    for (frame, code, reason) in [(&["--frame", &unknown][..], "InvalidReference", unknown.as_str()), (&[], "InvalidInput", "frame ID")] {
+        let error = failure(&export(frame));
+        assert_eq!(error["error"], code);
+        assert!(error["message"].as_str().expect("message").contains(reason));
+        assert_eq!(names(&directory), [PROJECT]);
+    }
+    for (index, id) in ["frame-1", "frame-2"].into_iter().enumerate() {
+        success(&export(&["--frame", &known_ids(id)]));
+        assert_eq!(fs::read(directory.path().join("hero.png")).expect("read"), project.to_png(index).expect("encode"), "{id}");
+    }
 }
 
 fn sheet_workspace() -> (TempDir, Project) {
@@ -255,10 +259,13 @@ fn req_018_export_sheet_refuses_columns_out_of_range_before_writing() {
 #[test]
 fn req_018_export_sheet_needs_force_for_either_file_and_never_replaces_a_project() {
     let (directory, _) = sheet_workspace();
-    fs::write(directory.path().join("walk.json"), "old").expect("write");
-    let refused = failure(&run(directory.path(), &["export-sheet", PROJECT, "--output", "walk.png"]));
-    assert_eq!(refused, json!({"error": "FileExists", "message": "walk.json already exists; pass --force to replace it"}), "the way out");
-    assert_eq!(names(&directory), [PROJECT, "walk.json"], "no PNG without its coordinates");
+    for (taken, message) in [("walk.json", "walk.json already exists"), ("walk.png", "walk.png and walk.json already exist")] {
+        fs::write(directory.path().join(taken), "old").expect("write");
+        let before = names(&directory);
+        let refused = failure(&run(directory.path(), &["export-sheet", PROJECT, "--output", "walk.png"]));
+        assert_eq!(refused, json!({"error": "FileExists", "message": format!("{message}; pass --force to overwrite")}), "the way out");
+        assert_eq!(names(&directory), before, "no PNG without its coordinates");
+    }
     success(&run(directory.path(), &["export-sheet", PROJECT, "--output", "walk.png", "--force"]));
 
     let project = fs::read(directory.path().join(PROJECT)).expect("read");

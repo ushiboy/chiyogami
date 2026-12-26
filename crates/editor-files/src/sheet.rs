@@ -1,38 +1,30 @@
-use std::{
-    fs,
-    io::ErrorKind,
-    path::{Path, PathBuf},
-};
+use std::{fs, io::ErrorKind, path::PathBuf};
 
 use editor_core::{EditorError, Rejection, Sheet};
 
-use crate::{Completed, Existing, Failure, FileErrorKind, cannot_write, parse_project, read_file};
+use crate::{Completed, Existing, Failure, FileErrorKind, PROJECT_EXTENSION, Place, cannot_write, parse_project, read_file};
 
-const PROJECT_EXTENSION: &str = ".chiyogami.json";
-
-struct Output {
-    path: PathBuf,
-    name: PathBuf,
-}
-
-/// Puts the PNG under `path` and its coordinates beside it with `.json` instead of `.png`, and returns the name of those.
-/// `name` is another way to write `path`, the one that people know: errors and the returned name use it.
+/// Puts the PNG in `png` and its coordinates beside it with `.json` instead of `.png`, and returns the name of those.
 /// Links, projects and anything but regular files are never replaced. Both stay as they were unless the PNG could take its name.
-pub fn write_sheet(path: &Path, name: &Path, sheet: &Sheet, existing: Existing) -> Result<PathBuf, Failure> {
-    let png = Output { path: path.into(), name: name.into() };
+pub fn write_sheet(png: &Place, sheet: &Sheet, existing: Existing) -> Result<PathBuf, Failure> {
     let (image, json) = png.with_coordinates()?;
     let [is_png_taken, is_json_taken] = [png.is_taken()?, json.is_taken()?];
     if existing == Existing::Refuse && (is_png_taken || is_json_taken) {
-        let taken = if is_png_taken { &png } else { &json };
-        return Err(cannot_write(taken.name.display(), ErrorKind::AlreadyExists.into()));
+        let [image, coordinates] = [png, &json].map(|output| output.name.display());
+        let message = match (is_png_taken, is_json_taken) {
+            (true, true) => format!("{image} and {coordinates} already exist"),
+            (true, false) => format!("{image} already exists"),
+            (false, _) => format!("{coordinates} already exists"),
+        };
+        return Err(Failure::File { error: FileErrorKind::FileExists, message });
     }
     let new_png = png.complete(&sheet.to_png()?, is_png_taken)?;
     let new_json = json.complete(sheet.to_json(image)?.as_bytes(), is_json_taken)?;
-    publish((&png, new_png), (&json, new_json))?;
+    publish((png, new_png), (&json, new_json))?;
     Ok(json.name)
 }
 
-impl Output {
+impl Place {
     fn with_coordinates(&self) -> Result<(&str, Self), Failure> {
         let image = self.path.file_name().and_then(|name| name.to_str());
         let (image, stem) = image
@@ -66,11 +58,11 @@ impl Output {
     }
 
     fn refused(&self, reason: &str) -> Failure {
-        Failure::File { error: FileErrorKind::FileAccess, message: format!("{} {reason}", self.name.display()) }
+        Failure::refused(self.name.display(), reason)
     }
 }
 
-fn publish((png, new_png): (&Output, Completed), (json, new_json): (&Output, Completed)) -> Result<(), Failure> {
+fn publish((png, new_png): (&Place, Completed), (json, new_json): (&Place, Completed)) -> Result<(), Failure> {
     let [png, json] = [png, json].map(|output| output.name.display());
     new_png.take_name().map_err(|error| cannot_write(&png, error))?;
     new_json.take_name().map_err(|error| cannot_write(format!("{png} was written without its coordinates, so the two may not match: {json}"), error))
@@ -78,6 +70,8 @@ fn publish((png, new_png): (&Output, Completed), (json, new_json): (&Output, Com
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use super::*;
 
     fn publish_after(interruption: fn(&Path), before: &[(&str, &str)]) -> (Failure, Vec<(String, String)>, String) {
@@ -85,7 +79,7 @@ mod tests {
         for (name, contents) in before {
             fs::write(directory.path().join(name), contents).expect("write");
         }
-        let outputs = ["walk.png", "walk.json"].map(|name| Output { path: directory.path().join(name), name: name.into() });
+        let outputs = ["walk.png", "walk.json"].map(|name| Place { path: directory.path().join(name), name: name.into() });
         let [png, json] = [0, 1].map(|index| outputs[index].complete(b"new", !before.is_empty()).expect("complete"));
         interruption(directory.path());
         let failure = publish((&outputs[0], png), (&outputs[1], json)).expect_err("an interruption");

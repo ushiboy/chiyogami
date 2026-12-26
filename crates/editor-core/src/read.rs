@@ -37,7 +37,6 @@ pub enum Read {
     },
 }
 
-/// Written as `"all"` or a frame ID.
 #[derive(Clone, Copy, Debug, Deserialize)]
 #[serde(try_from = "String")]
 pub enum FrameChoice {

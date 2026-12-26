@@ -2,11 +2,14 @@
 
 #[path = "common/ids.rs"]
 mod ids;
+#[path = "common/png.rs"]
+mod picture;
 
 use editor_core::{
     Block, CelPosition, Command, Edit, Editor, EditorError, FrameEdit, LayerEdit, Operation, Project, READ_TOOLS, Read, Reading, Rect, Region, Rejection, Tool,
 };
 use ids::{known_ids, known_project};
+use picture::decode;
 use serde_json::{Value, json};
 
 const DARK: [u8; 4] = [0x99, 0x99, 0x99, 255];
@@ -51,11 +54,8 @@ fn refusal(editor: &Editor, tool: &str, arguments: Value) -> (EditorError, Strin
 
 fn preview(editor: &Editor, arguments: Value) -> Vec<Vec<[u8; 4]>> {
     let Reading::Image { png, .. } = read(editor, "preview_image", arguments).expect("a preview") else { panic!("an image") };
-    let mut reader = png::Decoder::new(std::io::Cursor::new(png)).read_info().expect("a PNG header");
-    let mut rgba = vec![0; reader.output_buffer_size().expect("a size")];
-    let info = reader.next_frame(&mut rgba).expect("PNG pixels");
-    assert_eq!(info.color_type, png::ColorType::Rgba, "8-bit RGBA");
-    rgba.as_chunks::<4>().0.chunks(info.width as usize).map(<[_]>::to_vec).collect()
+    let (width, _, pixels) = decode(&png);
+    pixels.chunks(width as usize).map(<[_]>::to_vec).collect()
 }
 
 fn letters(editor: &Editor, arguments: Value) -> Vec<String> {

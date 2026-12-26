@@ -15,5 +15,5 @@ pub use history::Direction;
 pub use model::{Added, CelPosition, EditorError, FrameId, FrameRange, Layer, LayerId, Project, json::colors::deserialize as deserialize_colors};
 pub use operation::{FrameProperty, Operation, Refusal, Rejection, parse_call};
 pub use read::{READ_TOOLS, Read, Reading};
-pub use sheet::Sheet;
+pub use sheet::{Sheet, SheetLayout};
 pub use summary::{EditorState, ProjectSummary};

@@ -522,6 +522,8 @@ export function Workspace({ onRevision, editor, prepare, onError }: Props) {
         setFrameId(nextId);
         setArea(undefined);
       }
+      const chosen = ranges.findIndex(({ name }) => name === rangeName);
+      if (chosen >= 0 && next.ranges.length === ranges.length) setRangeName(next.ranges[chosen].name);
       const retained = next.layers.findIndex((entry) => entry.id === selected.id);
       setLayer(action === 'add' ? layer + 1 : retained < 0 ? Math.max(0, layer - 1) : retained);
       setColor(action === 'append' ? colors.length : Math.min(color, next.colors.length - 1));

@@ -1290,6 +1290,7 @@ it.each([
   ['a. ', 'a'],
   ['x'.repeat(61), 'x'.repeat(60)],
 ])('REQ-006 and REQ-025 download a project named "%s" as "%s"', async (name, stem) => {
+  thumbnailObservers();
   dialogs();
   const { names } = downloads();
   await workspace();
@@ -1299,7 +1300,10 @@ it.each([
   fireEvent.click(button('Replace'));
   fireEvent.click(button('Export PNG'));
   fireEvent.click(button('Download JSON'));
-  expect(names).toEqual([`${stem}.png`, `${stem}.chiyogami.json`]);
+  fireEvent.click(button('Add frame'));
+  fireEvent.click(button('Export sheet…'));
+  fireEvent.click(button('Export ZIP'));
+  await vi.waitFor(() => expect(names).toEqual([`${stem}.png`, `${stem}.chiyogami.json`, `${stem}.zip`]));
 });
 
 it('REQ-005 and REQ-006 release only the candidate on cancel and the old editor on replace under StrictMode', async () => {
@@ -1655,6 +1659,8 @@ it('REQ-017 shows one compact frame row without controls for unavailable actions
     }),
   ).toBeNull();
   expect(screen.queryByRole('button', { name: 'Frame 1' })).toBeNull();
+  fireEvent.keyDown(document, { key: 'p' });
+  expect(button('Add frame').matches(':disabled')).toBe(false);
 });
 
 type Seen = { target: Element; isIntersecting: boolean };
@@ -1690,14 +1696,18 @@ async function openFrames(count: number, ranges: { name: string; first: number; 
   const thumbnails = thumbnailObservers();
   dialogs();
   await workspace();
-  const topRows = new Map<HTMLCanvasElement, Uint8Array>();
+  const pictures = new Map<HTMLCanvasElement, Uint8Array>();
+  function pictureOf(target: HTMLCanvasElement) {
+    const drawn = pictures.get(target);
+    return drawn?.length === target.width * target.height ? drawn : new Uint8Array(target.width * target.height);
+  }
   vi.mocked(HTMLCanvasElement.prototype.getContext).mockImplementation(function (this: HTMLCanvasElement) {
     return Object.assign(Object.create(null), {
       putImageData: ({ data, width }: ImageData, x: number, y: number) => {
-        if (y) return;
-        const row = topRows.get(this) ?? new Uint8Array(32);
-        for (let column = 0; column < width; column++) row[x + column] = data[column * 4 + 3];
-        topRows.set(this, row);
+        const picture = pictureOf(this);
+        for (let index = 0; index < data.length / 4; index++)
+          picture[(y + Math.floor(index / width)) * this.width + x + (index % width)] = data[index * 4 + 3];
+        pictures.set(this, picture);
       },
     });
   });
@@ -1721,9 +1731,7 @@ async function openFrames(count: number, ranges: { name: string; first: number; 
     return found;
   }
   function painted(target: HTMLCanvasElement) {
-    return target.width
-      ? [...(topRows.get(target) ?? [])].flatMap((alpha, column) => (alpha ? [column] : []))
-      : 'blank';
+    return target.width ? [...pictureOf(target)].flatMap((alpha, index) => (alpha ? [index] : [])) : 'blank';
   }
   return { ...thumbnails, canvas, ids, thumbnail, painted };
 }
@@ -1827,6 +1835,30 @@ it('REQ-017 pastes a block copied from one frame into another', async () => {
   expect(painted(canvas)).toEqual([0]);
 });
 
+it('REQ-017 moves, copies, cuts, clears and picks pixels of the selected frame', async () => {
+  const { canvas, painted, thumbnail } = await openFrames(2);
+  dot(canvas, 0);
+  fireEvent.click(button('Frame 2'));
+  dot(canvas, 3);
+  fireEvent.keyDown(document, { key: 'a', ctrlKey: true });
+  const after = (...actions: string[]) => {
+    for (const action of actions) fireEvent.click(button(action));
+    fireEvent.keyDown(document, { key: 'Enter' });
+    fireEvent.keyDown(document, { key: 'a', ctrlKey: true });
+    return painted(canvas);
+  };
+  expect(after('Flip horizontal')).toEqual([28]);
+  expect(after('Copy', 'Delete')).toEqual([]);
+  expect(after('Paste')).toEqual([28]);
+  expect(after('Cut')).toEqual([]);
+  expect(after('Paste')).toEqual([28]);
+  fireEvent.click(button('Color 0'));
+  fireEvent.click(button('Color picker'));
+  dot(canvas, 28);
+  expect(button('Color 1').getAttribute('aria-pressed')).toBe('true');
+  expect([1, 2].map((number) => painted(thumbnail(number)))).toEqual([[0], [28]]);
+});
+
 it('REQ-017 comma and period stop at the ends and never interrupt typing or a drag', async () => {
   const { canvas } = await openFrames(2);
   fireEvent.keyDown(screen.getByLabelText('Layer name'), { key: '.' });
@@ -1845,21 +1877,34 @@ it('REQ-017 comma and period stop at the ends and never interrupt typing or a dr
   expect(selectedFrame()).toBe('1');
 });
 
-it('REQ-017 a failed commit keeps a floating edit on its frame before switching or exporting', async () => {
-  const { canvas } = await openFrames(2);
+it('REQ-017 a failed commit keeps a floating edit on its frame and stops what was asked for', async () => {
+  const { canvas, waiting } = await openPlayable(2, [{ name: 'walk', first: 0, last: 0 }]);
+  fireEvent.click(button('walk · 1'));
   dot(canvas, 0);
   fireEvent.keyDown(document, { key: 'a', ctrlKey: true });
   fireEvent.click(button('Flip horizontal'));
   const commit = vi.spyOn(core.WasmEditor.prototype, 'commit');
   const png = vi.spyOn(core.WasmEditor.prototype, 'png');
-  const actions = ['Next frame', 'Add frame', 'Duplicate', 'Move right', 'Apply', 'Delete frame', 'Export PNG'];
+  const actions = [
+    'Next frame',
+    'Add frame',
+    'Duplicate',
+    'Move right',
+    'Apply',
+    'Delete frame',
+    'Export PNG',
+    'Play',
+    'Export sheet…',
+    'Add range…',
+    'Edit range…',
+  ];
   for (const action of actions) {
     commit.mockImplementationOnce(() => {
       throw new Error('Cannot commit');
     });
     fireEvent.click(button(action));
     expect(screen.getByRole('alert').textContent).toContain('Cannot commit');
-    expect(selectedFrame()).toBe('1');
+    expect([selectedFrame(), waiting.size, screen.queryByRole('dialog')]).toEqual(['1', 0, null]);
     expect(screen.getByLabelText('Selection')).toBeDefined();
   }
   expect(png).not.toHaveBeenCalled();
@@ -1910,6 +1955,10 @@ it('REQ-017 names the range that keeps a frame from moving out and leaves it in 
 it('REQ-017 applies a time to the selected frame only and shows the time of each frame', async () => {
   await openFrames(2);
   expect(listedFrames()).toEqual(['1 · 100 ms', '2 · 100 ms']);
+  fillField('Duration', '250');
+  fireEvent.click(button('Frame 2'));
+  expect(durationInput().value).toBe('100');
+  fireEvent.click(button('Frame 1'));
   fillField('Duration', '80');
   fireEvent.click(button('Apply'));
   expect(listedFrames()).toEqual(['1 · 80 ms', '2 · 100 ms']);
@@ -1937,6 +1986,11 @@ it('REQ-017 explains a time out of range, keeps what was typed and leaves the sh
     expect(screen.getByRole('alert').textContent).toContain('from 1 to 60000');
     expect([durationInput().value, listedFrames()[0]]).toEqual([typed, '1 · 100 ms']);
   }
+  fillField('Duration', '80');
+  fireEvent.compositionStart(durationInput());
+  fireEvent.submit(durationInput());
+  expect(listedFrames()[0]).toBe('1 · 100 ms');
+  fireEvent.compositionEnd(durationInput());
   durationInput().focus();
   for (const key of ['.', 'l', '1', 'Delete']) expect(fireEvent.keyDown(durationInput(), { key })).toBe(true);
   expect(selectedFrame()).toBe('1');
@@ -1976,7 +2030,7 @@ it('REQ-017 selects the frame before a deleted one, or the first, and keeps it w
     dot(canvas, column);
   }
   fireEvent.click(button('Delete frame'));
-  expect([selectedFrame(), painted(canvas)]).toEqual(['2', [2]]);
+  expect([selectedFrame(), painted(canvas), screen.queryByRole('alert')]).toEqual(['2', [2], null]);
   fireEvent.click(button('Frame 1'));
   fireEvent.click(button('Delete frame'));
   expect([selectedFrame(), painted(canvas)]).toEqual([undefined, [2]]);
@@ -2110,6 +2164,7 @@ it('REQ-017 draws a band over the frames of each range, on separate rows where t
     ['stand · 5', '1', '5 / 6'],
   ];
   expect(bands()).toEqual(drawn);
+  expect(button('Frame 1').style.gridRow).toBe('3');
   fireEvent.click(button('Frame 3'));
   fireEvent.click(button('Move left'));
   expect(bands()).toEqual(drawn);
@@ -2178,8 +2233,15 @@ it('REQ-017 adds a range at the edited frame, then changes and deletes the chose
   expect([bandTitles(), chosenBands(), rangeSelect().value]).toEqual([['stand · 4'], [], '']);
   fireEvent.click(button('Undo'));
   expect(bandTitles()).toEqual(['stand · 4', 'run · 2–4']);
-  fireEvent.click(button('Undo'));
-  expect(bandTitles()).toEqual(['stand · 4', 'walk · 1–3']);
+  fireEvent.click(button('run · 2–4'));
+  for (const [direction, band] of [
+    ['Undo', 'walk · 1–3'],
+    ['Redo', 'run · 2–4'],
+    ['Undo', 'walk · 1–3'],
+  ]) {
+    fireEvent.click(button(direction));
+    expect([bandTitles(), chosenBands()]).toEqual([['stand · 4', band], [band]]);
+  }
   fireEvent.click(button('Undo'));
   expect([bandTitles(), rangeSelect().value]).toEqual([['stand · 4'], '']);
   fireEvent.click(button('Redo'));
@@ -2224,32 +2286,21 @@ it('REQ-017 lets a frame that ended a range be deleted once its ends are changed
   expect(bandTitles()).toEqual(['walk · 1–2']);
 });
 
-it.each(['Add range…', 'Edit range…'])(
-  'REQ-017 applies a floating edit before %s opens, and does not open when that fails',
-  async (open) => {
-    const { canvas, painted } = await openFrames(2, [{ name: 'walk', first: 0, last: 0 }]);
-    fireEvent.click(button('walk · 1'));
-    dot(canvas, 0);
-    fireEvent.keyDown(document, { key: 'a', ctrlKey: true });
-    fireEvent.click(button('Flip horizontal'));
-    vi.spyOn(core.WasmEditor.prototype, 'commit').mockImplementationOnce(() => {
-      throw new Error('no room');
-    });
-    fireEvent.click(button(open));
-    expect([screen.queryByRole('dialog'), screen.getByRole('alert').textContent]).toEqual([
-      null,
-      expect.stringContaining('no room'),
-    ]);
-    fireEvent.click(button(open));
-    fillRange('run', 1, 2);
-    fireEvent.click(button(open === 'Add range…' ? 'Add range' : 'Save changes'));
-    expect(bandTitles()).toContain('run · 1–2');
-    fireEvent.click(button('Undo'));
-    expect([bandTitles(), painted(canvas)]).toEqual([['walk · 1'], [31]]);
-    fireEvent.click(button('Undo'));
-    expect(painted(canvas)).toEqual([0]);
-  },
-);
+it.each(['Add range…', 'Edit range…'])('REQ-017 applies a floating edit before %s opens', async (open) => {
+  const { canvas, painted } = await openFrames(2, [{ name: 'walk', first: 0, last: 0 }]);
+  fireEvent.click(button('walk · 1'));
+  dot(canvas, 0);
+  fireEvent.keyDown(document, { key: 'a', ctrlKey: true });
+  fireEvent.click(button('Flip horizontal'));
+  fireEvent.click(button(open));
+  fillRange('run', 1, 2);
+  fireEvent.click(button(open === 'Add range…' ? 'Add range' : 'Save changes'));
+  expect(bandTitles()).toContain('run · 1–2');
+  fireEvent.click(button('Undo'));
+  expect([bandTitles(), painted(canvas)]).toEqual([['walk · 1'], [31]]);
+  fireEvent.click(button('Undo'));
+  expect(painted(canvas)).toEqual([0]);
+});
 
 function animationFrames() {
   const waiting = new Map<number, FrameRequestCallback>();
@@ -2355,6 +2406,7 @@ describe('REQ-017 playback', () => {
       'Frame 2',
       expect.anything(),
     ]);
+    dot(canvas, 9);
     fireEvent.click(button('Stop'));
     expect([selectedFrame(), playingThumbnail(), played(), painted(canvas), waiting.size]).toEqual([
       '3',
@@ -2507,22 +2559,6 @@ describe('REQ-017 playback', () => {
     expect([played(), waiting.size]).toEqual([undefined, 0]);
   });
 
-  it('does not play when the floating edit cannot be settled', async () => {
-    const { canvas, waiting } = await openPlayable(2);
-    dot(canvas, 0);
-    fireEvent.keyDown(document, { key: 'a', ctrlKey: true });
-    fireEvent.click(button('Flip horizontal'));
-    vi.spyOn(core.WasmEditor.prototype, 'commit').mockImplementationOnce(() => {
-      throw new Error('no room');
-    });
-    pressKey('p');
-    expect([played(), waiting.size, screen.getByRole('alert').textContent]).toEqual([
-      undefined,
-      0,
-      expect.stringContaining('no room'),
-    ]);
-  });
-
   it('plays with P right after a range is chosen by pointer, and leaves the list to those who use its keys', async () => {
     await openPlayable(3, [{ name: 'walk', first: 1, last: 2 }]);
     const list = rangeSelect();
@@ -2623,15 +2659,19 @@ describe('REQ-018 Export sheet', () => {
 
   it('shows the arrangement of each number of columns and the reason of the core for one it refuses', async () => {
     const { canvas, painted } = await openFrames(3);
-    dot(canvas, 4);
+    for (const [index, column] of [4, 7, 9].entries()) {
+      fireEvent.click(button(`Frame ${index + 1}`));
+      dot(canvas, column);
+    }
     const png = vi.spyOn(core.WasmEditor.prototype, 'sheetFiles');
     fireEvent.click(button('Export sheet…'));
-    for (const [typed, shown, width, height] of [
-      ['', '3 columns × 1 row · 96 × 32 px', 96, 32],
-      ['1', '1 column × 3 rows · 32 × 96 px', 32, 96],
-      ['3', '3 columns × 1 row · 96 × 32 px', 96, 32],
-      [' 2 ', '2 columns × 2 rows · 64 × 64 px', 64, 64],
-      ['  ', '3 columns × 1 row · 96 × 32 px', 96, 32],
+    const oneRow = [4, 32 + 7, 64 + 9];
+    for (const [typed, shown, width, height, dots] of [
+      ['', '3 columns × 1 row · 96 × 32 px', 96, 32, oneRow],
+      ['1', '1 column × 3 rows · 32 × 96 px', 32, 96, [4, 32 * 32 + 7, 64 * 32 + 9]],
+      ['3', '3 columns × 1 row · 96 × 32 px', 96, 32, oneRow],
+      [' 2 ', '2 columns × 2 rows · 64 × 64 px', 64, 64, [4, 32 + 7, 32 * 64 + 9]],
+      ['  ', '3 columns × 1 row · 96 × 32 px', 96, 32, oneRow],
     ] as const) {
       fireEvent.change(columns(), { target: { value: typed } });
       const sheet = sheetPreview();
@@ -2639,7 +2679,7 @@ describe('REQ-018 Export sheet', () => {
         shown,
         width,
         height,
-        [4],
+        dots,
       ]);
       expect([button('Export ZIP').matches(':disabled'), screen.queryByRole('alert')]).toEqual([false, null]);
     }
@@ -2706,20 +2746,23 @@ describe('REQ-018 Export sheet', () => {
   it('keeps the dialog open with the reason when the export fails, and can be tried again', async () => {
     const { pass } = await openPlayable(2);
     const { names } = downloads();
-    vi.spyOn(core.WasmEditor.prototype, 'sheetFiles').mockImplementationOnce(() => {
-      throw new Error('no memory');
-    });
+    const files = vi.spyOn(core.WasmEditor.prototype, 'sheetFiles');
     fireEvent.click(button('Export sheet…'));
-    fireEvent.click(button('Export ZIP'));
-    pass(0);
-    expect((await screen.findByRole('alert')).textContent).toBe('no memory');
-    fireEvent.click(button('Export ZIP'));
-    expect(screen.queryByRole('alert')).toBeNull();
+    for (const next of [() => fillField('Columns', '1'), () => fireEvent.click(button('Export ZIP'))]) {
+      files.mockImplementationOnce(() => {
+        throw new Error('no memory');
+      });
+      fireEvent.click(button('Export ZIP'));
+      pass(0);
+      expect((await screen.findByRole('alert')).textContent).toBe('no memory');
+      next();
+      expect(screen.queryByRole('alert')).toBeNull();
+    }
     pass(0);
     await vi.waitFor(() => expect(names).toEqual(['Walk.zip']));
   });
 
-  it('stops playback, settles a floating edit first, and does not open when that fails', async () => {
+  it('stops playback and settles a floating edit first', async () => {
     const { canvas, painted, waiting } = await openPlayable(2);
     fireEvent.click(button('Play'));
     fireEvent.click(button('Export sheet…'));
@@ -2728,14 +2771,6 @@ describe('REQ-018 Export sheet', () => {
     dot(canvas, 0);
     fireEvent.keyDown(document, { key: 'a', ctrlKey: true });
     fireEvent.click(button('Flip horizontal'));
-    vi.spyOn(core.WasmEditor.prototype, 'commit').mockImplementationOnce(() => {
-      throw new Error('no room');
-    });
-    fireEvent.click(button('Export sheet…'));
-    expect([screen.queryByRole('dialog'), screen.getByRole('alert').textContent]).toEqual([
-      null,
-      expect.stringContaining('no room'),
-    ]);
     fireEvent.click(button('Export sheet…'));
     const sheet = sheetPreview();
     expect(sheet && painted(sheet)).toEqual([31]);

@@ -13,7 +13,14 @@ use tempfile::NamedTempFile;
 
 pub use sheet::write_sheet;
 
+pub const PROJECT_EXTENSION: &str = ".chiyogami.json";
 const CHUNK_BYTES: u64 = 64 * 1024;
+
+/// `name` is another way to write `path`, the one that people know: errors and answers use it.
+pub struct Place {
+    pub name: PathBuf,
+    pub path: PathBuf,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Existing {
@@ -30,6 +37,10 @@ pub enum Failure {
 }
 
 impl Failure {
+    pub fn refused(name: impl fmt::Display, reason: &str) -> Self {
+        Self::File { error: FileErrorKind::FileAccess, message: format!("{name} {reason}") }
+    }
+
     fn in_input(name: impl fmt::Display, error: EditorError) -> Self {
         Self::Core(Rejection::new(error, format!("{name}: {error}")))
     }

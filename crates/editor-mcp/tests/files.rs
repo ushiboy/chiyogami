@@ -15,7 +15,7 @@ use std::{
 use calls::{at_revision, bottom, edit, failure, new_project, success};
 use common::{Client, connect};
 use editor_core::Project;
-use editor_files::{Existing, read_project, write_sheet};
+use editor_files::{Existing, Place, read_project, write_sheet};
 use ids::known_project;
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -263,8 +263,8 @@ async fn req_018_an_export_writes_the_sheet_of_the_command_line_and_leaves_the_s
     let saved = read_project(&folder.path().join(STAR)).expect("a project");
 
     let beside = tempfile::tempdir().expect("a temporary directory");
-    write_sheet(&beside.path().join(WALK), Path::new(WALK), &saved.sheet(Some(2)).expect("a sheet"), Existing::Refuse)
-        .expect("what chiyogami export-sheet writes");
+    let place = Place { path: beside.path().join(WALK), name: WALK.into() };
+    write_sheet(&place, &saved.sheet(Some(2)).expect("a sheet"), Existing::Refuse).expect("what chiyogami export-sheet writes");
     let before = project(&client).await;
     let expected = json!({
         "revision": before["revision"], "path": WALK, "json_path": "walk.json",
@@ -275,7 +275,8 @@ async fn req_018_an_export_writes_the_sheet_of_the_command_line_and_leaves_the_s
         assert_eq!(fs::read(folder.path().join(name)).expect("read"), fs::read(beside.path().join(name)).expect("read"), "{name}, byte for byte");
     }
     assert_eq!(project(&client).await, before, "the project, its history, its revision and its file");
-    assert_eq!(export(&client, json!({"path": "wide.png"})).await["columns"], 3, "one row when the columns are left out");
+    let wide = export(&client, json!({"path": "wide.png"})).await;
+    assert_eq!((&wide["columns"], &wide["rows"]), (&json!(3), &json!(1)), "one row when the columns are left out");
 
     edit(&client, "add_color", json!({"rgba": "#FFFFFFFF"})).await;
     assert_eq!(save(&client, json!({})).await["path"], STAR, "saving goes on in the project file");
@@ -300,7 +301,8 @@ async fn req_028_a_sheet_replaces_either_file_only_when_this_call_asks_for_it() 
         for arguments in [json!({"path": WALK}), json!({"path": WALK, "overwrite": false})] {
             let error = refused(&client, "export_sheet", arguments).await;
             assert_eq!(error["error"], "FileExists", "{error}");
-            assert!(message(&error).starts_with(taken[0]), "the file in the way: {error}");
+            assert!(taken.iter().all(|name| message(&error).contains(name)), "every file in the way: {error}");
+            assert!(message(&error).ends_with("lose the existing contents"), "words that suit one file and two: {error}");
             assert!(["another path", "overwrite: true", "user"].iter().all(|way| message(&error).contains(way)), "what to do next: {error}");
             assert_eq!(contents(folder.path()), before, "both names stay as they were");
         }

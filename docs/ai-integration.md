@@ -219,6 +219,8 @@ chiyogami export-sheet <PROJECT> [--columns N] --output <FILE.png> [--force]
 
 作品の要約では、画像が複数になったときに初めて画像ごとの情報を `images` にまとめる。
 
+`delete_range`、`set_color`、`add_color`、`export_sheet` と、`preview_image` の `"all"` は、層やコマのIDを受け取らず、対象の画像を引数から決められない。画像が複数のときの指定方法は未決。
+
 ## 共同編集（P5）
 
 ブラウザを状態の正本とし、revisionの不一致は拒否してAIに再取得を促す方針。接続だけでは共同編集を満たさない。決めることは[未決事項](decisions.md#未決事項)にある。

@@ -27,7 +27,7 @@ crates/
   editor-core/
   editor-wasm/
   editor-mcp/
-  editor-files/     作品ファイルの読み込みと保存
+  editor-files/     作品ファイルの読み込みと保存、シートの保存
   editor-cli/
 apps/web/
   e2e/              PlaywrightのE2E
@@ -44,11 +44,11 @@ docs/
 | core | モデル、編集コマンド、検証、履歴、レンダリング用RGBA、形式変換 |
 | wasm | wasm-bindgen、型変換、エラー変換 |
 | mcp | ツール定義、stdio、独立編集、任意のセッション転送 |
-| files | 作品ファイルの読み込み、上限の検査、壊れにくい保存 |
-| cli | 引数の解析、検証・パッチ適用・PNG出力、結果のJSONと終了コード |
+| files | 作品ファイルの読み込み、上限の検査、作品とシートの壊れにくい保存 |
+| cli | 引数の解析、検証・パッチ適用・PNGとシートの出力、結果のJSONと終了コード |
 | web | React、Canvas 2D、入力、IndexedDB、WebMCP登録 |
 
-`editor-files` は、作品ファイルの読み込みと[壊れにくい保存](file-format.md#mcpとcliの保存)を担い、coreに依存する。cliとmcpが使う。coreはOSのファイルを扱わず、mcpとcliに同じ処理を書かないために分ける。`--dir` の中かどうかの判断と、開いている作品の保持は、mcpが担う。
+`editor-files` は、作品ファイルの読み込みと[壊れにくい保存](file-format.md#mcpとcliの保存)、[シートの保存](file-format.md#cliとmcpのシート保存)を担い、coreに依存する。cliとmcpが使う。coreはOSのファイルを扱わず、mcpとcliに同じ処理を書かないために分ける。`--dir` の中かどうかの判断と、開いている作品の保持は、mcpが担う。
 
 coreはDOM、OSファイルI/O、ネットワークに依存せず、MCPの通信・サーバー・SDKを知らない。MCPとページが共用する[読み取りツールの定義](ai-integration.md#操作の定義は1つ)は持つ。I/Oはアダプターで行う。Reactは編集データを二重管理せず、revisionと表示用スナップショットを購読する。Canvasは最近傍拡大を使用する。Wasm境界は領域単位のバッファ転送を基本とする。
 
@@ -66,7 +66,7 @@ serde（MCPの引数とcoreの作品のJSON）、serde_json（JSONの読み書�
 
 REQ-011では App が初期化時に[保存データ](file-format.md)を読み、Workspace がスナップショットの revision を Autosave に通知する。Autosave がタイマー、保存状態、ページの非表示・終了通知と書込み順序を管理する。JSON化は保存開始時に同期的に行い、IndexedDBにはそのバイト列を渡す。接続は操作ごとに開き、トランザクションを開始したら閉じるよう要求する。完了通知で作品と revision が一致した場合だけ保存済みとし、書込み中に作品や revision が変われば最新の状態を続けて書く。破棄時は通知を解除してタイマーを止め、遅れて届いた結果からエディタを使わない。
 
-初期表示と確定した操作の後に、表示用のコマIDと表示時間の列、層一覧（JSON）、パレット（RGBAバイト列）、revision、Undo/Redo可否をWasmから取得する。層の指定には一覧の下からの位置を渡す。選択の追跡にはIDを使う。色の変更・追加では各成分を数値のまま渡し、Wasm側でバイトへの変換前に検査する。
+初期表示と確定した操作の後に、表示用のコマIDと表示時間の列、名前付き範囲、層一覧（JSON）、パレット（RGBAバイト列）、revision、Undo/Redo可否をWasmから取得する。層の指定には一覧の下からの位置を渡す。選択の追跡にはIDを使う。色の変更・追加では各成分を数値のまま渡し、Wasm側でバイトへの変換前に検査する。
 
 編集対象のコマは `Workspace` がIDで持ち、一覧から位置を引いて描画、領域編集、スポイト、合成に渡す。ファイル操作の準備時に同じ位置を `Files` に渡し、PNGの出力に使う。浮動内容には開始時のコマと層の位置を保持する。画素のUndo・Redoは対象コマの位置を返す。縮小画には、仮表示を含まない確定済みの絵を `frameRgba` で受け取って描く。コマの選択は保存と履歴に含めない。
 

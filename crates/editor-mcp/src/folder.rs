@@ -4,20 +4,13 @@ use std::{
     path::{Path, PathBuf, absolute},
 };
 
-use editor_files::{Failure, FileErrorKind};
-
-const EXTENSION: &str = ".chiyogami.json";
+use editor_files::{Failure, PROJECT_EXTENSION, Place};
 
 /// The one directory whose files may be opened and written. Its answers never tell whether something outside it exists.
+/// A place found in it is named from the folder.
 pub struct Folder {
     given: PathBuf,
     real: PathBuf,
-}
-
-/// `name` is `path` counted from the folder.
-pub struct Place {
-    pub name: PathBuf,
-    pub path: PathBuf,
 }
 
 impl Folder {
@@ -32,8 +25,8 @@ impl Folder {
     /// Where a path to a project leads once every link is followed.
     pub fn find_project(&self, asked: &Path) -> Result<Place, Failure> {
         let place = self.place(asked, self.follow(asked, self.find(asked)?.path)?)?;
-        if !place.name.to_string_lossy().ends_with(EXTENSION) {
-            return Err(refused(asked, &format!("is not a project file; use a name that ends in {EXTENSION}")));
+        if !place.name.to_string_lossy().ends_with(PROJECT_EXTENSION) {
+            return Err(refused(asked, &format!("is not a project file; use a name that ends in {PROJECT_EXTENSION}")));
         }
         if place.path.exists() && !place.path.is_file() {
             return Err(refused(asked, "is not a regular file; use another path"));
@@ -74,14 +67,10 @@ impl Folder {
     }
 }
 
-pub const fn access(message: String) -> Failure {
-    Failure::File { error: FileErrorKind::FileAccess, message }
-}
-
 fn outside(asked: &Path) -> Failure {
     refused(asked, "cannot be reached inside the directory given with --dir; use a path inside it")
 }
 
 fn refused(asked: &Path, reason: &str) -> Failure {
-    access(format!("{} {reason}", asked.display()))
+    Failure::refused(asked.display(), reason)
 }

@@ -36,24 +36,9 @@ impl Project {
 }
 
 impl Sheet<'_> {
-    pub const fn frame_count(&self) -> u32 {
-        self.grid.count
-    }
-
-    pub const fn columns(&self) -> u32 {
-        self.grid.columns
-    }
-
-    pub const fn rows(&self) -> u32 {
-        self.grid.rows()
-    }
-
-    pub const fn width(&self) -> u32 {
-        self.grid.size().w
-    }
-
-    pub const fn height(&self) -> u32 {
-        self.grid.size().h
+    pub const fn layout(&self) -> SheetLayout {
+        let Size { w: width, h: height } = self.grid.size();
+        SheetLayout { width, height, columns: self.grid.columns, rows: self.grid.rows(), frame_count: self.grid.count }
     }
 
     pub fn to_png(&self) -> Result<Vec<u8>, EditorError> {
@@ -84,6 +69,16 @@ impl Sheet<'_> {
         let meta = Meta { image, format: "RGBA8888", size: self.grid.size(), scale: "1", frame_tags: ranges.collect() };
         serde_json::to_string(&Coordinates { frames: frames.collect(), meta }).map_err(|_| EditorError::InvalidJson)
     }
+}
+
+/// `width` and `height` are those of the whole sheet in pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct SheetLayout {
+    pub width: u32,
+    pub height: u32,
+    pub columns: u32,
+    pub rows: u32,
+    pub frame_count: u32,
 }
 
 #[derive(Serialize)]

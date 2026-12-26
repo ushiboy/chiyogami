@@ -6,7 +6,7 @@ use std::{
 
 use clap::{Args, Parser};
 use editor_core::{Editor, FrameId, ProjectSummary, Sheet};
-use editor_files::{Existing, Failure, FileErrorKind, read, read_file, read_project, write, write_sheet};
+use editor_files::{Existing, Failure, FileErrorKind, Place, read, read_file, read_project, write, write_sheet};
 use serde::Serialize;
 
 const STANDARD_INPUT: &str = "-";
@@ -81,7 +81,8 @@ impl Destination {
     }
 
     fn write_sheet(&self, sheet: &Sheet) -> Result<Success, Failure> {
-        let json = write_sheet(&self.output, &self.output, sheet, self.existing()).map_err(suggest_force)?;
+        let png = Place { path: self.output.clone(), name: self.output.clone() };
+        let json = write_sheet(&png, sheet, self.existing()).map_err(suggest_force)?;
         Ok(Success::Written { output: self.output.display().to_string(), json: Some(json.display().to_string()) })
     }
 
@@ -119,7 +120,7 @@ fn main() -> ExitCode {
 fn suggest_force(failure: Failure) -> Failure {
     match failure {
         Failure::File { error: error @ FileErrorKind::FileExists, message } => {
-            Failure::File { error, message: format!("{message}; pass --force to replace it") }
+            Failure::File { error, message: format!("{message}; pass --force to overwrite") }
         }
         other => other,
     }

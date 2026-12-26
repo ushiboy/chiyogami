@@ -1,6 +1,10 @@
 #![cfg(test)]
 
-use editor_core::{CelPosition, Command, Edit, Editor, EditorError, FrameEdit, LayerEdit, Project, RangeEdit};
+#[path = "common/png.rs"]
+mod picture;
+
+use editor_core::{CelPosition, Command, Edit, Editor, EditorError, FrameEdit, LayerEdit, Project, RangeEdit, SheetLayout};
+use picture::decode;
 use serde_json::{Value, json};
 
 const CLEAR: [u8; 4] = [0; 4];
@@ -20,14 +24,6 @@ fn paint(editor: &mut Editor, frame: usize, layer: usize, pixels: &[(u32, u32, u
     for &(x, y, color) in pixels {
         editor.apply(Edit::Draw(CelPosition { frame, layer }, &[Command::point((x, y), color)])).expect("a pixel");
     }
-}
-
-fn decode(png: &[u8]) -> (u32, u32, Vec<[u8; 4]>) {
-    let mut reader = png::Decoder::new(std::io::Cursor::new(png)).read_info().expect("a readable PNG");
-    let mut rgba = vec![0; reader.output_buffer_size().expect("a bounded image")];
-    let frame = reader.next_frame(&mut rgba).expect("one frame");
-    assert_eq!((frame.color_type, frame.bit_depth), (png::ColorType::Rgba, png::BitDepth::Eight), "RGBA samples");
-    (frame.width, frame.height, rgba.as_chunks().0.to_vec())
 }
 
 fn sheet(project: &Project, columns: Option<u32>) -> ((u32, u32, Vec<[u8; 4]>), Value) {
@@ -190,10 +186,10 @@ fn req_018_columns_that_do_not_fit_are_refused_with_a_number_that_does() {
 fn req_018_the_arrangement_and_its_pixels_can_be_read_before_encoding() {
     let mut editor = frames(2, 3, 5);
     paint(&mut editor, 4, 0, &[(1, 2, 2)]);
-    for (columns, expected) in [(None, (5, 1, 10, 3)), (Some(2), (2, 3, 4, 9)), (Some(1), (1, 5, 2, 15))] {
-        let sheet = editor.project().sheet(columns).expect("a sheet");
-        assert_eq!((sheet.columns(), sheet.rows(), sheet.width(), sheet.height()), expected, "{columns:?}");
-        let (width, height, pixels) = decode(&sheet.to_png().expect("a PNG"));
-        assert_eq!((width, height, pixels.as_flattened()), (sheet.width(), sheet.height(), sheet.rgba().expect("pixels").as_slice()), "{columns:?}");
+    for (choice, columns, rows, width, height) in [(None, 5, 1, 10, 3), (Some(2), 2, 3, 4, 9), (Some(1), 1, 5, 2, 15)] {
+        let sheet = editor.project().sheet(choice).expect("a sheet");
+        assert_eq!(sheet.layout(), SheetLayout { width, height, columns, rows, frame_count: 5 }, "{choice:?}");
+        let picture = decode(&sheet.to_png().expect("a PNG"));
+        assert_eq!((picture.0, picture.1, picture.2.as_flattened()), (width, height, sheet.rgba().expect("pixels").as_slice()), "{choice:?}");
     }
 }

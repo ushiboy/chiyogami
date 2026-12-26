@@ -1,6 +1,6 @@
 use editor_core::{
     Block, CelPosition, Direction, Edit, Editor, EditorError, FrameId, FrameProperty, LayerEdit, Operation, PngPalette, Project, READ_TOOLS, Reading, Rect,
-    Refusal, Region, Rejection, Sheet, Tool, Transform, parse_call,
+    Refusal, Region, Rejection, Sheet, SheetLayout, Tool, Transform, parse_call,
 };
 use js_sys::Error;
 use wasm_bindgen::prelude::*;
@@ -90,8 +90,8 @@ impl WasmEditor {
     /// `[columns, rows, width, height]` of every frame on one sheet. Without `columns`, here and in the functions below, the core chooses them.
     #[wasm_bindgen(js_name=sheetLayout)]
     pub fn sheet_layout(&self, columns: Option<f64>) -> Result<Vec<u32>, Error> {
-        let sheet = self.sheet(columns)?;
-        Ok(vec![sheet.columns(), sheet.rows(), sheet.width(), sheet.height()])
+        let SheetLayout { columns, rows, width, height, .. } = self.sheet(columns)?.layout();
+        Ok(vec![columns, rows, width, height])
     }
 
     #[wasm_bindgen(js_name=sheetRgba)]
