@@ -59,6 +59,23 @@ fn req_027_set_pixels_refuses_a_block_reaching_outside_even_with_kept_pixels() {
 }
 
 #[test]
+fn req_012_a_mistake_in_rows_names_the_row_and_what_is_wrong_with_it() {
+    for (rows, reason) in [
+        (r#"["010101","010101","0101"]"#, "rows[2] is 4 characters long but rows[0] is 6; every row needs the same number of pixels, two characters each"),
+        (r#"["01","010"]"#, "rows[1] is 3 characters long but rows[0] is 2; every row needs the same number of pixels, two characters each"),
+        (r#"["0101","01é1"]"#, r#"rows[1] has "é" as pixel 1, counting from 0; write two hex digits, or .. to keep the pixel"#),
+        (r#"["0101","010G"]"#, r#"rows[1] has "0G" as pixel 1, counting from 0; write two hex digits, or .. to keep the pixel"#),
+        (r#"["0"]"#, r#"rows[0] has "0" as pixel 0, counting from 0; write two hex digits, or .. to keep the pixel"#),
+    ] {
+        let operation = format!(r#"{{"op":"set_pixels","layer":"layer-1","x":0,"y":0,"rows":{rows}}}"#);
+        let project = Project::new("Star", 3, 3, &[[0; 4], [9, 9, 9, 255]]).expect("a project");
+        let refusal = project.apply_patch(format!(r#"{{"operations":[{operation}]}}"#)).expect_err("a mistake");
+        assert_eq!((refusal.error, refusal.operation), (EditorError::InvalidInput, Some(0)), "{rows}");
+        assert!(refusal.message.starts_with(reason), "{rows}: {}", refusal.message);
+    }
+}
+
+#[test]
 fn req_027_refuses_rows_that_are_not_equally_long_lists_of_two_hex_digits() {
     for rows in [r#"["0"]"#, r#"["0G"]"#, r#"["+1"]"#, r#"["0."]"#, r#"["é"]"#, r#"["0101","01"]"#, r#"["01","0101"]"#, "[1]"] {
         let json = format!(r#"{{"op":"set_pixels","layer":"layer-1","x":0,"y":0,"rows":{rows}}}"#);

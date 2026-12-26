@@ -276,13 +276,22 @@ fn spanning(a: [u32; 2], b: [u32; 2]) -> Rect {
 
 fn rows<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<Vec<Option<u8>>>, D::Error> {
     let texts = Vec::<String>::deserialize(deserializer)?;
-    if texts.iter().any(|text| text.len() != texts[0].len()) {
-        return Err(D::Error::custom("expected rows of the same length"));
-    }
-    let pixel = |pair: &[u8]| if pair == b".." { Some(None) } else { index(pair).map(Some) };
-    texts
-        .iter()
-        .map(|text| text.as_bytes().chunks(2).map(pixel).collect::<Option<_>>().ok_or_else(|| D::Error::custom("expected two hex digits or .. per pixel")))
+    let first = texts.first().map_or(0, |text| text.chars().count());
+    let pixel = |row: usize, column: usize, pair: &[u8]| match pair {
+        b".." => Ok(None),
+        _ => index(pair).map(Some).ok_or_else(|| {
+            let found = String::from_utf8_lossy(pair);
+            D::Error::custom(format!("rows[{row}] has {found:?} as pixel {column}, counting from 0; write two hex digits, or .. to keep the pixel"))
+        }),
+    };
+    (0..)
+        .zip(&texts)
+        .map(|(row, text)| match text.chars().count() {
+            length if length != first => Err(D::Error::custom(format!(
+                "rows[{row}] is {length} characters long but rows[0] is {first}; every row needs the same number of pixels, two characters each"
+            ))),
+            _ => (0..).zip(text.as_bytes().chunks(2)).map(|(column, pair)| pixel(row, column, pair)).collect(),
+        })
         .collect()
 }
 

@@ -47,6 +47,7 @@
 - 層はID（`layer-1` など）で指定する。順序が変わっても対象がずれない。
 - 点は `[x, y]` で、左上の画素を `[0, 0]` とし、xは右、yは下へ増える。色は[ファイル](file-format.md)と同じ `#RRGGBBAA`、描画色はパレット番号とする。
 - `rows` は1行を1つの文字列とし、1画素を16進2桁の番号で表す。`00` は消去、`..` はその画素を変えない。行の長さはすべて同じにする。`get_pixels` も同じ形で返す（`..` は使わない）。
+- `rows` の誤りは、行と画素を0から数えた位置（`rows[2]` など）と、行の長さの違いなら実際の長さと `rows[0]` の長さを `message` に書く。
 - `draw_rectangle` は外周だけを描き、`filled: true` で中も塗る。0番なら消去になる。
 - `copy_region` は同じ層の中で複製し、0番は配置先を残す。`transform` は `flip_x`、`flip_y`、`rotate_right` のどれか。`erase_source: true` で移動になり、`to` を元の左上にするとその場で反転・回転する。
 - `change` は `{"name":…}`、`{"visible":…}`、`{"locked":…}`、`{"position":…}` のどれか1つ。`position` は最下層を0とする移動後の位置。
@@ -54,7 +55,7 @@
 
 ### 操作の定義は1つ
 
-`set_pixels` から `add_color` までの10種類は、coreの1つの型 [`Operation`](editor-core.md#jsonの操作req-012015)（実装済み）で定義する。MCPのツールの名前・説明・引数の定義は、この型と型に付けた英語の説明から起動時に生成し、共通の `expected_revision` と、1回が1つのUndoになることの説明だけを足す。最も大きい定義は `copy_region` の約1.9 KBで、Codex CLIが削る5,000バイトに届かない（2026-12-26）。CLIのパッチと、形が未決のバッチも同じ型を読む。
+`set_pixels` から `add_color` までの10種類は、coreの1つの型 [`Operation`](editor-core.md#jsonの操作req-012015)（実装済み）で定義する。MCPのツールの名前・説明・引数の定義は、この型と型に付けた英語の説明から起動時に生成し、共通の `expected_revision` と、1回が1つのUndoになることの説明だけを足す。最も大きい定義は `copy_region` の約1.9 KBで、Codex CLIが削る5,000バイトに届かない（2026-12-26）。CLIのパッチも同じ型を読む。
 
 読み取り3つの名前・説明・引数の定義は、coreの1つのJSON（`crates/editor-core/src/read_tools.json`、実装済み）とする。MCPはそのまま使い、ページはWasmから受け取るため、TypeScriptに同じ定義を書かない。引数を解釈する型 [`Read`](editor-core.md#作品の読み取りreq-016) とJSONが一致することはcoreのテストで確かめる。
 
@@ -62,7 +63,7 @@
 
 編集の呼び出し1回が1回のUndoになる。点の多い絵は `set_pixels` でまとめて渡す。結果が変わらない呼び出しは成功するが、履歴もrevisionも増えない。同じ層の表示またはロックを続けて切り替えた場合だけは、画面と同じく[1回にまとまる](editor-core.md#確定と履歴)。切り替えて元に戻すと履歴は残らず、次のUndoはその前の編集を戻す。
 
-バッチの形は決めていない。個別のツールでの試用後に[利用者と決める](decisions.md#未決事項)。
+複数の操作を1回で渡すツールと、Undoの回数の指定は[設けない](decisions.md#p3の決定事項未実装)。
 
 ### revision
 
