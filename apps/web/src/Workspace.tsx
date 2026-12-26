@@ -21,7 +21,7 @@ import {
   zoomAt,
 } from './editor/viewport';
 import { messageOf } from './messageOf';
-import { RangesDialog } from './RangesDialog';
+import { RangeDialog } from './RangeDialog';
 
 const TOOLS = [
   ['pencil', 'Pencil', 'N'],
@@ -85,7 +85,8 @@ export function Workspace({ onRevision, editor, prepare, onError }: Props) {
   const rows = bandRows(bands);
   const frameRow = Math.max(0, ...rows) + 1;
   const [rangeName, setRangeName] = useState('');
-  const chosenRange = bands.some(({ name }) => name === rangeName) ? rangeName : '';
+  const chosenBand = bands.find(({ name }) => name === rangeName);
+  const chosenRange = chosenBand?.name ?? '';
   const [frameId, setFrameId] = useState(frames[0]);
   const frame = frames.indexOf(frameId);
   const [color, setColor] = useState(colors.length > 1 ? 1 : 0);
@@ -257,8 +258,8 @@ export function Workspace({ onRevision, editor, prepare, onError }: Props) {
     list.scrollLeft = start - origin;
   }
   const isRangeListPointed = useRef(false);
-  function rangeChanged(previousName: string | undefined, name: string) {
-    if (previousName === rangeName) setRangeName(name);
+  function rangeChanged(name: string) {
+    setRangeName(name);
     setState(snapshot(editor));
     editor.takeDirty();
     onError('');
@@ -630,6 +631,7 @@ export function Workspace({ onRevision, editor, prepare, onError }: Props) {
       onError(messageOf(error));
     }
   }
+  const rangeDialog = { editor, frame, frames, onChange: rangeChanged, onOpen: prepareAction };
   const placement = { width: size.width * view.zoom, height: size.height * view.zoom, left: view.x, top: view.y };
   return (
     <div
@@ -802,89 +804,74 @@ export function Workspace({ onRevision, editor, prepare, onError }: Props) {
       </aside>
       <section className="frames" aria-label="Frames">
         <strong>Frames</strong>
-        {!isPlaying && (
-          <span>
-            {frame + 1} of {frames.length}
-          </span>
-        )}
         {hasFrameList && (
           <>
-            {!isPlaying && (
+            <div className="playback">
               <button
                 aria-label="Previous frame"
-                disabled={isDrawing || frame === 0}
+                disabled={isLocked || frame === 0}
                 onClick={() => chooseFrame(frame - 1)}
               >
                 ◀
               </button>
-            )}
-            <button className={isPlaying ? 'stop' : ''} disabled={isDrawing} onClick={isPlaying ? stop : play}>
-              {isPlaying ? (
-                <>
-                  <span aria-hidden="true">■</span> Stop
-                </>
-              ) : (
-                'Play'
-              )}
-            </button>
-            {!isPlaying && (
+              <button className={isPlaying ? 'stop' : 'play'} disabled={isDrawing} onClick={isPlaying ? stop : play}>
+                {isPlaying ? (
+                  <>
+                    <span aria-hidden="true">■</span> Stop
+                  </>
+                ) : (
+                  'Play'
+                )}
+              </button>
               <button
                 aria-label="Next frame"
-                disabled={isDrawing || frame === frames.length - 1}
+                disabled={isLocked || frame === frames.length - 1}
                 onClick={() => chooseFrame(frame + 1)}
               >
                 ▶
               </button>
-            )}
-            <select
-              aria-label="Range"
-              disabled={isLocked}
-              value={chosenRange}
-              onKeyDown={() => (isRangeListPointed.current = false)}
-              onPointerDown={() => (isRangeListPointed.current = true)}
-              onChange={(event) => {
-                chooseRange(event.target.value);
-                if (isRangeListPointed.current) viewport.current?.focus({ preventScroll: true });
+              <select
+                aria-label="Range"
+                disabled={isLocked}
+                value={chosenRange}
+                onKeyDown={() => (isRangeListPointed.current = false)}
+                onPointerDown={() => (isRangeListPointed.current = true)}
+                onChange={(event) => {
+                  chooseRange(event.target.value);
+                  if (isRangeListPointed.current) viewport.current?.focus({ preventScroll: true });
+                }}
+              >
+                <option value="">All frames</option>
+                {bands.map(({ name }) => (
+                  <option key={name} value={name}>
+                    {name}
+                  </option>
+                ))}
+              </select>
+              {isPlaying && <span>{`Playing ${playingFrame + 1} / ${frames.length}`}</span>}
+            </div>
+            <RangeDialog
+              title="Edit range"
+              saveLabel="Save changes"
+              range={chosenBand}
+              disabled={isLocked || !chosenBand}
+              {...rangeDialog}
+            />
+            <RangeDialog title="Add range" saveLabel="Add range" disabled={isLocked} {...rangeDialog} />
+            <form
+              noValidate
+              onSubmit={(event) => {
+                event.preventDefault();
+                change('duration');
               }}
             >
-              <option value="">All frames</option>
-              {bands.map(({ name }) => (
-                <option key={name} value={name}>
-                  {name}
-                </option>
-              ))}
-            </select>
-            {isPlaying ? (
-              <>
-                <span className="playing">{`Playing ${playingFrame + 1} / ${frames.length}`}</span>
-                <span className="editing">{`Editing frame ${frame + 1}`}</span>
-              </>
-            ) : (
-              <>
-                <RangesDialog
-                  bands={bands}
-                  chosen={chosenRange}
-                  disabled={isDrawing}
-                  editor={editor}
-                  frames={frames}
-                  onChange={rangeChanged}
-                  onOpen={prepareAction}
-                />
-                <form
-                  noValidate
-                  onSubmit={(event) => {
-                    event.preventDefault();
-                    change('duration');
-                  }}
-                >
-                  <label>
-                    Duration <input type="number" key={frameId} ref={durationInput} defaultValue={durationMs} />
-                  </label>
-                  ms
-                  <button disabled={isDrawing}>Apply</button>
-                </form>
-              </>
-            )}
+              <label>
+                Duration <input type="number" key={frameId} ref={durationInput} defaultValue={durationMs} />
+              </label>
+              ms
+              <button disabled={isLocked}>Apply</button>
+              {isPlaying && <span className="editing">{`Editing frame ${frame + 1}`}</span>}
+            </form>
             <div ref={frameList} className="frame-list">
               {frames.map((id, index) => (
                 <button
@@ -902,18 +889,24 @@ export function Workspace({ onRevision, editor, prepare, onError }: Props) {
                 </button>
               ))}
               {bands.map(({ name, first, last, label }, index) => (
-                <div
+                <button
                   key={name}
                   className="band"
                   title={label}
                   style={{ gridRow: rows[index], gridColumn: `${first + 1} / ${last + 2}` }}
+                  aria-pressed={name === chosenRange}
+                  disabled={isLocked}
+                  onClick={() => setRangeName(name === chosenRange ? '' : name)}
                 >
                   <span>{label}</span>
-                </div>
+                </button>
               ))}
             </div>
           </>
         )}
+        <span className="count">
+          {frame + 1} of {frames.length}
+        </span>
         <fieldset disabled={isLocked}>
           <button onClick={() => change('addFrame')}>Add frame</button>
           <button onClick={() => change('duplicateFrame')}>Duplicate</button>

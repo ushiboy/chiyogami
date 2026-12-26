@@ -200,25 +200,31 @@ canvas {
   overflow: auto;
   padding: 6px;
 }
-.band {
+.frame-list > .band {
   contain: inline-size;
   overflow: clip;
   padding: 3px 0;
-  border-radius: 4px;
+  border: 0;
   background: #bfded7;
+  color: inherit;
   font-size: 12px;
   font-weight: 600;
-  text-align: center;
   white-space: nowrap;
 }
-.band:nth-of-type(4n + 2) {
+.frame-list > .band:nth-child(4n + 2 of .band) {
   background: #f4d3ae;
 }
-.band:nth-of-type(4n + 3) {
+.frame-list > .band:nth-child(4n + 3 of .band) {
   background: #cbd8f5;
 }
-.band:nth-of-type(4n) {
+.frame-list > .band:nth-child(4n of .band) {
   background: #dfcdea;
+}
+.frame-list > .band[aria-pressed='true'] {
+  box-shadow: inset 0 0 0 2px #1d3557;
+}
+.frame-list > .band:focus-visible {
+  outline-offset: -3px;
 }
 .band span {
   position: sticky;
@@ -230,35 +236,67 @@ canvas {
   flex-direction: row;
   margin-left: auto;
 }
-.frame-list + fieldset {
-  flex-basis: 100%;
+.frame-list ~ fieldset {
+  flex: auto;
+}
+.frame-list ~ .count {
+  order: 1;
+}
+.playback {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.frames > button,
+.frames > :not(dialog) button {
+  padding: 5px 8px;
+}
+.play,
+.stop {
+  min-width: 62px;
 }
 .workspace:has(.stop) > aside {
   opacity: 0.53;
 }
-.frames > .playing {
+.frames:has(.stop) > :is(button, form) {
+  visibility: hidden;
+}
+.playback:has(.stop) > button:not(.stop) {
+  visibility: hidden;
+  order: 1;
+}
+.playback > span {
+  width: 0;
+  margin-right: -8px;
   color: #9b3700;
   font-weight: 600;
-}
-.frames > .editing {
-  margin-left: auto;
+  white-space: nowrap;
 }
 .frames > form {
+  position: relative;
   display: flex;
   align-items: center;
   gap: 6px;
   margin-left: auto;
+}
+.frames .editing {
+  position: absolute;
+  right: 0;
+  visibility: visible;
+  white-space: nowrap;
 }
 .frames > form input {
   width: 60px;
   font: inherit;
 }
 .frames select {
+  min-width: 0;
   max-width: 9rem;
   font: inherit;
   padding: 6px;
 }
-.frame-list button {
+.frame-list > :not(.band) {
   position: sticky;
   z-index: 1;
   bottom: 0;
@@ -472,34 +510,19 @@ dialog button {
 dialog form {
   display: contents;
 }
-dialog.ranges {
+dialog.range {
   box-sizing: border-box;
-  width: 490px;
+  width: 440px;
   font-size: 14px;
-}
-.range-list {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 6px;
-  max-height: 30vh;
-  overflow: auto;
-  margin-bottom: 12px;
-}
-.range-list button {
-  margin: 0;
-  text-align: left;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.range-list + button {
-  width: 100%;
-  margin-bottom: 16px;
 }
 .range-fields {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 90px 90px;
   gap: 8px;
+}
+.range-fields input {
+  box-sizing: border-box;
+  width: 100%;
 }
 .range-actions {
   display: flex;

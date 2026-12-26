@@ -1649,7 +1649,9 @@ it('REQ-017 shows one compact frame row without controls for unavailable actions
   await workspace();
   expect(screen.getByRole('region', { name: 'Frames' }).textContent).toContain('1 of 1');
   expect(
-    screen.queryByRole('button', { name: /^(Delete frame|Move left|Move right|Play|Edit ranges|Export sheet)/ }),
+    screen.queryByRole('button', {
+      name: /^(Delete frame|Move left|Move right|Play|Edit range|Add range|Export sheet)/,
+    }),
   ).toBeNull();
   expect(screen.queryByRole('button', { name: 'Frame 1' })).toBeNull();
 });
@@ -1751,6 +1753,19 @@ function rangeSelect() {
 
 function rangeOptions() {
   return [...rangeSelect().options].map((option) => option.text);
+}
+
+function chosenBands() {
+  return [...document.querySelectorAll('.band[aria-pressed="true"]')].map((band) => band.textContent);
+}
+
+function rangeFields() {
+  const [from, through] = ['From', 'Through'].map((label) => screen.getByLabelText<HTMLSelectElement>(label));
+  return [
+    screen.getByLabelText<HTMLInputElement>('Name').value,
+    from.selectedOptions[0].text,
+    through.selectedOptions[0].text,
+  ];
 }
 
 function fillRange(name: string, from: number, through: number) {
@@ -2115,67 +2130,92 @@ it('REQ-017 scrolls the strip to a chosen range and keeps the edited frame', asy
   expect(button('Undo')).toHaveProperty('disabled', true);
 });
 
-it('REQ-017 adds, changes and deletes ranges in the dialog, one undo each', async () => {
-  await openFrames(4);
-  fireEvent.click(button('Edit ranges…'));
+it('REQ-017 chooses a range by its band and lets it go by the same band, without scrolling or changing the frame', async () => {
+  await openFrames(9, [
+    { name: 'left', first: 4, last: 7 },
+    { name: 'right', first: 8, last: 8 },
+  ]);
+  const strip = button('Frame 1').parentElement;
+  if (strip) strip.scrollLeft = 130;
+  const press = (band: string) => {
+    fireEvent.click(button(band), { detail: 1 });
+    return [chosenBands(), rangeSelect().value];
+  };
+  expect(press('left · 5–8')).toEqual([['left · 5–8'], 'left']);
+  expect(press('right · 9')).toEqual([['right · 9'], 'right']);
+  expect(press('right · 9')).toEqual([[], '']);
+  fireEvent.change(rangeSelect(), { target: { value: 'left' } });
+  if (strip) strip.scrollLeft = 130;
+  expect(chosenBands()).toEqual(['left · 5–8']);
+  expect(press('left · 5–8')).toEqual([[], '']);
+  expect([strip?.scrollLeft, selectedFrame(), screen.queryByRole('dialog')]).toEqual([130, '1', null]);
+  expect(button('Undo')).toHaveProperty('disabled', true);
+});
+
+it('REQ-017 adds a range at the edited frame, then changes and deletes the chosen one, one undo each', async () => {
+  await openFrames(4, [{ name: 'stand', first: 3, last: 3 }]);
+  expect(button('Edit range…')).toHaveProperty('disabled', true);
+  fireEvent.click(button('Frame 2'));
+  fireEvent.click(button('Add range…'));
+  expect(rangeFields()).toEqual(['', '2', '2']);
   expect(screen.queryByRole('button', { name: 'Delete range' })).toBeNull();
   fillRange('walk', 1, 3);
-  fireEvent.click(button('Save changes'));
+  fireEvent.click(button('Add range'));
   expect(screen.queryByRole('dialog')).toBeNull();
-  expect(bandTitles()).toEqual(['walk · 1–3']);
-  fireEvent.change(rangeSelect(), { target: { value: 'walk' } });
+  expect([bandTitles(), chosenBands(), selectedFrame()]).toEqual([['stand · 4', 'walk · 1–3'], ['walk · 1–3'], '2']);
 
-  fireEvent.click(button('Edit ranges…'));
-  fireEvent.click(button('+ Add range'));
-  expect(screen.getByLabelText<HTMLInputElement>('Name').value).toBe('');
-  fillRange('stand', 4, 4);
-  fireEvent.click(button('Save changes'));
-  expect(bandTitles()).toEqual(['walk · 1–3', 'stand · 4']);
-
-  fireEvent.click(button('Edit ranges…'));
-  expect(button('walk · 1–3').getAttribute('aria-pressed')).toBe('true');
+  fireEvent.click(button('Edit range…'));
+  expect(rangeFields()).toEqual(['walk', '1', '3']);
   fillRange('run', 2, 4);
   fireEvent.click(button('Save changes'));
-  expect([bandTitles(), rangeSelect().value]).toEqual([['run · 2–4', 'stand · 4'], 'run']);
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect([bandTitles(), chosenBands()]).toEqual([['stand · 4', 'run · 2–4'], ['run · 2–4']]);
 
-  fireEvent.click(button('Edit ranges…'));
-  fireEvent.click(button('stand · 4'));
+  fireEvent.click(button('Edit range…'));
   fireEvent.click(button('Delete range'));
-  expect([bandTitles(), rangeSelect().value]).toEqual([['run · 2–4'], 'run']);
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect([bandTitles(), chosenBands(), rangeSelect().value]).toEqual([['stand · 4'], [], '']);
   fireEvent.click(button('Undo'));
-  expect(bandTitles()).toEqual(['run · 2–4', 'stand · 4']);
+  expect(bandTitles()).toEqual(['stand · 4', 'run · 2–4']);
   fireEvent.click(button('Undo'));
-  expect([bandTitles(), rangeSelect().value]).toEqual([['walk · 1–3', 'stand · 4'], '']);
+  expect(bandTitles()).toEqual(['stand · 4', 'walk · 1–3']);
+  fireEvent.click(button('Undo'));
+  expect([bandTitles(), rangeSelect().value]).toEqual([['stand · 4'], '']);
   fireEvent.click(button('Redo'));
-  expect(bandTitles()).toEqual(['run · 2–4', 'stand · 4']);
+  expect(bandTitles()).toEqual(['stand · 4', 'walk · 1–3']);
 });
 
 it('REQ-017 explains a refused range inside the dialog, and cancelling changes nothing', async () => {
   await openFrames(3, [{ name: 'walk', first: 0, last: 1 }]);
-  fireEvent.click(button('Edit ranges…'));
-  fillRange('walk', 3, 2);
-  fireEvent.click(button('Save changes'));
-  expect(screen.getByRole('dialog').textContent).toContain('starts after it ends');
-  expect(screen.getByLabelText<HTMLSelectElement>('From').selectedOptions[0].text).toBe('3');
-  fireEvent.click(button('+ Add range'));
-  expect(screen.queryByRole('alert')).toBeNull();
-  fillRange('walk', 1, 1);
-  fireEvent.click(button('Save changes'));
-  expect(screen.getByRole('alert').textContent).toContain('already has the name "walk"');
-  fireEvent.click(button('Cancel'));
-  expect(screen.queryByRole('dialog')).toBeNull();
-  expect(bands()).toHaveLength(1);
-  expect(button('Undo')).toHaveProperty('disabled', true);
-  fireEvent.click(button('Edit ranges…'));
-  expect(screen.queryByRole('alert')).toBeNull();
-  expect(screen.getByLabelText<HTMLInputElement>('Name').value).toBe('walk');
+  fireEvent.click(button('walk · 1–2'));
+  for (const [open, save, [name, from, through], reason, reopened] of [
+    ['Edit range…', 'Save changes', ['walk', 3, 2], 'starts after it ends', ['walk', '1', '2']],
+    ['Add range…', 'Add range', ['walk', 1, 1], 'already has the name "walk"', ['', '1', '1']],
+  ] as const) {
+    fireEvent.click(button(open));
+    fillRange(name, from, through);
+    fireEvent.click(button(save));
+    expect(screen.getByRole('dialog').textContent).toContain(reason);
+    expect(rangeFields()).toEqual([name, `${from}`, `${through}`]);
+    fireEvent.click(button('Cancel'));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    fireEvent.click(button(open));
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(rangeFields()).toEqual(reopened);
+    fillRange('other', 2, 2);
+    fireEvent(screen.getByRole('dialog'), new Event('cancel', { cancelable: true }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect([bandTitles(), chosenBands()]).toEqual([['walk · 1–2'], ['walk · 1–2']]);
+    expect(button('Undo')).toHaveProperty('disabled', true);
+  }
 });
 
 it('REQ-017 lets a frame that ended a range be deleted once its ends are changed', async () => {
   await openFrames(3, [{ name: 'walk', first: 0, last: 1 }]);
   fireEvent.click(button('Delete frame'));
   expect(screen.getByRole('alert').textContent).toContain('"walk"');
-  fireEvent.click(button('Edit ranges…'));
+  fireEvent.click(button('walk · 1–2'));
+  fireEvent.click(button('Edit range…'));
   fillRange('walk', 2, 3);
   fireEvent.click(button('Save changes'));
   expect(screen.queryByRole('alert')).toBeNull();
@@ -2183,19 +2223,32 @@ it('REQ-017 lets a frame that ended a range be deleted once its ends are changed
   expect(bandTitles()).toEqual(['walk · 1–2']);
 });
 
-it('REQ-017 applies a floating edit before the ranges are edited', async () => {
-  const { canvas, painted } = await openFrames(2);
-  dot(canvas, 0);
-  fireEvent.keyDown(document, { key: 'a', ctrlKey: true });
-  fireEvent.click(button('Flip horizontal'));
-  fireEvent.click(button('Edit ranges…'));
-  fillRange('walk', 1, 2);
-  fireEvent.click(button('Save changes'));
-  fireEvent.click(button('Undo'));
-  expect([bands(), painted(canvas)]).toEqual([[], [31]]);
-  fireEvent.click(button('Undo'));
-  expect(painted(canvas)).toEqual([0]);
-});
+it.each(['Add range…', 'Edit range…'])(
+  'REQ-017 applies a floating edit before %s opens, and does not open when that fails',
+  async (open) => {
+    const { canvas, painted } = await openFrames(2, [{ name: 'walk', first: 0, last: 0 }]);
+    fireEvent.click(button('walk · 1'));
+    dot(canvas, 0);
+    fireEvent.keyDown(document, { key: 'a', ctrlKey: true });
+    fireEvent.click(button('Flip horizontal'));
+    vi.spyOn(core.WasmEditor.prototype, 'commit').mockImplementationOnce(() => {
+      throw new Error('no room');
+    });
+    fireEvent.click(button(open));
+    expect([screen.queryByRole('dialog'), screen.getByRole('alert').textContent]).toEqual([
+      null,
+      expect.stringContaining('no room'),
+    ]);
+    fireEvent.click(button(open));
+    fillRange('run', 1, 2);
+    fireEvent.click(button(open === 'Add range…' ? 'Add range' : 'Save changes'));
+    expect(bandTitles()).toContain('run · 1–2');
+    fireEvent.click(button('Undo'));
+    expect([bandTitles(), painted(canvas)]).toEqual([['walk · 1'], [31]]);
+    fireEvent.click(button('Undo'));
+    expect(painted(canvas)).toEqual([0]);
+  },
+);
 
 function animationFrames() {
   const waiting = new Map<number, FrameRequestCallback>();
@@ -2314,7 +2367,8 @@ describe('REQ-017 playback', () => {
 
   it('refuses edits, frame and tool changes from buttons, keys and the canvas, but still zooms and pans', async () => {
     const tools = agent();
-    const { canvas, pass } = await openPlayable(3);
+    const { canvas, pass } = await openPlayable(3, [{ name: 'walk', first: 0, last: 2 }]);
+    fireEvent.click(button('walk · 1–3'));
     dot(canvas, 4);
     dot(canvas, 5);
     fireEvent.click(button('Undo'));
@@ -2375,7 +2429,7 @@ describe('REQ-017 playback', () => {
     durationInput().focus();
     pressKey('p');
     durationInput().blur();
-    fireEvent.click(button('Edit ranges…'));
+    fireEvent.click(button('Add range…'));
     pressKey('p');
     fireEvent.click(button('Cancel'));
     expect([played(), waiting.size]).toEqual([undefined, 0]);
@@ -2485,5 +2539,17 @@ describe('REQ-017 playback', () => {
     expect(document.activeElement).toBe(screen.getByLabelText('Viewport'));
     pressKey('p');
     expect(played()).toBe('Playing 2 / 3');
+  });
+
+  it('plays with P right after a band is pressed, by pointer or by key', async () => {
+    await openPlayable(3, [{ name: 'walk', first: 1, last: 2 }]);
+    fireEvent.click(button('walk · 2–3'), { detail: 1 });
+    pressKey('p');
+    expect(played()).toBe('Playing 2 / 3');
+    pressKey('p');
+    button('walk · 2–3').focus();
+    fireEvent.click(button('walk · 2–3'));
+    pressKey('p');
+    expect(played()).toBe('Playing 1 / 3');
   });
 });
