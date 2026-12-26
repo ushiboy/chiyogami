@@ -122,9 +122,14 @@ fn req_015_apply_writes_the_patched_project_from_a_file_or_standard_input() {
         r#"{"op":"flood_fill","frame":"frame-2","layer":"layer-2","at":[0,0],"color":1}"#,
         r#"{"op":"update_frame","frame":"frame-2","change":{"duration_ms":80}}"#,
         r#"{"op":"update_frame","frame":"frame-2","change":{"position":0}}"#,
+        r#"{"op":"set_range","name":"walk","from":"frame-2","to":"frame-1"}"#,
+        r#"{"op":"set_range","name":"stand","from":"frame-1","to":"frame-1"}"#,
+        r#"{"op":"set_range","previous_name":"walk","name":"run","from":"frame-2","to":"frame-2"}"#,
+        r#"{"op":"delete_range","name":"stand"}"#,
     ]);
     fs::write(directory.path().join("patch.json"), &operations).expect("write");
     let expected = project(2, 1).apply_patch(&operations).expect("a valid patch").to_json().expect("save");
+    assert!(expected.contains(r#""ranges":[{"name":"run","#), "the ranges of the last operations: {expected}");
     let from_file = run(directory.path(), &["apply", PROJECT, "--patch", "patch.json", "--output", "file"]);
     let from_input = run_with_input(directory.path(), &["apply", PROJECT, "--patch", "-", "--output", "input"], &operations);
     for (output, name) in [(from_file, "file"), (from_input, "input")] {

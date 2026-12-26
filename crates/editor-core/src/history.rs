@@ -2,7 +2,7 @@ use std::collections::VecDeque;
 
 use crate::{
     CelPosition, EditorError,
-    model::{Cel, Frame, LIMITS, Layer, LayerChange, StructureChange},
+    model::{Cel, Frame, FrameRange, LIMITS, Layer, LayerChange, StructureChange},
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -86,6 +86,7 @@ impl Record {
                 Self::Pixels(_, changes) => size_of_val(changes.as_ref()),
                 Self::Structure(StructureChange::Layer { payload, .. }) => size_of::<(Layer, Cel)>() + payload,
                 Self::Structure(StructureChange::Frame { payload, .. }) => size_of::<Frame>() + payload,
+                Self::Structure(StructureChange::Range { payload, .. }) => size_of::<FrameRange>() + payload,
                 Self::Structure(StructureChange::Color(..) | StructureChange::Append(_)) => size_of::<[u8; 4]>(),
             }
     }

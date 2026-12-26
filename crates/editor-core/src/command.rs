@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use crate::{
     Added, CelPosition, EditorError, FrameId, Layer, LayerId, Project,
     history::{Direction, History, PixelChange, Record},
-    model::{Frame, FrameChange, LIMITS, LayerChange, StructureChange, palette_entry},
+    model::{Frame, FrameChange, FrameRange, LIMITS, LayerChange, RangeChange, StructureChange, palette_entry},
 };
 pub use region::{Block, Rect, Region, Transform};
 
@@ -20,6 +20,7 @@ pub enum Edit<'a> {
     Draw(CelPosition, &'a [Command]),
     Layer(usize, LayerEdit<'a>),
     Frame(usize, FrameEdit),
+    Range(usize, RangeEdit<'a>),
 }
 
 impl Project {
@@ -82,6 +83,13 @@ pub enum FrameEdit {
     Delete,
     Reorder(usize),
     Duration(u32),
+}
+
+/// `Set` at the position after the last range adds one. Both ends are included.
+#[derive(Clone, Copy)]
+pub enum RangeEdit<'a> {
+    Set { name: &'a str, from: FrameId, to: FrameId },
+    Delete,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -190,6 +198,7 @@ impl Editor {
             Edit::Region(index, region) => return self.edit_pixels(index, PixelEdit::Region(region)),
             Edit::Frame(index, op) => return self.edit_frame(index, op),
             Edit::Layer(index, op) => self.edit_layer(index, op),
+            Edit::Range(index, op) => self.edit_range(index, op),
             Edit::AppendColor(color) => {
                 if self.project.colors().len() == LIMITS.palette_entries {
                     return Err(EditorError::ResourceLimit);
@@ -303,7 +312,7 @@ impl Editor {
     }
 
     /// Undoes or redoes one edit, or cancels the preview when undoing during one. Also returns the position of the frame whose pixels
-    /// changed: `None` for an edit to the list of frames or their times, for one to the layers or the palette, which all frames share, and for a
+    /// changed: `None` for an edit to the list of frames, their times or the ranges, for one to the layers or the palette, which all frames share, and for a
     /// cancelled preview.
     pub fn step(&mut self, direction: Direction) -> Result<(ChangeSet, Option<usize>), EditorError> {
         if direction == Direction::Undo && self.preview.is_some() {
@@ -475,6 +484,31 @@ impl Editor {
             }
         };
         Ok((self.commit_structure(StructureChange::Frame { index, change, payload })?, visits))
+    }
+
+    fn edit_range(&mut self, index: usize, op: RangeEdit<'_>) -> Result<ChangeSet, EditorError> {
+        let image = &self.project.image;
+        if index > image.ranges.len() {
+            return Err(EditorError::InvalidReference);
+        }
+        let before = image.ranges.get(index);
+        let name_bytes = before.map_or(0, |range| range.name.len());
+        let (change, payload) = match op {
+            RangeEdit::Set { name, from, to } => {
+                let range = FrameRange { name: name.into(), from, to };
+                image.check_range_at(index, &range)?;
+                if before == Some(&range) {
+                    return Ok(self.change_set());
+                }
+                let range = Box::new(range);
+                (if before.is_some() { RangeChange::Value(range) } else { RangeChange::Presence(Some(range)) }, name.len().max(name_bytes))
+            }
+            RangeEdit::Delete => {
+                before.ok_or(EditorError::InvalidReference)?;
+                (RangeChange::Presence(None), name_bytes)
+            }
+        };
+        self.commit_structure(StructureChange::Range { index, change, payload })
     }
 
     fn commit_structure(&mut self, mut change: StructureChange) -> Result<ChangeSet, EditorError> {
@@ -985,14 +1019,11 @@ mod tests {
 
     #[test]
     fn req_017_a_move_in_the_history_also_costs_the_range_ends_it_changed() {
-        let mut document: serde_json::Value = serde_json::from_str(&blank_editor(1, 1).project().to_json().expect("save")).expect("JSON");
-        let first = document["images"][0]["frames"][0]["id"].clone();
-        document["images"][0]["ranges"] = serde_json::json!([{"name": "walk", "from": first, "to": first}]);
-        let mut e = Editor::new(Project::from_json(document.to_string()).expect("a range of one frame"));
+        let mut e = blank_editor(1, 1);
         e.apply(Edit::Frame(0, FrameEdit::AddAfter { id: None, duplicate: false })).expect("a second frame");
-        let mut document: serde_json::Value = serde_json::from_str(&e.project().to_json().expect("save")).expect("JSON");
-        document["images"][0]["ranges"][0]["to"] = document["images"][0]["frames"][1]["id"].clone();
-        let project = Project::from_json(document.to_string()).expect("a range of both frames");
+        let ids: Vec<_> = e.project().frame_ids().collect();
+        e.apply(Edit::Range(0, RangeEdit::Set { name: "walk", from: ids[0], to: ids[1] })).expect("a range of both frames");
+        let project = e.into_project();
         let fixed = 64 + size_of::<crate::model::Frame>();
         let ends = size_of::<crate::model::RangeEnds>();
         for excess in [0, 1] {
@@ -1006,12 +1037,44 @@ mod tests {
     }
 
     #[test]
-    fn req_017_frame_edits_wait_for_the_preview_to_end() {
+    fn req_017_a_range_in_the_history_costs_the_longer_of_its_names_whichever_way_it_was_last_swapped() {
+        let fixed = 64 + size_of::<crate::model::FrameRange>();
+        for excess in [0, 1] {
+            let mut e = blank_editor(1, 1);
+            let end = e.project().frame_ids().next().expect("a frame");
+            let set = |name| Edit::Range(0, RangeEdit::Set { name, from: end, to: end });
+            e.history = History::new(4 * fixed + "walk".len() + 2 * "walking".len() + "run".len() - excess);
+            e.apply(set("walk")).expect("add");
+            e.apply(set("walking")).expect("a longer name");
+            e.undo().expect("the shorter name");
+            e.redo().expect("the longer name");
+            e.apply(set("run")).expect("a shorter name");
+            e.apply(Edit::Range(0, RangeEdit::Delete)).expect("delete");
+            for _ in 0..3 {
+                e.undo().expect("a retained edit");
+            }
+            assert_eq!(e.undo().is_ok(), excess == 0, "only the exact fit retains the addition");
+        }
+    }
+
+    #[test]
+    fn req_017_a_range_edit_past_the_end_of_the_list_is_refused() {
+        let mut e = blank_editor(1, 1);
+        let end = e.project().frame_ids().next().expect("a frame");
+        for (index, edit) in [(1, RangeEdit::Set { name: "walk", from: end, to: end }), (0, RangeEdit::Delete)] {
+            assert_eq!(e.apply(Edit::Range(index, edit)), Err(EditorError::InvalidReference));
+            assert_eq!(e.revision(), 0);
+        }
+    }
+
+    #[test]
+    fn req_017_frame_and_range_edits_wait_for_the_preview_to_end() {
         let mut e = blank_editor(1, 1);
         e.begin(CelPosition::FIRST, Tool::Pencil, (0, 0), 1).expect("preview");
         for edit in [FrameEdit::AddAfter { id: None, duplicate: true }, FrameEdit::Delete, FrameEdit::Reorder(0), FrameEdit::Duration(1)] {
             assert_eq!(e.apply(Edit::Frame(0, edit)), Err(EditorError::PreviewActive));
         }
+        assert_eq!(e.apply(Edit::Range(0, RangeEdit::Delete)), Err(EditorError::PreviewActive));
     }
 
     #[test]

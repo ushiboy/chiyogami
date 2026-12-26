@@ -25,6 +25,8 @@ P3で、CLI、MCPの独立編集、ページの読み取り、接続中の拒否
 | `add_frame` | after, duplicate?, id? | false | false |
 | `delete_frame` | frame | false | false |
 | `update_frame` | frame, change | false | false |
+| `set_range` | name, from, to, previous_name? | false | false |
+| `delete_range` | name | false | false |
 | `add_layer` | above, id? | false | false |
 | `delete_layer` | layer | false | false |
 | `update_layer` | layer, change | false | false |
@@ -54,10 +56,11 @@ P3で、CLI、MCPの独立編集、ページの読み取り、接続中の拒否
 - `add_layer` は、指定した層のすぐ上に空の層を足す。
 - `add_frame` は、`after` のコマの直後に空のコマを足し、`duplicate: true` ならそのコマを複製する。`id` を省くと自動で付く。`delete_frame` は `frame` を必ず指定する。拒否する場合は[コマの追加と削除](editor-core.md#コマの追加と削除req-017)にある。
 - `update_frame` は `frame` を必ず指定し、`change` に `position`（先頭を0とする移動後の位置）か `duration_ms` のちょうど一方を渡す。名前付き範囲の扱いと拒否する場合は[コマの並べ替えと表示時間](editor-core.md#コマの並べ替えと表示時間req-017)にある。
+- `set_range` は、両端のコマのID `from`、`to` を含む範囲に `name` を付ける。既存の範囲を直すときは `previous_name` に変更前の名前を渡し、名前と両端を一度に変える。`previous_name` を省くと追加になり、同じ名前があれば拒否する。拒否する場合は[名前付き範囲の編集](editor-core.md#名前付き範囲の編集req-017)にある。
 
 ### 操作の定義は1つ
 
-`set_pixels` から `add_color` までの13種類は、coreの1つの型 [`Operation`](editor-core.md#jsonの操作req-012015)（実装済み）で定義する。MCPのツールの名前・説明・引数の定義は、この型と型に付けた英語の説明から起動時に生成し、共通の `expected_revision` と、1回の呼び出しが最大で1回のUndoになることの説明だけを足す。`tools/list` のツール配列は空白なしのJSONで23,289バイト。最も大きい定義は `copy_region` の2,173バイトで、Codex CLIが削る5,000バイトに届かない（2026-12-26）。CLIのパッチも同じ型を読む。
+`set_pixels` から `add_color` までの15種類は、coreの1つの型 [`Operation`](editor-core.md#jsonの操作req-012015)（実装済み）で定義する。MCPのツールの名前・説明・引数の定義は、この型と型に付けた英語の説明から起動時に生成し、共通の `expected_revision` と、1回の呼び出しが最大で1回のUndoになることの説明だけを足す。`tools/list` のツール配列は空白なしのJSONで25,130バイト。最も大きい定義は `copy_region` の2,173バイトで、Codex CLIが削る5,000バイトに届かない（2026-12-26）。CLIのパッチも同じ型を読む。
 
 読み取り3つの名前・説明・引数の定義は、coreの1つのJSON（`crates/editor-core/src/read_tools.json`、実装済み）とする。MCPはそのまま使い、ページはWasmの `readTools()` から受け取るため、TypeScriptに同じ定義を書かない。引数を解釈する型 [`Read`](editor-core.md#作品の読み取りreq-016) とJSONが一致することはcoreのテストで確かめる。
 
@@ -196,13 +199,6 @@ chiyogami export   <PROJECT> [--frame UUID] --output <FILE.png> [--force]
 作品の要約では、画像が複数になったときに初めて画像ごとの情報を `images` にまとめる。
 
 `preview_image` だけは `"frame":"all"` で全コマを指定できる。同じ矩形を切り出して[シートの配置](file-format.md#シートの配置と座標json)で折り返し、各コマのID、位置、表示時間と、市松模様を敷いた一覧画像を返す。[プレビューの上限](requirements.md#p3の受入条件と上限)に入らなければ範囲を狭めるかコマを選ぶよう促す。
-
-次の編集をMCPとパッチで共用する。[編集規則](editor-core.md#p4の残りのコマ編集未実装)に従い、MCPは従来どおり `expected_revision` を必須とする。
-
-| 操作 | 引数 |
-|---|---|
-| `set_range` | `name`、両端のコマID `from`、`to`。既存の範囲を直すときは `previous_name` で変更前の名前を指定する |
-| `delete_range` | `name` |
 
 独立MCPの `export_sheet` は `expected_revision`、PNGの `path`、任意の `columns` と `overwrite` を取る。成功時は両方のパス、寸法、コマ数、revisionを返す。保存した作品の上書き許可を出力に引き継がない。[書き出しの制限](requirements.md#p4の受入条件と上限)を守り、接続中もツール一覧を変えず、ページには読み取りだけを渡す。
 

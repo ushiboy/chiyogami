@@ -83,6 +83,10 @@ impl Project {
         &self.image.layers
     }
 
+    pub fn ranges(&self) -> &[FrameRange] {
+        &self.image.ranges
+    }
+
     pub fn pixels(&self, index: CelPosition) -> Option<&[u8]> {
         self.image.frames.get(index.frame)?.cels.get(index.layer).map(|cel| cel.pixels.as_slice())
     }
@@ -173,7 +177,7 @@ pub(crate) struct Limits {
     pub(crate) palette_entries: usize,
     pub(crate) layers: usize,
     pub(crate) frames: usize,
-    ranges: usize,
+    pub(crate) ranges: usize,
     pub(crate) duration_ms: RangeInclusive<u32>,
     pub(crate) batch_commands: usize,
     pub(crate) batch_pixel_visits: usize,
@@ -225,6 +229,21 @@ impl Image {
 
     pub(crate) fn locked_layers(&self) -> impl Iterator<Item = &Layer> {
         self.layers.iter().filter(|layer| layer.locked)
+    }
+
+    pub(crate) fn check_range_at(&self, index: usize, range: &FrameRange) -> Result<(), EditorError> {
+        if index >= LIMITS.ranges {
+            return Err(EditorError::ResourceLimit);
+        }
+        Layer::validate_name(&range.name)?;
+        if self.ranges.iter().enumerate().any(|(other, taken)| other != index && taken.name == range.name) {
+            return Err(EditorError::InvalidInput);
+        }
+        let span = self.span(range);
+        if span.is_empty() || *span.end() == self.frames.len() {
+            return Err(EditorError::InvalidReference);
+        }
+        Ok(())
     }
 
     pub(crate) fn ranges_ending_at(&self, frame: FrameId) -> impl Iterator<Item = &FrameRange> {
@@ -330,10 +349,10 @@ impl Frame {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct FrameRange {
-    pub(crate) name: String,
-    from: FrameId,
-    to: FrameId,
+pub struct FrameRange {
+    pub name: String,
+    pub from: FrameId,
+    pub to: FrameId,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -433,6 +452,7 @@ fn check_name_size(name: &str) -> Result<(), EditorError> {
 pub(crate) enum StructureChange {
     Layer { index: usize, change: Box<LayerChange>, payload: usize },
     Frame { index: usize, change: FrameChange, payload: usize },
+    Range { index: usize, change: RangeChange, payload: usize },
     Color(u8, [u8; 4]),
     Append(Option<[u8; 4]>),
 }
@@ -460,6 +480,12 @@ pub(crate) struct RangeEnds {
     to: FrameId,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum RangeChange {
+    Value(Box<FrameRange>),
+    Presence(Option<Box<FrameRange>>),
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Added {
@@ -482,6 +508,7 @@ impl StructureChange {
             Self::Color(index, color) => std::mem::swap(color, &mut project.palette.colors[usize::from(*index)]),
             Self::Layer { index, change, .. } => return change.swap(&mut project.image, index),
             Self::Frame { index, change, .. } => return change.swap(&mut project.image, index),
+            Self::Range { index, change, .. } => change.swap(&mut project.image.ranges, *index),
         }
         None
     }
@@ -512,6 +539,18 @@ impl FrameChange {
             }
         }
         None
+    }
+}
+
+impl RangeChange {
+    fn swap(&mut self, ranges: &mut Vec<FrameRange>, index: usize) {
+        match self {
+            Self::Value(range) => std::mem::swap(range.as_mut(), &mut ranges[index]),
+            Self::Presence(stored) => match stored.take() {
+                Some(range) => ranges.insert(index, *range),
+                None => *stored = Some(Box::new(ranges.remove(index))),
+            },
+        }
     }
 }
 

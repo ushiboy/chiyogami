@@ -440,3 +440,36 @@ it('REQ-017 moves a frame and changes its time through the core, one undo each',
   editor.setDuration(first, 80);
   expect([editor.json(), editor.revision(), editor.canUndo(), editor.canRedo()]).toEqual(before);
 });
+
+it('REQ-017 adds, changes and deletes a named range by frame ID and lists it, one undo each', () => {
+  const editor = releasing(new WasmEditor('Walk', 1, 1, PALETTE));
+  const [first] = editor.frames();
+  editor.frame(first, 'addFrame');
+  const [, second] = editor.frames();
+  const listed = () => snapshot(editor).ranges;
+  expect(listed()).toEqual([]);
+  editor.setRange(undefined, '歩く', first, second);
+  editor.setRange(undefined, 'stand', first, first);
+  editor.setRange('歩く', 'walk', second, second);
+  const stand = { name: 'stand', from: first, to: first };
+  expect(listed()).toEqual([{ name: 'walk', from: second, to: second }, stand]);
+  editor.deleteRange('walk');
+  expect(listed()).toEqual([stand]);
+  editor.undo();
+  editor.undo();
+  expect(listed()).toEqual([{ name: '歩く', from: first, to: second }, stand]);
+  const before = [editor.json(), editor.revision(), editor.canUndo(), editor.canRedo()];
+  for (const [previous, name, from, to, kind, reason] of [
+    [undefined, 'stand', first, second, 'InvalidInput', 'already has the name "stand"'],
+    ['stand', ' ', first, second, 'InvalidLayerName', 'range name'],
+    ['stand', 'run', second, first, 'InvalidReference', 'starts after it ends'],
+    ['walk', 'run', first, second, 'InvalidReference', 'no range has the name "walk"'],
+    [undefined, 'run', first, 'frame-2', 'InvalidReference', ''],
+  ] as const)
+    expect(() => editor.setRange(previous, name, from, to)).toThrow(
+      expect.objectContaining({ name: kind, message: expect.stringContaining(reason) }),
+    );
+  expect(() => editor.deleteRange('walk')).toThrow(expect.objectContaining({ name: 'InvalidReference' }));
+  editor.setRange('stand', 'stand', first, first);
+  expect([editor.json(), editor.revision(), editor.canUndo(), editor.canRedo()]).toEqual(before);
+});

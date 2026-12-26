@@ -191,6 +191,10 @@ impl WasmEditor {
         Ok(serde_json::to_string(self.editor.project().layers())?)
     }
 
+    pub fn ranges(&self) -> Result<String, JsError> {
+        Ok(serde_json::to_string(self.editor.project().ranges())?)
+    }
+
     pub fn rename(&mut self, index: f64, name: &str) -> Result<(), Error> {
         self.editor.apply(Edit::Layer(integer(index)?, LayerEdit::Rename(name))).map(|_| ()).map_err(error)
     }
@@ -229,6 +233,18 @@ impl WasmEditor {
     pub fn set_duration(&mut self, id: &str, duration_ms: f64) -> Result<(), Error> {
         let change = FrameProperty::DurationMs(integer(duration_ms).unwrap_or_default());
         Operation::UpdateFrame { frame: frame_id(id)?, change }.apply(&mut self.editor).map(|_| ()).map_err(error)
+    }
+
+    /// Changes the range now named `previous_name`, or adds one without it. `from` and `to` are IDs of frames, both included.
+    #[wasm_bindgen(js_name=setRange)]
+    pub fn set_range(&mut self, previous_name: Option<String>, name: &str, from: &str, to: &str) -> Result<(), Error> {
+        let operation = Operation::SetRange { name: name.into(), from: frame_id(from)?, to: frame_id(to)?, previous_name };
+        operation.apply(&mut self.editor).map(|_| ()).map_err(error)
+    }
+
+    #[wasm_bindgen(js_name=deleteRange)]
+    pub fn delete_range(&mut self, name: &str) -> Result<(), Error> {
+        Operation::DeleteRange { name: name.into() }.apply(&mut self.editor).map(|_| ()).map_err(error)
     }
 
     pub fn begin(&mut self, frame: f64, layer: f64, tool: &str, x: f64, y: f64, color: f64) -> Result<(), Error> {

@@ -192,10 +192,38 @@ canvas {
 .frame-list {
   flex-basis: 100%;
   min-width: 0;
-  display: flex;
+  max-height: 180px;
+  display: grid;
+  grid-auto-columns: max-content;
   gap: 4px;
-  overflow-x: auto;
+  overflow: auto;
   padding: 6px;
+}
+.band {
+  contain: inline-size;
+  overflow: clip;
+  padding: 3px 0;
+  border-radius: 4px;
+  background: #bfded7;
+  font-size: 12px;
+  font-weight: 600;
+  text-align: center;
+  white-space: nowrap;
+}
+.band:nth-of-type(4n + 2) {
+  background: #f4d3ae;
+}
+.band:nth-of-type(4n + 3) {
+  background: #cbd8f5;
+}
+.band:nth-of-type(4n) {
+  background: #dfcdea;
+}
+.band span {
+  position: sticky;
+  left: 6px;
+  right: 6px;
+  padding: 0 4px;
 }
 .frames > fieldset {
   flex-direction: row;
@@ -210,12 +238,21 @@ canvas {
   gap: 6px;
   margin-left: auto;
 }
-.frames input {
+.frames > form input {
   width: 60px;
   font: inherit;
 }
+.frames select {
+  max-width: 9rem;
+  font: inherit;
+  padding: 6px;
+}
 .frame-list button {
-  flex: none;
+  position: sticky;
+  z-index: 1;
+  bottom: 0;
+  margin-top: 2px;
+  box-shadow: 0 2px 0 4px #e8e8e4;
   min-width: 58px;
   padding: 4px 1px;
   font-size: 10px;
@@ -414,6 +451,47 @@ dialog button {
 }
 dialog form {
   display: contents;
+}
+dialog.ranges {
+  box-sizing: border-box;
+  width: 490px;
+  font-size: 14px;
+}
+.range-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  max-height: 30vh;
+  overflow: auto;
+  margin-bottom: 12px;
+}
+.range-list button {
+  margin: 0;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.range-list + button {
+  width: 100%;
+  margin-bottom: 16px;
+}
+.range-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 90px 90px;
+  gap: 8px;
+}
+.range-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+.range-actions > :first-child:not(:nth-last-child(2)) {
+  margin-right: auto;
+}
+.range-actions > :last-child {
+  margin: 0;
+  background: #1d3557;
+  color: white;
 }
 dialog [role='alert'] {
   position: static;

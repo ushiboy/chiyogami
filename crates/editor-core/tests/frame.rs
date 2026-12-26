@@ -18,6 +18,42 @@ fn update(name: &str, property: &str, value: usize) -> String {
     json!({"op": "update_frame", "frame": known_ids(name), "change": {property: value}}).to_string()
 }
 
+fn set_range(name: &str, from: &str, to: &str) -> String {
+    json!({"op": "set_range", "name": name, "from": known_ids(from), "to": known_ids(to)}).to_string()
+}
+
+fn change_range(previous: &str, name: &str, from: &str, to: &str) -> String {
+    json!({"op": "set_range", "previous_name": previous, "name": name, "from": known_ids(from), "to": known_ids(to)}).to_string()
+}
+
+fn delete_range(name: &str) -> String {
+    json!({"op": "delete_range", "name": name}).to_string()
+}
+
+fn ranges(editor: &Editor) -> Vec<[String; 3]> {
+    let list = image(editor)["ranges"].take();
+    let text = |value: &Value| value.as_str().expect("a string").to_owned();
+    list.as_array().expect("ranges").iter().map(|range| ["name", "from", "to"].map(|key| text(&range[key]))).collect()
+}
+
+fn range(name: &str, from: &str, to: &str) -> [String; 3] {
+    [name.to_owned(), known_ids(from), known_ids(to)]
+}
+
+/// Fills the project name and the layer name until the file holds exactly the largest number of bytes.
+fn filled(editor: &Editor) -> Editor {
+    let mut document: Value = serde_json::from_str(&editor.project().to_json().expect("save")).expect("JSON");
+    for path in ["/name", "/images/0/layers/0/name"] {
+        let taken = Project::from_json(document.to_string()).expect("within the limit").to_json().expect("save").len();
+        let name = document.pointer_mut(path).expect("a name");
+        let length = name.as_str().expect("text").len();
+        *name = "x".repeat(300.min(length + LARGEST_JSON - taken)).into();
+    }
+    let full = Project::from_json(document.to_string()).expect("exactly at the limit");
+    assert_eq!(full.to_json().expect("save").len(), LARGEST_JSON);
+    Editor::new(full)
+}
+
 fn editor(width: u32, height: u32) -> Editor {
     Editor::new(known_project(&Project::new("Walk", width, height, &COLORS).expect("a four-color project")))
 }
@@ -327,16 +363,7 @@ fn req_017_a_time_with_more_digits_than_the_file_has_room_for_is_refused() {
         apply(&mut largest, r#"{"op":"add_frame","after":"frame-1"}"#);
     }
     apply(&mut largest, &update("frame-1", "duration_ms", 99));
-    let mut document: Value = serde_json::from_str(&largest.project().to_json().expect("save")).expect("JSON");
-    for path in ["/name", "/images/0/layers/0/name"] {
-        let taken = Project::from_json(document.to_string()).expect("within the limit").to_json().expect("save").len();
-        let name = document.pointer_mut(path).expect("a name");
-        let length = name.as_str().expect("text").len();
-        *name = "x".repeat(300.min(length + LARGEST_JSON - taken)).into();
-    }
-    let full = Project::from_json(document.to_string()).expect("exactly at the limit");
-    assert_eq!(full.to_json().expect("save").len(), LARGEST_JSON);
-    let mut editor = Editor::new(full);
+    let mut editor = filled(&largest);
     for duration_ms in [98, 97] {
         apply(&mut editor, &update("frame-1", "duration_ms", duration_ms));
     }
@@ -401,4 +428,134 @@ fn req_017_a_move_keeps_the_frames_of_every_range_or_names_the_ranges_in_the_way
         }
     }
     assert!(moved > 100 && refused > 100, "{moved} moves and {refused} refusals");
+}
+
+#[test]
+fn req_017_a_range_is_added_changed_and_deleted_in_one_undo_step_each() {
+    let mut editor = editor(1, 1);
+    apply(&mut editor, SECOND);
+    let mut states = vec![editor.project().clone()];
+    for (operation, expected) in [
+        (set_range("walk", "frame-1", "frame-2"), vec![range("walk", "frame-1", "frame-2")]),
+        (set_range("stand", "frame-2", "frame-2"), vec![range("walk", "frame-1", "frame-2"), range("stand", "frame-2", "frame-2")]),
+        (change_range("walk", "歩き", "frame-1", "frame-1"), vec![range("歩き", "frame-1", "frame-1"), range("stand", "frame-2", "frame-2")]),
+        (change_range("stand", "stand", "frame-1", "frame-2"), vec![range("歩き", "frame-1", "frame-1"), range("stand", "frame-1", "frame-2")]),
+        (delete_range("歩き"), vec![range("stand", "frame-1", "frame-2")]),
+        (set_range("歩き", "frame-2", "frame-2"), vec![range("stand", "frame-1", "frame-2"), range("歩き", "frame-2", "frame-2")]),
+    ] {
+        assert_eq!(apply(&mut editor, &operation).added, None, "{operation}");
+        assert_eq!(ranges(&editor), expected, "{operation}");
+        assert_eq!(Project::from_json(editor.project().to_json().expect("save")).as_ref(), Ok(editor.project()), "it opens again");
+        states.push(editor.project().clone());
+    }
+    for state in states.iter().rev().skip(1) {
+        editor.undo().expect("one undo");
+        assert_eq!(editor.project(), state);
+    }
+    for state in &states[1..] {
+        editor.redo().expect("one redo");
+        assert_eq!(editor.project(), state);
+    }
+}
+
+#[test]
+fn req_017_setting_a_range_to_the_same_values_is_no_change_and_keeps_the_redo() {
+    let mut editor = editor(1, 1);
+    apply(&mut editor, SECOND);
+    apply(&mut editor, &set_range("walk", "frame-1", "frame-2"));
+    leave_an_undo_and_a_redo(&mut editor);
+    let before = (editor.project().clone(), editor.change_set());
+    apply(&mut editor, &change_range("walk", "walk", "frame-1", "frame-2"));
+    assert_eq!((editor.project(), editor.change_set()), (&before.0, before.1));
+}
+
+#[test]
+fn req_017_a_refused_range_says_what_to_fix_and_changes_nothing() {
+    let mut editor = editor(1, 1);
+    apply(&mut editor, SECOND);
+    apply(&mut editor, &set_range("walk", "frame-1", "frame-2"));
+    apply(&mut editor, &set_range("stand", "frame-1", "frame-1"));
+    leave_an_undo_and_a_redo(&mut editor);
+    let long = "x".repeat(301);
+    for (name, from, to, error, reasons) in [
+        ("walk", "frame-2", "frame-2", EditorError::InvalidInput, ["already has the name \"walk\"", "change that range"]),
+        (" \u{3000}", "frame-1", "frame-2", EditorError::InvalidLayerName, ["range name", "non-whitespace"]),
+        (&long, "frame-1", "frame-2", EditorError::NameTooLong, ["too long", "300"]),
+        ("run", "frame-2", "frame-1", EditorError::InvalidReference, ["starts after it ends", "swap"]),
+        ("run", "layer-9", "frame-2", EditorError::InvalidReference, ["no frame has the ID", "\"layer-9\""]),
+        ("run", "frame-1", "layer-9", EditorError::InvalidReference, ["no frame has the ID", "\"layer-9\""]),
+    ] {
+        assert_refused(&mut editor, &set_range(name, from, to), error, &reasons);
+        assert_refused(&mut editor, &change_range("stand", name, from, to), error, &reasons);
+    }
+    for operation in [delete_range("run"), change_range("run", "jump", "frame-1", "frame-2")] {
+        assert_refused(&mut editor, &operation, EditorError::InvalidReference, &["no range has the name \"run\"", "get_project"]);
+    }
+}
+
+#[test]
+fn req_017_a_65th_range_is_refused_while_the_64_can_still_be_changed() {
+    let mut editor = editor(1, 1);
+    for number in 1..=64 {
+        apply(&mut editor, &set_range(&format!("range {number}"), "frame-1", "frame-1"));
+    }
+    leave_an_undo_and_a_redo(&mut editor);
+    assert_refused(&mut editor, &set_range("one more", "frame-1", "frame-1"), EditorError::ResourceLimit, &["64 named ranges", "delete"]);
+    apply(&mut editor, &change_range("range 64", "last", "frame-1", "frame-1"));
+    assert_eq!(ranges(&editor)[63], range("last", "frame-1", "frame-1"));
+}
+
+#[test]
+fn req_017_a_range_the_file_has_no_room_for_is_refused() {
+    let mut largest = editor(1023, 911);
+    for _ in 1..9 {
+        apply(&mut largest, r#"{"op":"add_frame","after":"frame-1"}"#);
+    }
+    apply(&mut largest, &set_range("walk", "frame-1", "frame-1"));
+    let mut editor = filled(&largest);
+    for name in ["walx", "waly"] {
+        apply(&mut editor, &change_range(if name == "walx" { "walk" } else { "walx" }, name, "frame-1", "frame-1"));
+    }
+    editor.undo().expect("leave a redo");
+    for operation in [change_range("walx", "walks", "frame-1", "frame-1"), set_range("run", "frame-1", "frame-1")] {
+        assert_refused(&mut editor, &operation, EditorError::ResourceLimit, &["16 MiB"]);
+    }
+}
+
+#[test]
+fn req_017_changing_or_deleting_a_range_frees_the_frame_it_ended_at() {
+    let mut editor = editor(1, 1);
+    apply(&mut editor, SECOND);
+    apply(&mut editor, &set_range("walk", "frame-1", "frame-2"));
+    for fix in [change_range("walk", "walk", "frame-2", "frame-2"), delete_range("walk")] {
+        assert_eq!(answer(&mut editor, DELETE_FIRST).expect_err("an end").error, EditorError::InvalidReference);
+        apply(&mut editor, &fix);
+        apply(&mut editor, DELETE_FIRST);
+        for _ in 0..2 {
+            editor.undo().expect("undo");
+        }
+    }
+}
+
+#[test]
+fn req_017_a_range_can_be_set_exactly_when_a_file_with_it_can_be_opened() {
+    let mut base = editor(1, 1);
+    apply(&mut base, SECOND);
+    apply(&mut base, &json!({"op": "add_frame", "after": known_ids("frame-2"), "id": known_ids("layer-9")}).to_string());
+    apply(&mut base, &set_range("walk", "frame-1", "frame-2"));
+    let ends = ["frame-1", "frame-2", "layer-9", "layer-1"];
+    let long = "x".repeat(301);
+    let mut accepted = 0;
+    for name in ["walk", "Walk", "", "\t\u{3000}", "歩く", &long, &long[1..]] {
+        for (from, to) in ends.iter().flat_map(|from| ends.iter().map(move |to| (from, to))) {
+            let mut editor = Editor::new(base.project().clone());
+            let edited = answer(&mut editor, &set_range(name, from, to)).map(|_| editor.project().clone()).map_err(|_| ());
+            let mut document: Value = serde_json::from_str(&base.project().to_json().expect("save")).expect("JSON");
+            let added = json!({"name": name, "from": known_ids(from), "to": known_ids(to)});
+            document["images"][0]["ranges"].as_array_mut().expect("ranges").push(added);
+            accepted += usize::from(edited.is_ok());
+            assert_eq!(edited, Project::from_json(document.to_string()).map_err(|_| ()), "{name:?} from {from} to {to}");
+        }
+    }
+    assert_eq!(accepted, 18, "three usable names with the six ordered pairs of known frames");
 }

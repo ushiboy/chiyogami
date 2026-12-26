@@ -37,6 +37,8 @@ fn example(tool: &str, project: &Value) -> Value {
         "add_frame" => json!({"after": frame, "duplicate": true}),
         "delete_frame" => json!({"frame": frame}),
         "update_frame" => json!({"frame": frame, "change": {"position": 1}}),
+        "set_range" => json!({"previous_name": "walk", "name": "run", "from": frame, "to": frame}),
+        "delete_range" => json!({"name": "walk"}),
         "add_layer" => json!({"above": layer}),
         "delete_layer" => json!({"layer": layer}),
         "update_layer" => json!({"layer": layer, "change": {"name": "Sky"}}),
@@ -58,7 +60,8 @@ async fn project_with_undo_and_redo(client: &Client) -> (Value, Value) {
     let created = success(client, "create_project", &create).await;
     let layer = bottom(&created);
     edit(client, "add_layer", example("add_layer", &created)).await;
-    edit(client, "add_frame", example("add_frame", &created)).await;
+    let added = edit(client, "add_frame", example("add_frame", &created)).await;
+    edit(client, "set_range", json!({"name": "walk", "from": added["frame_id"], "to": added["frame_id"]})).await;
     edit(client, "draw_line", json!({"frame": created["frames"][0]["id"], "layer": layer, "from": [0, 0], "to": [0, 0], "color": 1})).await;
     edit(client, "draw_line", json!({"frame": created["frames"][0]["id"], "layer": layer, "from": [1, 1], "to": [1, 1], "color": 1})).await;
     edit(client, "undo", json!({})).await;
@@ -161,7 +164,7 @@ async fn req_028_every_changing_tool_refuses_revisions_that_are_not_the_current_
     let folder = tempfile::tempdir().expect("a temporary directory");
     let client = connect(&["--dir", folder.path().to_str().expect("UTF-8")]).await;
     let changes: Vec<_> = tools(&client).await.into_iter().filter(is_change).collect();
-    assert_eq!(changes.len(), 16, "thirteen edits, undo, redo and save");
+    assert_eq!(changes.len(), 18, "fifteen edits, undo, redo and save");
     for tool in changes {
         let name = tool.name.as_ref();
         let other_session = project_with_undo_and_redo(&client).await.0["revision"].clone();
@@ -169,9 +172,9 @@ async fn req_028_every_changing_tool_refuses_revisions_that_are_not_the_current_
         let current = &before.0["revision"];
         let number = |revision: &Value| revision.as_str().and_then(|text| text.split_once('-')).expect("session-number").1.to_owned();
         assert_eq!(number(&other_session), number(current), "both sessions are at the same number");
-        let earlier = json!(current.as_str().expect("a revision").replace("-5", "-4"));
+        let earlier = json!(current.as_str().expect("a revision").replace("-6", "-5"));
         assert_ne!(&earlier, current, "an earlier revision");
-        for stale in [&earlier, &other_session, &json!("5"), &json!("")] {
+        for stale in [&earlier, &other_session, &json!("6"), &json!("")] {
             let error = failure(&client, name, &at_revision(example(name, &before.0), stale)).await;
             assert_eq!((&error["error"], &error["revision"]), (&json!("RevisionConflict"), current), "{name} at {stale}");
             assert_eq!(state(&client).await, before, "{name} at {stale} changes nothing");
@@ -203,7 +206,7 @@ async fn req_028_editing_while_a_page_is_connected_is_refused_and_continues_afte
 
     let tools = tools(&client).await;
     let refused: Vec<_> = tools.iter().filter(|tool| !is_read_only(tool) && tool.name != "connect_browser").collect();
-    assert_eq!(refused.len(), 18, "thirteen edits, undo, redo, save, create and open");
+    assert_eq!(refused.len(), 20, "fifteen edits, undo, redo, save, create and open");
     for tool in refused {
         let mut possible = example(&tool.name, &before.0);
         possible[if is_change(tool) { "expected_revision" } else { "discard_changes" }] =
@@ -293,7 +296,7 @@ async fn req_028_of_two_edits_sent_with_one_revision_only_one_is_made() {
 async fn req_012_every_project_tool_says_when_no_project_is_open() {
     let client = connect(&[]).await;
     let tools: Vec<_> = tools(&client).await.into_iter().filter(|tool| !WITHOUT_PROJECT.contains(&tool.name.as_ref())).collect();
-    assert_eq!(tools.len(), 19, "three reads, thirteen edits, undo, redo and save");
+    assert_eq!(tools.len(), 21, "three reads, fifteen edits, undo, redo and save");
     for tool in &tools {
         let id = json!("5b0f7a52-3c1e-4f0a-9a57-0c5d1f0e6b11");
         let mut arguments = example(&tool.name, &json!({"layers": [{"id": id}], "frames": [{"id": id}]}));
@@ -383,6 +386,25 @@ async fn req_012_a_refused_edit_gives_the_core_reason_and_the_current_revision()
 }
 
 #[tokio::test]
+async fn req_017_a_range_is_set_by_frame_id_read_back_and_named_when_it_is_in_the_way() {
+    let client = connect(&[]).await;
+    let created = success(&client, "create_project", &new_project()).await;
+    let first = &created["frames"][0]["id"];
+    let second = edit(&client, "add_frame", json!({"after": first})).await["frame_id"].clone();
+    let ranges = async || success(&client, "get_project", &json!({})).await["ranges"].clone();
+    edit(&client, "set_range", json!({"name": "walk", "from": first, "to": second})).await;
+    assert_eq!(ranges().await, json!([{"name": "walk", "from": first, "to": second}]));
+    let current = success(&client, "get_project", &json!({})).await["revision"].clone();
+    let refused = failure(&client, "delete_frame", &at_revision(json!({"frame": first}), &current)).await;
+    assert!(refused["message"].as_str().is_some_and(|message| message.contains("\"walk\"")), "{refused}");
+    edit(&client, "set_range", json!({"previous_name": "walk", "name": "stand", "from": second, "to": second})).await;
+    assert_eq!(ranges().await, json!([{"name": "stand", "from": second, "to": second}]));
+    edit(&client, "delete_frame", json!({"frame": first})).await;
+    edit(&client, "delete_range", json!({"name": "stand"})).await;
+    assert_eq!(ranges().await, json!([]));
+}
+
+#[tokio::test]
 async fn req_012_only_an_unknown_tool_is_a_protocol_error() {
     let client = connect(&[]).await;
     let error = within(client.call_tool(CallToolRequestParams::new("paint"))).await.expect_err("no such tool");
@@ -428,6 +450,8 @@ async fn req_012_the_tool_list_states_what_each_tool_changes_and_stays_small() {
         "add_frame",
         "delete_frame",
         "update_frame",
+        "set_range",
+        "delete_range",
         "add_layer",
         "delete_layer",
         "update_layer",
@@ -449,7 +473,11 @@ async fn req_012_the_tool_list_states_what_each_tool_changes_and_stays_small() {
         assert_eq!(tool.input_schema.get("additionalProperties"), Some(&json!(false)), "{} refuses unknown arguments", tool.name);
         for (argument, schema) in tool.input_schema.get("properties").and_then(Value::as_object).into_iter().flatten() {
             assert!(schema["description"].as_str().is_some_and(|text| !text.is_empty()), "{} explains {argument}", tool.name);
-            let is_id = ["frame", "layer", "above", "after", "id"].contains(&argument.as_str());
+            let is_id = match argument.as_str() {
+                "frame" | "layer" | "above" | "after" | "id" => true,
+                "from" | "to" => tool.name == "set_range",
+                _ => false,
+            };
             assert_eq!(schema.get("format") == Some(&json!("uuid")), is_id, "{} announces a UUID for an ID, {argument}", tool.name);
         }
         let revision_type = tool.input_schema["properties"].get("expected_revision").map(|schema| &schema["type"]);
@@ -474,6 +502,7 @@ async fn req_027_the_limits_in_the_descriptions_are_the_ones_that_are_kept() {
     let area = |width: u32, height: u32| json!({"layer": bottom(&created), "x": 0, "y": 0, "width": width, "height": height});
     let block = |width: usize, height: usize| json!({"layer": bottom(&created), "x": 0, "y": 0, "rows": vec!["01".repeat(width); height]});
     let rename = |bytes: usize| json!({"layer": bottom(&created), "change": {"name": "a".repeat(bytes)}});
+    let range = |bytes: usize| json!({"name": "a".repeat(bytes), "from": created["frames"][0]["id"], "to": created["frames"][0]["id"]});
     let color = json!({"rgba": "#FFFFFFFF"});
     let duration = |duration_ms: u32| json!({"frame": created["frames"][0]["id"], "change": {"duration_ms": duration_ms}});
     for (tool, limit, within_limit, over_limit) in [
@@ -484,6 +513,7 @@ async fn req_027_the_limits_in_the_descriptions_are_the_ones_that_are_kept() {
         ("add_color", "up to 256 colors", color.clone(), color),
         ("update_frame", "1 to 60000", duration(60_000), duration(60_001)),
         ("update_frame", "1 to 60000", duration(1), duration(0)),
+        ("set_range", "up to 300 bytes", range(300), range(301)),
         ("create_project", "up to 300 bytes", create("name", "a".repeat(300).into()), create("name", "a".repeat(301).into())),
         ("create_project", "1 to 256 colors", create("palette", colors(256)), create("palette", colors(257))),
         ("create_project", "Width of the image in pixels, 1 to 1024", create("width", 1024.into()), create("width", 1025.into())),

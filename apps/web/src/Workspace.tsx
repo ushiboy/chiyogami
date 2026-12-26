@@ -9,6 +9,7 @@ import {
 } from 'react';
 import { flushSync } from 'react-dom';
 
+import { bandRows, rangeBands } from './editor/bands';
 import { paint, snapshot, type WasmEditor } from './editor/core';
 import {
   imageCoordinate,
@@ -20,6 +21,7 @@ import {
   zoomAt,
 } from './editor/viewport';
 import { messageOf } from './messageOf';
+import { RangesDialog } from './RangesDialog';
 
 const TOOLS = [
   ['pencil', 'Pencil', 'N'],
@@ -75,7 +77,12 @@ export function Workspace({ onRevision, editor, prepare, onError }: Props) {
   const [layer, setLayer] = useState(0);
   const canUndo = !!area?.floating || isDrawing || state.canUndo;
   const canRedo = !area?.floating && state.canRedo;
-  const { layers, colors, frames, durationsMs } = state;
+  const { layers, colors, frames, durationsMs, ranges } = state;
+  const bands = rangeBands(ranges, frames);
+  const rows = bandRows(bands);
+  const frameRow = Math.max(0, ...rows) + 1;
+  const [rangeName, setRangeName] = useState('');
+  const chosenRange = bands.some(({ name }) => name === rangeName) ? rangeName : '';
   const [frameId, setFrameId] = useState(frames[0]);
   const frame = frames.indexOf(frameId);
   const [color, setColor] = useState(colors.length > 1 ? 1 : 0);
@@ -207,6 +214,20 @@ export function Workspace({ onRevision, editor, prepare, onError }: Props) {
       setArea(undefined);
       setFrameId(frames[position]);
     });
+  }
+  function chooseRange(name: string) {
+    setRangeName(name);
+    const list = frameList.current;
+    if (!list) return;
+    const first = bands.find((band) => band.name === name)?.first ?? 0;
+    const [origin, start] = [0, first].map((index) => list.children[index].getBoundingClientRect().left);
+    list.scrollLeft = start - origin;
+  }
+  function rangeChanged(previousName: string | undefined, name: string) {
+    if (previousName === rangeName) setRangeName(name);
+    setState(snapshot(editor));
+    editor.takeDirty();
+    onError('');
   }
   function zoom(step: number, x?: number, y?: number) {
     if (active.current || !viewport.current || !canvas.current) return;
@@ -753,6 +774,28 @@ export function Workspace({ onRevision, editor, prepare, onError }: Props) {
             >
               ▶
             </button>
+            <select
+              aria-label="Range"
+              disabled={isDrawing}
+              value={chosenRange}
+              onChange={(event) => chooseRange(event.target.value)}
+            >
+              <option value="">All frames</option>
+              {bands.map(({ name }) => (
+                <option key={name} value={name}>
+                  {name}
+                </option>
+              ))}
+            </select>
+            <RangesDialog
+              bands={bands}
+              chosen={chosenRange}
+              disabled={isDrawing}
+              editor={editor}
+              frames={frames}
+              onChange={rangeChanged}
+              onOpen={prepareAction}
+            />
             <form
               noValidate
               onSubmit={(event) => {
@@ -770,6 +813,7 @@ export function Workspace({ onRevision, editor, prepare, onError }: Props) {
               {frames.map((id, index) => (
                 <button
                   key={id}
+                  style={{ gridRow: frameRow }}
                   aria-pressed={id === frameId}
                   aria-label={`Frame ${index + 1}`}
                   title={`${durationsMs[index]} ms`}
@@ -779,6 +823,16 @@ export function Workspace({ onRevision, editor, prepare, onError }: Props) {
                   <canvas aria-hidden="true" data-frame={id} width={0} height={0} />
                   {`${index + 1} · ${durationsMs[index]} ms`}
                 </button>
+              ))}
+              {bands.map(({ name, first, last, label }, index) => (
+                <div
+                  key={name}
+                  className="band"
+                  title={label}
+                  style={{ gridRow: rows[index], gridColumn: `${first + 1} / ${last + 2}` }}
+                >
+                  <span>{label}</span>
+                </div>
               ))}
             </div>
           </>

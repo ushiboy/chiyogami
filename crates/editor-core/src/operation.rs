@@ -7,7 +7,7 @@ use serde::{
 use serde_json::{Map, Value, value::RawValue};
 
 use crate::{
-    CelPosition, ChangeSet, Command, Edit, Editor, EditorError, FrameEdit, FrameId, LayerEdit, LayerId, Project, Rect, Region, Transform,
+    CelPosition, ChangeSet, Command, Edit, Editor, EditorError, FrameEdit, FrameId, LayerEdit, LayerId, Project, RangeEdit, Rect, Region, Transform,
     command::remaining_visits,
     model::{
         FrameRange, LIMITS,
@@ -112,6 +112,22 @@ pub enum Operation {
         #[serde(deserialize_with = "one_property")]
         change: FrameProperty,
     },
+    /// Name a run of frames, such as one walking direction, to be played as a loop; or with previous_name change the name and both ends of an existing range at once. Ranges may overlap.
+    SetRange {
+        /// Name not used by any other range, up to 300 bytes
+        name: String,
+        /// ID of the first frame of the range
+        from: FrameId,
+        /// ID of the last frame, which is included; the same as from for a range of one frame
+        to: FrameId,
+        /// Present name of the range to change; adds a new range if omitted
+        previous_name: Option<String>,
+    },
+    /// Delete a named range. Its frames stay.
+    DeleteRange {
+        /// Name of the range
+        name: String,
+    },
     /// Add an empty, visible layer directly above another one.
     AddLayer {
         /// ID of the layer below the new one
@@ -153,7 +169,7 @@ impl Operation {
 
     fn apply_with_visits(self, editor: &mut Editor) -> Result<(ChangeSet, usize), Rejection> {
         let project = editor.project();
-        let (commands, mut block, property): (Vec<_>, _, _);
+        let (commands, mut block, property, range_name): (Vec<_>, _, _, String);
         let edit = match self {
             Self::SetPixels { frame, layer, x, y, rows } => {
                 let cel = project.cel_position(frame, layer)?;
@@ -198,6 +214,12 @@ impl Operation {
                 };
                 Edit::Frame(project.frame_position(Some(frame))?, edit)
             }
+            Self::SetRange { name, from, to, previous_name } => {
+                let index = previous_name.map_or(Ok(project.image.ranges.len()), |previous| project.range_position(&previous))?;
+                range_name = name;
+                Edit::Range(index, RangeEdit::Set { name: &range_name, from, to })
+            }
+            Self::DeleteRange { name } => Edit::Range(project.range_position(&name)?, RangeEdit::Delete),
             Self::AddLayer { above, id } => Edit::Layer(project.layer_position(above)?, LayerEdit::AddAbove(id)),
             Self::DeleteLayer { layer } => Edit::Layer(project.layer_position(layer)?, LayerEdit::Delete),
             Self::UpdateLayer { layer, change } => {
@@ -239,6 +261,12 @@ impl Project {
 
     pub(crate) fn cel_position(&self, frame: Option<FrameId>, layer: LayerId) -> Result<CelPosition, Rejection> {
         Ok(CelPosition { frame: self.frame_position(frame)?, layer: self.layer_position(layer)? })
+    }
+
+    fn range_position(&self, name: &str) -> Result<usize, Rejection> {
+        self.image.ranges.iter().position(|range| range.name == name).ok_or_else(|| {
+            Rejection::new(EditorError::InvalidReference, format!("no range has the name \"{name}\"; use a range name from get_project or validate"))
+        })
     }
 
     fn layer_position(&self, id: LayerId) -> Result<usize, Rejection> {
@@ -365,11 +393,25 @@ fn reason(edit: Edit<'_>, error: EditorError, project: &Project) -> String {
         (Edit::Frame(_, FrameEdit::Duration(_)), EditorError::InvalidInput) => {
             format!("the duration must be a whole number of milliseconds from {} to {}", LIMITS.duration_ms.start(), LIMITS.duration_ms.end())
         }
-        (Edit::Frame(_, FrameEdit::Duration(_)), EditorError::ResourceLimit) => {
-            format!("with a longer number the project would exceed the {} MiB limit of its file", LIMITS.json_bytes >> 20)
+        (Edit::Frame(_, FrameEdit::Duration(_)), EditorError::ResourceLimit) => over_file_size("a longer number"),
+        (Edit::Range(_, RangeEdit::Set { name, .. }), EditorError::InvalidInput) => {
+            format!("a range already has the name \"{name}\"; use another name, or change that range")
+        }
+        (Edit::Range(..), EditorError::InvalidLayerName) => "a range name needs non-whitespace text".into(),
+        (Edit::Range(index, _), EditorError::ResourceLimit) if index == LIMITS.ranges => {
+            format!("an image holds at most {index} named ranges; delete one first")
+        }
+        (Edit::Range(..), EditorError::ResourceLimit) => over_file_size("this range"),
+        (Edit::Range(_, RangeEdit::Set { from, to, .. }), EditorError::InvalidReference) => {
+            let unknown = [from, to].into_iter().find_map(|end| project.frame_position(Some(end)).err());
+            unknown.map_or_else(|| "the range starts after it ends; swap its two ends".into(), |rejection| rejection.message)
         }
         _ => error.to_string(),
     }
+}
+
+fn over_file_size(addition: &str) -> String {
+    format!("with {addition} the project would exceed the {} MiB limit of its file", LIMITS.json_bytes >> 20)
 }
 
 fn held_by<'a>(ranges: impl Iterator<Item = &'a FrameRange>) -> String {

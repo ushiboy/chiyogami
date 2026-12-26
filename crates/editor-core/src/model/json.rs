@@ -46,11 +46,7 @@ impl Project {
         let mut image = document.image.into_owned();
         let palette = document.palette.into_owned();
         super::validate_project(&document.name, &palette.colors)?;
-        if image.layers.len() > LIMITS.layers
-            || image.frames.len() > LIMITS.frames
-            || image.ranges.len() > LIMITS.ranges
-            || image.frames.iter().any(|frame| frame.cels.len() > LIMITS.layers)
-        {
+        if image.layers.len() > LIMITS.layers || image.frames.len() > LIMITS.frames || image.frames.iter().any(|frame| frame.cels.len() > LIMITS.layers) {
             return Err(EditorError::ResourceLimit);
         }
         if image.layers.is_empty()
@@ -58,7 +54,6 @@ impl Project {
             || image.frames.iter().any(|frame| frame.cels.len() != image.layers.len())
             || has_repeats(image.layers.iter().map(|layer| layer.id))
             || has_repeats(image.frames.iter().map(|frame| frame.id))
-            || has_repeats(image.ranges.iter().map(|range| &range.name))
         {
             return Err(EditorError::InvalidJson);
         }
@@ -68,14 +63,13 @@ impl Project {
         if image.frames.iter().any(|frame| !LIMITS.duration_ms.contains(&frame.duration_ms)) {
             return Err(EditorError::InvalidInput);
         }
-        for name in image.layers.iter().map(|layer| &layer.name).chain(image.ranges.iter().map(|range| &range.name)) {
-            super::Layer::validate_name(name).map_err(|error| if error == EditorError::InvalidLayerName { EditorError::InvalidJson } else { error })?;
-        }
-        let position = |id| image.frames.iter().position(|frame| frame.id == id).ok_or(EditorError::InvalidReference);
-        for range in &image.ranges {
-            if position(range.from)? > position(range.to)? {
-                return Err(EditorError::InvalidReference);
-            }
+        let layers = image.layers.iter().map(|layer| super::Layer::validate_name(&layer.name));
+        let ranges = image.ranges.iter().enumerate().map(|(index, range)| image.check_range_at(index, range));
+        for checked in layers.chain(ranges) {
+            checked.map_err(|error| match error {
+                EditorError::InvalidLayerName | EditorError::InvalidInput => EditorError::InvalidJson,
+                _ => error,
+            })?;
         }
         for (i, layer) in image.layers.iter().enumerate() {
             for frame in &mut image.frames {
