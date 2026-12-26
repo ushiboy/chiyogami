@@ -62,7 +62,7 @@ impl History {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Direction {
+pub enum Direction {
     Undo,
     Redo,
 }

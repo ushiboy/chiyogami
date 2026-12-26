@@ -281,16 +281,32 @@ impl Editor {
     }
 
     pub fn undo(&mut self) -> Result<ChangeSet, EditorError> {
-        if self.preview.is_some() {
-            self.cancel();
-            return Ok(self.change_set());
-        }
-        self.step(Direction::Undo)
+        self.step(Direction::Undo).map(|(change, _)| change)
     }
 
     pub fn redo(&mut self) -> Result<ChangeSet, EditorError> {
+        self.step(Direction::Redo).map(|(change, _)| change)
+    }
+
+    /// Undoes or redoes one edit, or cancels the preview when undoing during one. Also returns the position of the frame whose pixels
+    /// changed: `None` for an edit to the layers or the palette, which all frames share, and for a cancelled preview.
+    pub fn step(&mut self, direction: Direction) -> Result<(ChangeSet, Option<usize>), EditorError> {
+        if direction == Direction::Undo && self.preview.is_some() {
+            self.cancel();
+            return Ok((self.change_set(), None));
+        }
         self.require_idle()?;
-        self.step(Direction::Redo)
+        let (dirty, frame) = match self.history.step(direction)? {
+            Record::Structure(change) => {
+                change.swap(&mut self.project);
+                (Some(self.project.rect()), None)
+            }
+            Record::Pixels(index, changes) => {
+                self.project.replay(*index, changes, direction);
+                (bounds(self.project.width(), changes.iter().map(|c| c.position)), Some(index.frame))
+            }
+        };
+        Ok((self.advance_revision(dirty), frame))
     }
 
     fn invalidate(&mut self, area: Option<Rect>) {
@@ -404,20 +420,6 @@ impl Editor {
         }
         self.history.record(Record::Structure(change));
         Ok(ChangeSet { added, ..self.advance_revision(Some(self.project.rect())) })
-    }
-
-    fn step(&mut self, direction: Direction) -> Result<ChangeSet, EditorError> {
-        let dirty = match self.history.step(direction)? {
-            Record::Structure(change) => {
-                change.swap(&mut self.project);
-                Some(self.project.rect())
-            }
-            Record::Pixels(index, changes) => {
-                self.project.replay(*index, changes, direction);
-                bounds(self.project.width(), changes.iter().map(|c| c.position))
-            }
-        };
-        Ok(self.advance_revision(dirty))
     }
 
     fn advance_revision(&mut self, dirty: Option<Rect>) -> ChangeSet {

@@ -207,7 +207,7 @@ impl Project {
     pub fn frame_position(&self, frame: Option<FrameId>) -> Result<usize, Rejection> {
         match frame {
             Some(id) => self.frame_ids().position(|other| other == id).ok_or_else(|| {
-                Rejection::new(EditorError::InvalidReference, format!("no frame has the ID \"{}\"; use a frame ID from get_project or validate", id.0))
+                Rejection::new(EditorError::InvalidReference, format!("no frame has the ID \"{id}\"; use a frame ID from get_project or validate"))
             }),
             None if self.frame_ids().len() == 1 => Ok(0),
             None => Err(Rejection::new(EditorError::InvalidInput, "specify a frame ID from get_project or validate")),

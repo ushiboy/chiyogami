@@ -51,7 +51,7 @@ describe('editorTools', () => {
 
   beforeEach(() => {
     const editor = new WasmEditor('Test', 2, 1, PALETTE);
-    editor.begin(0, 'pencil', 1, 0, 1);
+    editor.begin(0, 0, 'pencil', 1, 0, 1);
     editor.commit();
     open = editor;
     return () => editor.free();

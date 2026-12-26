@@ -37,12 +37,20 @@ export function snapshot(editor: WasmEditor) {
   )
     throw new Error('Invalid layer data');
   const colors = editor.colors().toHex().match(/.{8}/g) ?? [];
-  return { colors, revision: editor.revision(), canUndo: editor.canUndo(), canRedo: editor.canRedo(), layers };
+  return {
+    colors,
+    frames: editor.frames(),
+    revision: editor.revision(),
+    canUndo: editor.canUndo(),
+    canRedo: editor.canRedo(),
+    layers,
+  };
 }
 
 export function paint(
   canvas: HTMLCanvasElement | null,
   editor: WasmEditor,
+  frame: number,
   x: number,
   y: number,
   width: number,
@@ -50,7 +58,7 @@ export function paint(
 ) {
   const context = canvas?.getContext('2d');
   if (!context) throw new Error('Canvas rendering is unavailable');
-  const pixels = editor.rgba(x, y, width, height);
+  const pixels = editor.rgba(frame, x, y, width, height);
   const data =
     pixels.buffer instanceof ArrayBuffer
       ? new Uint8ClampedArray(pixels.buffer, pixels.byteOffset, pixels.length)

@@ -2,6 +2,7 @@ import { Fragment, useRef, useState, useLayoutEffect, type RefObject, type FormE
 
 import { paint, WasmEditor } from './editor/core';
 import { messageOf } from './messageOf';
+import type { Prepare } from './Workspace';
 
 const COLORS = [
   '00000000',
@@ -26,7 +27,7 @@ type Preview = { editor: WasmEditor; change: string; removed: string | undefined
 interface Props {
   replace: (next: WasmEditor) => void;
   editor: WasmEditor;
-  prepare: RefObject<((action: () => void) => void) | null>;
+  prepare: RefObject<Prepare | null>;
   onError: (message: string) => void;
 }
 export function Files({ editor, prepare, onError, replace }: Props) {
@@ -123,15 +124,11 @@ export function Files({ editor, prepare, onError, replace }: Props) {
     }
   }
   function download(format: 'json' | 'png') {
-    prepare.current?.(() => {
-      try {
-        const bytes = editor[format]();
-        const blob = new Blob([new Uint8Array(bytes)], { type: format === 'json' ? 'application/json' : 'image/png' });
-        downloadBlob(blob, fileStem(name) + (format === 'json' ? '.chiyogami.json' : '.png'));
-        onError('');
-      } catch (error) {
-        onError(messageOf(error));
-      }
+    prepare.current?.((frame) => {
+      const bytes = format === 'json' ? editor.json() : editor.png(frame);
+      const blob = new Blob([new Uint8Array(bytes)], { type: format === 'json' ? 'application/json' : 'image/png' });
+      downloadBlob(blob, fileStem(name) + (format === 'json' ? '.chiyogami.json' : '.png'));
+      onError('');
     });
   }
   function start(button: HTMLButtonElement, action: () => void) {
@@ -240,7 +237,7 @@ function PngPreview({ editor, change, removed }: Preview) {
   const scale = Math.min(320 / width, 160 / height);
   const canvas = useRef<HTMLCanvasElement>(null);
   useLayoutEffect(() => {
-    paint(canvas.current, editor, 0, 0, width, height);
+    paint(canvas.current, editor, 0, 0, 0, width, height);
   }, [editor, width, height]);
   return (
     <>

@@ -44,10 +44,12 @@ type Area = { x: number; y: number; width: number; height: number; floating?: tr
 
 type LayerAction = 'add' | 'delete' | 'up' | 'down' | 'visibility' | 'lock';
 
+export type Prepare = (action: (frame: number) => void) => void;
+
 interface Props {
   onRevision: (revision: bigint) => void;
   editor: WasmEditor;
-  prepare: Ref<(action: () => void) => void>;
+  prepare: Ref<Prepare>;
   onError: (message: string) => void;
 }
 export function Workspace({ onRevision, editor, prepare, onError }: Props) {
@@ -61,7 +63,9 @@ export function Workspace({ onRevision, editor, prepare, onError }: Props) {
   const [layer, setLayer] = useState(0);
   const canUndo = !!area?.floating || isDrawing || state.canUndo;
   const canRedo = !area?.floating && state.canRedo;
-  const { layers, colors } = state;
+  const { layers, colors, frames } = state;
+  const [frameId, setFrameId] = useState(frames[0]);
+  const frame = frames.indexOf(frameId);
   const [color, setColor] = useState(colors.length > 1 ? 1 : 0);
   const rgb = useRef<HTMLInputElement>(null);
   const alpha = useRef<HTMLInputElement>(null);
@@ -75,6 +79,33 @@ export function Workspace({ onRevision, editor, prepare, onError }: Props) {
   const selected = layers[layer];
   const palette = useRef<HTMLDivElement>(null);
   const layerList = useRef<HTMLDivElement>(null);
+  const frameList = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => reveal(frameList.current, frame), [frame]);
+  useLayoutEffect(() => {
+    const list = frameList.current;
+    if (!list || isDrawing || area?.floating) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const { target, isIntersecting } of entries) {
+          if (!(target instanceof HTMLCanvasElement) || !target.isConnected) continue;
+          if (!isIntersecting) {
+            target.width = 0;
+            continue;
+          }
+          target.width = size.width;
+          target.height = size.height;
+          try {
+            paint(target, editor, state.frames.indexOf(target.dataset.frame ?? ''), 0, 0, size.width, size.height);
+          } catch (error) {
+            onError(messageOf(error));
+          }
+        }
+      },
+      { root: list },
+    );
+    for (const thumbnail of list.querySelectorAll('canvas')) observer.observe(thumbnail);
+    return () => observer.disconnect();
+  }, [editor, state, size, onError, isDrawing, area?.floating]);
   useLayoutEffect(() => reveal(palette.current, color), [color]);
   useLayoutEffect(() => reveal(layerList.current, layers.length - 1 - layer), [layer, layers.length]);
   const nameInput = useRef<HTMLInputElement>(null);
@@ -83,7 +114,7 @@ export function Workspace({ onRevision, editor, prepare, onError }: Props) {
   }, [selected.name]);
   const [view, setView] = useState(INITIAL_VIEW);
   const pixel = useRef<HTMLSpanElement>(null);
-  const frame = useRef<HTMLElement>(null);
+  const viewport = useRef<HTMLElement>(null);
   const active = useRef<{
     kind: 'draw' | 'pan' | 'select' | 'move';
     pointer: number;
@@ -106,7 +137,7 @@ export function Workspace({ onRevision, editor, prepare, onError }: Props) {
     if (pixel.current.textContent !== label) pixel.current.textContent = label;
   }
   useLayoutEffect(() => {
-    if (frame.current) setView(initialView(frame.current.getBoundingClientRect(), size));
+    if (viewport.current) setView(initialView(viewport.current.getBoundingClientRect(), size));
   }, [size]);
 
   const updatePixel = useEffectEvent(() => locate(cursor.current.clientX, cursor.current.clientY));
@@ -116,11 +147,11 @@ export function Workspace({ onRevision, editor, prepare, onError }: Props) {
 
   useLayoutEffect(() => {
     try {
-      paint(canvas.current, editor, 0, 0, size.width, size.height);
+      paint(canvas.current, editor, frame, 0, 0, size.width, size.height);
     } catch (error) {
       onError(messageOf(error));
     }
-  }, [editor, size, onError]);
+  }, [editor, frame, size, onError]);
   function cancel() {
     const stroke = active.current;
     if (!stroke) {
@@ -143,10 +174,17 @@ export function Workspace({ onRevision, editor, prepare, onError }: Props) {
       onError(messageOf(error));
     }
   }
+  function chooseFrame(position: number) {
+    if (position === frame || !frames[position]) return;
+    prepareAction(() => {
+      setArea(undefined);
+      setFrameId(frames[position]);
+    });
+  }
   function zoom(step: number, x?: number, y?: number) {
-    if (active.current || !frame.current || !canvas.current) return;
+    if (active.current || !viewport.current || !canvas.current) return;
     const next = zoomAt(
-      frame.current.getBoundingClientRect(),
+      viewport.current.getBoundingClientRect(),
       canvas.current.getBoundingClientRect(),
       size,
       view.zoom,
@@ -173,7 +211,7 @@ export function Workspace({ onRevision, editor, prepare, onError }: Props) {
     zoom(-Math.sign(event.deltaY), event.clientX, event.clientY);
   });
   const resize = useEffectEvent(() => {
-    if (frame.current) setView(moveView(frame.current.getBoundingClientRect(), size, view.zoom, view.x, view.y));
+    if (viewport.current) setView(moveView(viewport.current.getBoundingClientRect(), size, view.zoom, view.x, view.y));
   });
   const space = useRef(false);
   function selectTool(name: Tool) {
@@ -191,6 +229,11 @@ export function Workspace({ onRevision, editor, prepare, onError }: Props) {
       return;
     const modifier = event.ctrlKey || event.metaKey;
     if (!active.current && !event.shiftKey) {
+      if (!modifier && frames.length > 1 && (event.key === ',' || event.key === '.')) {
+        event.preventDefault();
+        chooseFrame(frame + (event.key === ',' ? -1 : 1));
+        return;
+      }
       if (area?.floating && !modifier) {
         const delta = ARROWS.get(event.key);
         if (delta || event.key === 'Enter') {
@@ -251,7 +294,7 @@ export function Workspace({ onRevision, editor, prepare, onError }: Props) {
     }
     document.addEventListener('compositionstart', resetInput, { signal });
     document.addEventListener('compositionend', resetInput, { signal });
-    frame.current?.addEventListener('wheel', wheel, { passive: false, signal });
+    viewport.current?.addEventListener('wheel', wheel, { passive: false, signal });
     document.addEventListener('keydown', keyDown, { signal });
     document.addEventListener(
       'keyup',
@@ -271,7 +314,7 @@ export function Workspace({ onRevision, editor, prepare, onError }: Props) {
 
   function refresh() {
     const [x, y, width, height] = editor.takeDirty();
-    if (width) paint(canvas.current, editor, x, y, width, height);
+    if (width) paint(canvas.current, editor, frame, x, y, width, height);
   }
 
   function showFloating() {
@@ -282,7 +325,7 @@ export function Workspace({ onRevision, editor, prepare, onError }: Props) {
     onError('');
   }
   function beginMove() {
-    if (area && !area.floating) editor.selection(layer, 'float', area.x, area.y, area.width, area.height);
+    if (area && !area.floating) editor.selection(frame, layer, 'float', selectionBounds(area));
   }
   function move(x: number, y: number) {
     try {
@@ -300,17 +343,17 @@ export function Workspace({ onRevision, editor, prepare, onError }: Props) {
     if (active.current || composing.current) return;
     try {
       if (action === 'paste') {
-        if (!copySize || !frame.current || !canvas.current) return;
+        if (!copySize || !viewport.current || !canvas.current) return;
         settle();
         const origin = pasteOrigin(
-          frame.current.getBoundingClientRect(),
+          viewport.current.getBoundingClientRect(),
           canvas.current.getBoundingClientRect(),
           size,
           copySize,
           area?.x ?? 0,
           area?.y ?? 0,
         );
-        editor.paste(layer, ...origin);
+        editor.paste(frame, layer, ...origin);
         showFloating();
       } else if (area) {
         if (isTransform(action)) {
@@ -318,7 +361,7 @@ export function Workspace({ onRevision, editor, prepare, onError }: Props) {
           editor.transform(action);
           return showFloating();
         }
-        editor.selection(layer, action, area.x, area.y, area.width, area.height);
+        editor.selection(frame, layer, action, selectionBounds(area));
         if (action === 'copy' || action === 'cut') setCopySize({ width: area.width, height: area.height });
         setState(snapshot(editor));
         refresh();
@@ -329,11 +372,16 @@ export function Workspace({ onRevision, editor, prepare, onError }: Props) {
     }
   }
 
-  useImperativeHandle(prepare, () => (action) => {
+  function prepareAction(action: (frame: number) => void) {
     if (active.current) return;
-    settle();
-    action();
-  });
+    try {
+      settle();
+      action(frame);
+    } catch (error) {
+      onError(messageOf(error));
+    }
+  }
+  useImperativeHandle(prepare, () => prepareAction);
   function settle() {
     if (area?.floating) commit();
   }
@@ -357,20 +405,30 @@ export function Workspace({ onRevision, editor, prepare, onError }: Props) {
     }
     settle();
     try {
+      let restored: number | undefined;
       if (action === 'set' || action === 'append') applyColor(action);
       else if (action === 'rename') {
         if (composing.current || !nameInput.current) return;
         editor.rename(layer, nameInput.current.value);
       } else if (action === 'undo' || action === 'redo') {
-        editor[action]();
+        restored = editor[action]();
         setArea(undefined);
       } else editor.layer(targetLayer, action);
       const next = snapshot(editor);
+      const nextId =
+        restored === undefined
+          ? (frames.findLast((id, index) => index <= frame && next.frames.includes(id)) ?? next.frames[0])
+          : next.frames[restored];
+      if (nextId !== frameId) {
+        setFrameId(nextId);
+        setArea(undefined);
+      }
       const retained = next.layers.findIndex((entry) => entry.id === selected.id);
       setLayer(action === 'add' ? layer + 1 : retained < 0 ? Math.max(0, layer - 1) : retained);
       setColor(action === 'append' ? colors.length : Math.min(color, next.colors.length - 1));
       setState(next);
-      refresh();
+      if (next.frames[frame] === nextId) refresh();
+      else editor.takeDirty();
       onError('');
     } catch (error) {
       const message = messageOf(error);
@@ -444,14 +502,14 @@ export function Workspace({ onRevision, editor, prepare, onError }: Props) {
         return;
       }
       if (!stroke && tool === 'picker') {
-        setColor(editor.pick(x, y));
+        setColor(editor.pick(frame, x, y));
         onError('');
         return;
       }
       if (!stroke) {
         target.setPointerCapture(id);
         active.current = { kind: 'draw', target, pointer: id, x, y };
-        editor.begin(layer, tool, x, y, color);
+        editor.begin(frame, layer, tool, x, y, color);
         setDrawing(true);
       } else {
         editor.drag(x - stroke.x, y - stroke.y);
@@ -476,7 +534,7 @@ export function Workspace({ onRevision, editor, prepare, onError }: Props) {
       className="workspace"
       onClickCapture={(event) => {
         if (event.detail > 0 && event.target instanceof Element && event.target.closest('button')) {
-          frame.current?.focus({ preventScroll: true });
+          viewport.current?.focus({ preventScroll: true });
         }
       }}
     >
@@ -539,7 +597,7 @@ export function Workspace({ onRevision, editor, prepare, onError }: Props) {
         </fieldset>
       </aside>
       <section
-        ref={frame}
+        ref={viewport}
         tabIndex={-1}
         aria-label="Viewport"
         className="viewport"
@@ -640,6 +698,44 @@ export function Workspace({ onRevision, editor, prepare, onError }: Props) {
           <button onClick={() => change('delete')}>Delete layer</button>
         </fieldset>
       </aside>
+      <section className="frames" aria-label="Frames">
+        <strong>Frames</strong>
+        <span>
+          {frame + 1} of {frames.length}
+        </span>
+        {frames.length > 1 && (
+          <>
+            <button
+              aria-label="Previous frame"
+              disabled={isDrawing || frame === 0}
+              onClick={() => chooseFrame(frame - 1)}
+            >
+              ◀
+            </button>
+            <button
+              aria-label="Next frame"
+              disabled={isDrawing || frame === frames.length - 1}
+              onClick={() => chooseFrame(frame + 1)}
+            >
+              ▶
+            </button>
+            <div ref={frameList} className="frame-list">
+              {frames.map((id, index) => (
+                <button
+                  key={id}
+                  aria-pressed={id === frameId}
+                  aria-label={`Frame ${index + 1}`}
+                  disabled={isDrawing}
+                  onClick={() => chooseFrame(index)}
+                >
+                  <canvas aria-hidden="true" data-frame={id} width={0} height={0} />
+                  {index + 1}
+                </button>
+              ))}
+            </div>
+          </>
+        )}
+      </section>
       <footer>
         {area?.floating && <span>Enter to apply · Esc to cancel</span>}
         <span ref={pixel} aria-label="Pixel" />
@@ -647,6 +743,10 @@ export function Workspace({ onRevision, editor, prepare, onError }: Props) {
       </footer>
     </div>
   );
+}
+
+function selectionBounds({ x, y, width, height }: Area) {
+  return [x, y, width, height];
 }
 
 function isTransform(action: RegionAction) {
@@ -661,7 +761,9 @@ function reveal(list: HTMLElement | null, index: number) {
   const item = list?.children.item(index);
   if (!item || !list) return;
   const bounds = list.getBoundingClientRect();
-  const { top, bottom } = item.getBoundingClientRect();
+  const { top, bottom, left, right } = item.getBoundingClientRect();
+  if (left < bounds.left) list.scrollLeft += left - bounds.left;
+  else if (right > bounds.right) list.scrollLeft += right - bounds.right;
   if (top < bounds.top) list.scrollTop += top - bounds.top;
   else if (bottom > bounds.bottom) list.scrollTop += bottom - bounds.bottom;
 }

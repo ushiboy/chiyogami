@@ -315,7 +315,7 @@ it('REQ-013 reads the project opened last through the tools registered once, and
     replies.push(call('get_project'));
   };
   const source = new core.WasmEditor('From JSON', 3, 1, new Uint8Array(4));
-  const [json, png] = [new Uint8Array(source.json()), new Uint8Array(source.png())];
+  const [json, png] = [new Uint8Array(source.json()), new Uint8Array(source.png(0))];
   source.free();
 
   fireEvent.click(button('New'));
@@ -1553,9 +1553,9 @@ it('REQ-024 and REQ-027 preserve edits on refused or cancelled PNGs and autosave
   choose(new File([], 'bad.png'));
   expect((await screen.findByRole('alert')).textContent).toMatch(/corrupt/);
   const source = new core.WasmEditor('', 2, 1, new Uint8Array([0, 0, 0, 0, 10, 20, 30, 255]));
-  source.begin(0, 'pencil', 1, 0, 1);
+  source.begin(0, 0, 'pencil', 1, 0, 1);
   source.commit();
-  const bytes = source.png();
+  const bytes = source.png(0);
   source.free();
   const file = new File([new Uint8Array(bytes)], '花.PNG');
   choose(file);
@@ -1610,4 +1610,197 @@ it.each([
   await screen.findByLabelText('PNG preview');
   expect(screen.getByText(/index/).textContent?.trim().replace(/\s+/g, ' ')).toBe(text);
   expect(screen.getByText(`1 × 1 · ${count} colors`)).toBeDefined();
+});
+
+it('REQ-017 shows one compact frame row without controls for unavailable actions', async () => {
+  await workspace();
+  expect(screen.getByRole('region', { name: 'Frames' }).textContent).toContain('1 of 1');
+  expect(screen.queryByRole('button', { name: /^(Add frame|Duplicate|Play|Export sheet)/ })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Frame 1' })).toBeNull();
+});
+
+function listedFrames(...ids: string[]) {
+  vi.stubGlobal(
+    'IntersectionObserver',
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  const api = core.WasmEditor.prototype;
+  vi.spyOn(api, 'frames').mockReturnValue(ids);
+  const rgba = api.rgba;
+  return vi.spyOn(api, 'rgba').mockImplementation(function (this: core.WasmEditor, _frame, x, y, width, height) {
+    return rgba.call(this, 0, x, y, width, height);
+  });
+}
+
+it('REQ-017 selecting a frame clears the selection, redraws it and exports that frame', async () => {
+  const rgba = listedFrames('a', 'b');
+  downloads();
+  const png = vi.spyOn(core.WasmEditor.prototype, 'png').mockReturnValue(new Uint8Array());
+  await workspace();
+  fireEvent.keyDown(document, { key: 'a', ctrlKey: true });
+  expect(screen.getByLabelText('Selection')).toBeDefined();
+  fireEvent.click(button('Frame 2'));
+  expect(button('Frame 2').getAttribute('aria-pressed')).toBe('true');
+  expect(screen.queryByLabelText('Selection')).toBeNull();
+  expect(rgba).toHaveBeenLastCalledWith(1, 0, 0, 32, 32);
+  fireEvent.click(button('Export PNG'));
+  expect(png).toHaveBeenCalledWith(1);
+});
+
+it('REQ-017 comma and period stop at the ends and never interrupt typing or a drag', async () => {
+  listedFrames('a', 'b');
+  const { canvas } = await workspace();
+  fireEvent.keyDown(screen.getByLabelText('Layer name'), { key: '.' });
+  fireEvent.keyDown(document, { key: '.', isComposing: true });
+  expect(screen.getByRole('button', { name: /^Frame \d/, pressed: true }).textContent).toBe('1');
+  const point = { pointerId: 1, clientX: 15, clientY: 25, button: 0 };
+  fireEvent.pointerDown(canvas, point);
+  fireEvent.keyDown(document, { key: '.' });
+  fireEvent.click(button('Frame 2'));
+  expect(screen.getByRole('button', { name: /^Frame \d/, pressed: true }).textContent).toBe('1');
+  fireEvent.pointerUp(canvas, point);
+  fireEvent.keyDown(document, { key: '.' });
+  fireEvent.keyDown(document, { key: '.' });
+  expect(screen.getByRole('button', { name: /^Frame \d/, pressed: true }).textContent).toBe('2');
+  fireEvent.keyDown(document, { key: ',' });
+  expect(screen.getByRole('button', { name: /^Frame \d/, pressed: true }).textContent).toBe('1');
+});
+
+it('REQ-017 a failed commit keeps a floating edit on its frame before switching or exporting', async () => {
+  listedFrames('a', 'b');
+  const { canvas } = await workspace();
+  dot(canvas, 0);
+  fireEvent.keyDown(document, { key: 'a', ctrlKey: true });
+  fireEvent.click(button('Flip horizontal'));
+  const commit = vi.spyOn(core.WasmEditor.prototype, 'commit');
+  const png = vi.spyOn(core.WasmEditor.prototype, 'png');
+  for (const action of ['Next frame', 'Export PNG']) {
+    commit.mockImplementationOnce(() => {
+      throw new Error('Cannot commit');
+    });
+    fireEvent.click(button(action));
+    expect(screen.getByRole('alert').textContent).toContain('Cannot commit');
+    expect(button('Frame 1').getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByLabelText('Selection')).toBeDefined();
+  }
+  expect(png).not.toHaveBeenCalled();
+  fireEvent.click(button('Next frame'));
+  expect(commit).toHaveBeenCalledTimes(3);
+  expect(button('Frame 2').getAttribute('aria-pressed')).toBe('true');
+  expect(screen.queryByLabelText('Selection')).toBeNull();
+});
+
+it('REQ-017 keeps the frame ID across reorder and selects its predecessor or the first after removal', async () => {
+  const rgba = listedFrames('a', 'b', 'c');
+  const ids = vi.mocked(core.WasmEditor.prototype.frames);
+  await workspace();
+  fireEvent.click(button('Frame 2'));
+  const refresh = (order: string[]) => {
+    ids.mockReturnValue(order);
+    fireEvent.click(button('Add layer'));
+  };
+  refresh(['c', 'a', 'b']);
+  expect(button('Frame 3').getAttribute('aria-pressed')).toBe('true');
+  refresh(['c', 'a']);
+  expect(button('Frame 2').getAttribute('aria-pressed')).toBe('true');
+  fireEvent.click(button('Frame 1'));
+  rgba.mockClear();
+  refresh(['a', 'd']);
+  expect(rgba).toHaveBeenCalledWith(0, 0, 0, 32, 32);
+  expect(button('Frame 1').getAttribute('aria-pressed')).toBe('true');
+});
+
+it('REQ-017 Undo and Redo reveal the edited frame but a layer edit keeps the selection', async () => {
+  listedFrames('a', 'b');
+  const { canvas } = await workspace();
+  dot(canvas, 0);
+  fireEvent.click(button('Frame 2'));
+  fireEvent.click(button('Add layer'));
+  fireEvent.click(button('Undo'));
+  expect(button('Frame 2').getAttribute('aria-pressed')).toBe('true');
+  fireEvent.click(button('Undo'));
+  expect(button('Frame 1').getAttribute('aria-pressed')).toBe('true');
+  fireEvent.click(button('Frame 2'));
+  fireEvent.click(button('Redo'));
+  expect(button('Frame 1').getAttribute('aria-pressed')).toBe('true');
+});
+
+it('REQ-017 draws only visible frame thumbnails and frees their backing store offscreen', async () => {
+  const rgba = listedFrames('a', 'b');
+  const observe = vi.fn();
+  const disconnect = vi.fn();
+  let report: ((target: Element, isIntersecting: boolean) => void) | undefined;
+  vi.stubGlobal(
+    'IntersectionObserver',
+    class {
+      constructor(callback: (entries: { target: Element; isIntersecting: boolean }[]) => void) {
+        report = (target, isIntersecting) => callback([{ target, isIntersecting }]);
+      }
+      observe = observe;
+      disconnect = disconnect;
+    },
+  );
+  await workspace();
+  const second = button('Frame 2').querySelector('canvas');
+  if (!second || !report) throw new Error('Missing thumbnail or observer');
+  expect(observe).toHaveBeenCalledWith(second);
+  rgba.mockClear();
+  report(second, true);
+  expect(rgba.mock.calls).toEqual([[1, 0, 0, 32, 32]]);
+  report(second, false);
+  expect(second.width).toBe(0);
+  cleanup();
+  expect(disconnect).toHaveBeenCalled();
+});
+
+it('REQ-017 keeps visible thumbnails on the committed picture after drawing, hiding, Undo and cancelled previews', async () => {
+  listedFrames('a', 'b');
+  vi.stubGlobal(
+    'IntersectionObserver',
+    class {
+      callback: (entries: { target: Element; isIntersecting: boolean }[]) => void;
+      constructor(callback: (entries: { target: Element; isIntersecting: boolean }[]) => void) {
+        this.callback = callback;
+      }
+      observe(target: Element) {
+        this.callback([{ target, isIntersecting: true }]);
+      }
+      disconnect() {}
+    },
+  );
+  const { canvas } = await workspace();
+  const pictures = new Map<HTMLCanvasElement, Uint8ClampedArray>();
+  vi.mocked(HTMLCanvasElement.prototype.getContext).mockImplementation(function (this: HTMLCanvasElement) {
+    return Object.assign(Object.create(null), { putImageData: ({ data }: ImageData) => pictures.set(this, data) });
+  });
+  const corners = () =>
+    ['Frame 1', 'Frame 2'].map((name) => {
+      const thumbnail = button(name).querySelector('canvas');
+      const data = thumbnail && pictures.get(thumbnail);
+      return [data?.[3], data?.[31 * 4 + 3]];
+    });
+  const [drawn, blank] = [
+    [255, 0],
+    [0, 0],
+  ];
+  dot(canvas, 0);
+  expect(corners()).toEqual([drawn, drawn]);
+  fireEvent.click(button('Visible — Layer 1'));
+  expect(corners()).toEqual([blank, blank]);
+  fireEvent.click(button('Visible — Layer 1'));
+  expect(corners()).toEqual([drawn, drawn]);
+  fireEvent.click(button('Undo'));
+  expect(corners()).toEqual([blank, blank]);
+  fireEvent.click(button('Redo'));
+  expect(corners()).toEqual([drawn, drawn]);
+  fireEvent.pointerDown(canvas, { pointerId: 1, button: 0, clientX: 325, clientY: 25 });
+  fireEvent.keyDown(document, { key: 'Escape' });
+  expect(corners()).toEqual([drawn, drawn]);
+  fireEvent.keyDown(document, { key: 'a', ctrlKey: true });
+  fireEvent.click(button('Flip horizontal'));
+  fireEvent.keyDown(document, { key: 'Escape' });
+  expect(corners()).toEqual([drawn, drawn]);
 });

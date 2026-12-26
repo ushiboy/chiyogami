@@ -6,7 +6,7 @@ import { loadCore, WasmEditor } from './editor/core';
 import { downloadBlob, Files, DEFAULTS } from './Files';
 import { messageOf } from './messageOf';
 import { editorTools, registerEditorTools } from './webmcp/tools';
-import { Workspace } from './Workspace';
+import { type Prepare, Workspace } from './Workspace';
 
 const SAVE_LABELS = {
   empty: 'Not saved yet',
@@ -18,7 +18,7 @@ const SAVE_LABELS = {
 };
 
 export function App() {
-  const prepare = useRef<(action: () => void) => void>(null);
+  const prepare = useRef<Prepare>(null);
   const [status, setStatus] = useState<SaveState>();
   const [session, setSession] = useState<{ editor: WasmEditor; id: number; save: Autosave }>();
   const editor = session?.editor;

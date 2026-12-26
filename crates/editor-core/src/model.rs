@@ -65,7 +65,7 @@ impl Project {
         &self.palette.colors
     }
 
-    pub(crate) fn frame_ids(&self) -> impl ExactSizeIterator<Item = FrameId> {
+    pub fn frame_ids(&self) -> impl ExactSizeIterator<Item = FrameId> {
         self.image.frames.iter().map(|frame| frame.id)
     }
 
@@ -294,7 +294,13 @@ pub struct LayerId(pub(crate) Uuid);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[cfg_attr(feature = "schemars", schemars(description = "Frame ID from get_project. Required for multiple frames."))]
-pub struct FrameId(pub(crate) Uuid);
+pub struct FrameId(Uuid);
+
+impl std::fmt::Display for FrameId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
 
 impl std::str::FromStr for FrameId {
     type Err = uuid::Error;
@@ -428,7 +434,7 @@ impl LayerChange {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Edit, Editor, LayerEdit};
+    use crate::{Direction, Edit, Editor, LayerEdit};
 
     const COLORS: [[u8; 4]; 3] = [[1, 2, 3, 0], [0x33, 0x44, 0x55, 0xff], [0xaa, 0xbb, 0xcc, 0x80]];
 
@@ -515,7 +521,7 @@ mod tests {
             };
             editor.apply(Edit::Layer(0, edit)).expect("edit");
             check(&editor, expected);
-            editor.undo().expect("undo");
+            assert_eq!(editor.step(Direction::Undo).expect("undo").1, None, "no single frame changed");
             check(&editor, [&[1, 2], &[2, 1]]);
             editor.redo().expect("redo");
             check(&editor, expected);
@@ -574,9 +580,9 @@ mod tests {
             assert_eq!(editor.project(), &before);
             assert_eq!(editor.change_set(), state);
         }
-        editor.undo().expect("undo second");
+        assert_eq!(editor.step(Direction::Undo).expect("undo second").1, Some(1));
         assert_eq!(pixels(&editor), [[1, 1, 1, 1], [2, 2, 2, 2]]);
-        editor.redo().expect("redo second");
+        assert_eq!(editor.step(Direction::Redo).expect("redo second").1, Some(1));
         assert_eq!(pixels(&editor), [[1, 1, 1, 1], [0, 2, 2, 2]]);
         editor.redo().expect("redo first");
         assert_eq!(pixels(&editor), [[1, 2, 1, 1], [0, 2, 2, 2]]);
