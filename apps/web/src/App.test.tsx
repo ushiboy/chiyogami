@@ -1682,7 +1682,7 @@ function thumbnailObservers() {
   return { observers, scroll };
 }
 
-async function openFrames(count: number) {
+async function openFrames(count: number, ranges: { name: string; first: number; last: number }[] = []) {
   const thumbnails = thumbnailObservers();
   dialogs();
   await workspace();
@@ -1703,6 +1703,7 @@ async function openFrames(count: number) {
   const [image] = project.images;
   const ids = Array.from({ length: count }, (_, index) => `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`);
   image.frames = ids.map((id) => ({ ...image.frames[0], id }));
+  image.ranges = ranges.map(({ name, first, last }) => ({ name, from: ids[first], to: ids[last] }));
   fireEvent.click(button('Open JSON'));
   fireEvent.change(screen.getByLabelText('Project JSON'), {
     target: { files: [new File([JSON.stringify(project)], 'walk.json')] },
@@ -1724,7 +1725,15 @@ async function openFrames(count: number) {
 }
 
 function selectedFrame() {
-  return screen.queryByRole('button', { name: /^Frame \d/, pressed: true })?.textContent;
+  return screen.queryByRole('button', { name: /^Frame \d/, pressed: true })?.textContent?.split(' ')[0];
+}
+
+function listedFrames() {
+  return screen.getAllByRole('button', { name: /^Frame \d/ }).map((entry) => entry.textContent);
+}
+
+function durationInput() {
+  return screen.getByLabelText<HTMLInputElement>('Duration');
 }
 
 it('REQ-017 draws on the selected frame only, and shows and exports each frame of an opened project', async () => {
@@ -1795,7 +1804,8 @@ it('REQ-017 a failed commit keeps a floating edit on its frame before switching 
   fireEvent.click(button('Flip horizontal'));
   const commit = vi.spyOn(core.WasmEditor.prototype, 'commit');
   const png = vi.spyOn(core.WasmEditor.prototype, 'png');
-  for (const action of ['Next frame', 'Add frame', 'Duplicate', 'Delete frame', 'Export PNG']) {
+  const actions = ['Next frame', 'Add frame', 'Duplicate', 'Move right', 'Apply', 'Delete frame', 'Export PNG'];
+  for (const action of actions) {
     commit.mockImplementationOnce(() => {
       throw new Error('Cannot commit');
     });
@@ -1806,18 +1816,83 @@ it('REQ-017 a failed commit keeps a floating edit on its frame before switching 
   }
   expect(png).not.toHaveBeenCalled();
   fireEvent.click(button('Next frame'));
-  expect(commit).toHaveBeenCalledTimes(6);
+  expect(commit).toHaveBeenCalledTimes(actions.length + 1);
   expect(selectedFrame()).toBe('2');
   expect(screen.queryByLabelText('Selection')).toBeNull();
 });
 
-it('REQ-017 keeps the selected frame ID across a reorder', async () => {
-  const { ids } = await openFrames(3);
-  const [first, second, third] = ids;
+it('REQ-017 moves the selected frame with its picture, keeps it selected and stops at the ends', async () => {
+  const { canvas, painted, thumbnail } = await openFrames(3);
+  const thumbnails = () => [1, 2, 3].map((number) => painted(thumbnail(number)));
+  const isDisabled = (name: string) => button(name).hasAttribute('disabled');
+  dot(canvas, 0);
+  expect([isDisabled('Move left'), isDisabled('Move right')]).toEqual([true, false]);
+  fireEvent.keyDown(document, { key: 'a', ctrlKey: true });
+  fireEvent.click(button('Move right'));
+  expect([selectedFrame(), painted(canvas), thumbnails()]).toEqual(['2', [0], [[], [0], []]]);
+  expect(screen.getByLabelText('Selection')).toBeDefined();
+  fireEvent.click(button('Move right'));
+  expect([selectedFrame(), painted(canvas), thumbnails()]).toEqual(['3', [0], [[], [], [0]]]);
+  expect([isDisabled('Move left'), isDisabled('Move right')]).toEqual([false, true]);
+  fireEvent.click(button('Pencil'));
+  dot(canvas, 3);
+  expect(thumbnails()).toEqual([[], [], [0, 3]]);
+  fireEvent.click(button('Undo'));
+  fireEvent.click(button('Undo'));
+  expect([selectedFrame(), painted(canvas), thumbnails()]).toEqual(['2', [0], [[], [0], []]]);
+  fireEvent.click(button('Frame 1'));
+  fireEvent.click(button('Undo'));
+  expect([selectedFrame(), painted(canvas), thumbnails()]).toEqual(['2', [], [[0], [], []]]);
+  fireEvent.click(button('Redo'));
+  expect([selectedFrame(), painted(canvas), thumbnails()]).toEqual(['1', [], [[], [0], []]]);
+});
+
+it('REQ-017 names the range that keeps a frame from moving out and leaves it in place', async () => {
+  await openFrames(3, [{ name: 'walk', first: 0, last: 1 }]);
   fireEvent.click(button('Frame 2'));
-  vi.spyOn(core.WasmEditor.prototype, 'frames').mockReturnValue([third, first, second]);
-  fireEvent.click(button('Add layer'));
-  expect(selectedFrame()).toBe('3');
+  fireEvent.click(button('Move right'));
+  expect(screen.getByRole('alert').textContent).toContain('"walk"');
+  expect(selectedFrame()).toBe('2');
+  expect(button('Undo').hasAttribute('disabled')).toBe(true);
+  fireEvent.click(button('Move left'));
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(selectedFrame()).toBe('1');
+});
+
+it('REQ-017 applies a time to the selected frame only and shows the time of each frame', async () => {
+  await openFrames(2);
+  expect(listedFrames()).toEqual(['1 · 100 ms', '2 · 100 ms']);
+  fillField('Duration', '80');
+  fireEvent.click(button('Apply'));
+  expect(listedFrames()).toEqual(['1 · 80 ms', '2 · 100 ms']);
+  fillField('Duration', '250');
+  fireEvent.click(button('Frame 2'));
+  expect(durationInput().value).toBe('100');
+  fireEvent.click(button('Frame 1'));
+  expect(durationInput().value).toBe('80');
+  fireEvent.click(button('Undo'));
+  expect([durationInput().value, listedFrames()]).toEqual(['100', ['1 · 100 ms', '2 · 100 ms']]);
+  fireEvent.click(button('Apply'));
+  expect(button('Redo').hasAttribute('disabled')).toBe(false);
+  fillField('Duration', '60000');
+  durationInput().focus();
+  fireEvent.submit(durationInput());
+  expect(listedFrames()[0]).toBe('1 · 60000 ms');
+  expect(document.activeElement).toBe(durationInput());
+});
+
+it('REQ-017 explains a time out of range, keeps what was typed and leaves the shortcuts to the page', async () => {
+  await openFrames(2);
+  for (const typed of ['0', '60001', '1.5', '']) {
+    fillField('Duration', typed);
+    fireEvent.click(button('Apply'));
+    expect(screen.getByRole('alert').textContent).toContain('from 1 to 60000');
+    expect([durationInput().value, listedFrames()[0]]).toEqual([typed, '1 · 100 ms']);
+  }
+  durationInput().focus();
+  for (const key of ['.', 'l', '1', 'Delete']) expect(fireEvent.keyDown(durationInput(), { key })).toBe(true);
+  expect(selectedFrame()).toBe('1');
+  expect(button('Pencil').getAttribute('aria-pressed')).toBe('true');
 });
 
 it('REQ-017 adds or duplicates a frame after the selected one and draws on the new frame', async () => {
@@ -1858,7 +1933,8 @@ it('REQ-017 selects the frame before a deleted one, or the first, and keeps it w
   fireEvent.click(button('Delete frame'));
   expect([selectedFrame(), painted(canvas)]).toEqual([undefined, [2]]);
   expect(screen.getByLabelText('Frames').textContent).toContain('1 of 1');
-  expect(screen.queryByRole('button', { name: 'Delete frame' })).toBeNull();
+  expect(screen.queryByRole('button', { name: /^(Delete frame|Move left|Move right|Apply)$/ })).toBeNull();
+  expect(screen.queryByLabelText('Duration')).toBeNull();
   fireEvent.click(button('Undo'));
   expect([selectedFrame(), painted(canvas)]).toEqual(['2', [2]]);
   fireEvent.click(button('Undo'));
@@ -1909,8 +1985,7 @@ it('REQ-009 fits a picture seen whole to each new viewport size and leaves a par
   }
   expect(resize(435)).toEqual(['12×', '0px']);
   expect(resize(512)).toEqual(['16×', '0px']);
-  fireEvent.keyDown(document, { key: '-' });
-  expect(resize(576)).toEqual(['16×', '0px']);
+  resize(576);
   const start = { clientX: 280, clientY: 300, pointerId: 2, button: 1 };
   fireEvent.pointerDown(canvas, start);
   fireEvent.pointerUp(canvas, { ...start, clientY: 333 });

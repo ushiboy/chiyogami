@@ -8,15 +8,13 @@ export function imageCoordinate(client: number, start: number, extent: number, s
 type Size = { width: number; height: number };
 type View = typeof INITIAL_VIEW;
 export function initialView(frame: Size, size: Size) {
-  if (!frame.width || !frame.height) return INITIAL_VIEW;
-  const zoom =
-    LEVELS.findLast((level) => level <= INITIAL_VIEW.zoom && isWhole(frame, size, { ...INITIAL_VIEW, zoom: level })) ??
-    LEVELS[0];
-  return { ...INITIAL_VIEW, zoom };
+  return fit(frame, size, INITIAL_VIEW.zoom);
 }
 
 export function resizeView(before: Size, after: DOMRect, size: Size, view: View) {
-  return isWhole(before, size, view) ? initialView(after, size) : moveView(after, size, view.zoom, view.x, view.y);
+  if (!isWhole(before, size, view)) return moveView(after, size, view.zoom, view.x, view.y);
+  if (view.zoom === initialView(before, size).zoom) return initialView(after, size);
+  return isWhole(after, size, view) ? view : fit(after, size, view.zoom);
 }
 
 export function moveView(frame: DOMRect, size: Size, zoom: number, x: number, y: number) {
@@ -62,6 +60,12 @@ export function pasteOrigin(
   return [center(left, right, block.width, size.width), center(top, bottom, block.height, size.height)];
 }
 
+function fit(frame: Size, size: Size, largest: number) {
+  const centered = { zoom: largest, x: 0, y: 0 };
+  if (!frame.width || !frame.height) return centered;
+  const zoom = LEVELS.findLast((level) => level <= largest && isWhole(frame, size, { ...centered, zoom: level }));
+  return { ...centered, zoom: zoom ?? LEVELS[0] };
+}
 function isWhole(frame: Size, size: Size, { zoom, x, y }: View) {
   return size.width * zoom + 2 * Math.abs(x) <= frame.width && size.height * zoom + 2 * Math.abs(y) <= frame.height;
 }

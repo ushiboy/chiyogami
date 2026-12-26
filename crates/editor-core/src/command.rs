@@ -5,13 +5,14 @@ use std::collections::HashMap;
 use crate::{
     Added, CelPosition, EditorError, FrameId, Layer, LayerId, Project,
     history::{Direction, History, PixelChange, Record},
-    model::{Frame, LIMITS, LayerChange, StructureChange, palette_entry},
+    model::{Frame, FrameChange, LIMITS, LayerChange, StructureChange, palette_entry},
 };
 pub use region::{Block, Rect, Region, Transform};
 
 const PIXELS_PER_WORD: usize = u64::BITS as usize;
 
 /// Layer positions start at zero at the bottom of the image, and frame positions at zero for the first one played.
+#[derive(Clone, Copy)]
 pub enum Edit<'a> {
     SetColor(u8, [u8; 4]),
     AppendColor([u8; 4]),
@@ -63,6 +64,7 @@ impl PixelEdit<'_> {
 }
 
 /// `Reorder` takes the final zero-based position, counted from the bottom. `AddAbove` takes the ID of the new layer, or `None` for a random one.
+#[derive(Clone, Copy)]
 pub enum LayerEdit<'a> {
     Visible(bool),
     Locked(bool),
@@ -73,9 +75,13 @@ pub enum LayerEdit<'a> {
 }
 
 /// `AddAfter` takes the ID of the new frame, or `None` for a random one, and copies the given frame when `duplicate`.
+/// `Reorder` takes the final position, and `Duration` the time in milliseconds.
+#[derive(Clone, Copy)]
 pub enum FrameEdit {
     AddAfter { id: Option<FrameId>, duplicate: bool },
     Delete,
+    Reorder(usize),
+    Duration(u32),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -297,8 +303,8 @@ impl Editor {
     }
 
     /// Undoes or redoes one edit, or cancels the preview when undoing during one. Also returns the position of the frame whose pixels
-    /// changed: `None` for an added or deleted frame, for an edit to the layers or the palette, which all frames share, and for a cancelled
-    /// preview.
+    /// changed: `None` for an edit to the list of frames or their times, for one to the layers or the palette, which all frames share, and for a
+    /// cancelled preview.
     pub fn step(&mut self, direction: Direction) -> Result<(ChangeSet, Option<usize>), EditorError> {
         if direction == Direction::Undo && self.preview.is_some() {
             self.cancel();
@@ -424,8 +430,7 @@ impl Editor {
     fn edit_frame(&mut self, index: usize, op: FrameEdit) -> Result<(ChangeSet, usize), EditorError> {
         let image = &self.project.image;
         let frame = image.frames.get(index).ok_or(EditorError::InvalidReference)?;
-        let payload = frame.payload();
-        let (index, stored, visits) = match op {
+        let (index, change, payload, visits) = match op {
             FrameEdit::AddAfter { id, duplicate } => {
                 if image.frames.iter().any(|other| Some(other.id) == id) {
                     return Err(EditorError::InvalidReference);
@@ -436,7 +441,7 @@ impl Editor {
                 let layers = self.project.layers();
                 let mut added = if duplicate { frame.clone() } else { Frame::blank(layers, image.pixel_count()) };
                 added.id = id.unwrap_or_else(FrameId::random);
-                (index + 1, Some(Box::new(added)), layers.len() * image.pixel_count())
+                (index + 1, FrameChange::Presence(Some(Box::new(added))), frame.payload(), layers.len() * image.pixel_count())
             }
             FrameEdit::Delete => {
                 if image.frames.len() == 1 {
@@ -446,10 +451,30 @@ impl Editor {
                 if image.ranges_ending_at(frame.id).next().is_some() {
                     return Err(EditorError::InvalidReference);
                 }
-                (index, None, 0)
+                (index, FrameChange::Presence(None), frame.payload(), 0)
+            }
+            FrameEdit::Reorder(to) => {
+                if to >= image.frames.len() || image.ranges_broken_by_move(index, to).next().is_some() {
+                    return Err(EditorError::InvalidReference);
+                }
+                if to == index {
+                    return Ok((self.change_set(), 0));
+                }
+                let ends = image.range_ends_after_move(index, to);
+                let payload = size_of_val(ends.as_ref());
+                (index, FrameChange::Move { to, ends }, payload, 0)
+            }
+            FrameEdit::Duration(duration_ms) => {
+                if !LIMITS.duration_ms.contains(&duration_ms) {
+                    return Err(EditorError::InvalidInput);
+                }
+                if duration_ms == frame.duration_ms {
+                    return Ok((self.change_set(), 0));
+                }
+                (index, FrameChange::Duration(duration_ms), 0, 0)
             }
         };
-        Ok((self.commit_structure(StructureChange::Frame { index, stored, payload })?, visits))
+        Ok((self.commit_structure(StructureChange::Frame { index, change, payload })?, visits))
     }
 
     fn commit_structure(&mut self, mut change: StructureChange) -> Result<ChangeSet, EditorError> {
@@ -959,10 +984,32 @@ mod tests {
     }
 
     #[test]
+    fn req_017_a_move_in_the_history_also_costs_the_range_ends_it_changed() {
+        let mut document: serde_json::Value = serde_json::from_str(&blank_editor(1, 1).project().to_json().expect("save")).expect("JSON");
+        let first = document["images"][0]["frames"][0]["id"].clone();
+        document["images"][0]["ranges"] = serde_json::json!([{"name": "walk", "from": first, "to": first}]);
+        let mut e = Editor::new(Project::from_json(document.to_string()).expect("a range of one frame"));
+        e.apply(Edit::Frame(0, FrameEdit::AddAfter { id: None, duplicate: false })).expect("a second frame");
+        let mut document: serde_json::Value = serde_json::from_str(&e.project().to_json().expect("save")).expect("JSON");
+        document["images"][0]["ranges"][0]["to"] = document["images"][0]["frames"][1]["id"].clone();
+        let project = Project::from_json(document.to_string()).expect("a range of both frames");
+        let fixed = 64 + size_of::<crate::model::Frame>();
+        let ends = size_of::<crate::model::RangeEnds>();
+        for excess in [0, 1] {
+            let mut e = Editor::new(project.clone());
+            e.history = History::new(2 * fixed + ends - excess);
+            e.apply(Edit::Frame(0, FrameEdit::Duration(80))).expect("a time");
+            e.apply(Edit::Frame(0, FrameEdit::Reorder(1))).expect("a move");
+            e.undo().expect("the move");
+            assert_eq!(e.undo().is_ok(), excess == 0, "only the exact fit retains the time");
+        }
+    }
+
+    #[test]
     fn req_017_frame_edits_wait_for_the_preview_to_end() {
         let mut e = blank_editor(1, 1);
         e.begin(CelPosition::FIRST, Tool::Pencil, (0, 0), 1).expect("preview");
-        for edit in [FrameEdit::AddAfter { id: None, duplicate: true }, FrameEdit::Delete] {
+        for edit in [FrameEdit::AddAfter { id: None, duplicate: true }, FrameEdit::Delete, FrameEdit::Reorder(0), FrameEdit::Duration(1)] {
             assert_eq!(e.apply(Edit::Frame(0, edit)), Err(EditorError::PreviewActive));
         }
     }

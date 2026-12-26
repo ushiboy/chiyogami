@@ -40,6 +40,7 @@ const ACTIONS = [
   ['flipY', 'Flip vertical', ''],
   ['rotateRight', 'Rotate', ''],
 ] as const;
+const FRAME_ACTIONS = ['addFrame', 'duplicateFrame', 'deleteFrame', 'moveFrameLeft', 'moveFrameRight'] as const;
 const ARROWS = new Map([
   ['ArrowRight', [1, 0]],
   ['ArrowLeft', [-1, 0]],
@@ -52,8 +53,8 @@ type Tool = (typeof TOOLS)[number][0];
 type Area = { x: number; y: number; width: number; height: number; floating?: true };
 
 type LayerAction = 'add' | 'delete' | 'up' | 'down' | 'visibility' | 'lock';
-type FrameAction = 'addFrame' | 'duplicateFrame' | 'deleteFrame';
-type Change = 'undo' | 'redo' | LayerAction | FrameAction | 'set' | 'append' | 'rename';
+type FrameAction = (typeof FRAME_ACTIONS)[number];
+type Change = 'undo' | 'redo' | LayerAction | FrameAction | 'duration' | 'set' | 'append' | 'rename';
 
 export type Prepare = (action: (frame: number) => void) => void;
 
@@ -74,7 +75,7 @@ export function Workspace({ onRevision, editor, prepare, onError }: Props) {
   const [layer, setLayer] = useState(0);
   const canUndo = !!area?.floating || isDrawing || state.canUndo;
   const canRedo = !area?.floating && state.canRedo;
-  const { layers, colors, frames } = state;
+  const { layers, colors, frames, durationsMs } = state;
   const [frameId, setFrameId] = useState(frames[0]);
   const frame = frames.indexOf(frameId);
   const [color, setColor] = useState(colors.length > 1 ? 1 : 0);
@@ -123,6 +124,11 @@ export function Workspace({ onRevision, editor, prepare, onError }: Props) {
   useLayoutEffect(() => {
     if (nameInput.current) nameInput.current.value = selected.name;
   }, [selected.name]);
+  const durationInput = useRef<HTMLInputElement>(null);
+  const durationMs = durationsMs[frame];
+  useLayoutEffect(() => {
+    if (durationInput.current) durationInput.current.valueAsNumber = durationMs;
+  }, [durationMs]);
   const [view, setView] = useState(INITIAL_VIEW);
   const pixel = useRef<HTMLSpanElement>(null);
   const viewport = useRef<HTMLElement>(null);
@@ -428,12 +434,15 @@ export function Workspace({ onRevision, editor, prepare, onError }: Props) {
       else if (action === 'rename') {
         if (composing.current || !nameInput.current) return;
         editor.rename(layer, nameInput.current.value);
+      } else if (action === 'duration') {
+        if (composing.current || !durationInput.current) return;
+        editor.setDuration(frameId, durationInput.current.valueAsNumber);
       } else if (action === 'undo' || action === 'redo') {
         shown = editor[action]();
         setArea(undefined);
-      } else if (action === 'addFrame' || action === 'duplicateFrame' || action === 'deleteFrame') {
+      } else if (isFrameAction(action)) {
         editor.frame(frameId, action);
-        if (action !== 'deleteFrame') shown = frame + 1;
+        if (action === 'addFrame' || action === 'duplicateFrame') shown = frame + 1;
       } else editor.layer(targetLayer, action);
       const next = snapshot(editor);
       const nextId =
@@ -744,17 +753,31 @@ export function Workspace({ onRevision, editor, prepare, onError }: Props) {
             >
               ▶
             </button>
+            <form
+              noValidate
+              onSubmit={(event) => {
+                event.preventDefault();
+                change('duration');
+              }}
+            >
+              <label>
+                Duration <input type="number" key={frameId} ref={durationInput} defaultValue={durationMs} />
+              </label>
+              ms
+              <button disabled={isDrawing}>Apply</button>
+            </form>
             <div ref={frameList} className="frame-list">
               {frames.map((id, index) => (
                 <button
                   key={id}
                   aria-pressed={id === frameId}
                   aria-label={`Frame ${index + 1}`}
+                  title={`${durationsMs[index]} ms`}
                   disabled={isDrawing}
                   onClick={() => chooseFrame(index)}
                 >
                   <canvas aria-hidden="true" data-frame={id} width={0} height={0} />
-                  {index + 1}
+                  {`${index + 1} · ${durationsMs[index]} ms`}
                 </button>
               ))}
             </div>
@@ -763,7 +786,17 @@ export function Workspace({ onRevision, editor, prepare, onError }: Props) {
         <fieldset disabled={isDrawing}>
           <button onClick={() => change('addFrame')}>Add frame</button>
           <button onClick={() => change('duplicateFrame')}>Duplicate</button>
-          {hasFrameList && <button onClick={() => change('deleteFrame')}>Delete frame</button>}
+          {hasFrameList && (
+            <>
+              <button disabled={frame === 0} onClick={() => change('moveFrameLeft')}>
+                Move left
+              </button>
+              <button disabled={frame === frames.length - 1} onClick={() => change('moveFrameRight')}>
+                Move right
+              </button>
+              <button onClick={() => change('deleteFrame')}>Delete frame</button>
+            </>
+          )}
         </fieldset>
       </section>
       <footer>
@@ -777,6 +810,10 @@ export function Workspace({ onRevision, editor, prepare, onError }: Props) {
 
 function selectionBounds({ x, y, width, height }: Area) {
   return [x, y, width, height];
+}
+
+function isFrameAction(action: Change): action is FrameAction {
+  return FRAME_ACTIONS.some((entry) => entry === action);
 }
 
 function isTransform(action: RegionAction) {

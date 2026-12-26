@@ -40,6 +40,7 @@ export function snapshot(editor: WasmEditor) {
   return {
     colors,
     frames: editor.frames(),
+    durationsMs: editor.durations(),
     revision: editor.revision(),
     canUndo: editor.canUndo(),
     canRedo: editor.canRedo(),

@@ -1,5 +1,7 @@
 pub(crate) mod json;
 
+use std::ops::RangeInclusive;
+
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -71,6 +73,10 @@ impl Project {
 
     pub fn frame_ids(&self) -> impl ExactSizeIterator<Item = FrameId> {
         self.image.frames.iter().map(|frame| frame.id)
+    }
+
+    pub fn durations_ms(&self) -> impl ExactSizeIterator<Item = u32> {
+        self.image.frames.iter().map(|frame| frame.duration_ms)
     }
 
     pub fn layers(&self) -> &[Layer] {
@@ -168,13 +174,13 @@ pub(crate) struct Limits {
     pub(crate) layers: usize,
     pub(crate) frames: usize,
     ranges: usize,
-    duration_ms: std::ops::RangeInclusive<u32>,
+    pub(crate) duration_ms: RangeInclusive<u32>,
     pub(crate) batch_commands: usize,
     pub(crate) batch_pixel_visits: usize,
     pub(crate) history_bytes: usize,
     pub(crate) history_batch_overhead_bytes: usize,
     name_bytes: usize,
-    json_bytes: usize,
+    pub(crate) json_bytes: usize,
     pub(crate) png_bytes: usize,
     pub(crate) png_decoder_bytes: usize,
 }
@@ -223,6 +229,26 @@ impl Image {
 
     pub(crate) fn ranges_ending_at(&self, frame: FrameId) -> impl Iterator<Item = &FrameRange> {
         self.ranges.iter().filter(move |range| [range.from, range.to].contains(&frame))
+    }
+
+    pub(crate) fn ranges_broken_by_move(&self, index: usize, to: usize) -> impl Iterator<Item = &FrameRange> {
+        self.ranges_ending_at(self.frames[index].id).filter(move |range| range.from != range.to && !self.span(range).contains(&to))
+    }
+
+    pub(crate) fn range_ends_after_move(&self, index: usize, to: usize) -> Box<[RangeEnds]> {
+        let mut order: Vec<_> = self.frames.iter().map(|frame| frame.id).collect();
+        let moved = order.remove(index);
+        order.insert(to, moved);
+        let spans = self.ranges.iter().map(|range| self.span(range)).enumerate();
+        spans
+            .filter(|(_, span)| span.contains(&index) && span.contains(&to))
+            .map(|(range, span)| RangeEnds { range, from: order[*span.start()], to: order[*span.end()] })
+            .collect()
+    }
+
+    fn span(&self, range: &FrameRange) -> RangeInclusive<usize> {
+        let [from, to] = [range.from, range.to].map(|end| self.frames.iter().take_while(|frame| frame.id != end).count());
+        from..=to
     }
 
     pub(crate) fn pixels_mut(&mut self, index: CelPosition) -> &mut [u8] {
@@ -406,7 +432,7 @@ fn check_name_size(name: &str) -> Result<(), EditorError> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum StructureChange {
     Layer { index: usize, change: Box<LayerChange>, payload: usize },
-    Frame { index: usize, stored: Option<Box<Frame>>, payload: usize },
+    Frame { index: usize, change: FrameChange, payload: usize },
     Color(u8, [u8; 4]),
     Append(Option<[u8; 4]>),
 }
@@ -418,6 +444,20 @@ pub(crate) enum LayerChange {
     Rename(String),
     Move(usize),
     Presence(Option<(Layer, Vec<Cel>)>),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum FrameChange {
+    Duration(u32),
+    Move { to: usize, ends: Box<[RangeEnds]> },
+    Presence(Option<Box<Frame>>),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct RangeEnds {
+    range: usize,
+    from: FrameId,
+    to: FrameId,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -441,8 +481,28 @@ impl StructureChange {
             }
             Self::Color(index, color) => std::mem::swap(color, &mut project.palette.colors[usize::from(*index)]),
             Self::Layer { index, change, .. } => return change.swap(&mut project.image, index),
-            Self::Frame { index, stored, .. } => {
-                let frames = &mut project.image.frames;
+            Self::Frame { index, change, .. } => return change.swap(&mut project.image, index),
+        }
+        None
+    }
+}
+
+impl FrameChange {
+    fn swap(&mut self, image: &mut Image, index: &mut usize) -> Option<Added> {
+        let frames = &mut image.frames;
+        match self {
+            Self::Duration(duration_ms) => std::mem::swap(duration_ms, &mut frames[*index].duration_ms),
+            Self::Move { to, ends } => {
+                let frame = frames.remove(*index);
+                frames.insert(*to, frame);
+                std::mem::swap(index, to);
+                for RangeEnds { range, from, to } in ends {
+                    let range = &mut image.ranges[*range];
+                    std::mem::swap(from, &mut range.from);
+                    std::mem::swap(to, &mut range.to);
+                }
+            }
+            Self::Presence(stored) => {
                 if let Some(frame) = stored.take() {
                     let id = frame.id;
                     frames.insert(*index, *frame);

@@ -24,6 +24,7 @@ P3で、CLI、MCPの独立編集、ページの読み取り、接続中の拒否
 | `copy_region` | frame?, layer, x, y, width, height, to, transform?, erase_source? | false | false |
 | `add_frame` | after, duplicate?, id? | false | false |
 | `delete_frame` | frame | false | false |
+| `update_frame` | frame, change | false | false |
 | `add_layer` | above, id? | false | false |
 | `delete_layer` | layer | false | false |
 | `update_layer` | layer, change | false | false |
@@ -52,10 +53,11 @@ P3で、CLI、MCPの独立編集、ページの読み取り、接続中の拒否
 - `change` は `{"name":…}`、`{"visible":…}`、`{"locked":…}`、`{"position":…}` のどれか1つ。`position` は最下層を0とする移動後の位置。
 - `add_layer` は、指定した層のすぐ上に空の層を足す。
 - `add_frame` は、`after` のコマの直後に空のコマを足し、`duplicate: true` ならそのコマを複製する。`id` を省くと自動で付く。`delete_frame` は `frame` を必ず指定する。拒否する場合は[コマの追加と削除](editor-core.md#コマの追加と削除req-017)にある。
+- `update_frame` は `frame` を必ず指定し、`change` に `position`（先頭を0とする移動後の位置）か `duration_ms` のちょうど一方を渡す。名前付き範囲の扱いと拒否する場合は[コマの並べ替えと表示時間](editor-core.md#コマの並べ替えと表示時間req-017)にある。
 
 ### 操作の定義は1つ
 
-`set_pixels` から `add_color` までの12種類は、coreの1つの型 [`Operation`](editor-core.md#jsonの操作req-012015)（実装済み）で定義する。MCPのツールの名前・説明・引数の定義は、この型と型に付けた英語の説明から起動時に生成し、共通の `expected_revision` と、1回の呼び出しが最大で1回のUndoになることの説明だけを足す。`tools/list` のツール配列は空白なしのJSONで21,864バイト。最も大きい定義は `copy_region` の2,173バイトで、Codex CLIが削る5,000バイトに届かない（2026-12-26）。CLIのパッチも同じ型を読む。
+`set_pixels` から `add_color` までの13種類は、coreの1つの型 [`Operation`](editor-core.md#jsonの操作req-012015)（実装済み）で定義する。MCPのツールの名前・説明・引数の定義は、この型と型に付けた英語の説明から起動時に生成し、共通の `expected_revision` と、1回の呼び出しが最大で1回のUndoになることの説明だけを足す。`tools/list` のツール配列は空白なしのJSONで23,289バイト。最も大きい定義は `copy_region` の2,173バイトで、Codex CLIが削る5,000バイトに届かない（2026-12-26）。CLIのパッチも同じ型を読む。
 
 読み取り3つの名前・説明・引数の定義は、coreの1つのJSON（`crates/editor-core/src/read_tools.json`、実装済み）とする。MCPはそのまま使い、ページはWasmの `readTools()` から受け取るため、TypeScriptに同じ定義を書かない。引数を解釈する型 [`Read`](editor-core.md#作品の読み取りreq-016) とJSONが一致することはcoreのテストで確かめる。
 
@@ -187,7 +189,7 @@ chiyogami export   <PROJECT> [--frame UUID] --output <FILE.png> [--force]
 
 操作は順に適用し、後の操作は前の結果を使える。足した層やコマに続けて描くときは、パッチを書く側がUUIDを決めて `id` に渡し、後の操作で使う。`id` を省くと自動で付く。1つでも失敗したら出力ファイルを書かず、エラーに0から数えた番号 `operation` を加える。途中までの変更は、履歴で戻すのではなく、使い捨ての `Editor` ごと捨てる。
 
-読み取りと適用は[core](editor-core.md#パッチreq-015)が行う。[パッチ全体の上限](requirements.md#p3の受入条件と上限)は、適用しながら訪問数を足して検査する。線・矩形・塗りつぶしは[描画の推定訪問数](editor-core.md#描画)、`set_pixels` は画素数、塗った矩形は面積、`copy_region` は元と先の面積の和、`add_frame` は作った全層の画素数とする。コマの削除、層とパレットの操作は件数だけを数える。
+読み取りと適用は[core](editor-core.md#パッチreq-015)が行う。[パッチ全体の上限](requirements.md#p3の受入条件と上限)は、適用しながら訪問数を足して検査する。線・矩形・塗りつぶしは[描画の推定訪問数](editor-core.md#描画)、`set_pixels` は画素数、塗った矩形は面積、`copy_region` は元と先の面積の和、`add_frame` は作った全層の画素数とする。コマの削除・移動・表示時間、層とパレットの操作は件数だけを数える。
 
 ## P4のコマとシート（未実装）
 
@@ -199,7 +201,6 @@ chiyogami export   <PROJECT> [--frame UUID] --output <FILE.png> [--force]
 
 | 操作 | 引数 |
 |---|---|
-| `update_frame` | `frame` と、`change` に `position`（先頭を0とする移動後の位置）か `duration_ms` の一方 |
 | `set_range` | `name`、両端のコマID `from`、`to`。既存の範囲を直すときは `previous_name` で変更前の名前を指定する |
 | `delete_range` | `name` |
 

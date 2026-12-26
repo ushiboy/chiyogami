@@ -405,3 +405,38 @@ it('REQ-017 adds, duplicates and deletes frames, one undo each, and says why a d
     expect(() => editor.frame(id, 'addFrame')).toThrow(missing);
   expect([editor.json(), editor.revision()]).toEqual(before);
 });
+
+it('REQ-017 moves a frame and changes its time through the core, one undo each', () => {
+  const editor = releasing(new WasmEditor('Walk', 1, 1, PALETTE));
+  const [first] = editor.frames();
+  editor.frame(first, 'addFrame');
+  const [, second] = editor.frames();
+  const listed = () => [editor.frames(), [...editor.durations()]];
+  editor.setDuration(first, 80);
+  expect(listed()).toEqual([
+    [first, second],
+    [80, 100],
+  ]);
+  editor.frame(first, 'moveFrameRight');
+  expect(listed()).toEqual([
+    [second, first],
+    [100, 80],
+  ]);
+  editor.frame(first, 'moveFrameLeft');
+  editor.undo();
+  editor.undo();
+  expect(listed()).toEqual([
+    [first, second],
+    [80, 100],
+  ]);
+  const before = [editor.json(), editor.revision(), editor.canUndo(), editor.canRedo()];
+  for (const milliseconds of [0, 60001, 1.5, NaN, -1, 2 ** 32 + 80])
+    expect(() => editor.setDuration(first, milliseconds)).toThrow(
+      expect.objectContaining({ name: 'InvalidInput', message: expect.stringContaining('from 1 to 60000') }),
+    );
+  const missing = expect.objectContaining({ name: 'InvalidReference' });
+  expect(() => editor.frame(first, 'moveFrameLeft')).toThrow(missing);
+  expect(() => editor.frame(second, 'moveFrameRight')).toThrow(missing);
+  editor.setDuration(first, 80);
+  expect([editor.json(), editor.revision(), editor.canUndo(), editor.canRedo()]).toEqual(before);
+});

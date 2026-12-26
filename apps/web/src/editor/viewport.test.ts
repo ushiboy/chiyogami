@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { expect, it } from 'vitest';
 
-import { initialView, imageCoordinate, moveView, pasteOrigin, zoomAt } from './viewport';
+import { initialView, imageCoordinate, moveView, pasteOrigin, resizeView, zoomAt } from './viewport';
 
 it('REQ-009 preserves the last pixel of a 1024 square at both zoom limits', () => {
   const frame = new DOMRect(0.25, 24.5, 640, 480);
@@ -42,4 +42,34 @@ it.each([
   [256, 240, 0, 0, 16],
 ])('REQ-009 centers %i × %i within %i × %i at %i× on open', (width, height, w, h, zoom) => {
   expect(initialView({ width: w, height: h }, { width, height })).toEqual({ zoom, x: 0, y: 0 });
+});
+
+function frameOfHeight(height: number) {
+  return new DOMRect(0, 0, 784, height);
+}
+
+it.each([
+  ['as opened', 576, 16, 0, 435, 12, 0],
+  ['as opened', 435, 12, 0, 576, 16, 0],
+  ['smaller by choice', 576, 4, 0, 435, 4, 0],
+  ['smaller by choice', 435, 4, 0, 576, 4, 0],
+  ['smaller by choice and panned', 576, 4, 90, 435, 4, 90],
+  ['smaller by choice and panned', 576, 4, 200, 160, 4, 0],
+  ['smaller by choice', 576, 8, 0, 200, 6, 0],
+  ['partly', 576, 24, 0, 1000, 24, 0],
+  ['partly', 576, 16, 40, 1000, 16, 40],
+])('REQ-009 shows a picture seen %s in %i px at %i× and %i px down in %i px at %i× and %i px', (...row) => {
+  const [, before, zoom, y, after, nextZoom, nextY] = row;
+  const size = { width: 32, height: 32 };
+  expect(resizeView(frameOfHeight(before), frameOfHeight(after), size, { zoom, x: 0, y })).toEqual({
+    zoom: nextZoom,
+    x: 0,
+    y: nextY,
+  });
+});
+
+it('REQ-009 lowers a tiny picture enlarged by choice only as far as it has to', () => {
+  const size = { width: 8, height: 8 };
+  expect(resizeView(frameOfHeight(576), frameOfHeight(520), size, { zoom: 64, x: 0, y: 0 }).zoom).toBe(64);
+  expect(resizeView(frameOfHeight(576), frameOfHeight(435), size, { zoom: 64, x: 0, y: 0 }).zoom).toBe(48);
 });

@@ -1,6 +1,6 @@
 use editor_core::{
-    Block, CelPosition, Direction, Edit, Editor, EditorError, LayerEdit, Operation, PngPalette, Project, READ_TOOLS, Reading, Rect, Refusal, Region, Rejection,
-    Tool, Transform, parse_call,
+    Block, CelPosition, Direction, Edit, Editor, EditorError, FrameId, FrameProperty, LayerEdit, Operation, PngPalette, Project, READ_TOOLS, Reading, Rect,
+    Refusal, Region, Rejection, Tool, Transform, parse_call,
 };
 use js_sys::Error;
 use wasm_bindgen::prelude::*;
@@ -182,6 +182,11 @@ impl WasmEditor {
         self.editor.project().frame_ids().map(|id| id.to_string()).collect()
     }
 
+    /// Milliseconds of each frame, in the order of [`Self::frames`].
+    pub fn durations(&self) -> Vec<u32> {
+        self.editor.project().durations_ms().collect()
+    }
+
     pub fn layers(&self) -> Result<String, JsError> {
         Ok(serde_json::to_string(self.editor.project().layers())?)
     }
@@ -206,14 +211,24 @@ impl WasmEditor {
     }
 
     pub fn frame(&mut self, id: &str, action: &str) -> Result<(), Error> {
-        let frame = id.parse().map_err(|_| error(EditorError::InvalidReference))?;
+        let frame = frame_id(id)?;
+        let position = self.editor.project().frame_position(Some(frame)).map_err(error)?;
+        let reorder = |position| Operation::UpdateFrame { frame, change: FrameProperty::Position(position) };
         let operation = match action {
             "addFrame" => Operation::AddFrame { after: frame, duplicate: false, id: None },
             "duplicateFrame" => Operation::AddFrame { after: frame, duplicate: true, id: None },
             "deleteFrame" => Operation::DeleteFrame { frame },
+            "moveFrameLeft" => reorder(position.checked_sub(1).ok_or_else(|| error(EditorError::InvalidReference))?),
+            "moveFrameRight" => reorder(position + 1),
             _ => return Err(Error::new("unknown frame action")),
         };
         operation.apply(&mut self.editor).map(|_| ()).map_err(error)
+    }
+
+    #[wasm_bindgen(js_name=setDuration)]
+    pub fn set_duration(&mut self, id: &str, duration_ms: f64) -> Result<(), Error> {
+        let change = FrameProperty::DurationMs(integer(duration_ms).unwrap_or_default());
+        Operation::UpdateFrame { frame: frame_id(id)?, change }.apply(&mut self.editor).map(|_| ()).map_err(error)
     }
 
     pub fn begin(&mut self, frame: f64, layer: f64, tool: &str, x: f64, y: f64, color: f64) -> Result<(), Error> {
@@ -329,6 +344,10 @@ fn error(reason: impl Into<Rejection>) -> Error {
 
 fn rgba(r: f64, g: f64, b: f64, a: f64) -> Result<[u8; 4], Error> {
     Ok([integer(r)?, integer(g)?, integer(b)?, integer(a)?])
+}
+
+fn frame_id(id: &str) -> Result<FrameId, Error> {
+    id.parse().map_err(|_| error(EditorError::InvalidReference))
 }
 
 fn integer<T: TryFrom<i64>>(value: f64) -> Result<T, Error> {

@@ -204,11 +204,23 @@ canvas {
 .frame-list + fieldset {
   flex-basis: 100%;
 }
+.frames > form {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+.frames input {
+  width: 60px;
+  font: inherit;
+}
 .frame-list button {
   flex: none;
-  width: 58px;
-  padding: 4px;
-  font-size: 12px;
+  min-width: 58px;
+  padding: 4px 1px;
+  font-size: 10px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 .frame-list canvas {
   width: 48px;
@@ -216,7 +228,7 @@ canvas {
   object-fit: contain;
   cursor: inherit;
   display: block;
-  margin-bottom: 4px;
+  margin: 0 auto 4px;
   background-size: 12px 12px;
 }
 footer {

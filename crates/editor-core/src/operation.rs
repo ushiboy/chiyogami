@@ -10,7 +10,7 @@ use crate::{
     CelPosition, ChangeSet, Command, Edit, Editor, EditorError, FrameEdit, FrameId, LayerEdit, LayerId, Project, Rect, Region, Transform,
     command::remaining_visits,
     model::{
-        LIMITS,
+        FrameRange, LIMITS,
         json::{Entries, Object, colors, pixels::index},
     },
 };
@@ -104,6 +104,14 @@ pub enum Operation {
         /// ID of the frame
         frame: FrameId,
     },
+    /// Change one property of a frame: position or duration_ms. A frame moved within a named range stays in it, and the range keeps its place; one moved in between its ends joins it. A frame at an end of a longer range cannot be moved out.
+    UpdateFrame {
+        /// ID of the frame
+        frame: FrameId,
+        /// Exactly one property with its new value, such as {"position": 0}
+        #[serde(deserialize_with = "one_property")]
+        change: FrameProperty,
+    },
     /// Add an empty, visible layer directly above another one.
     AddLayer {
         /// ID of the layer below the new one
@@ -183,6 +191,13 @@ impl Operation {
             }
             Self::AddFrame { after, duplicate, id } => Edit::Frame(project.frame_position(Some(after))?, FrameEdit::AddAfter { id, duplicate }),
             Self::DeleteFrame { frame } => Edit::Frame(project.frame_position(Some(frame))?, FrameEdit::Delete),
+            Self::UpdateFrame { frame, change } => {
+                let edit = match change {
+                    FrameProperty::Position(position) => FrameEdit::Reorder(position),
+                    FrameProperty::DurationMs(duration_ms) => FrameEdit::Duration(duration_ms),
+                };
+                Edit::Frame(project.frame_position(Some(frame))?, edit)
+            }
             Self::AddLayer { above, id } => Edit::Layer(project.layer_position(above)?, LayerEdit::AddAbove(id)),
             Self::DeleteLayer { layer } => Edit::Layer(project.layer_position(layer)?, LayerEdit::Delete),
             Self::UpdateLayer { layer, change } => {
@@ -192,29 +207,7 @@ impl Operation {
             Self::SetColor { index, rgba } => Edit::SetColor(index, rgba),
             Self::AddColor { rgba } => Edit::AppendColor(rgba),
         };
-        let top = project.layers().len() - 1;
-        let hint = match edit {
-            Edit::Layer(_, LayerEdit::Reorder(to)) => {
-                Some((EditorError::InvalidReference, format!("position {to} is out of range; use 0 (bottom) to {top} (top)")))
-            }
-            Edit::Layer(_, LayerEdit::AddAbove(Some(LayerId(id)))) => Some(taken_id("layer", &id)),
-            Edit::Frame(_, FrameEdit::AddAfter { id: Some(id), .. }) => Some(taken_id("frame", &id)),
-            Edit::Frame(index, FrameEdit::Delete) => {
-                let locked = quoted(project.image.locked_layers().map(|layer| &layer.name));
-                let ranges = quoted(project.image.ranges_ending_at(project.image.frames[index].id).map(|range| &range.name));
-                Some(if locked.is_empty() {
-                    let message = format!("the frame is at an end of a named range ({ranges}); change the ends of that range or delete it first");
-                    (EditorError::InvalidReference, message)
-                } else {
-                    (EditorError::LayerLocked, format!("a frame cannot be deleted while a layer is locked ({locked}); unlock it first"))
-                })
-            }
-            _ => None,
-        };
-        editor.apply_with_visits(edit).map_err(|error| match hint {
-            Some((expected, message)) if error == expected => Rejection::new(error, message),
-            _ => error.into(),
-        })
+        editor.apply_with_visits(edit).map_err(|error| Rejection::new(error, reason(edit, error, editor.project())))
     }
 }
 
@@ -324,6 +317,16 @@ impl LayerProperty {
     }
 }
 
+#[derive(Debug, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum FrameProperty {
+    /// Final place in playing order, counted from 0 for the first frame
+    Position(usize),
+    /// How long the frame is shown in milliseconds, 1 to 60000
+    DurationMs(u32),
+}
+
 /// Reads the arguments of a call to `tool` as the enum whose `op` holds the names of the tools.
 pub fn parse_call<T: DeserializeOwned>(tool: &str, mut arguments: Map<String, Value>) -> Result<T, Rejection> {
     if arguments.insert("op".into(), tool.into()).is_some() {
@@ -342,8 +345,40 @@ fn operations<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<&'de Raw
     deserializer.deserialize_seq(Entries(LIMITS.batch_commands, PhantomData))
 }
 
-fn taken_id(kind: &str, id: &impl std::fmt::Display) -> (EditorError, String) {
-    (EditorError::InvalidReference, format!("a {kind} already has the ID \"{id}\"; leave id out or use a new UUID"))
+fn reason(edit: Edit<'_>, error: EditorError, project: &Project) -> String {
+    let image = &project.image;
+    match (edit, error) {
+        (Edit::Layer(_, LayerEdit::Reorder(to)), EditorError::InvalidReference) => {
+            format!("position {to} is out of range; use 0 (bottom) to {} (top)", project.layers().len() - 1)
+        }
+        (Edit::Layer(_, LayerEdit::AddAbove(Some(LayerId(id)))), EditorError::InvalidReference) => taken_id("layer", &id),
+        (Edit::Frame(_, FrameEdit::AddAfter { id: Some(id), .. }), EditorError::InvalidReference) => taken_id("frame", &id),
+        (Edit::Frame(_, FrameEdit::Delete), EditorError::LayerLocked) => {
+            let locked = quoted(image.locked_layers().map(|layer| &layer.name));
+            format!("a frame cannot be deleted while a layer is locked ({locked}); unlock it first")
+        }
+        (Edit::Frame(index, FrameEdit::Delete), EditorError::InvalidReference) => held_by(image.ranges_ending_at(image.frames[index].id)),
+        (Edit::Frame(_, FrameEdit::Reorder(to)), EditorError::InvalidReference) if to >= image.frames.len() => {
+            format!("position {to} is out of range; use 0 (first) to {} (last)", image.frames.len() - 1)
+        }
+        (Edit::Frame(index, FrameEdit::Reorder(to)), EditorError::InvalidReference) => held_by(image.ranges_broken_by_move(index, to)),
+        (Edit::Frame(_, FrameEdit::Duration(_)), EditorError::InvalidInput) => {
+            format!("the duration must be a whole number of milliseconds from {} to {}", LIMITS.duration_ms.start(), LIMITS.duration_ms.end())
+        }
+        (Edit::Frame(_, FrameEdit::Duration(_)), EditorError::ResourceLimit) => {
+            format!("with a longer number the project would exceed the {} MiB limit of its file", LIMITS.json_bytes >> 20)
+        }
+        _ => error.to_string(),
+    }
+}
+
+fn held_by<'a>(ranges: impl Iterator<Item = &'a FrameRange>) -> String {
+    let names = quoted(ranges.map(|range| &range.name));
+    format!("the frame is at an end of a named range ({names}); change the ends of that range or delete it first")
+}
+
+fn taken_id(kind: &str, id: &impl std::fmt::Display) -> String {
+    format!("a {kind} already has the ID \"{id}\"; leave id out or use a new UUID")
 }
 
 fn quoted<'a>(names: impl Iterator<Item = &'a String>) -> String {
@@ -376,6 +411,6 @@ fn rows<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<Vec<Option<u8>
         .collect()
 }
 
-fn one_property<'de, D: Deserializer<'de>>(deserializer: D) -> Result<LayerProperty, D::Error> {
-    LayerProperty::deserialize(deserializer).map_err(|error| D::Error::custom(format!("change takes exactly one property: {error}")))
+fn one_property<'de, T: Deserialize<'de>, D: Deserializer<'de>>(deserializer: D) -> Result<T, D::Error> {
+    T::deserialize(deserializer).map_err(|error| D::Error::custom(format!("change takes exactly one property: {error}")))
 }
