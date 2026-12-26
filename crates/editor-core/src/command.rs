@@ -26,7 +26,7 @@ impl Project {
     }
 
     fn replay(&mut self, index: usize, changes: &[PixelChange], direction: Direction) {
-        let pixels = self.pixels_mut(index);
+        let pixels = self.image.pixels_mut(index);
         for change in changes {
             pixels[change.position as usize] = match direction {
                 Direction::Undo => change.before,
@@ -266,7 +266,7 @@ impl Editor {
 
     pub fn commit(&mut self) -> ChangeSet {
         let Some(Preview { index, pixels, .. }) = self.preview.take() else { return self.change_set() };
-        let layer = self.project.pixels_mut(index);
+        let layer = self.project.image.pixels_mut(index);
         let changes = pixels
             .into_iter()
             .map(|(position, after)| PixelChange { position, before: std::mem::replace(&mut layer[position as usize], after), after })
@@ -316,7 +316,7 @@ impl Editor {
             return Err(EditorError::LayerHidden);
         }
         let visits = edit.checked_pixel_visits(&self.project)?;
-        let count = self.project.pixel_count();
+        let count = self.project.image.pixel_count();
         let touched = vec![0; count.div_ceil(PIXELS_PER_WORD)];
         let mut batch = Batch { index, project: &mut self.project, touched, changes: Vec::new() };
         match edit {
@@ -328,7 +328,7 @@ impl Editor {
             PixelEdit::Region(region) => batch.region(region),
         }
         batch.changes.retain_mut(|change| {
-            change.after = batch.project.pixels_mut(index)[change.position as usize];
+            change.after = batch.project.image.pixels_mut(index)[change.position as usize];
             change.before != change.after
         });
         let changes = batch.changes.into_boxed_slice();
@@ -347,7 +347,7 @@ impl Editor {
     fn edit_layer(&mut self, mut index: usize, op: LayerEdit<'_>) -> Result<ChangeSet, EditorError> {
         let layers = self.project.layers();
         let layer = layers.get(index).ok_or(EditorError::InvalidReference)?;
-        let count = self.project.pixel_count();
+        let count = self.project.image.pixel_count();
         let payload = |l: &Layer| l.name.len() + count;
         let (change, payload) = match op {
             LayerEdit::AddAbove(id) => {
@@ -357,7 +357,7 @@ impl Editor {
                 if layers.len() == LIMITS.layers {
                     return Err(EditorError::ResourceLimit);
                 }
-                let pair = Layer::blank(id, layers, count);
+                let pair = self.project.image.blank_layer(id);
                 index += 1;
                 let bytes = payload(&pair.0);
                 (LayerChange::Presence(Some(pair)), bytes)
@@ -454,7 +454,7 @@ impl Batch<'_> {
                     continue;
                 }
                 let position = self.project.position(neighbor);
-                if self.project.pixels_mut(self.index)[position as usize] == source {
+                if self.project.image.pixels_mut(self.index)[position as usize] == source {
                     self.paint(position, color);
                     pending.push(neighbor);
                 }
@@ -464,7 +464,7 @@ impl Batch<'_> {
 
     fn paint(&mut self, position: u32, color: u8) -> Option<u8> {
         let index = position as usize;
-        let pixel = &mut self.project.pixels_mut(self.index)[index];
+        let pixel = &mut self.project.image.pixels_mut(self.index)[index];
         if *pixel == color {
             return None;
         }
@@ -510,7 +510,7 @@ impl Command {
             return Err(EditorError::OutsideImage);
         }
         if self.shape == Tool::Fill {
-            return Ok(project.pixel_count());
+            return Ok(project.image.pixel_count());
         }
         Ok(self.shape.visits(wide(self.from), wide(self.to)) as usize)
     }

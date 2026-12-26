@@ -8,7 +8,7 @@ impl Project {
             return Err(EditorError::OutsideImage);
         }
         let position = self.position(at) as usize;
-        Ok(self.visible_cels().rev().map(|(_, pixels)| pixels[position]).find(|&index| self.colors()[usize::from(index)][3] != 0).unwrap_or(0))
+        Ok(self.image.visible_cels().rev().map(|(_, pixels)| pixels[position]).find(|&index| self.colors()[usize::from(index)][3] != 0).unwrap_or(0))
     }
 
     pub(crate) fn composite_rgba(&self) -> Result<Vec<u8>, EditorError> {
@@ -17,7 +17,7 @@ impl Project {
 
     pub(crate) fn composite_rect(&self, rect: Rect, preview: Option<&Preview>) -> Result<Vec<u8>, EditorError> {
         let mut rgba = vec![[0; 4]; rect.area(self)?];
-        for (order, (index, layer)) in self.visible_cels().enumerate() {
+        for (order, (index, layer)) in self.image.visible_cels().enumerate() {
             let overlay = preview.filter(|p| p.index == index);
             for (pixel, pos) in rgba.iter_mut().zip(rect.positions(self)) {
                 let color = overlay.and_then(|p| p.pixels.get(&pos)).copied().unwrap_or(layer[pos as usize]);

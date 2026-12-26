@@ -60,7 +60,7 @@ impl Project {
         };
         validate_pixels(width, height, &pixels)?;
         let mut project = Self::new(name, width, height, &colors)?;
-        project.pixels_mut(0).copy_from_slice(&pixels);
+        project.image.pixels_mut(0).copy_from_slice(&pixels);
         Ok((project, change))
     }
 }

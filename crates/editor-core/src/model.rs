@@ -25,17 +25,17 @@ pub struct Project {
     id: ProjectId,
     name: String,
     palette: Palette,
-    image: Image,
+    pub(crate) image: Image,
 }
 
 impl Project {
     pub fn new(name: &str, width: u32, height: u32, colors: &[[u8; 4]]) -> Result<Self, EditorError> {
-        let count = pixel_count(width, height)?;
+        pixel_count(width, height)?;
         validate_project(name, colors)?;
         let palette = Palette { id: PaletteId(Uuid::new_v4()), colors: colors.to_vec() };
-        let (layer, cel) = Layer::blank(None, &[], count);
-        let frame = Frame { id: FrameId(Uuid::new_v4()), cels: vec![cel] };
-        let image = Image { id: ImageId(Uuid::new_v4()), width, height, palette_id: palette.id, layers: vec![layer], frame };
+        let frame = Frame { id: FrameId(Uuid::new_v4()), cels: Vec::new() };
+        let mut image = Image { id: ImageId(Uuid::new_v4()), width, height, palette_id: palette.id, layers: Vec::new(), frame };
+        image.insert(0, image.blank_layer(None));
         Ok(Self { id: ProjectId(Uuid::new_v4()), name: name.to_owned(), palette, image })
     }
 
@@ -55,34 +55,17 @@ impl Project {
         &self.palette.colors
     }
 
-    pub(crate) fn pixel_count(&self) -> usize {
-        (self.width() * self.height()) as usize
-    }
-
     pub fn layers(&self) -> &[Layer] {
         &self.image.layers
     }
 
     pub fn pixels(&self, index: usize) -> Option<&[u8]> {
-        self.image.frame.cels.get(index).map(|cel| cel.pixels.as_slice())
+        self.image.cels().get(index).map(|cel| cel.pixels.as_slice())
     }
 
     pub(crate) fn pixel(&self, index: usize, point: (u32, u32)) -> Option<u8> {
         let pixels = self.pixels(index)?;
         self.contains(point).then(|| pixels[self.position(point) as usize])
-    }
-
-    pub(crate) fn visible_cels(&self) -> impl DoubleEndedIterator<Item = (usize, &[u8])> {
-        self.image.layers.iter().zip(&self.image.frame.cels).enumerate().filter(|(_, (layer, _))| layer.visible).map(|(i, (_, cel))| (i, cel.pixels.as_slice()))
-    }
-
-    fn remove(&mut self, index: usize) -> (Layer, Cel) {
-        (self.image.layers.remove(index), self.image.frame.cels.remove(index))
-    }
-
-    fn insert(&mut self, index: usize, (layer, cel): (Layer, Cel)) {
-        self.image.layers.insert(index, layer);
-        self.image.frame.cels.insert(index, cel);
     }
 
     pub(crate) fn contains(&self, (x, y): (u32, u32)) -> bool {
@@ -91,10 +74,6 @@ impl Project {
 
     pub(crate) fn position(&self, (x, y): (u32, u32)) -> u32 {
         y * self.width() + x
-    }
-
-    pub(crate) fn pixels_mut(&mut self, index: usize) -> &mut [u8] {
-        &mut self.image.frame.cels[index].pixels
     }
 }
 
@@ -185,7 +164,7 @@ struct Palette {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Image {
+pub(crate) struct Image {
     id: ImageId,
     width: u32,
     height: u32,
@@ -194,6 +173,43 @@ struct Image {
     layers: Vec<Layer>,
     #[serde(rename = "frames", with = "json::one")]
     frame: Frame,
+}
+
+impl Image {
+    pub(crate) fn pixel_count(&self) -> usize {
+        (self.width * self.height) as usize
+    }
+
+    pub(crate) fn blank_layer(&self, id: Option<LayerId>) -> (Layer, Cel) {
+        let layer = Layer::new(id, &self.layers);
+        let cel = Cel { layer_id: layer.id, pixels: vec![0; self.pixel_count()] };
+        (layer, cel)
+    }
+
+    pub(crate) fn pixels_mut(&mut self, index: usize) -> &mut [u8] {
+        &mut self.cels_mut()[index].pixels
+    }
+
+    pub(crate) fn visible_cels(&self) -> impl DoubleEndedIterator<Item = (usize, &[u8])> {
+        self.layers.iter().zip(self.cels()).enumerate().filter(|(_, (layer, _))| layer.visible).map(|(i, (_, cel))| (i, cel.pixels.as_slice()))
+    }
+
+    fn cels(&self) -> &[Cel] {
+        &self.frame.cels
+    }
+
+    fn cels_mut(&mut self) -> &mut Vec<Cel> {
+        &mut self.frame.cels
+    }
+
+    fn remove(&mut self, index: usize) -> (Layer, Cel) {
+        (self.layers.remove(index), self.cels_mut().remove(index))
+    }
+
+    fn insert(&mut self, index: usize, (layer, cel): (Layer, Cel)) {
+        self.layers.insert(index, layer);
+        self.cels_mut().insert(index, cel);
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -221,14 +237,14 @@ impl Layer {
         Ok(())
     }
 
-    pub(crate) fn blank(id: Option<LayerId>, others: &[Self], count: usize) -> (Self, Cel) {
+    fn new(id: Option<LayerId>, others: &[Self]) -> Self {
         let id = id.unwrap_or_else(|| LayerId(Uuid::new_v4()));
         let mut number = others.len() + 1;
         while others.iter().any(|other| other.name == format!("Layer {number}")) {
             number += 1;
         }
         let name = format!("Layer {number}");
-        (Self { id, name, visible: true, locked: false }, Cel { layer_id: id, pixels: vec![0; count] })
+        Self { id, name, visible: true, locked: false }
     }
 }
 
@@ -338,33 +354,33 @@ impl StructureChange {
                 }
             }
             Self::Color(index, color) => std::mem::swap(color, &mut project.palette.colors[usize::from(*index)]),
-            Self::Layer { index, change, .. } => change.swap(project, index),
+            Self::Layer { index, change, .. } => change.swap(&mut project.image, index),
         }
     }
 }
 
 impl LayerChange {
-    fn swap(&mut self, project: &mut Project, index: &mut usize) {
+    fn swap(&mut self, image: &mut Image, index: &mut usize) {
         match self {
             Self::Visibility => {
-                let layer = &mut project.image.layers[*index];
+                let layer = &mut image.layers[*index];
                 layer.visible = !layer.visible;
             }
             Self::Lock => {
-                let layer = &mut project.image.layers[*index];
+                let layer = &mut image.layers[*index];
                 layer.locked = !layer.locked;
             }
-            Self::Rename(name) => std::mem::swap(name, &mut project.image.layers[*index].name),
+            Self::Rename(name) => std::mem::swap(name, &mut image.layers[*index].name),
             Self::Move(to) => {
-                let pair = project.remove(*index);
-                project.insert(*to, pair);
+                let pair = image.remove(*index);
+                image.insert(*to, pair);
                 std::mem::swap(index, to);
             }
             Self::Presence(stored) => {
                 if let Some(pair) = stored.take() {
-                    project.insert(*index, pair);
+                    image.insert(*index, pair);
                 } else {
-                    *stored = Some(project.remove(*index));
+                    *stored = Some(image.remove(*index));
                 }
             }
         }
