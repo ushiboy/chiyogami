@@ -113,7 +113,7 @@ impl WasmEditor {
             }
             "cut" => self.clipboard = Some(self.editor.cut(index, source).map_err(error)?),
             "clear" => {
-                self.editor.apply(Edit::Region(index, Region::Clear(source))).map_err(error)?;
+                self.editor.apply(Edit::Region(index, Region::Fill(source, 0))).map_err(error)?;
             }
             "copy" => self.clipboard = Some(self.editor.project().copy(index, source).map_err(error)?),
             _ => return Err(Error::new("unknown selection action")),

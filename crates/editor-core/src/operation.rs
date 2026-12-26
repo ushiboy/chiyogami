@@ -1,0 +1,166 @@
+use serde::{Deserialize, Deserializer, de::Error};
+
+use crate::{
+    ChangeSet, Command, Edit, Editor, EditorError, LayerEdit, LayerId, Rect, Region, Transform,
+    model::{
+        LIMITS,
+        json::{colors, pixels::index},
+    },
+};
+
+/// One edit received as JSON. Applying it makes at most one undo step.
+/// A `None` in `rows`, written as `..`, leaves the pixel as it is.
+#[derive(Debug, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Operation {
+    SetPixels {
+        layer: LayerId,
+        x: u32,
+        y: u32,
+        #[serde(deserialize_with = "rows")]
+        rows: Vec<Vec<Option<u8>>>,
+    },
+    DrawLine {
+        layer: LayerId,
+        from: [u32; 2],
+        to: [u32; 2],
+        color: u8,
+    },
+    DrawRectangle {
+        layer: LayerId,
+        from: [u32; 2],
+        to: [u32; 2],
+        color: u8,
+        #[serde(default)]
+        filled: bool,
+    },
+    FloodFill {
+        layer: LayerId,
+        at: [u32; 2],
+        color: u8,
+    },
+    CopyRegion {
+        layer: LayerId,
+        x: u32,
+        y: u32,
+        width: u32,
+        height: u32,
+        to: [i32; 2],
+        transform: Option<Transform>,
+        #[serde(default)]
+        erase_source: bool,
+    },
+    AddLayer {
+        above: LayerId,
+    },
+    DeleteLayer {
+        layer: LayerId,
+    },
+    UpdateLayer {
+        layer: LayerId,
+        #[serde(deserialize_with = "one_property")]
+        change: LayerProperty,
+    },
+    SetColor {
+        index: u8,
+        #[serde(deserialize_with = "colors::deserialize_one")]
+        rgba: [u8; 4],
+    },
+    AddColor {
+        #[serde(deserialize_with = "colors::deserialize_one")]
+        rgba: [u8; 4],
+    },
+}
+
+impl Operation {
+    pub fn apply(self, editor: &mut Editor) -> Result<ChangeSet, EditorError> {
+        let project = editor.project();
+        let position = |id: LayerId| project.layers().iter().position(|layer| layer.id == id).ok_or(EditorError::InvalidReference);
+        let (commands, mut block, property): (Vec<_>, _, _);
+        let edit = match self {
+            Self::SetPixels { layer, x, y, rows } => {
+                let layer = position(layer)?;
+                commands = (0..)
+                    .zip(rows)
+                    .flat_map(|(dy, row)| (0..).zip(row).map(move |(dx, color)| ((x.saturating_add(dx), y.saturating_add(dy)), color)))
+                    .take(LIMITS.batch_commands + 1)
+                    .map(|(point, color)| Command::point(point, color.or_else(|| project.pixel(layer, point)).unwrap_or(0)))
+                    .collect();
+                Edit::Draw(layer, &commands)
+            }
+            Self::DrawLine { layer, from, to, color } => {
+                commands = vec![Command::line(from.into(), to.into(), color)];
+                Edit::Draw(position(layer)?, &commands)
+            }
+            Self::DrawRectangle { layer, from, to, color, filled: false } => {
+                commands = vec![Command::rectangle(from.into(), to.into(), color)];
+                Edit::Draw(position(layer)?, &commands)
+            }
+            Self::DrawRectangle { layer, from, to, color, filled: true } => Edit::Region(position(layer)?, Region::Fill(spanning(from, to), color)),
+            Self::FloodFill { layer, at, color } => {
+                commands = vec![Command::fill(at.into(), color)];
+                Edit::Draw(position(layer)?, &commands)
+            }
+            Self::CopyRegion { layer, x, y, width, height, to, transform, erase_source } => {
+                let layer = position(layer)?;
+                let source = Rect { x, y, width, height };
+                block = project.copy(layer, source)?;
+                if let Some(transform) = transform {
+                    block.transform(transform);
+                }
+                Edit::Region(layer, if erase_source { Region::Move(source, to.into(), &block) } else { Region::Paste(to.into(), &block) })
+            }
+            Self::AddLayer { above } => Edit::Layer(position(above)?, LayerEdit::AddAbove),
+            Self::DeleteLayer { layer } => Edit::Layer(position(layer)?, LayerEdit::Delete),
+            Self::UpdateLayer { layer, change } => {
+                property = change;
+                Edit::Layer(position(layer)?, property.edit())
+            }
+            Self::SetColor { index, rgba } => Edit::SetColor(index, rgba),
+            Self::AddColor { rgba } => Edit::AppendColor(rgba),
+        };
+        editor.apply(edit)
+    }
+}
+
+/// `Position` is the final place counted from zero at the bottom.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LayerProperty {
+    Name(String),
+    Visible(bool),
+    Locked(bool),
+    Position(usize),
+}
+
+impl LayerProperty {
+    fn edit(&self) -> LayerEdit<'_> {
+        match self {
+            Self::Name(name) => LayerEdit::Rename(name),
+            Self::Visible(visible) => LayerEdit::Visible(*visible),
+            Self::Locked(locked) => LayerEdit::Locked(*locked),
+            Self::Position(position) => LayerEdit::Reorder(*position),
+        }
+    }
+}
+
+fn spanning(a: [u32; 2], b: [u32; 2]) -> Rect {
+    let side = |axis: usize| a[axis].abs_diff(b[axis]).saturating_add(1);
+    Rect { x: a[0].min(b[0]), y: a[1].min(b[1]), width: side(0), height: side(1) }
+}
+
+fn rows<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<Vec<Option<u8>>>, D::Error> {
+    let texts = Vec::<String>::deserialize(deserializer)?;
+    if texts.iter().any(|text| text.len() != texts[0].len()) {
+        return Err(D::Error::custom("expected rows of the same length"));
+    }
+    let pixel = |pair: &[u8]| if pair == b".." { Some(None) } else { index(pair).map(Some) };
+    texts
+        .iter()
+        .map(|text| text.as_bytes().chunks(2).map(pixel).collect::<Option<_>>().ok_or_else(|| D::Error::custom("expected two hex digits or .. per pixel")))
+        .collect()
+}
+
+fn one_property<'de, D: Deserializer<'de>>(deserializer: D) -> Result<LayerProperty, D::Error> {
+    LayerProperty::deserialize(deserializer).map_err(|error| D::Error::custom(format!("change takes exactly one property: {error}")))
+}

@@ -158,7 +158,7 @@ impl<'de, T: Deserialize<'de>> Visitor<'de> for Entries<T> {
     }
 }
 
-pub(super) mod pixels {
+pub(crate) mod pixels {
     use super::LIMITS;
     use serde::{Deserialize, Deserializer, Serializer, de::Error};
 
@@ -177,12 +177,18 @@ pub(super) mod pixels {
         if !text.len().is_multiple_of(2) || !text.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Err(D::Error::custom("expected two hex digits per pixel"));
         }
-        (0..text.len()).step_by(2).take(LIMITS.pixels + 1).map(|i| u8::from_str_radix(&text[i..i + 2], 16).map_err(D::Error::custom)).collect()
+        Ok(text.as_bytes().chunks(2).take(LIMITS.pixels + 1).filter_map(index).collect())
+    }
+
+    pub(crate) fn index(pair: &[u8]) -> Option<u8> {
+        let &[high, low] = pair else { return None };
+        let digit = |byte| char::from(byte).to_digit(16);
+        Some((digit(high)? * 16 + digit(low)?) as u8)
     }
 }
 
-pub(super) mod colors {
-    use serde::{Deserializer, Serializer, de::Error};
+pub(crate) mod colors {
+    use serde::{Deserialize, Deserializer, Serializer, de::Error};
 
     use super::{Entries, LIMITS, PhantomData};
 
@@ -191,17 +197,19 @@ pub(super) mod colors {
     }
 
     pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<[u8; 4]>, D::Error> {
-        deserializer
-            .deserialize_seq(Entries::<String>(LIMITS.palette_entries, PhantomData))?
-            .into_iter()
-            .map(|color| {
-                let hex = color
-                    .strip_prefix('#')
-                    .filter(|hex| hex.len() == 8 && hex.bytes().all(|b| b.is_ascii_hexdigit()))
-                    .ok_or_else(|| D::Error::custom("expected #RRGGBBAA"))?;
-                u32::from_str_radix(hex, 16).map(u32::to_be_bytes).map_err(D::Error::custom)
-            })
-            .collect()
+        deserializer.deserialize_seq(Entries::<String>(LIMITS.palette_entries, PhantomData))?.iter().map(|color| parse(color)).collect()
+    }
+
+    pub(crate) fn deserialize_one<'de, D: Deserializer<'de>>(deserializer: D) -> Result<[u8; 4], D::Error> {
+        parse(&String::deserialize(deserializer)?)
+    }
+
+    fn parse<E: Error>(color: &str) -> Result<[u8; 4], E> {
+        let hex = color
+            .strip_prefix('#')
+            .filter(|hex| hex.len() == 8 && hex.bytes().all(|b| b.is_ascii_hexdigit()))
+            .ok_or_else(|| E::custom("expected #RRGGBBAA"))?;
+        u32::from_str_radix(hex, 16).map(u32::to_be_bytes).map_err(E::custom)
     }
 }
 

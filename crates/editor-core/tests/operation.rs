@@ -1,0 +1,259 @@
+#![cfg(test)]
+
+use editor_core::{ChangeSet, Editor, EditorError, Operation, Project};
+
+const COLORS: [[u8; 4]; 4] = [[0; 4], [255; 4], [128; 4], [64; 4]];
+
+fn editor(width: u32, height: u32) -> Editor {
+    Editor::new(Project::new("Star", width, height, &COLORS).expect("a four-color project"))
+}
+
+fn apply(editor: &mut Editor, json: &str) -> Result<ChangeSet, EditorError> {
+    serde_json::from_str::<Operation>(json).expect("a well-formed operation").apply(editor)
+}
+
+fn pixels(editor: &Editor) -> &[u8] {
+    editor.project().pixels(0).expect("first layer")
+}
+
+#[test]
+fn req_012_set_pixels_writes_a_block_that_one_undo_removes() {
+    let mut editor = editor(4, 3);
+    let change = apply(&mut editor, r#"{"op":"set_pixels","layer":"layer-1","x":1,"y":1,"rows":["0102","0301"]}"#).expect("a block");
+    assert_eq!(pixels(&editor), [0, 0, 0, 0, 0, 1, 2, 0, 0, 3, 1, 0], "rows start at x, y");
+    assert_eq!((change.revision, change.can_undo), (1, true), "one revision for the whole block");
+    editor.undo().expect("one undo");
+    assert_eq!(pixels(&editor), [0; 12], "the whole block is gone");
+}
+
+#[test]
+fn req_012_set_pixels_erases_with_00_and_keeps_pixels_under_two_dots() {
+    let mut editor = editor(4, 1);
+    apply(&mut editor, r#"{"op":"set_pixels","layer":"layer-1","x":0,"y":0,"rows":["01010101"]}"#).expect("a base row");
+    apply(&mut editor, r#"{"op":"set_pixels","layer":"layer-1","x":0,"y":0,"rows":["00..02.."]}"#).expect("a sparse row");
+    assert_eq!(pixels(&editor), [0, 1, 2, 1], "00 erases and .. keeps");
+    editor.undo().expect("one undo");
+    assert_eq!(pixels(&editor), [1; 4], "the base row is back");
+}
+
+#[test]
+fn req_028_set_pixels_counts_kept_pixels_toward_the_batch_limit() {
+    let mut editor = editor(100, 137);
+    for (width, height, expected) in [(100, 100, Ok(1)), (73, 137, Err(EditorError::ResourceLimit))] {
+        let mut rows = vec!["..".repeat(width); height];
+        rows[0].replace_range(..2, "01");
+        let json = format!(r#"{{"op":"set_pixels","layer":"layer-1","x":0,"y":0,"rows":{rows:?}}}"#);
+        assert_eq!(apply(&mut editor, &json).map(|change| change.revision), expected, "{width}×{height} pixels");
+    }
+    assert_eq!(editor.revision(), 1, "the refused block changes nothing");
+}
+
+#[test]
+fn req_027_set_pixels_refuses_a_block_reaching_outside_even_with_kept_pixels() {
+    let mut editor = editor(2, 2);
+    for (x, y, rows) in [(1, 0, r#"["01.."]"#), (0, 1, r#"["01",".."]"#), (u32::MAX, 0, r#"["0101"]"#), (0, u32::MAX, r#"["01","01"]"#)] {
+        let json = format!(r#"{{"op":"set_pixels","layer":"layer-1","x":{x},"y":{y},"rows":{rows}}}"#);
+        assert_eq!(apply(&mut editor, &json), Err(EditorError::OutsideImage), "{json}");
+        assert_eq!((pixels(&editor), editor.revision()), ([0; 4].as_slice(), 0), "nothing is written");
+    }
+}
+
+#[test]
+fn req_027_refuses_rows_that_are_not_equally_long_lists_of_two_hex_digits() {
+    for rows in [r#"["0"]"#, r#"["0G"]"#, r#"["+1"]"#, r#"["0."]"#, r#"["é"]"#, r#"["0101","01"]"#, r#"["01","0101"]"#, "[1]"] {
+        let json = format!(r#"{{"op":"set_pixels","layer":"layer-1","x":0,"y":0,"rows":{rows}}}"#);
+        assert!(serde_json::from_str::<Operation>(&json).is_err(), "{rows} is refused");
+    }
+}
+
+#[test]
+fn req_012_each_shape_draws_its_pixels_as_one_undo_step() {
+    for (shape, expected) in [
+        (r#""op":"draw_line","from":[3,2],"to":[1,0],"color":2"#, [1, 2, 1, 1, 1, 1, 2, 1, 1, 1, 1, 2]),
+        (r#""op":"draw_rectangle","from":[2,2],"to":[0,0],"color":2"#, [2, 2, 2, 1, 2, 1, 2, 1, 2, 2, 2, 1]),
+        (r#""op":"flood_fill","at":[3,1],"color":0"#, [0; 12]),
+    ] {
+        let mut editor = editor(4, 3);
+        apply(&mut editor, r#"{"op":"flood_fill","layer":"layer-1","at":[0,0],"color":1}"#).expect("a base color");
+        let change = apply(&mut editor, &format!(r#"{{"layer":"layer-1",{shape}}}"#)).expect("a shape");
+        assert_eq!(pixels(&editor), expected, "{shape}");
+        assert_eq!(change.revision, 2, "one revision for {shape}");
+        editor.undo().expect("one undo");
+        assert_eq!(pixels(&editor), [1; 12], "one undo removes {shape}");
+    }
+}
+
+#[test]
+fn req_012_refuses_unknown_missing_and_mistyped_arguments() {
+    for json in [
+        r#"{"op":"draw_line","layer":"layer-1","from":[0,0],"to":[1,1],"color":1,"width":2}"#,
+        r#"{"op":"draw_line","layer":"layer-1","from":[0,0],"color":1}"#,
+        r#"{"op":"draw_line","layer":"layer-1","from":[0,0,0],"to":[1,1],"color":1}"#,
+        r#"{"op":"draw_line","layer":"layer-1","from":[-1,0],"to":[1,1],"color":1}"#,
+        r#"{"op":"draw_line","layer":"layer-1","from":[0,0],"to":[1,1],"color":256}"#,
+        r#"{"op":"draw_circle","layer":"layer-1"}"#,
+        r#"{"layer":"layer-1"}"#,
+    ] {
+        assert!(serde_json::from_str::<Operation>(json).is_err(), "{json} is refused");
+    }
+}
+
+#[test]
+fn req_012_a_filled_rectangle_covers_its_inside_in_either_corner_order_and_erases_with_zero() {
+    let mut editor = editor(4, 3);
+    for (from, to, color, expected) in [([2, 2], [0, 0], 2, [2, 2, 2, 0, 2, 2, 2, 0, 2, 2, 2, 0]), ([1, 0], [3, 1], 0, [2, 0, 0, 0, 2, 0, 0, 0, 2, 2, 2, 0])] {
+        let before = pixels(&editor).to_vec();
+        apply(&mut editor, &format!(r#"{{"op":"draw_rectangle","layer":"layer-1","from":{from:?},"to":{to:?},"color":{color},"filled":true}}"#))
+            .expect("a filled rectangle");
+        assert_eq!(pixels(&editor), expected, "{from:?} to {to:?}");
+        editor.undo().expect("one undo");
+        assert_eq!(pixels(&editor), before, "one undo restores the image");
+        editor.redo().expect("one redo");
+    }
+}
+
+#[test]
+fn req_027_a_filled_rectangle_refuses_corners_outside_and_missing_colors() {
+    let mut editor = editor(2, 2);
+    for (to, color, error) in [
+        ([2, 1], 1, EditorError::OutsideImage),
+        ([1, 2], 1, EditorError::OutsideImage),
+        ([u32::MAX, u32::MAX], 1, EditorError::ResourceLimit),
+        ([1, 1], 4, EditorError::IndexOutsidePalette),
+    ] {
+        let json = format!(r#"{{"op":"draw_rectangle","layer":"layer-1","from":[0,0],"to":{to:?},"color":{color},"filled":true}}"#);
+        assert_eq!(apply(&mut editor, &json), Err(error), "{json}");
+        assert_eq!((pixels(&editor), editor.revision()), ([0; 4].as_slice(), 0), "nothing is written");
+    }
+}
+
+#[test]
+fn req_012_copy_region_flips_in_place_as_one_undo_step() {
+    for (transform, expected) in [("flip_x", [2, 1, 3, 0, 3, 3]), ("flip_y", [3, 0, 3, 1, 2, 3]), ("rotate_right", [3, 1, 3, 0, 2, 3])] {
+        let mut editor = editor(3, 2);
+        apply(&mut editor, r#"{"op":"set_pixels","layer":"layer-1","x":0,"y":0,"rows":["010203","030003"]}"#).expect("a pattern");
+        let change = apply(
+            &mut editor,
+            &format!(r#"{{"op":"copy_region","layer":"layer-1","x":0,"y":0,"width":2,"height":2,"to":[0,0],"transform":"{transform}","erase_source":true}}"#),
+        )
+        .expect("an in-place transform");
+        assert_eq!(pixels(&editor), expected, "{transform}");
+        assert_eq!(change.revision, 2, "one revision for {transform}");
+        editor.undo().expect("one undo");
+        assert_eq!(pixels(&editor), [1, 2, 3, 3, 0, 3], "one undo restores the original");
+    }
+}
+
+#[test]
+fn req_012_copy_region_keeps_pixels_under_zero_and_clips_at_the_edges() {
+    for (options, expected) in [
+        (r#""to":[2,0]"#, [1, 0, 1, 3, 2]),
+        (r#""to":[2,0],"erase_source":true"#, [0, 0, 1, 3, 2]),
+        (r#""to":[2,0],"transform":"flip_x""#, [1, 0, 3, 1, 2]),
+        (r#""to":[-1,0],"transform":"flip_x""#, [1, 0, 3, 3, 2]),
+        (r#""to":[4,0]"#, [1, 0, 3, 3, 1]),
+    ] {
+        let mut editor = editor(5, 1);
+        apply(&mut editor, r#"{"op":"set_pixels","layer":"layer-1","x":0,"y":0,"rows":["0100030302"]}"#).expect("a pattern");
+        apply(&mut editor, &format!(r#"{{"op":"copy_region","layer":"layer-1","x":0,"y":0,"width":2,"height":1,{options}}}"#)).expect("a copy");
+        assert_eq!(pixels(&editor), expected, "{options}");
+    }
+}
+
+fn layers(editor: &Editor) -> Vec<String> {
+    editor.project().layers().iter().map(|layer| format!("{} {} {}", layer.name, layer.visible, layer.locked)).collect()
+}
+
+#[test]
+fn req_012_each_layer_operation_is_one_undo_step() {
+    const BOTTOM: &str = "Layer 1 true false";
+    const TOP: &str = "Layer 2 true false";
+    for (operation, expected) in [
+        (r#""op":"add_layer","above":"layer-1""#, vec![BOTTOM, "Layer 3 true false", TOP]),
+        (r#""op":"delete_layer","layer":"layer-1""#, vec![TOP]),
+        (r#""op":"update_layer","layer":"layer-1","change":{"name":"Line art"}"#, vec!["Line art true false", TOP]),
+        (r#""op":"update_layer","layer":"layer-1","change":{"visible":false}"#, vec!["Layer 1 false false", TOP]),
+        (r#""op":"update_layer","layer":"layer-1","change":{"locked":true}"#, vec!["Layer 1 true true", TOP]),
+        (r#""op":"update_layer","layer":"layer-1","change":{"position":1}"#, vec![TOP, BOTTOM]),
+    ] {
+        let mut editor = editor(1, 1);
+        apply(&mut editor, r#"{"op":"add_layer","above":"layer-1"}"#).expect("a second layer");
+        let change = apply(&mut editor, &format!("{{{operation}}}")).expect("a layer operation");
+        assert_eq!(layers(&editor), expected, "{operation}");
+        assert_eq!(change.revision, 2, "one revision for {operation}");
+        editor.undo().expect("one undo");
+        assert_eq!(layers(&editor), [BOTTOM, TOP], "one undo reverts {operation}");
+    }
+}
+
+#[test]
+fn req_012_a_layer_keeps_its_id_as_the_target_after_the_order_changes() {
+    let mut editor = editor(1, 1);
+    apply(&mut editor, r#"{"op":"add_layer","above":"layer-1"}"#).expect("a second layer");
+    apply(&mut editor, r#"{"op":"update_layer","layer":"layer-1","change":{"position":1}}"#).expect("the first layer moves up");
+    apply(&mut editor, r#"{"op":"flood_fill","layer":"layer-1","at":[0,0],"color":1}"#).expect("a fill by ID");
+    assert_eq!([0, 1].map(|position| editor.project().pixels(position)), [Some(&[0][..]), Some(&[1][..])], "the moved layer is painted");
+}
+
+#[test]
+fn req_012_update_layer_refuses_two_changes_at_once() {
+    for change in [r#"{"visible":false,"locked":true}"#, "{}", r#"{"opacity":1}"#, r#"{"name":1}"#, r#""visible""#] {
+        let json = format!(r#"{{"op":"update_layer","layer":"layer-1","change":{change}}}"#);
+        let error = serde_json::from_str::<Operation>(&json).expect_err(change).to_string();
+        assert!(error.contains("change takes exactly one property"), "{change}: {error}");
+    }
+}
+
+#[test]
+fn req_012_each_color_operation_is_one_undo_step() {
+    for (operation, expected) in [
+        (r##""op":"set_color","index":3,"rgba":"#12abEF80""##, vec![COLORS[0], COLORS[1], COLORS[2], [0x12, 0xAB, 0xEF, 0x80]]),
+        (r##""op":"add_color","rgba":"#00000000""##, [&COLORS[..], &[[0; 4]]].concat()),
+    ] {
+        let mut editor = editor(1, 1);
+        let change = apply(&mut editor, &format!("{{{operation}}}")).expect("a color operation");
+        assert_eq!(editor.project().colors(), expected, "{operation}");
+        assert_eq!(change.revision, 1, "one revision for {operation}");
+        editor.undo().expect("one undo");
+        assert_eq!(editor.project().colors(), COLORS, "one undo reverts {operation}");
+    }
+}
+
+#[test]
+fn req_027_refuses_colors_that_are_not_written_as_rrggbbaa() {
+    for rgba in ["12345678", "#123456", "#1234567", "#123456789", "#+1234567", "#1234567G", "#é23456"] {
+        assert!(serde_json::from_str::<Operation>(&format!(r#"{{"op":"add_color","rgba":"{rgba}"}}"#)).is_err(), "{rgba} is refused");
+    }
+}
+
+#[test]
+fn req_028_a_refused_operation_leaves_the_project_history_and_revision_as_they_were() {
+    let mut editor = editor(2, 1);
+    apply(&mut editor, r#"{"op":"add_layer","above":"layer-1"}"#).expect("a second layer");
+    apply(&mut editor, r#"{"op":"update_layer","layer":"layer-2","change":{"locked":true}}"#).expect("a locked layer");
+    apply(&mut editor, r#"{"op":"flood_fill","layer":"layer-1","at":[0,0],"color":1}"#).expect("a fill");
+    editor.undo().expect("a redo is available");
+    let before = editor.project().clone();
+    let state = editor.change_set();
+    for (operation, error) in [
+        (r#""op":"set_pixels","layer":"layer-2","x":0,"y":0,"rows":["01"]"#, EditorError::LayerLocked),
+        (r#""op":"set_pixels","layer":"layer-1","x":0,"y":0,"rows":["0104"]"#, EditorError::IndexOutsidePalette),
+        (r#""op":"draw_line","layer":"layer-1","from":[0,0],"to":[2,0],"color":1"#, EditorError::OutsideImage),
+        (r#""op":"draw_rectangle","layer":"layer-2","from":[0,0],"to":[1,0],"color":1,"filled":true"#, EditorError::LayerLocked),
+        (r#""op":"flood_fill","layer":"layer-9","at":[0,0],"color":1"#, EditorError::InvalidReference),
+        (r#""op":"copy_region","layer":"layer-1","x":1,"y":0,"width":2,"height":1,"to":[0,0]"#, EditorError::OutsideImage),
+        (r#""op":"copy_region","layer":"layer-2","x":0,"y":0,"width":1,"height":1,"to":[1,0],"erase_source":true"#, EditorError::LayerLocked),
+        (r#""op":"add_layer","above":"layer-9""#, EditorError::InvalidReference),
+        (r#""op":"delete_layer","layer":"layer-2""#, EditorError::LayerLocked),
+        (r#""op":"update_layer","layer":"layer-1","change":{"name":" "}"#, EditorError::InvalidLayerName),
+        (r#""op":"update_layer","layer":"layer-1","change":{"position":2}"#, EditorError::InvalidReference),
+        (r##""op":"set_color","index":0,"rgba":"#00000000""##, EditorError::InvalidPalette),
+        (r##""op":"set_color","index":4,"rgba":"#00000000""##, EditorError::IndexOutsidePalette),
+    ] {
+        assert_eq!(apply(&mut editor, &format!("{{{operation}}}")), Err(error), "{operation}");
+        assert_eq!(editor.project(), &before, "the project after {operation}");
+        assert_eq!(editor.change_set(), state, "the revision and history after {operation}");
+    }
+    editor.redo().expect("the redo survives");
+    assert_eq!(pixels(&editor), [1, 1], "the redo restores the fill");
+}

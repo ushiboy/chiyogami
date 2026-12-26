@@ -1,4 +1,4 @@
-mod json;
+pub(crate) mod json;
 
 use serde::{Deserialize, Serialize};
 
@@ -63,6 +63,11 @@ impl Project {
 
     pub fn pixels(&self, index: usize) -> Option<&[u8]> {
         self.image.frame.cels.get(index).map(|cel| cel.pixels.as_slice())
+    }
+
+    pub(crate) fn pixel(&self, index: usize, point: (u32, u32)) -> Option<u8> {
+        let pixels = self.pixels(index)?;
+        self.contains(point).then(|| pixels[self.position(point) as usize])
     }
 
     pub(crate) fn visible_cels(&self) -> impl DoubleEndedIterator<Item = (usize, &[u8])> {

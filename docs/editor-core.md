@@ -88,7 +88,7 @@ REQ-031では `Edit::SetColor(番号, RGBA)` で既存色を変更し、`Edit::A
 
 ### 仮表示と領域編集（REQ-004、008）
 
-選択矩形とクリップボードは呼び出し側が持つ。`Project::copy(層位置, Rect)` はロック中・非表示でも `Block` を返す。`Editor::cut` はコピー後に `Region::Clear` を適用し、成功した場合だけ置換用のコピーを返す。貼付は `Region::Paste`、移動は `Region::Move` に元矩形を添え、配置先の左上と退避済みの `Block` を渡す。反転・回転は退避した内容に `Block::transform` を使う。
+選択矩形とクリップボードは呼び出し側が持つ。`Project::copy(層位置, Rect)` はロック中・非表示でも `Block` を返す。消去と塗った矩形は `Region::Fill(Rect, 番号)` で、消去には0番を渡す。`Editor::cut` はコピー後に0番の `Region::Fill` を適用し、成功した場合だけ置換用のコピーを返す。貼付は `Region::Paste`、移動は `Region::Move` に元矩形を添え、配置先の左上と退避済みの `Block` を渡す。反転・回転は退避した内容に `Block::transform` を使う。
 
 `Editor::preview(層位置, Region)` は確定済みの画素を起点に編集と同じ処理で差分を作る。元の画素に戻して仮差分を保持する。合成結果は `take_dirty()` と `rgba(rect)` で必要な範囲だけ取得する。`project()` は確定済みの内容だけを示す。成功した最新の仮差分だけを保持し、差し替え失敗時は前の仮差分を残す。`commit()` は差分を再適用して履歴に記録する。仮表示なし・差分なしなら履歴もrevisionも変えない。`cancel()` と仮表示中のUndoは仮差分だけを捨てる。別編集とRedoはUIが先に確定する。仮表示中に直接呼ぶと `PreviewActive` で拒否する。
 
@@ -105,6 +105,7 @@ REQ-031では `Edit::SetColor(番号, RGBA)` で既存色を変更し、`Edit::A
 | 貼付 | なし | アプリ内のコピー |
 | 移動・反転・回転 | 元矩形 | 消去前に退避した内容を変換したもの |
 | 消去・切り取り | 元矩形 | なし。切り取りだけ退避した内容をコピーにする |
+| 塗った矩形 | なし（元矩形を指定した番号で上書きする） | なし |
 
 同じ消去・配置処理で重なりも処理し、最終差分だけを一件にする。貼付・移動・反転・回転の配置では0番だけが消去処理後の配置先をそのまま残す。0番以外は完全透明でも番号を書き込む。貼付前にコピー全体の番号を現在のパレットと照合し、画像外に出る部分を含め一つでも範囲外なら IndexOutsidePalette で全体を拒否する。配置先は符号付きで計算し確定時に画像内だけを書き込む。全体が画像外でも確定できる。移動は元の範囲だけを消去し、Undoで復元できる。貼付は差分なしとなる。
 
@@ -116,12 +117,27 @@ REQ-031では `Edit::SetColor(番号, RGBA)` で既存色を変更し、`Edit::A
 
 原寸PNGと画面更新は合成処理を共用する。グリッドや選択枠はUIだけで描く。スポイト `Project::pick((x, y))` は画像外なら `OutsideImage` を返す。ロックの有無を問わず可視層を上から調べ、αが0でない最初の画素の番号を返す。すべて透明なら0。P0の単一cel変換は変更しない。
 
+## JSONの操作（REQ-012、015）
+
+`Operation` は、JSONから読む編集1件の型で、[ツールの引数の形](ai-integration.md#引数の形)に従う。`op` で10種類を区別し、知らないキー、長さの違う行、2桁の16進数でも `..` でもない画素、`#RRGGBBAA` でない色、ちょうど1つでない `change` は、読み込みの時点でserdeのエラーになる。16進数の読み取りはJSON v2と共用する。
+
+`Operation::apply(&mut Editor)` は、層のIDを位置に直し、`Edit` 1件に変換して `Editor::apply` を1回だけ呼ぶ。編集の規則、検査、履歴は `Editor` だけが持つ。該当するIDの層がなければ `InvalidReference` を返す。
+
+| 操作 | 変換先 |
+|---|---|
+| `set_pixels` | 画素ごとの点を並べた `Edit::Draw`。`..` は今の番号の点にするため、変えない画素にも画像の範囲とコマンド数の検査が働く。行が空なら何も変えない |
+| `draw_line`、`draw_rectangle`（外周）、`flood_fill` | コマンド1件の `Edit::Draw` |
+| `draw_rectangle`（`filled`） | `Region::Fill`。画像より大きい矩形は、画像外の理由だけでなく寸法の上限で拒否されることもある |
+| `copy_region` | `Project::copy` と `Block::transform` の結果の `Region::Paste`。`erase_source` なら `Region::Move` |
+| `add_layer`、`delete_layer`、`update_layer` | `Edit::Layer` |
+| `set_color`、`add_color` | `Edit::SetColor`、`Edit::AppendColor` |
+
+MCPとCLIからはまだ使っていない。
+
 ## P3で作るもの
 
-ツールとパッチの契約は[AI連携設計](ai-integration.md#ツールp3で作る)に置く。ここにはcoreの変更だけを書く。どれも未実装。履歴の作りは変えない。
+ツールとパッチの契約は[AI連携設計](ai-integration.md#ツールp3で作る)に置く。ここにはcoreの変更だけを書く。`Operation` のほかは未実装。履歴の作りは変えない。
 
-- `Operation`（REQ-012、015）：JSONから読む編集1件の型。層のIDを位置に直し、既存の `Edit` 1件に変換して `Editor::apply` に渡す。`set_pixels` は点の `Edit::Draw` になるため、検査と履歴は今のまま使える。件数は、変えない画素（`..`）も含めて変換の前に検査する。
-- `Region::Fill(Rect, 番号)`：塗った矩形。`Region::Clear` を置き換え、消去は0番を渡す。
 - `Patch`（REQ-015）：`Operation` の並び。`Project` を受け取り、使い捨ての `Editor` で順に適用して、すべて成功したときだけ新しい `Project` を返す。失敗は操作の番号とエラーで返す。
 - revisionの照合（REQ-028）：`Editor` は作成時に32ビットのセッション識別子を受け取り、文字列のrevisionを返し、照合する。coreは乱数を作らない。
 - 読み取り（REQ-016）：`get_project`・`get_pixels`・`preview_image` の引数の解釈と実行。結果はJSONと、プレビューではPNG。確定済みの内容だけを読む。
