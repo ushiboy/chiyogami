@@ -18,7 +18,7 @@ struct Version {
 #[serde(deny_unknown_fields)]
 struct Document<'a> {
     schema_version: i128,
-    id: Cow<'a, ProjectId>,
+    id: ProjectId,
     name: Cow<'a, str>,
     #[serde(rename = "palettes", with = "one")]
     palette: Cow<'a, Palette>,
@@ -34,8 +34,9 @@ impl Project {
         Ok(())
     }
 
-    pub fn from_json(json: &str) -> Result<Self, EditorError> {
-        Self::check_json_size_bytes(json.len())?;
+    pub fn from_json(bytes: impl AsRef<[u8]>) -> Result<Self, EditorError> {
+        Self::check_json_size_bytes(bytes.as_ref().len())?;
+        let json = str::from_utf8(bytes.as_ref()).map_err(|_| EditorError::InvalidJson)?;
         let Object(version) = serde_json::from_str::<Object<Version>>(json).map_err(|_| EditorError::InvalidJson)?;
         if version.schema_version != SCHEMA_VERSION {
             return Err(EditorError::UnsupportedFormat);
@@ -66,31 +67,38 @@ impl Project {
                 super::palette_entry(&palette.colors, index)?;
             }
         }
-        let project = Self { id: document.id.into_owned(), name: document.name.into_owned(), palette, image };
+        let mut project = Self { id: document.id, name: document.name.into_owned(), palette, image };
         project.check_json_size()?;
         Ok(project)
     }
 
     pub fn to_json(&self) -> Result<String, EditorError> {
         let mut output = Vec::new();
-        self.write_json(&mut output)?;
+        self.write_json(&mut output, LIMITS.json_bytes)?;
         let Ok(json) = String::from_utf8(output) else { unreachable!("serde_json writes valid UTF-8") };
         Ok(json)
     }
 
-    pub(crate) fn check_json_size(&self) -> Result<(), EditorError> {
-        self.write_json(io::sink())
+    pub(crate) fn check_json_size(&mut self) -> Result<(), EditorError> {
+        let detached: Vec<_> = self.image.frame.cels.iter_mut().map(|cel| std::mem::take(&mut cel.pixels)).collect();
+        let hex_digits = 2 * detached.iter().map(Vec::len).sum::<usize>();
+        let room = LIMITS.json_bytes.checked_sub(hex_digits).ok_or(EditorError::ResourceLimit);
+        let result = room.and_then(|room| self.write_json(io::sink(), room));
+        for (cel, pixels) in self.image.frame.cels.iter_mut().zip(detached) {
+            cel.pixels = pixels;
+        }
+        result
     }
 
-    fn write_json(&self, output: impl io::Write) -> Result<(), EditorError> {
+    fn write_json(&self, output: impl io::Write, remaining: usize) -> Result<(), EditorError> {
         let document = Document {
             schema_version: SCHEMA_VERSION,
-            id: Cow::Borrowed(&self.id),
+            id: self.id,
             name: Cow::Borrowed(&self.name),
             palette: Cow::Borrowed(&self.palette),
             image: Cow::Borrowed(&self.image),
         };
-        serde_json::to_writer(JsonWriter { output, remaining: LIMITS.json_bytes }, &document).map_err(|_| EditorError::ResourceLimit)
+        serde_json::to_writer(JsonWriter { output, remaining }, &document).map_err(|_| EditorError::ResourceLimit)
     }
 }
 
@@ -114,7 +122,7 @@ impl<W: io::Write> io::Write for JsonWriter<W> {
     }
 }
 
-struct Object<T>(T);
+pub(crate) struct Object<T>(pub(crate) T);
 
 impl<'de, T: Deserialize<'de>> Deserialize<'de> for Object<T> {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
@@ -138,7 +146,7 @@ pub(super) fn layer_entries<'de, D: Deserializer<'de>, T: Deserialize<'de>>(dese
     deserializer.deserialize_seq(Entries::<Object<T>>(LIMITS.layers, PhantomData)).map(|entries| entries.into_iter().map(|Object(value)| value).collect())
 }
 
-struct Entries<T>(usize, PhantomData<T>);
+pub(crate) struct Entries<T>(pub(crate) usize, pub(crate) PhantomData<T>);
 
 impl<'de, T: Deserialize<'de>> Visitor<'de> for Entries<T> {
     type Value = Vec<T>;
@@ -158,18 +166,22 @@ impl<'de, T: Deserialize<'de>> Visitor<'de> for Entries<T> {
     }
 }
 
-pub(super) mod pixels {
+pub(crate) mod pixels {
     use super::LIMITS;
     use serde::{Deserialize, Deserializer, Serializer, de::Error};
 
     pub fn serialize<S: Serializer>(pixels: &[u8], serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&hex(pixels))
+    }
+
+    pub(crate) fn hex(pixels: &[u8]) -> String {
         const HEX: &[u8; 16] = b"0123456789ABCDEF";
         let mut text = String::with_capacity(pixels.len() * 2);
         for &pixel in pixels {
             text.push(char::from(HEX[usize::from(pixel >> 4)]));
             text.push(char::from(HEX[usize::from(pixel & 15)]));
         }
-        serializer.serialize_str(&text)
+        text
     }
 
     pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<u8>, D::Error> {
@@ -177,12 +189,18 @@ pub(super) mod pixels {
         if !text.len().is_multiple_of(2) || !text.bytes().all(|b| b.is_ascii_hexdigit()) {
             return Err(D::Error::custom("expected two hex digits per pixel"));
         }
-        (0..text.len()).step_by(2).take(LIMITS.pixels + 1).map(|i| u8::from_str_radix(&text[i..i + 2], 16).map_err(D::Error::custom)).collect()
+        Ok(text.as_bytes().chunks(2).take(LIMITS.pixels + 1).filter_map(index).collect())
+    }
+
+    pub(crate) fn index(pair: &[u8]) -> Option<u8> {
+        let &[high, low] = pair else { return None };
+        let digit = |byte| char::from(byte).to_digit(16);
+        Some((digit(high)? * 16 + digit(low)?) as u8)
     }
 }
 
-pub(super) mod colors {
-    use serde::{Deserializer, Serializer, de::Error};
+pub(crate) mod colors {
+    use serde::{Deserialize, Deserializer, Serializer, de::Error};
 
     use super::{Entries, LIMITS, PhantomData};
 
@@ -191,17 +209,19 @@ pub(super) mod colors {
     }
 
     pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<[u8; 4]>, D::Error> {
-        deserializer
-            .deserialize_seq(Entries::<String>(LIMITS.palette_entries, PhantomData))?
-            .into_iter()
-            .map(|color| {
-                let hex = color
-                    .strip_prefix('#')
-                    .filter(|hex| hex.len() == 8 && hex.bytes().all(|b| b.is_ascii_hexdigit()))
-                    .ok_or_else(|| D::Error::custom("expected #RRGGBBAA"))?;
-                u32::from_str_radix(hex, 16).map(u32::to_be_bytes).map_err(D::Error::custom)
-            })
-            .collect()
+        deserializer.deserialize_seq(Entries::<String>(LIMITS.palette_entries, PhantomData))?.iter().map(|color| parse(color)).collect()
+    }
+
+    pub(crate) fn deserialize_one<'de, D: Deserializer<'de>>(deserializer: D) -> Result<[u8; 4], D::Error> {
+        parse(&String::deserialize(deserializer)?)
+    }
+
+    fn parse<E: Error>(color: &str) -> Result<[u8; 4], E> {
+        let hex = color
+            .strip_prefix('#')
+            .filter(|hex| hex.len() == 8 && hex.bytes().all(|b| b.is_ascii_hexdigit()))
+            .ok_or_else(|| E::custom("expected #RRGGBBAA"))?;
+        u32::from_str_radix(hex, 16).map(u32::to_be_bytes).map_err(E::custom)
     }
 }
 
@@ -220,12 +240,13 @@ pub(super) mod one {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{Cel, LIMITS, Palette};
+    use super::super::{Cel, EditorError, LIMITS, Layer, Palette, Project};
 
     #[test]
     fn req_027_decoding_keeps_one_extra_entry_to_detect_oversized_palettes_and_pixels() {
         let colors = r##""#00000000","##.repeat(LIMITS.palette_entries + 1);
-        let palette = format!(r##"{{"id":"p","colors":[{colors}"#00000000"]}}"##);
+        let id = "ab7f0e7a-8cab-4bc0-8e64-9aa9cfd81fd1";
+        let palette = format!(r##"{{"id":"{id}","colors":[{colors}"#00000000"]}}"##);
         assert_eq!(
             serde_json::from_str::<Palette>(&palette).expect("decode palette").colors.len(),
             LIMITS.palette_entries + 1,
@@ -233,7 +254,28 @@ mod tests {
         );
 
         let pixels = "00".repeat(LIMITS.pixels + 2);
-        let cel = format!(r#"{{"layer_id":"l","pixels":"{pixels}"}}"#);
+        let cel = format!(r#"{{"layer_id":"{id}","pixels":"{pixels}"}}"#);
         assert_eq!(serde_json::from_str::<Cel>(&cel).expect("decode cel").pixels.len(), LIMITS.pixels + 1, "only the first excess pixel is retained");
+    }
+
+    #[test]
+    fn req_006_the_size_check_agrees_with_the_written_bytes_around_the_limit() {
+        let names = ["Star", "\"\\\u{1}\n\0\u{7f}", "星と\u{2028}", "🌟é"];
+        let mut project = Project::new(&names.concat(), 5, 3, &[[0; 4], [255; 4]]).expect("a project");
+        for number in 2..=LIMITS.layers {
+            let (mut layer, cel) = Layer::blank(None, project.layers(), project.pixel_count());
+            layer.name = names[number % names.len()].into();
+            layer.locked = number % 3 == 0;
+            project.insert(number - 1, (layer, cel));
+        }
+        let room = LIMITS.json_bytes - project.to_json().expect("measure").len();
+        let name = project.name.clone();
+        for (filler, expected) in [(room - 1, Ok(LIMITS.json_bytes - 1)), (room, Ok(LIMITS.json_bytes)), (room + 1, Err(EditorError::ResourceLimit))] {
+            project.name = format!("{name}{}", "x".repeat(filler));
+            let before = project.clone();
+            assert_eq!(project.to_json().map(|json| json.len()), expected, "the written bytes");
+            assert_eq!(project.check_json_size(), expected.map(|_| ()), "the check without writing pixels");
+            assert_eq!(project, before, "checking leaves the project as it was");
+        }
     }
 }

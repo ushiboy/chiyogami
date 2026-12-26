@@ -8,12 +8,14 @@ import { connectBridge } from './connectBridge';
 
 const FAKE_TOKEN = 'f00d';
 
+const IMAGE = { type: 'image', mimeType: 'image/png', data: 'iVBORw0KGgo=' };
+
 const TOOLS: readonly WebMCP.ModelContextTool[] = [
   {
-    name: 'echo',
-    description: 'Give back the input',
+    name: 'preview_image',
+    description: 'Give an image and the input',
     inputSchema: { type: 'object' },
-    execute: (input) => ({ echoed: input }),
+    execute: (input) => ({ content: [IMAGE, { type: 'text', text: JSON.stringify(input) }], isError: false }),
   },
   {
     name: 'refuse',
@@ -67,9 +69,10 @@ describe('connectBridge', () => {
     connect(server.code);
     const { socket } = await server.page;
 
-    socket.send(JSON.stringify({ type: 'call', id: 7, name: 'echo', input: { width: 1 } }));
+    socket.send(JSON.stringify({ type: 'call', id: 7, name: 'preview_image', input: { width: 1 } }));
 
-    expect(await nextMessage(socket)).toEqual({ type: 'done', id: 7, value: { echoed: { width: 1 } } });
+    const value = { content: [IMAGE, { type: 'text', text: '{"width":1}' }], isError: false };
+    expect(await nextMessage(socket)).toEqual({ type: 'done', id: 7, value });
   });
 
   it('sends back why a called tool failed', async () => {

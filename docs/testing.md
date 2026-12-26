@@ -7,7 +7,7 @@
 | Wasm | Vitest（実際のwasmビルドを読み込む） | REQ-004,006〜008,010,011,025,027,031：ネイティブとWasmの同一入力結果 |
 | UI | Vitest（DOMが要るものはjsdomと@testing-library/react、WebMCPはポリフィル、ブリッジの通信はnode環境でwsの偽サーバー） | REQ-001,004〜011,024,025,027,031：座標変換、操作、保存と復元、状態通知 |
 | E2E | Playwright / Chromium | REQ-007〜009、011、024、026：描画、保存復元、PNG入出力、ズーム、静的配信 |
-| MCP/CLI | プロトコル統合テスト（`crates/editor-mcp/tests`：rmcpクライアントがバイナリをstdioで起動） | REQ-012〜016,028：ツール契約、競合、エラー |
+| MCP/CLI | プロトコル統合テスト（`crates/editor-mcp/tests`：rmcpクライアントがバイナリをstdioで起動）。CLI（`crates/editor-cli/tests`）はバイナリを起動して終了コード・標準出力・ファイルを調べる。保存の規則は `crates/editor-files/tests` で調べる。権限を外すテストがあるため、rootでは実行しない | REQ-012〜016,028：ツール契約、競合、エラー |
 
 ## P1の重要ケース
 
@@ -15,7 +15,7 @@
 - REQ-005：同じ位置を複数回変更するバッチに不正なコマンドがある場合、Undo/Redoによる復元、分岐、空バッチ、差分が残らない編集で内容・履歴・revisionを確認する。履歴の容量境界ではバッチの固定費を含めて、古いバッチからの破棄と、単独で容量を超えた編集の適用・全履歴破棄・Undo不可の通知を確認する。
 - REQ-006、027：[JSON v2の全体例](file-format.md)と編集済みプロジェクトで、往復後の論理データと再出力の一致を確認する。破損、未対応バージョン、未知のフィールド、ID重複、参照切れ、ピクセル数や色番号の不正を拒否する。
 - REQ-027：画像外の座標、積のオーバーフロー、各入力上限とその直上を試す。バッチはコマンド数と推定訪問数を別々に検査し、最大画像の塗りつぶし8回に点を1つ追加した場合や、線と矩形の組み合わせでも境界を確認する。コマンドや読み込みの失敗で内容・履歴・revisionが変わらないことを確認する。
-- REQ-007：編集結果のPNGをデコードし、幅・高さと透明・半透明を含む全ピクセルのRGBAを比較する。P0の単一celでは0番が不透明な場合もWasmとネイティブで同じPNGを返すことを確認する。
+- REQ-007：編集結果のPNGをデコードし、幅・高さと透明・半透明を含む全ピクセルのRGBAを比較する。
 
 ## 後続フェーズの重要ケース
 - タイル参照中の削除、タイルセット編集後のマップ更新。
@@ -29,7 +29,7 @@ Wasmビルドは `pnpm build:wasm` を `test:web`・`lint:web`・`build` が先�
 
 ## P2の検証計画
 
-単層のJSON v2は実例の往復とv1拒否、名前の長さの境界、上限ちょうどの文書での編集と再読込、読込失敗時の履歴とrevisionの保持を検査する。複数層ではIDによるcelの対応、重複と欠落、削除・Undo後の採番、構造操作の保存上限、拒否後の状態保持、画素と構造の混在履歴の容量境界を検査する。
+単層のJSON v2は実例の往復とv1拒否、名前の長さの境界、上限ちょうどの文書での編集と再読込、読込失敗時の履歴とrevisionの保持を検査する。複数層ではIDによるcelの対応、重複と欠落、UUIDでないIDの拒否、削除・Undoした層のIDの再利用、構造操作の保存上限、拒否後の状態保持、画素と構造の混在履歴の容量境界を検査する。
 
 - 同一層の表示またはロックを2回続けて切り替え、該当履歴だけが消え、revisionが2増えることを確認する。別層・別属性・Redoがある場合はまとめない。
 
@@ -53,8 +53,122 @@ Wasmビルドは `pnpm build:wasm` を `test:web`・`lint:web`・`build` が先�
 手動での確認と計測は次のとおり。
 
 - 入力の値を消して同じファイルを再び選べるようにする処理はjsdomでは検出できないため、実ブラウザで同じJSON・PNGを続けて2回選んで確かめる。
-- [対象ブラウザ](requirements.md#非機能要件)は各最新版で手動確認する。Safariは実機で試すまで未確認。公開Originのブリッジ試験はP3。
+- [対象ブラウザ](requirements.md#非機能要件)は各最新版で手動確認する。Safariは実機で試すまで未確認。公開Originのブリッジ試験は[P3](#公開サイト扱いのページからの接続)。
 - 性能は本番ビルドで測り、[結果](#p2のブラウザ性能計測2026-12-25)と[目標](requirements.md#p2のブラウザ性能目標)を記録した。入力から次のフレームまでの待ち時間、自動保存と復元、PNGの変換時間、線形メモリの最大を測った。Wasm編集・合成・転送・Canvas更新ごとの内訳と転送量、連続描画の停止と欠落、JSヒープ、作品を交換した後のメモリ残量は測っていない。
+
+## P3の検証
+
+自動テストで確かめていること。
+
+- REQ-012・015：10種類の操作それぞれについて、結果の画素・層・パレットと、1回のUndoで元に戻ることを照合する。`set_pixels` の `00` と `..`、行の長さの不一致と画素の書き誤り（どの行かを理由に示すこと）、画像外、上限とその直上を試す。MCPのツール一覧が操作の型と一致し、`expected_revision` を必須とすることを確かめる。MCPのテストは、変更するツールをツール一覧から選ぶため、引数の例を足さずにツールを増やすと失敗する。
+- REQ-015：前の操作の結果を使うパッチ、途中の失敗で返る番号、出力ファイルが作られないこと、既存の出力先、件数と訪問数の合計の境界、終了コードを検査する。
+- REQ-016：偶数倍・奇数倍・1倍の市松模様を手で書いた期待配列と比べる。半透明、範囲の指定で模様がずれないこと、倍率の省略と上限、描画中と浮動中に確定済みの内容だけが見えることも調べる。3経路が同じPNGを返すことを確かめる。
+- REQ-028：古いrevision、同じ番号の別セッション、並行した2つの編集を拒否し、状態が変わらないことを確かめる。未保存の作品、[ファイルの各場合](file-format.md#mcpとcliの保存)、接続中の拒否と切断後の再開を検査する。
+- REQ-013：WebMCPの登録、作品の切替中の呼び出し、値で返るエラー、非対応環境での編集を検査する。
+
+実際のクライアントとブラウザでの結果は、[試用](#p3の試用2026-12-26)と[公開サイト扱いのページからの接続](#公開サイト扱いのページからの接続)に置く。
+
+### WebMCPの実機確認（2026-12-26）
+
+Chrome 159.0.8154.112を、画面なしで `--enable-features=WebMCP,WebMCPTesting` を付けて動かした。既定では `document.modelContext` がない。有効にすると読み取り3つが `readOnlyHint: true` で登録され、3つとも動いた。存在しない層や知らない引数の拒否は、例外ではなく `isError: true` の戻り値で届いた。ブラウザのエージェントからの呼び出しは未確認。
+
+### 公開サイト扱いのページからの接続
+
+手元のhttpsページをブラウザに公開サイトとして扱わせ、許可の表示を人が操作して確かめる。証明書の警告を無視する設定は、専用の一時プロファイルだけで使う。コマンドはどれもリポジトリの直下で実行する。
+
+1. `pnpm build` の出力を、自己署名の証明書を使い `https://chiyogami.example:8443` として127.0.0.1で配信する。配信は動かしたままにし、次からは別の端末で行う。最初に表示されるディレクトリは、最後に消す。
+
+   ```sh
+   check=$(mktemp -d); echo "$check"
+   openssl req -x509 -newkey rsa:2048 -nodes -days 7 -subj "/CN=chiyogami.example" \
+     -addext "subjectAltName=DNS:chiyogami.example" -keyout "$check/key.pem" -out "$check/cert.pem"
+   python3 - "$check" <<'PY'
+   import functools, http.server, ssl, sys
+   pages = functools.partial(http.server.SimpleHTTPRequestHandler, directory="apps/web/dist")
+   server = http.server.ThreadingHTTPServer(("127.0.0.1", 8443), pages)
+   tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+   tls.load_cert_chain(sys.argv[1] + "/cert.pem", sys.argv[1] + "/key.pem")
+   server.socket = tls.wrap_socket(server.socket, server_side=True)
+   server.serve_forever()
+   PY
+   ```
+
+2. chiyogami-mcpを `--allow-origin https://chiyogami.example:8443` 付きでMCPクライアントに登録する。
+3. 空のプロファイルでChromeを開く。
+
+   ```sh
+   profile=$(mktemp -d)
+   google-chrome --user-data-dir="$profile" --no-first-run --ignore-certificate-errors \
+     --host-resolver-rules="MAP chiyogami.example 127.0.0.1" \
+     --ip-address-space-overrides=127.0.0.1:8443=public https://chiyogami.example:8443
+   ```
+
+4. MCPクライアントで `connect_browser` を呼び、返された接続コードをページの接続欄に貼って Connect を押す。
+5. ローカルネットワークの許可を求める表示が出たら拒否し、つながらない理由が画面に出ることを確かめる。
+6. アドレスバーのサイトの設定で許可に変えて接続し直し、`preview_image` がページの作品を返すことと、`add_color` が `PageConnected` で拒否されることを確かめる。
+7. 切断してChromeを閉じ、空のプロファイルでFirefoxを開いて4〜6を繰り返す。証明書の警告は、このページに限って受け入れる。snap版は `/tmp` のプロファイルを使えないため、`~/snap/firefox/common/` の下に作る。
+
+   ```sh
+   firefox_profile=$(mktemp -d ~/snap/firefox/common/chiyogami-check.XXXX)
+   cat > "$firefox_profile/user.js" <<'JS'
+   user_pref("network.dns.localDomains", "chiyogami.example");
+   user_pref("network.lna.address_space.public.override", "127.0.0.1:8443");
+   JS
+   firefox --no-remote --profile "$firefox_profile" https://chiyogami.example:8443
+   ```
+
+8. ブラウザと配信を止め、一時プロファイルと証明書のディレクトリを消し、MCPクライアントの登録を外す。ブラウザの版と、各段階の表示を記録する。
+
+2026-12-26の結果。相手は、上の引数でchiyogami-mcpを登録したClaude Code 2.1.358。
+
+| ブラウザ | 結果 |
+|---|---|
+| Chrome 159.0.8154.112 | 許可を求める表示が出た。拒否すると、画面に「Could not connect. Check that the connection code is the latest one, that chiyogami-mcp is running, and that the browser allows this page to connect to apps on this device.」と出た。サイトの設定で許可に変え、同じコードで接続し直すとつながった。`get_project` と `preview_image` は利用者がページに描いた絵と一致し、接続中の `add_color` は `PageConnected` で拒否された |
+| Firefox 161.0（snap版） | 許可を求める表示が出た。許可するとつながり、`preview_image` がページの絵を返した。`network.lna` の有効・無効は既定のまま。拒否したときの表示は試していない |
+| Safari | 実機がなく未確認 |
+
+インターネット上の本物の公開サイトからの接続は未確認で、[公開時](roadmap.md#公開時に行うこと)に確かめる。
+
+## P3の試用（2026-12-26）
+
+Claude Code 2.1.358（Opus 5.6、medium）とCodex CLI 0.180.0（gpt-6.3-astra、medium）に、同じ文で頼んだ。Codexは会話を続けるため `codex app-server` から動かした。値はツールの呼び出し回数と時間。
+
+| 頼んだこと | Claude Code | Codex CLI |
+|---|---|---|
+| 32×32のキャラクターを描いて保存 | 8回・55秒 | 7回・58秒 |
+| 目を1画素下げ、羽根を足して保存 | 8回・22秒 | 8回・28秒 |
+| 羽根だけ取り消して保存 | 4回・8秒（`undo` 2回） | 6回・15秒（`undo` を使わず描き直し） |
+| 48×32の夕焼けを3層で描いて保存 | 36回・83秒 | 16回・61秒 |
+| 山の層を2画素右にずらして保存 | 4回・12秒 | 7回・12秒 |
+| 保存済みの絵を開き直し、帽子の帯を青に変えて上書き | 6回・15秒 | 10回・32秒 |
+| 1,024×1,024・7層のノイズ（14.7 MB）を開き、100×100の `get_pixels` と全体の `preview_image` を1回ずつ | 3回・20秒 | 3回・28秒 |
+
+- `RevisionConflict` はどちらも0回だった。
+- Claude Codeは `rows` の誤りで2回拒否され、自分で直した。これを受け、理由に行の位置と長さを入れた。
+- Claude Codeは細部を `set_pixels`、面を線と矩形、対称を `copy_region` で描いた。Codexは `set_pixels` で絵や層を丸ごと書き、線や矩形は使わなかった。
+- Codexは目と羽根を1回の `set_pixels` で書いたため、`undo` では羽根だけを戻せなかった。
+- 画像はどちらにも届いた。当時の20個のツールの定義は（のちに削除した `preview_cel` を含む。今は19個）、`update_layer` の入れ子の `oneOf` と `connect_browser` の空の `required` を含めて、どちらも受け付けた。`connect_browser` は、[公開サイト扱いのページ](#公開サイト扱いのページからの接続)からの接続でClaude Codeが呼んだ。
+- 最大の `get_pixels` と、最大の作品のプレビューは、どちらにも欠けや省略なく届いた。答えた画素の番号は正解と一致し、画像も見えた。
+- Codexは `create_project`・`open_project`・`save_project` のたびに、実行の承認を利用者に求めた（destructiveがtrueのため）。
+
+同じ日に、[IDをUUIDにした](decisions.md#p3の決定事項)後の版でも、同じクライアントとモデルに同じ文で頼んだ。
+
+| 頼んだこと | Claude Code | Codex CLI |
+|---|---|---|
+| 16×16の作品に赤い四角を描き、層を足して `Eyes` と名付け、白い点を別々の編集で2つ打って保存 | 8回・19秒 | 8回・23秒 |
+| `undo` を1回だけ使って最後の点を取り消し、確かめて上書き保存し、開き直して確認 | 6回・13秒 | 7回・19秒 |
+
+どちらも最後の点だけが消え、保存したファイルの中身も一致した。UUIDの写し間違いと、呼び出しの拒否は0回だった。これで、Codex CLIからのUndoも確かめた。
+
+市松と同じ2色の灰色で、塗りつぶし、1画素ごとの市松、小さな正方形、透明を並べた16×16の絵を、Claude Codeに `preview_image` 1回だけで見分けさせた（倍率ごとに1回）。
+
+| 倍率 | 結果 |
+|---|---|
+| 1 | 区別できないと答えた |
+| 2、4、8 | 4つの区画とも正しい。2倍では確信度が中の区画が3つ |
+| 3 | 透明な区画と、手で描いた市松の区画を逆に答えた（確信度は中） |
+
+低い倍率では見誤りうるという[ツールの説明](ai-integration.md#プレビュー)のとおりなので、説明は変えていない。Codex CLIでは試していない。
 
 ## P1の性能計測（2026-12-22）
 

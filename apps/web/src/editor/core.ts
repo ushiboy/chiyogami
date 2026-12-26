@@ -1,13 +1,26 @@
-import init, { WasmEditor } from '../wasm/editor_wasm';
+import init, { readTools, WasmEditor } from '../wasm/editor_wasm';
 
 export { init as loadCore, WasmEditor };
-export { celToPng } from '../wasm/editor_wasm';
+
+type ToolDefinition = Omit<WebMCP.ModelContextTool, 'execute'>;
 
 interface Layer {
   id: string;
   name: string;
   visible: boolean;
   locked: boolean;
+}
+
+export function readToolDefinitions(): ToolDefinition[] {
+  const tools: unknown = JSON.parse(readTools());
+  if (
+    !Array.isArray(tools) ||
+    !tools.every(
+      (tool): tool is ToolDefinition => typeof tool?.name === 'string' && typeof tool.description === 'string',
+    )
+  )
+    throw new Error('Invalid tool data');
+  return tools;
 }
 
 export function snapshot(editor: WasmEditor) {

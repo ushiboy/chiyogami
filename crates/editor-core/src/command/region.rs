@@ -1,3 +1,5 @@
+use serde::{Deserialize, Deserializer, de::IntoDeserializer};
+
 use super::{Batch, Edit, Editor};
 use crate::{
     EditorError, Project,
@@ -6,34 +8,39 @@ use crate::{
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Region<'a> {
-    Clear(Rect),
+    Fill(Rect, u8),
     Move(Rect, (i32, i32), &'a Block),
     Paste((i32, i32), &'a Block),
 }
 
 impl<'a> Region<'a> {
-    pub(super) fn check(self, project: &Project) -> Result<(), EditorError> {
-        if let Some(rect) = self.source() {
-            rect.area(project)?;
+    pub(super) fn checked_pixel_visits(self, project: &Project) -> Result<usize, EditorError> {
+        let mut visits = 0;
+        if let Some((rect, color)) = self.fill() {
+            visits = rect.area(project)?;
+            palette_entry(project.colors(), color)?;
         }
         if let Some((_, block)) = self.placement() {
             for &color in &block.pixels {
                 palette_entry(project.colors(), color)?;
             }
+            let source_and_destination = 2 * block.pixels.len();
+            visits = source_and_destination;
         }
-        Ok(())
+        Ok(visits)
     }
 
-    fn source(self) -> Option<Rect> {
+    fn fill(self) -> Option<(Rect, u8)> {
         match self {
-            Self::Clear(rect) | Self::Move(rect, ..) => Some(rect),
+            Self::Fill(rect, color) => Some((rect, color)),
+            Self::Move(rect, ..) => Some((rect, 0)),
             Self::Paste(..) => None,
         }
     }
 
     fn placement(self) -> Option<((i32, i32), &'a Block)> {
         match self {
-            Self::Clear(_) => None,
+            Self::Fill(..) => None,
             Self::Paste(at, block) | Self::Move(_, at, block) => Some((at, block)),
         }
     }
@@ -72,11 +79,20 @@ pub struct Block {
     pixels: Vec<u8>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case", remote = "Self")]
 pub enum Transform {
     FlipX,
     FlipY,
     RotateRight,
+}
+
+/// Takes the name alone. The derived form, which `remote` keeps as an inherent function, would take `{"flip_x": null}` as well.
+impl<'de> Deserialize<'de> for Transform {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Self::deserialize(String::deserialize(deserializer)?.into_deserializer())
+    }
 }
 
 impl Block {
@@ -119,16 +135,16 @@ impl Project {
 impl Editor {
     pub fn cut(&mut self, index: usize, rect: Rect) -> Result<Block, EditorError> {
         let block = self.project.copy(index, rect)?;
-        self.apply(Edit::Region(index, Region::Clear(rect)))?;
+        self.apply(Edit::Region(index, Region::Fill(rect, 0)))?;
         Ok(block)
     }
 }
 
 impl Batch<'_> {
     pub(super) fn region(&mut self, region: Region<'_>) {
-        if let Some(rect) = region.source() {
+        if let Some((rect, color)) = region.fill() {
             for position in rect.positions(self.project) {
-                self.paint(position, 0);
+                self.paint(position, color);
             }
         }
         if let Some((at, block)) = region.placement() {
@@ -232,7 +248,7 @@ mod tests {
             e.apply(Edit::Layer(0, LayerEdit::Rename("temp"))).expect("create redo");
             e.undo().expect("undo rename");
             assert_eq!(e.project().copy(0, rect), Ok(block.clone()), "copy allowed");
-            assert_rejected(&mut e, Edit::Region(0, Region::Clear(rect)), error);
+            assert_rejected(&mut e, Edit::Region(0, Region::Fill(rect, 0)), error);
             assert_rejected(&mut e, Edit::Region(0, Region::Paste((0, 0), &block)), error);
             assert_rejected(&mut e, Edit::Region(0, Region::Move(rect, (0, 0), &block)), error);
             let before = (e.project.clone(), e.history.clone(), e.revision);
@@ -292,7 +308,7 @@ mod tests {
     #[test]
     fn req_004_cancel_and_undo_discard_floating_pixels_without_touching_either_history_direction() {
         let (mut e, rect, block) = pattern();
-        e.apply(Edit::Region(0, Region::Clear(rect))).expect("clear");
+        e.apply(Edit::Region(0, Region::Fill(rect, 0))).expect("clear");
         e.undo().expect("create redo");
         let before = e.project.clone();
         let history = e.history.clone();
@@ -312,14 +328,14 @@ mod tests {
     #[test]
     fn req_004_an_intervening_edit_or_failed_preview_cannot_invalidate_a_floating_move() {
         let (mut e, rect, block) = pattern();
-        e.apply(Edit::Region(0, Region::Clear(rect))).expect("clear");
+        e.apply(Edit::Region(0, Region::Fill(rect, 0))).expect("clear");
         e.undo().expect("create redo");
         let before = e.project.clone();
         let history = e.history.clone();
         e.preview(0, Region::Move(rect, (1, 1), &block)).expect("float");
         assert_rejected(&mut e, Edit::Layer(0, LayerEdit::Locked(true)), EditorError::PreviewActive);
         assert_eq!(e.redo(), Err(EditorError::PreviewActive), "cannot advance history");
-        assert_eq!(e.preview(1, Region::Clear(rect)), Err(EditorError::InvalidReference), "bad replacement");
+        assert_eq!(e.preview(1, Region::Fill(rect, 0)), Err(EditorError::InvalidReference), "bad replacement");
         assert_eq!(e.project(), &before, "unchanged project");
         assert_eq!(e.history, history, "both directions unchanged");
         assert_eq!(e.revision(), 3, "same revision");
@@ -333,7 +349,7 @@ mod tests {
         let rect = Rect { x: 0, y: 0, width: 1, height: 1 };
         e.apply(Edit::Draw(0, &[Command::point((0, 0), 1)])).expect("point");
         let block = e.project().copy(0, rect).expect("one pixel");
-        e.apply(Edit::Region(0, Region::Clear(rect))).expect("clear");
+        e.apply(Edit::Region(0, Region::Fill(rect, 0))).expect("clear");
         e.undo().expect("redo available");
         let history = e.history.clone();
         for at in [(0, 0), (-1, 0), (0, 1), (i32::MIN, i32::MAX)] {
@@ -352,7 +368,7 @@ mod tests {
     #[test]
     fn req_004_rejects_empty_oversized_and_out_of_bounds_sources_before_writing() {
         let (mut e, rect, block) = pattern();
-        e.apply(Edit::Region(0, Region::Clear(rect))).expect("clear");
+        e.apply(Edit::Region(0, Region::Fill(rect, 0))).expect("clear");
         e.undo().expect("create redo");
         for (bad, error) in [
             (Rect { width: 0, ..rect }, EditorError::InvalidDimensions),
@@ -395,7 +411,7 @@ mod tests {
     fn req_004_previews_one_layer_through_the_visible_stack() {
         let mut e = Editor::new(Project::new("Stack", 2, 1, &[[0; 4], [10, 20, 30, 255], [110, 120, 130, 128]]).expect("palette"));
         e.apply(Edit::Draw(0, &[Command::fill((0, 0), 1)])).expect("opaque bottom");
-        e.apply(Edit::Layer(0, LayerEdit::AddAbove)).expect("top");
+        e.apply(Edit::Layer(0, LayerEdit::AddAbove(None))).expect("top");
         e.apply(Edit::Draw(1, &[Command::point((0, 0), 2)])).expect("translucent top");
         let rect = Rect { x: 0, y: 0, width: 1, height: 1 };
         let block = e.project().copy(1, rect).expect("top pixel");

@@ -1,6 +1,6 @@
 #![cfg(test)]
 
-use editor_core::{Command, Edit, Editor, EditorError, LayerEdit, Project, cel_to_png};
+use editor_core::{Command, Edit, Editor, EditorError, LayerEdit, Project};
 
 fn decode(png: &[u8]) -> (u32, u32, Vec<u8>) {
     let mut reader = png::Decoder::new(std::io::Cursor::new(png)).read_info().expect("a readable PNG");
@@ -28,29 +28,11 @@ fn exporting_an_edited_project_preserves_image_size_colours_and_transparency() {
 }
 
 #[test]
-fn raw_png_keeps_an_opaque_palette_entry_zero() {
-    let png = cel_to_png(1, &[0], &[[1, 2, 3, 255]]).expect("an opaque first entry is valid in a raw cel");
-    assert_eq!(decode(&png), (1, 1, vec![1, 2, 3, 255]), "the supplied alpha is preserved");
-}
-
-#[test]
-fn a_cel_becomes_an_rgba_png_of_its_width_and_rows() {
-    let palette = [[0, 0, 0, 0], [0x33, 0x44, 0x55, 0xff], [0xaa, 0xbb, 0xcc, 0x80]];
-    let png = cel_to_png(3, &[2, 0, 1, 1, 2, 0], &palette).expect("a 3x2 cel encodes");
-
-    assert_eq!(
-        decode(&png),
-        (3, 2, [[0xaa, 0xbb, 0xcc, 0x80], [0, 0, 0, 0], [0x33, 0x44, 0x55, 0xff], [0x33, 0x44, 0x55, 0xff], [0xaa, 0xbb, 0xcc, 0x80], [0, 0, 0, 0]].concat()),
-        "the PNG is 3 wide and 2 high and holds the palette colours row by row",
-    );
-}
-
-#[test]
 fn req_007_exports_the_visible_layers_in_stacking_order() {
     let palette = [[0; 4], [0, 0, 255, 128], [255, 0, 0, 128]];
     let mut editor = Editor::new(Project::new("Overlap", 1, 1, &palette).expect("one pixel"));
     editor.apply(Edit::Draw(0, &[Command::point((0, 0), 1)])).expect("blue");
-    editor.apply(Edit::Layer(0, LayerEdit::AddAbove)).expect("add layer");
+    editor.apply(Edit::Layer(0, LayerEdit::AddAbove(None))).expect("add layer");
     editor.apply(Edit::Draw(1, &[Command::point((0, 0), 2)])).expect("red");
     assert_eq!(decode(&editor.project().to_png().expect("export")), (1, 1, vec![170, 0, 85, 192]), "red over blue");
     editor.apply(Edit::Layer(1, LayerEdit::Reorder(0))).expect("move red below blue");
@@ -62,7 +44,7 @@ fn req_007_picks_the_top_visible_nontransparent_index_even_when_locked() {
     let palette = [[1, 2, 3, 0], [0, 0, 255, 255], [255, 0, 0, 1], [99, 88, 77, 0]];
     let mut editor = Editor::new(Project::new("Pick", 2, 2, &palette).expect("four pixels"));
     editor.apply(Edit::Draw(0, &[Command::fill((0, 0), 1)])).expect("blue");
-    editor.apply(Edit::Layer(0, LayerEdit::AddAbove)).expect("add");
+    editor.apply(Edit::Layer(0, LayerEdit::AddAbove(None))).expect("add");
     editor.apply(Edit::Draw(1, &[Command::point((0, 1), 2), Command::point((1, 1), 3)])).expect("two alpha values");
     editor.apply(Edit::Layer(1, LayerEdit::Locked(true))).expect("lock");
     assert_eq!(editor.project().pick((0, 1)), Ok(2), "even alpha one counts");
@@ -82,7 +64,7 @@ fn req_007_rounds_every_stage_before_compositing_the_next_layer() {
     let mut editor = Editor::new(Project::new("Rounding", 2, 1, &palette).expect("two pixels"));
     for layer in 0..3 {
         if layer > 0 {
-            editor.apply(Edit::Layer(layer - 1, LayerEdit::AddAbove)).expect("stack");
+            editor.apply(Edit::Layer(layer - 1, LayerEdit::AddAbove(None))).expect("stack");
         }
         editor.apply(Edit::Draw(layer, &[Command::fill((0, 0), layer as u8 + 1)])).expect("fill");
     }
@@ -100,9 +82,9 @@ fn req_007_preserves_the_lowest_visible_transparent_rgb_until_all_layers_are_hid
     let mut editor = Editor::new(Project::new("Transparency", 1, 1, &palette).expect("one pixel"));
     editor.apply(Edit::Draw(0, &[Command::point((0, 0), 2)])).expect("white");
     editor.apply(Edit::Layer(0, LayerEdit::Visible(false))).expect("hide white");
-    editor.apply(Edit::Layer(0, LayerEdit::AddAbove)).expect("middle");
+    editor.apply(Edit::Layer(0, LayerEdit::AddAbove(None))).expect("middle");
     editor.apply(Edit::Draw(1, &[Command::point((0, 0), 1)])).expect("transparent color");
-    editor.apply(Edit::Layer(1, LayerEdit::AddAbove)).expect("transparent top layer");
+    editor.apply(Edit::Layer(1, LayerEdit::AddAbove(None))).expect("transparent top layer");
     for layer in [2, 1] {
         assert_eq!(decode(&editor.project().to_png().expect("export")).2, [4, 5, 6, 0], "keep the middle layer's RGB");
         editor.apply(Edit::Layer(layer, LayerEdit::Visible(false))).expect("hide");

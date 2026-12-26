@@ -1,54 +1,25 @@
 #![cfg(test)]
 
 mod common;
+#[path = "common/page.rs"]
+mod page;
 
-use common::{Client, connect, within};
-use futures_util::{SinkExt, StreamExt};
+use common::{Client, connect, connect_to, within};
+use futures_util::StreamExt;
+use page::{DEV_SERVER_ORIGIN, Page, connection_code, next_call, open_page, open_page_from_dev_server, send};
 use rmcp::model::{CallToolRequestParams, CallToolResult};
 use serde_json::{Value, json};
-use tokio::net::TcpStream;
-use tokio_tungstenite::{
-    MaybeTlsStream, WebSocketStream, connect_async,
-    tungstenite::{Message, client::IntoClientRequest},
-};
+use tokio::{net::TcpStream, process::Command};
+use tokio_tungstenite::tungstenite::{Error, http::StatusCode};
 
-const DEV_SERVER_ORIGIN: &str = "http://localhost:5173";
 const PAGES_ORIGIN: &str = "https://chiyogami.example";
 const PNG_BASE64: &str = "iVBORw0KGgo=";
-type Page = WebSocketStream<MaybeTlsStream<TcpStream>>;
-
-async fn connection_code(client: &Client) -> String {
-    let result = within(client.call_tool(CallToolRequestParams::new("connect_browser"))).await.expect("call connect_browser");
-    result.content[0].as_text().expect("a text result").text.clone()
-}
-
-async fn open_page(code: &str, origin: &str) -> Result<Page, tokio_tungstenite::tungstenite::Error> {
-    let (port, token) = code.split_once('-').expect("a code of the form port-token");
-    let mut request = format!("ws://127.0.0.1:{port}/{token}").into_client_request()?;
-    request.headers_mut().insert("Origin", origin.parse().expect("an origin header"));
-    within(connect_async(request)).await.map(|(page, _)| page)
-}
-
-async fn open_page_from_dev_server(client: &Client) -> Page {
-    open_page(&connection_code(client).await, DEV_SERVER_ORIGIN).await.expect("the page connects")
-}
-
 async fn tool_names(client: &Client) -> Vec<String> {
     within(client.list_all_tools()).await.expect("list tools").into_iter().map(|tool| tool.name.into_owned()).collect()
 }
 
-async fn preview_cel(client: &Client) -> CallToolResult {
-    let arguments = rmcp::object!({ "width": 1, "pixels": [0], "palette": [[0, 0, 0, 0]] });
-    within(client.call_tool(CallToolRequestParams::new("preview_cel").with_arguments(arguments))).await.expect("call preview_cel")
-}
-
-async fn send(page: &mut Page, message: Value) {
-    page.send(Message::text(message.to_string())).await.expect("the page sends");
-}
-
-async fn next_call(page: &mut Page) -> Value {
-    let message = within(page.next()).await.expect("a message for the page").expect("a readable message");
-    serde_json::from_str(message.to_text().expect("a text message")).expect("a JSON message")
+async fn preview_image(client: &Client) -> CallToolResult {
+    within(client.call_tool(CallToolRequestParams::new("preview_image").with_arguments(rmcp::object!({ "scale": 2 })))).await.expect("call preview_image")
 }
 
 async fn call_through(client: &Client, page: &mut Page, answer: impl FnOnce(&Value) -> Value) -> (Value, CallToolResult) {
@@ -57,7 +28,7 @@ async fn call_through(client: &Client, page: &mut Page, answer: impl FnOnce(&Val
         send(page, answer(&request)).await;
         request
     };
-    let (result, request) = within(async { tokio::join!(preview_cel(client), page_side) }).await;
+    let (result, request) = within(async { tokio::join!(preview_image(client), page_side) }).await;
     (request, result)
 }
 
@@ -79,34 +50,33 @@ async fn the_tool_list_stays_the_same_when_a_page_connects() {
 }
 
 #[tokio::test]
-async fn a_call_while_a_page_is_connected_runs_in_the_page_and_returns_its_content() {
+async fn req_016_a_call_while_a_page_is_connected_returns_the_result_of_the_page_unchanged() {
     let client = connect(&[]).await;
     let mut page = open_page_from_dev_server(&client).await;
+    let image = json!({ "type": "image", "mimeType": "image/png", "data": PNG_BASE64 });
+    let text = |text: &str| json!({ "type": "text", "text": text });
 
-    let (request, result) = call_through(
-        &client,
-        &mut page,
-        |request| json!({ "type": "done", "id": request["id"], "value": { "type": "image", "mimeType": "image/png", "data": PNG_BASE64 } }),
-    )
-    .await;
+    for (content, is_error) in [(json!([image, text(r#"{"scale":2}"#)]), false), (json!([text(r#"{"error":"NoProject"}"#)]), true)] {
+        let value = json!({ "content": content, "isError": is_error });
+        let (request, result) = call_through(&client, &mut page, |request| json!({ "type": "done", "id": request["id"], "value": value })).await;
 
-    assert_eq!(request["type"], "call", "the page is asked to call a tool");
-    assert_eq!(request["name"], "preview_cel", "under the same name");
-    assert_eq!(request["input"], json!({ "width": 1, "pixels": [0], "palette": [[0, 0, 0, 0]] }), "with the client's input");
-    assert_eq!(result.is_error, Some(false), "the call succeeds");
-    let image = result.content[0].as_image().expect("the page's image comes back as image content");
-    assert_eq!((image.mime_type.as_str(), image.data.as_str()), ("image/png", PNG_BASE64), "unchanged");
+        assert_eq!((&request["type"], &request["name"]), (&json!("call"), &json!("preview_image")), "the page is asked to call the same tool");
+        assert_eq!(request["input"], json!({ "scale": 2 }), "with the client's input");
+        assert_eq!(result.is_error, Some(is_error), "the page decides whether it failed");
+        assert_eq!(serde_json::to_value(&result.content).expect("JSON"), content, "every block in the page's order");
+    }
 }
 
 #[tokio::test]
-async fn a_failure_in_the_page_comes_back_as_a_tool_error() {
+async fn a_page_that_cannot_run_a_tool_or_answers_in_another_form_gives_a_tool_error() {
     let client = connect(&[]).await;
     let mut page = open_page_from_dev_server(&client).await;
 
-    let (_, result) = call_through(&client, &mut page, |request| json!({ "type": "failed", "id": request["id"], "error": "no such cel" })).await;
+    let (_, failed) = call_through(&client, &mut page, |request| json!({ "type": "failed", "id": request["id"], "error": "no such tool" })).await;
+    let (_, other) = call_through(&client, &mut page, |request| json!({ "type": "done", "id": request["id"], "value": { "type": "image" } })).await;
 
-    assert_eq!(result.is_error, Some(true), "the call is refused: {result:?}");
-    assert_eq!(result.content[0].as_text().map(|text| text.text.as_str()), Some("no such cel"), "with the page's reason");
+    assert_eq!(failed.content[0].as_text().map(|text| text.text.as_str()), Some("no such tool"), "with the page's reason");
+    assert_eq!((failed.is_error, other.is_error), (Some(true), Some(true)), "neither is a success");
 }
 
 #[tokio::test]
@@ -119,36 +89,39 @@ async fn connect_browser_still_answers_in_the_server_while_a_page_is_connected()
 }
 
 #[tokio::test]
-async fn after_the_page_closes_calls_run_in_the_server_again() {
+async fn req_028_a_page_that_gives_way_to_another_one_is_disconnected() {
     let client = connect(&[]).await;
-    let mut page = open_page_from_dev_server(&client).await;
+    let mut first = open_page_from_dev_server(&client).await;
+    let mut second = open_page_from_dev_server(&client).await;
 
-    page.close(None).await.expect("the page closes");
+    assert!(!matches!(within(first.next()).await, Some(Ok(_))), "it is told that no more calls come");
+    let (request, _) = call_through(&client, &mut second, |request| json!({ "type": "failed", "id": request["id"], "error": "busy" })).await;
+    assert_eq!(request["name"], "preview_image", "calls keep going to the new page");
+}
 
-    within(async {
-        while preview_cel(&client).await.is_error != Some(false) {
-            tokio::task::yield_now().await;
-        }
-    })
-    .await;
-    let image = preview_cel(&client).await.content[0].as_image().cloned().expect("an image result");
-    assert_ne!(image.data, PNG_BASE64, "the server's own PNG, not a page's");
+fn is_forbidden(refusal: Result<Page, Error>) -> bool {
+    matches!(refusal, Err(Error::Http(response)) if response.status() == StatusCode::FORBIDDEN)
 }
 
 #[tokio::test]
 async fn a_page_without_the_token_is_refused() {
-    let client = connect(&[]).await;
-    let code = connection_code(&client).await;
-    let (port, _) = code.split_once('-').expect("a code of the form port-token");
+    let (client, other) = (connect(&[]).await, connect(&[]).await);
+    let (code, other_code) = (connection_code(&client).await, connection_code(&other).await);
+    let ((port, token), (_, other_token)) = (code.split_once('-').expect("port-token"), other_code.split_once('-').expect("port-token"));
 
-    assert!(open_page(&format!("{port}-guessed"), DEV_SERVER_ORIGIN).await.is_err(), "the token is required");
+    assert_ne!(token, other_token, "every server has its own token");
+    for wrong in ["guessed", "", other_token] {
+        assert!(is_forbidden(open_page(&format!("{port}-{wrong}"), DEV_SERVER_ORIGIN).await), "{wrong:?} is not the token");
+    }
 }
 
 #[tokio::test]
 async fn a_page_from_an_origin_not_allowed_is_refused() {
-    let client = connect(&[]).await;
+    for (arguments, origin) in [(&[][..], PAGES_ORIGIN), (&["--allow-origin", PAGES_ORIGIN], "https://chiyogami.example.evil")] {
+        let client = connect(arguments).await;
 
-    assert!(open_page(&connection_code(&client).await, PAGES_ORIGIN).await.is_err(), "only loopback origins by default");
+        assert!(is_forbidden(open_page(&connection_code(&client).await, origin).await), "{origin} with {arguments:?}");
+    }
 }
 
 #[tokio::test]
@@ -156,4 +129,22 @@ async fn an_origin_given_on_the_command_line_is_allowed() {
     let client = connect(&["--allow-origin", PAGES_ORIGIN]).await;
 
     assert!(open_page(&connection_code(&client).await, PAGES_ORIGIN).await.is_ok(), "the published page may connect");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_page_can_connect_after_the_server_ran_out_of_file_descriptors() {
+    let mut command = Command::new("sh");
+    command.args(["-c", r#"ulimit -n 24; exec "$0""#, env!("CARGO_BIN_EXE_chiyogami-mcp")]);
+    let client = connect_to(command).await;
+    let code = connection_code(&client).await;
+    let (port, _) = code.split_once('-').expect("port-token");
+    let mut waiting = vec![];
+    for _ in 0..40 {
+        waiting.push(TcpStream::connect(format!("127.0.0.1:{port}")).await.expect("the system accepts for the server"));
+    }
+    connection_code(&client).await;
+    drop(waiting);
+
+    assert!(open_page(&code, DEV_SERVER_ORIGIN).await.is_ok(), "the server still waits for the page");
 }

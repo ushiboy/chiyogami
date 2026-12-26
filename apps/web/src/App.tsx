@@ -5,7 +5,7 @@ import { Autosave, type SaveState } from './editor/autosave';
 import { loadCore, WasmEditor } from './editor/core';
 import { downloadBlob, Files, DEFAULTS } from './Files';
 import { messageOf } from './messageOf';
-import { registerEditorTools } from './webmcp/tools';
+import { editorTools, registerEditorTools } from './webmcp/tools';
 import { Workspace } from './Workspace';
 
 const SAVE_LABELS = {
@@ -28,10 +28,16 @@ export function App() {
     pending.current = next;
     setSession((previous) => ({ editor: next, save, id: (previous?.id ?? 0) + 1 }));
   }, []);
+  const open = useRef<WasmEditor | null>(null);
   useLayoutEffect(() => {
     pending.current = null;
-    return () => editor?.free();
+    open.current = editor ?? null;
+    return () => {
+      open.current = null;
+      editor?.free();
+    };
   }, [editor]);
+  const [tools, setTools] = useState<ReturnType<typeof editorTools>>();
   const [problem, setProblem] = useState('');
   useLayoutEffect(() => {
     const save = new Autosave(setStatus);
@@ -56,7 +62,9 @@ export function App() {
           save,
           restored ? 'saved' : 'empty',
         );
-        if (document.modelContext) unregister = registerEditorTools(document.modelContext);
+        const pageTools = editorTools(() => (pending.current ? null : open.current));
+        setTools(pageTools);
+        if (document.modelContext) unregister = registerEditorTools(document.modelContext, pageTools);
         if (disposed) unregister?.();
       })
       .catch((error: unknown) => {
@@ -86,7 +94,7 @@ export function App() {
         <span role="status" title={label}>
           {label}
         </span>
-        {editor && <BridgeConnection />}
+        {tools && <BridgeConnection tools={tools} />}
       </header>
       {session && status && 'reason' in status && (
         <div className="save-error">

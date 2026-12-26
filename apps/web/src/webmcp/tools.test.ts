@@ -1,20 +1,19 @@
 // @vitest-environment jsdom
 // @vitest-environment-options {"url":"http://localhost/"}
 import { installWebMCP } from '@w3c/webmcp-polyfill';
-import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
-import { celToPng } from '../editor/core';
-import { registerEditorTools } from './tools';
+import { WasmEditor } from '../editor/core';
+import { editorTools, registerEditorTools } from './tools';
 
-const PALETTE = [
-  [0, 0, 0, 0],
-  [0x33, 0x44, 0x55, 0xff],
-];
+const NAMES = ['get_project', 'get_pixels', 'preview_image'];
+const PNG_FROM_THE_SERVER =
+  'iVBORw0KGgoAAAANSUhEUgAAAAgAAAAECAYAAACzzX7wAAAANklEQVR4nIXMOw0AMBACUNKcI0TVQi1UAqLQ1M/QpMMl9xYWICQtHCRvoI+JX0Mh3tJ2WigfNgNHB9hM0gMeAAAAAElFTkSuQmCC';
+const PALETTE = new Uint8Array([0, 0, 0, 0, 0x33, 0x44, 0x55, 0xff]);
 
-function installPolyfill() {
-  vi.stubGlobal('isSecureContext', true);
-  installWebMCP();
-}
+const ABSENT_LAYER = '45ec890c-788e-4a34-bfa7-7bd9ac8cd36b';
+
+let open: WasmEditor | null = null;
 
 function modelContext(): WebMCP.ModelContext {
   const context = document.modelContext;
@@ -22,61 +21,149 @@ function modelContext(): WebMCP.ModelContext {
   return context;
 }
 
-async function previewCelTool(): Promise<WebMCP.Tool | undefined> {
-  return (await modelContext().getTools()).find((tool) => tool.name === 'preview_cel');
+async function pageTools() {
+  return (await modelContext().getTools()).filter(({ name }) => NAMES.includes(name));
 }
 
-async function callPreviewCel(input: object): Promise<string> {
-  const tool = await previewCelTool();
-  if (!tool) throw new Error('preview_cel is registered');
-  return modelContext().executeTool(tool, input);
+function bottomLayer(): string {
+  return JSON.parse(open?.layers() ?? '')[0].id;
 }
 
-describe('registerEditorTools', () => {
+async function call(name: string, input: object = {}) {
+  const tool = (await pageTools()).find((candidate) => candidate.name === name);
+  if (!tool) throw new Error(`${name} is registered`);
+  return JSON.parse(await modelContext().executeTool(tool, input));
+}
+
+function install() {
+  vi.stubGlobal('isSecureContext', true);
+  installWebMCP();
+}
+
+describe('editorTools', () => {
   beforeAll(() => {
-    installPolyfill();
-    return registerEditorTools(modelContext());
+    install();
+    return registerEditorTools(
+      modelContext(),
+      editorTools(() => open),
+    );
   });
 
-  it('lets an agent find preview_cel on the page', async () => {
-    expect(await previewCelTool()).toBeDefined();
+  beforeEach(() => {
+    const editor = new WasmEditor('Test', 2, 1, PALETTE);
+    editor.begin(0, 'pencil', 1, 0, 1);
+    editor.commit();
+    open = editor;
+    return () => editor.free();
   });
 
-  it("returns the wasm core's PNG in the shape of MCP image content", async () => {
-    const png = celToPng(2, new Uint8Array([1, 0, 0, 1]), new Uint8Array(PALETTE.flat()));
+  it('REQ-013 describes the three reading tools with closed schemas and no editing tool', async () => {
+    const tools = editorTools(() => open);
+    expect(tools.map(({ name }) => name)).toEqual(NAMES);
+    for (const { description, inputSchema } of tools) {
+      expect(description).not.toBe('');
+      expect(inputSchema).toMatchObject({ type: 'object', additionalProperties: false });
+    }
+    expect(await modelContext().getTools()).toHaveLength(NAMES.length);
+  });
 
-    expect(JSON.parse(await callPreviewCel({ width: 2, pixels: [1, 0, 0, 1], palette: PALETTE }))).toEqual({
-      type: 'image',
-      mimeType: 'image/png',
-      data: png.toBase64(),
+  it('REQ-013 answers with the image first and the JSON text after it', async () => {
+    const preview = await call('preview_image', { scale: 4 });
+    expect(preview).toEqual({
+      content: [
+        { type: 'image', mimeType: 'image/png', data: PNG_FROM_THE_SERVER },
+        { type: 'text', text: expect.any(String) },
+      ],
+      isError: false,
+    });
+    expect(JSON.parse(preview.content[1].text)).toEqual({
+      revision: expect.stringMatching(/^[0-9a-f]{8}-1$/),
+      x: 0,
+      y: 0,
+      width: 2,
+      height: 1,
+      scale: 4,
+    });
+    const pixels = await call('get_pixels', { layer: bottomLayer(), x: 0, y: 0, width: 2, height: 1 });
+    expect(pixels.content).toHaveLength(1);
+    expect(JSON.parse(pixels.content[0].text).rows).toEqual(['0001']);
+  });
+
+  it('REQ-013 answers calls through WebMCP and through the bridge alike', async () => {
+    const tools = editorTools(() => open);
+    for (const [name, input] of [
+      ['get_project', {}],
+      ['get_pixels', { layer: bottomLayer(), x: 1, y: 0, width: 1, height: 1 }],
+      ['get_pixels', { layer: ABSENT_LAYER, x: 1, y: 0, width: 1, height: 1 }],
+      ['preview_image', { scale: 3 }],
+    ] as const) {
+      const bridged = tools
+        .find((tool) => tool.name === name)
+        ?.execute(input, { signal: new AbortController().signal });
+      expect(await call(name, input)).toEqual(JSON.parse(JSON.stringify(bridged)));
+    }
+  });
+
+  const pixels = { layer: ABSENT_LAYER, x: 0, y: 0, width: 1, height: 1 };
+  it.each([
+    ['get_project', { extra: 1 }, 'InvalidInput', /extra/],
+    ['get_project', { op: 'get_pixels' }, 'InvalidInput', /op/],
+    ['preview_image', { zoom: 2 }, 'InvalidInput', /zoom/],
+    ['preview_image', { scale: '2' }, 'InvalidInput', /string/],
+    ['preview_image', { scale: [2] }, 'InvalidInput', /sequence/],
+    ['preview_image', { scale: 0 }, 'InvalidInput', /nonzero/],
+    ['preview_image', { scale: 10_000 }, 'ResourceLimit', /scale/],
+    ['preview_image', { x: 2 }, 'OutsideImage', /./],
+    ['get_pixels', pixels, 'InvalidReference', new RegExp(ABSENT_LAYER, 'u')],
+    ['get_pixels', { ...pixels, layer: 'layer-1' }, 'InvalidInput', /UUID/],
+    ['get_pixels', { layer: ABSENT_LAYER }, 'InvalidInput', /missing/],
+  ])('REQ-013 gives the refusal of %s with %j as a value', async (name, input, error, message) => {
+    const refusal = await call(name, input);
+    expect(refusal).toEqual({ content: [{ type: 'text', text: expect.any(String) }], isError: true });
+    expect(JSON.parse(refusal.content[0].text)).toEqual({
+      error,
+      message: expect.stringMatching(message),
+      revision: expect.stringMatching(/-1$/),
     });
   });
 
-  it('rejects an index outside the palette', async () => {
-    await expect(callPreviewCel({ width: 1, pixels: [2], palette: PALETTE })).rejects.toThrow();
-  });
+  it.each([1.5, -1, 2 ** 32, 2 ** 32 + 1, 2 ** 64, NaN, Infinity, -Infinity, 1n])(
+    'REQ-013 refuses %s as a number instead of wrapping, cutting or ignoring it',
+    (bad) => {
+      const tools = editorTools(() => open);
+      const run = (name: string, input: Record<string, unknown>) =>
+        tools.find((tool) => tool.name === name)?.execute(input, { signal: new AbortController().signal });
+      const refused = {
+        isError: true,
+        content: [{ type: 'text', text: expect.stringContaining('"error":"InvalidInput"') }],
+      };
+      for (const field of ['x', 'y', 'width', 'height', 'scale']) {
+        expect(run('preview_image', { [field]: bad })).toEqual(refused);
+        if (field !== 'scale') expect(run('get_pixels', { ...pixels, [field]: bad })).toEqual(refused);
+      }
+    },
+  );
 
-  it('rejects a value that is not a byte instead of wrapping it', async () => {
-    await expect(callPreviewCel({ width: 1, pixels: [257], palette: PALETTE })).rejects.toThrow();
-  });
-
-  it.each([1.5, 2 ** 32 + 1, -(2 ** 32) + 1])('rejects a width of %d instead of wrapping it', async (width) => {
-    await expect(callPreviewCel({ width, pixels: [1], palette: PALETTE })).rejects.toThrow();
-  });
-
-  it('rejects a palette entry that is not [r, g, b, a]', async () => {
-    await expect(callPreviewCel({ width: 1, pixels: [0], palette: [[0, 0, 0]] })).rejects.toThrow();
+  it('REQ-013 says that no project is open instead of throwing', async () => {
+    open = null;
+    for (const name of NAMES) {
+      const refusal = await call(name);
+      expect(refusal.isError).toBe(true);
+      expect(JSON.parse(refusal.content[0].text)).toEqual({ error: 'NoProject', message: expect.any(String) });
+    }
   });
 });
 
-describe('unregistering', () => {
-  it('removes preview_cel from the page', async () => {
-    installPolyfill();
-    const unregister = registerEditorTools(modelContext());
-    await expect.poll(previewCelTool).toBeDefined();
+it('REQ-013 removes the tools from the page when they are unregistered', async () => {
+  install();
+  onTestFinished(() => void vi.unstubAllGlobals());
+  const unregister = registerEditorTools(
+    modelContext(),
+    editorTools(() => null),
+  );
+  await expect.poll(pageTools).toHaveLength(NAMES.length);
 
-    unregister();
+  unregister();
 
-    await expect.poll(previewCelTool).toBeUndefined();
-  });
+  await expect.poll(pageTools).toHaveLength(0);
 });

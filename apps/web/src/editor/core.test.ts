@@ -1,10 +1,8 @@
-import { describe, expect, it, onTestFinished } from 'vitest';
+import { expect, it, onTestFinished } from 'vitest';
 
-import { celToPng, WasmEditor, snapshot, loadCore } from './core';
+import { WasmEditor, snapshot, loadCore } from './core';
 
 const PALETTE = new Uint8Array([0, 0, 0, 0, 0x33, 0x44, 0x55, 0xff]);
-const PALETTE_WITH_A_STRAY_BYTE = new Uint8Array([0, 0, 0, 0, 0x33]);
-const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 
 function sizeInHeader(png: Uint8Array): [number, number] {
   const header = new DataView(png.buffer, png.byteOffset, png.byteLength);
@@ -15,36 +13,6 @@ function releasing(editor: WasmEditor) {
   onTestFinished(() => editor.free());
   return editor;
 }
-
-describe('celToPng', () => {
-  it('keeps an opaque palette entry zero in the native one-pixel PNG', () => {
-    const png = celToPng(1, new Uint8Array([0]), new Uint8Array([1, 2, 3, 255]));
-    expect(png.toHex()).toBe(
-      '89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d49444154789c63616462fe0f000128010a1dbc9da40000000049454e44ae426082',
-    );
-  });
-
-  it('refuses zero width and oversized previews', () => {
-    expect(() => celToPng(0, new Uint8Array([0]), PALETTE)).toThrow(/fill rows/);
-    expect(() => celToPng(1025, new Uint8Array(1025), PALETTE)).toThrow(/resource limit/);
-    expect(() => celToPng(1024, new Uint8Array(1024 * 1024 + 1), PALETTE)).toThrow(/resource limit/);
-  });
-
-  it('encodes a cel as a PNG of its width and rows through the wasm core', () => {
-    const png = celToPng(3, new Uint8Array([1, 0, 1, 0, 1, 0]), PALETTE);
-
-    expect(Array.from(png.subarray(0, 8))).toEqual(PNG_SIGNATURE);
-    expect(sizeInHeader(png)).toEqual([3, 2]);
-  });
-
-  it('refuses pixels that do not fill rows of the width', () => {
-    expect(() => celToPng(2, new Uint8Array([0, 1, 0]), PALETTE)).toThrow(/fill rows/);
-  });
-
-  it('refuses a palette that is not whole RGBA entries', () => {
-    expect(() => celToPng(1, new Uint8Array([0]), PALETTE_WITH_A_STRAY_BYTE)).toThrow(/four RGBA bytes/);
-  });
-});
 
 it('REQ-008 paints one pixel through the Wasm editor', () => {
   const editor = releasing(new WasmEditor('Test', 2, 1, PALETTE));
@@ -121,6 +89,13 @@ it('REQ-008 rejects untyped palette arrays before Wasm can truncate their compon
   expect(() => Reflect.construct(WasmEditor, ['Test', 1, 1, [0, 0, 0, 0, 256, -1, 1.2, 255]])).toThrow(
     expect.objectContaining({ name: 'InvalidPalette' }),
   );
+});
+
+it.each([
+  ['a stray byte', new Uint8Array([0, 0, 0, 0, 0x33])],
+  ['no entry', new Uint8Array()],
+])('REQ-001 refuses a palette with %s', (_, palette) => {
+  expect(() => new WasmEditor('Test', 1, 1, palette)).toThrow(expect.objectContaining({ name: 'InvalidPalette' }));
 });
 
 it('REQ-008 keeps only unpainted segments dirty when committing a long stroke', () => {
@@ -296,11 +271,13 @@ it('REQ-025 and REQ-007 export the visible composite at the original background 
   e.layer(0, 'add');
   e.begin(1, 'pencil', 2, 0, 2);
   e.commit();
-  expect(e.png()).toEqual(
-    celToPng(3, new Uint8Array([1, 1, 2]), new Uint8Array([0, 0, 0, 0, 0, 0, 255, 255, 128, 0, 127, 255])),
-  );
+  const exported = () => {
+    const image = releasing(WasmEditor.importPng('', e.png()).intoEditor());
+    return [image.width(), image.height(), image.rgba(0, 0, 3, 1).toHex()];
+  };
+  expect(exported()).toEqual([3, 1, '0000ffff0000ffff80007fff']);
   e.layer(1, 'visibility');
-  expect(e.png()).toEqual(celToPng(3, new Uint8Array([1, 1, 1]), colors));
+  expect(exported()).toEqual([3, 1, '0000ffff'.repeat(3)]);
 });
 it('REQ-006 and REQ-025 round-trip boundary sizes and export the last pixel', () => {
   for (const [width, height] of [

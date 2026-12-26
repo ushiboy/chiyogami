@@ -1,18 +1,19 @@
 // @vitest-environment jsdom
 import { crc32, deflateSync } from 'node:zlib';
 
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { IDBFactory, IDBObjectStore } from 'fake-indexeddb';
 import { StrictMode } from 'react';
-import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { App } from './App';
+import * as bridge from './bridge/connectBridge';
 import * as core from './editor/core';
 
-const LONG_NAME_PROJECT = JSON.stringify({
+const PROJECT_WITH_NUMBERED_IDS = JSON.stringify({
   schema_version: 2,
   id: 'project-1',
-  name: 'x'.repeat(301),
+  name: 'Star',
   palettes: [{ id: 'palette-1', colors: ['#00000000'] }],
   images: [
     {
@@ -25,6 +26,10 @@ const LONG_NAME_PROJECT = JSON.stringify({
     },
   ],
 });
+const LONG_NAME_PROJECT = PROJECT_WITH_NUMBERED_IDS.replace('Star', 'x'.repeat(301)).replaceAll(
+  /"(?:project|palette|image|layer|frame)-1"/gu,
+  '"e3a8447a-d4c1-4dbb-bd57-2d0acce10ac4"',
+);
 
 beforeEach(() => {
   vi.stubGlobal('indexedDB', new IDBFactory());
@@ -34,6 +39,7 @@ afterEach(() => {
   Reflect.deleteProperty(HTMLDialogElement.prototype, 'showModal');
   Reflect.deleteProperty(HTMLDialogElement.prototype, 'close');
   cleanup();
+  sessionStorage.clear();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -216,22 +222,216 @@ it('REQ-008 displays Canvas errors while keeping the bridge available', async ()
   expect((await screen.findByRole('alert')).textContent).toContain('Canvas rendering is unavailable');
   expect(screen.getByRole('textbox', { name: 'Connection code' })).toBeDefined();
 });
-it('REQ-008 unregisters preview_cel on unmount', async () => {
-  canvasApi();
-  const registerTool = vi.fn().mockResolvedValue(undefined);
+type Reply = { isError: boolean; image?: string; answer: { layers?: { id: string }[] } & Record<string, unknown> };
+
+function agent() {
+  const tools = new Map<string, WebMCP.ModelContextTool>();
+  const signals: AbortSignal[] = [];
+  const registerTool = async (tool: WebMCP.ModelContextTool, { signal }: { signal: AbortSignal }) => {
+    tools.set(tool.name, tool);
+    signals.push(signal);
+  };
   Object.defineProperty(document, 'modelContext', { configurable: true, value: { registerTool } });
-  try {
-    const app = render(<App />);
-    await screen.findByLabelText('Canvas');
-    expect(registerTool).toHaveBeenCalledOnce();
-    const [tool, options] = registerTool.mock.calls[0];
-    expect(tool.name).toBe('preview_cel');
-    expect(options.signal.aborted).toBe(false);
-    app.unmount();
-    expect(options.signal.aborted).toBe(true);
-  } finally {
-    Reflect.deleteProperty(document, 'modelContext');
-  }
+  onTestFinished(() => void Reflect.deleteProperty(document, 'modelContext'));
+  const call = (name: string, input = {}): Reply => {
+    const tool = tools.get(name);
+    if (!tool) throw new Error(`${name} is registered`);
+    const { content, isError } = tool.execute(input, { signal: new AbortController().signal }) as {
+      content: { type: string; text: string; data?: string }[];
+      isError: boolean;
+    };
+    return { isError, image: content.at(-2)?.data, answer: JSON.parse(content.at(-1)?.text ?? '') };
+  };
+  const bottomLayer = () => call('get_project').answer.layers?.[0].id;
+  const everything = () => [
+    call('get_project'),
+    call('get_pixels', { layer: bottomLayer(), x: 0, y: 0, width: 32, height: 32 }),
+    call('preview_image'),
+  ];
+  return { tools, signals, call, everything };
+}
+
+function revisionOf({ answer }: Reply) {
+  return String(answer.revision);
+}
+
+it('REQ-016 previews committed pixels while a stroke is being drawn', async () => {
+  const { everything } = agent();
+  const { canvas, draw } = await workspace();
+  const before = everything();
+  const point = { pointerId: 1, button: 0, clientX: 15, clientY: 25 };
+  fireEvent.pointerDown(canvas, point);
+  const drawn = draw.mock.calls.length;
+  expect(draw).toHaveBeenLastCalledWith(
+    expect.objectContaining({ data: new Uint8ClampedArray([24, 24, 24, 255]) }),
+    0,
+    0,
+  );
+  expect(everything()).toEqual(before);
+  expect(draw).toHaveBeenCalledTimes(drawn);
+  fireEvent.pointerUp(canvas, point);
+  const after = everything();
+  for (const [index, reply] of after.entries()) expect(reply).not.toEqual(before[index]);
+  expect(after[1].answer.rows).toContain(`01${'00'.repeat(31)}`);
+});
+
+it('REQ-016 leaves a floating selection out of the answers and still commits it afterwards', async () => {
+  const { everything } = agent();
+  const { canvas } = await workspace();
+  dot(canvas, 0);
+  const before = everything();
+  fireEvent.keyDown(document, { key: 'a', ctrlKey: true });
+  fireEvent.click(button('Flip horizontal'));
+  expect(everything()).toEqual(before);
+  expect(screen.getByLabelText('Selection')).toBeDefined();
+  fireEvent.keyDown(document, { key: 'Enter' });
+  expect(everything()[1].answer.rows).toContain(`${'00'.repeat(31)}01`);
+});
+
+it('REQ-013 reading changes neither the history, the revision nor the saved state', async () => {
+  const { everything } = agent();
+  const { canvas } = await workspace();
+  dot(canvas, 0);
+  dot(canvas, 1);
+  fireEvent.click(button('Undo'));
+  await screen.findByText('Saved · revision 3');
+  const put = vi.spyOn(IDBObjectStore.prototype, 'put');
+  const first = everything();
+  expect(everything()).toEqual(first);
+  expect(first[0].answer).toMatchObject({ can_undo: true, can_redo: true });
+  expect(screen.getByText('Saved · revision 3')).toBeDefined();
+  expect(button('Redo')).toHaveProperty('disabled', false);
+  expect(put).not.toHaveBeenCalled();
+});
+
+it('REQ-013 reads the project opened last through the tools registered once, and tells every revision apart', async () => {
+  dialogs();
+  const { tools, call } = agent();
+  await workspace();
+  const registered = [...tools.values()];
+  const replies = [call('get_project')];
+  const replaced = async () => {
+    fireEvent.click(await screen.findByRole('button', { name: 'Replace' }));
+    replies.push(call('get_project'));
+  };
+  const source = new core.WasmEditor('From JSON', 3, 1, new Uint8Array(4));
+  const [json, png] = [new Uint8Array(source.json()), new Uint8Array(source.png())];
+  source.free();
+
+  fireEvent.click(button('New'));
+  fillField('Name', 'New one');
+  fireEvent.click(button('Create'));
+  await replaced();
+  fireEvent.click(button('Open JSON'));
+  fireEvent.change(screen.getByLabelText('Project JSON'), { target: { files: [new File([json], 'a.json')] } });
+  await replaced();
+  fireEvent.click(button('Import PNG'));
+  fireEvent.change(screen.getByLabelText('Project PNG'), { target: { files: [new File([png], 'From PNG.png')] } });
+  await replaced();
+  expect([...tools.values()]).toEqual(registered);
+
+  await screen.findByText('Saved · revision 0');
+  cleanup();
+  render(<App />);
+  await screen.findByLabelText('Canvas');
+  replies.push(call('get_project'));
+
+  expect(replies.map(({ answer }) => answer.name)).toEqual([
+    'Untitled',
+    'New one',
+    'From JSON',
+    'From PNG',
+    'From PNG',
+  ]);
+  expect(replies.map(revisionOf)).toEqual(replies.map(() => expect.stringMatching(/^[0-9a-f]{8}-0$/)));
+  expect(new Set(replies.map(revisionOf)).size).toBe(replies.length);
+});
+
+it('REQ-013 keeps reading the open project while another file is read, refused or cancelled', async () => {
+  dialogs();
+  const { everything } = agent();
+  const { canvas } = await workspace();
+  dot(canvas, 0);
+  const before = everything();
+  const choose = (label: string, file: File) => {
+    fireEvent.change(screen.getByLabelText(label), { target: { files: [file] } });
+    expect(everything()).toEqual(before);
+  };
+  fireEvent.click(button('Open JSON'));
+  choose('Project JSON', new File(['{'], 'bad.json'));
+  await screen.findByRole('alert');
+  expect(everything()).toEqual(before);
+  fireEvent.click(button('Import PNG'));
+  choose('Project PNG', new File([], 'bad.png'));
+  expect((await screen.findByText(/corrupt/)).textContent).toBeDefined();
+  expect(everything()).toEqual(before);
+  choose('Project JSON', new File([LONG_NAME_PROJECT.replace('x'.repeat(301), 'Other')], 'good.json'));
+  await screen.findByRole('button', { name: 'Replace' });
+  expect(everything()).toEqual(before);
+  fireEvent.click(button('Cancel'));
+  expect(everything()).toEqual(before);
+});
+
+it('REQ-013 answers NoProject while one project takes the place of another and after the page has gone', async () => {
+  dialogs();
+  const { call, everything, signals } = agent();
+  await workspace();
+  const during: unknown[] = [];
+  let confirmed = false;
+  const { name, free } = core.WasmEditor.prototype;
+  vi.spyOn(core.WasmEditor.prototype, 'name').mockImplementation(function (this: core.WasmEditor) {
+    const own = name.call(this);
+    if (confirmed && own === 'Next' && during.length === 0) during.push(...everything());
+    return own;
+  });
+  vi.spyOn(core.WasmEditor.prototype, 'free').mockImplementation(function (this: core.WasmEditor) {
+    during.push(call('get_project'));
+    free.call(this);
+  });
+  fireEvent.click(button('New'));
+  fillField('Name', 'Next');
+  fireEvent.click(button('Create'));
+  expect(call('get_project').answer.name).toBe('Untitled');
+  confirmed = true;
+  fireEvent.click(button('Replace'));
+  const refused = { isError: true, answer: { error: 'NoProject', message: expect.any(String) } };
+  expect(during).toEqual([refused, refused, refused, refused]);
+  expect(call('get_project').answer.name).toBe('Next');
+  expect(signals.map((signal) => signal.aborted)).toEqual([false, false, false]);
+  cleanup();
+  expect(signals.map((signal) => signal.aborted)).toEqual([true, true, true]);
+  expect(call('get_project')).toEqual(refused);
+});
+
+it('REQ-016 lends the page tools to chiyogami-mcp as they are registered with WebMCP', async () => {
+  const connect = vi.spyOn(bridge, 'connectBridge').mockReturnValue(() => {});
+  const { tools } = agent();
+  await workspace();
+  fireEvent.change(screen.getByLabelText('Connection code'), { target: { value: '1-f00d' } });
+  fireEvent.click(button('Connect'));
+  expect(connect.mock.calls[0]?.[1]).toEqual([...tools.values()]);
+  expect([...tools.keys()]).toEqual(['get_project', 'get_pixels', 'preview_image']);
+});
+
+it('REQ-028 keeps drawing and its history while a connection opens, fails and is tried again', async () => {
+  const connect = vi.spyOn(bridge, 'connectBridge').mockReturnValue(() => {});
+  const { canvas } = await workspace();
+  const enter = () => {
+    fireEvent.change(screen.getByLabelText('Connection code'), { target: { value: '1-f00d' } });
+    fireEvent.click(button('Connect'));
+    return connect.mock.calls.at(-1)?.[2];
+  };
+  dot(canvas, 0);
+  const point = { pointerId: 1, button: 0, clientX: 25, clientY: 25 };
+  fireEvent.pointerDown(canvas, point);
+  const failing = enter();
+  act(() => failing?.onClose());
+  expect(screen.getByRole('alert')).toBeDefined();
+  act(() => enter()?.onOpen());
+  fireEvent.pointerUp(canvas, point);
+  expect(screen.queryByRole('alert')).toBeNull();
+  for (const name of ['Undo', 'Undo', 'Redo', 'Redo']) fireEvent.click(button(name));
+  expect(await screen.findByText('Saved · revision 6')).toBeDefined();
 });
 
 it.each(['Undo', 'Redo'])(
@@ -1174,14 +1374,15 @@ it('REQ-001 keeps invalid new projects in the form and focuses safe actions for 
 it('REQ-008 frees an editor if the page closes before its first canvas mounts', async () => {
   const free = vi.spyOn(core.WasmEditor.prototype, 'free');
   const app = render(<App />);
-  const registerTool = vi.fn(() => {
+  const registerTool = vi.fn((_tool: unknown, _options: { signal: AbortSignal }) => {
     app.unmount();
     return Promise.resolve();
   });
   Object.defineProperty(document, 'modelContext', { configurable: true, value: { registerTool } });
   try {
-    await vi.waitFor(() => expect(registerTool).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(registerTool).toHaveBeenCalledTimes(3));
     expect(free).toHaveBeenCalledOnce();
+    for (const [, { signal }] of registerTool.mock.calls) expect(signal.aborted).toBe(true);
   } finally {
     Reflect.deleteProperty(document, 'modelContext');
   }
@@ -1259,6 +1460,7 @@ it.each([
   new TextEncoder().encode('{"schema_version":1}'),
   new Uint8Array(16 * 1024 * 1024 + 1),
   new TextEncoder().encode(LONG_NAME_PROJECT),
+  new TextEncoder().encode(PROJECT_WITH_NUMBERED_IDS),
 ])('REQ-011 and REQ-027 preserve rejected autosaves for download until explicit deletion %#', async (bytes) => {
   canvasApi();
   const { create } = downloads();
@@ -1350,7 +1552,11 @@ it('REQ-024 and REQ-027 preserve edits on refused or cancelled PNGs and autosave
   expect(screen.getByRole('alert').textContent).toMatch(/too large/);
   choose(new File([], 'bad.png'));
   expect((await screen.findByRole('alert')).textContent).toMatch(/corrupt/);
-  const bytes = core.celToPng(2, new Uint8Array([0, 1]), new Uint8Array([0, 0, 0, 0, 10, 20, 30, 255]));
+  const source = new core.WasmEditor('', 2, 1, new Uint8Array([0, 0, 0, 0, 10, 20, 30, 255]));
+  source.begin(0, 'pencil', 1, 0, 1);
+  source.commit();
+  const bytes = source.png();
+  source.free();
   const file = new File([new Uint8Array(bytes)], '花.PNG');
   choose(file);
   expect(await screen.findByText('花')).toBeDefined();

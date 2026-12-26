@@ -1,0 +1,320 @@
+use std::marker::PhantomData;
+
+use serde::{
+    Deserialize, Deserializer, Serialize,
+    de::{DeserializeOwned, Error},
+};
+use serde_json::{Map, Value, value::RawValue};
+
+use crate::{
+    ChangeSet, Command, Edit, Editor, EditorError, LayerEdit, LayerId, Project, Rect, Region, Transform,
+    model::{
+        LIMITS,
+        json::{Entries, Object, colors, pixels::index},
+    },
+};
+
+/// One edit received as JSON. Applying it makes at most one undo step.
+/// A `None` in `rows`, written as `..`, leaves the pixel as it is.
+/// AI agents read the documentation of the variants and fields as the description of each tool.
+#[derive(Debug, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Operation {
+    /// Write a block of pixels on one layer, up to 10000 pixels (100x100) in one call. Best for anything detailed.
+    SetPixels {
+        layer: LayerId,
+        /// Left edge of the block; 0 is the leftmost column
+        x: u32,
+        /// Top edge of the block; 0 is the top row
+        y: u32,
+        /// One string per row, top to bottom, all of the same length. Each pixel is two hex digits of its palette index: 00 erases to transparent, and .. keeps the pixel as it is
+        #[serde(deserialize_with = "rows")]
+        #[cfg_attr(feature = "schemars", schemars(with = "Vec<String>"))]
+        rows: Vec<Vec<Option<u8>>>,
+    },
+    /// Draw a line one pixel wide, both ends included. Equal ends draw a single pixel.
+    DrawLine {
+        layer: LayerId,
+        /// One end as [x, y]; [0, 0] is the top-left pixel
+        from: [u32; 2],
+        /// The other end as [x, y]
+        to: [u32; 2],
+        /// Palette index; 0 erases to transparent
+        color: u8,
+    },
+    /// Draw a rectangle, both corners included: its outline one pixel wide, or the whole area when filled.
+    DrawRectangle {
+        layer: LayerId,
+        /// One corner as [x, y]; [0, 0] is the top-left pixel
+        from: [u32; 2],
+        /// The opposite corner as [x, y]
+        to: [u32; 2],
+        /// Palette index; 0 erases to transparent
+        color: u8,
+        /// true fills the inside too; only the outline if omitted
+        #[serde(default)]
+        filled: bool,
+    },
+    /// Recolor the pixel at a point and all pixels of the same index joined to it up, down, left or right. Only this layer is looked at.
+    FloodFill {
+        layer: LayerId,
+        /// Starting point as [x, y]; [0, 0] is the top-left pixel
+        at: [u32; 2],
+        /// Palette index; 0 erases to transparent
+        color: u8,
+    },
+    /// Copy an area to another place on the same layer, flipped or rotated if wanted. Source pixels of index 0 leave the destination as it is; every other index is copied, even one whose color is fully transparent. Parts outside the image are cut off. With erase_source it becomes a move, and with `to` at the source's own top-left corner it flips or rotates in place.
+    CopyRegion {
+        layer: LayerId,
+        /// Left edge of the source; 0 is the leftmost column
+        x: u32,
+        /// Top edge of the source; 0 is the top row
+        y: u32,
+        /// Width of the source in pixels
+        width: u32,
+        /// Height of the source in pixels
+        height: u32,
+        /// Top-left corner of the result as [x, y]; may be negative
+        to: [i32; 2],
+        /// flip_x mirrors left and right, flip_y mirrors top and bottom, rotate_right turns a quarter clockwise and swaps width and height
+        transform: Option<Transform>,
+        /// true clears the source first; it stays if omitted
+        #[serde(default)]
+        erase_source: bool,
+    },
+    /// Add an empty, visible layer directly above another one.
+    AddLayer {
+        /// ID of the layer below the new one
+        above: LayerId,
+        /// UUID for the new layer, not used by any other layer; a random one if omitted. The answer gives it as layer_id
+        id: Option<LayerId>,
+    },
+    /// Delete a layer with its pixels. A locked layer and the last layer cannot be deleted.
+    DeleteLayer { layer: LayerId },
+    /// Change one property of a layer: name, visible, locked or position. Hidden and locked layers refuse drawing. Changing visible, or locked, of the same layer several times in a row counts as one step, and as none once it is back as it was; undo then takes back the edit before.
+    UpdateLayer {
+        layer: LayerId,
+        /// Exactly one property with its new value, such as {"visible": false}
+        #[serde(deserialize_with = "one_property")]
+        change: LayerProperty,
+    },
+    /// Change an existing palette color, and with it every pixel of that index. Index 0 is always transparent and cannot be changed.
+    SetColor {
+        /// Palette index, 1 or more
+        index: u8,
+        /// The new color as #RRGGBBAA
+        #[serde(deserialize_with = "colors::deserialize_one")]
+        #[cfg_attr(feature = "schemars", schemars(with = "String"))]
+        rgba: [u8; 4],
+    },
+    /// Add a color to the end of the palette, which holds up to 256 colors.
+    AddColor {
+        /// The color as #RRGGBBAA
+        #[serde(deserialize_with = "colors::deserialize_one")]
+        #[cfg_attr(feature = "schemars", schemars(with = "String"))]
+        rgba: [u8; 4],
+    },
+}
+
+impl Operation {
+    pub fn apply(self, editor: &mut Editor) -> Result<ChangeSet, Rejection> {
+        let project = editor.project();
+        let position = |id| project.layer_position(id);
+        let (commands, mut block, property): (Vec<_>, _, _);
+        let edit = match self {
+            Self::SetPixels { layer, x, y, rows } => {
+                let layer = position(layer)?;
+                commands = (0..)
+                    .zip(rows)
+                    .flat_map(|(dy, row)| (0..).zip(row).map(move |(dx, color)| ((x.saturating_add(dx), y.saturating_add(dy)), color)))
+                    .take(LIMITS.batch_commands + 1)
+                    .map(|(point, color)| Command::point(point, color.or_else(|| project.pixel(layer, point)).unwrap_or(0)))
+                    .collect();
+                Edit::Draw(layer, &commands)
+            }
+            Self::DrawLine { layer, from, to, color } => {
+                commands = vec![Command::line(from.into(), to.into(), color)];
+                Edit::Draw(position(layer)?, &commands)
+            }
+            Self::DrawRectangle { layer, from, to, color, filled: false } => {
+                commands = vec![Command::rectangle(from.into(), to.into(), color)];
+                Edit::Draw(position(layer)?, &commands)
+            }
+            Self::DrawRectangle { layer, from, to, color, filled: true } => Edit::Region(position(layer)?, Region::Fill(spanning(from, to), color)),
+            Self::FloodFill { layer, at, color } => {
+                commands = vec![Command::fill(at.into(), color)];
+                Edit::Draw(position(layer)?, &commands)
+            }
+            Self::CopyRegion { layer, x, y, width, height, to, transform, erase_source } => {
+                let layer = position(layer)?;
+                let source = Rect { x, y, width, height };
+                block = project.copy(layer, source)?;
+                if let Some(transform) = transform {
+                    block.transform(transform);
+                }
+                Edit::Region(layer, if erase_source { Region::Move(source, to.into(), &block) } else { Region::Paste(to.into(), &block) })
+            }
+            Self::AddLayer { above, id } => Edit::Layer(position(above)?, LayerEdit::AddAbove(id)),
+            Self::DeleteLayer { layer } => Edit::Layer(position(layer)?, LayerEdit::Delete),
+            Self::UpdateLayer { layer, change } => {
+                property = change;
+                Edit::Layer(position(layer)?, property.edit())
+            }
+            Self::SetColor { index, rgba } => Edit::SetColor(index, rgba),
+            Self::AddColor { rgba } => Edit::AppendColor(rgba),
+        };
+        let top = project.layers().len() - 1;
+        let reference_hint = match edit {
+            Edit::Layer(_, LayerEdit::Reorder(to)) => Some(format!("position {to} is out of range; use 0 (bottom) to {top} (top)")),
+            Edit::Layer(_, LayerEdit::AddAbove(Some(LayerId(id)))) => Some(format!("a layer already has the ID \"{id}\"; leave id out or use a new UUID")),
+            _ => None,
+        };
+        editor.apply(edit).map_err(|error| match reference_hint {
+            Some(message) if error == EditorError::InvalidReference => Rejection::new(error, message),
+            _ => error.into(),
+        })
+    }
+}
+
+impl Project {
+    /// Applies `{"operations": [...]}` in order, all or nothing.
+    pub fn apply_patch(self, json: impl AsRef<[u8]>) -> Result<Self, Rejection> {
+        Self::check_json_size_bytes(json.as_ref().len())?;
+        let Object(Patch { operations }) = serde_json::from_slice(json.as_ref())?;
+        if operations.len() > LIMITS.batch_commands {
+            return Err(EditorError::ResourceLimit.into());
+        }
+        let mut editor = Editor::new(self);
+        for (number, operation) in operations.into_iter().enumerate() {
+            apply_json(operation, &mut editor).map_err(|rejection| Rejection { operation: Some(number), ..rejection })?;
+        }
+        Ok(editor.into_project())
+    }
+
+    pub(crate) fn layer_position(&self, id: LayerId) -> Result<usize, Rejection> {
+        self.layers()
+            .iter()
+            .position(|layer| layer.id == id)
+            .ok_or_else(|| Rejection::new(EditorError::InvalidReference, format!("no layer has the ID \"{}\"; use an ID from the project's layer list", id.0)))
+    }
+}
+
+/// Why an operation or a patch was refused. `operation` counts from zero and is absent when the refusal is not about one operation of a patch.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Rejection {
+    pub error: EditorError,
+    pub message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub operation: Option<usize>,
+}
+
+impl Rejection {
+    pub fn new(error: EditorError, message: impl Into<String>) -> Self {
+        Self { error, message: message.into(), operation: None }
+    }
+}
+
+impl From<EditorError> for Rejection {
+    fn from(error: EditorError) -> Self {
+        Self::new(error, error.to_string())
+    }
+}
+
+impl From<serde_json::Error> for Rejection {
+    fn from(error: serde_json::Error) -> Self {
+        Self::new(EditorError::InvalidInput, error.to_string())
+    }
+}
+
+/// The JSON answer to a refused tool call. `revision` is that of the open project, or `None` when none is open.
+#[derive(Serialize)]
+pub struct Refusal<R> {
+    #[serde(flatten)]
+    pub reason: R,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub revision: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Patch<'a> {
+    #[serde(borrow, deserialize_with = "operations")]
+    operations: Vec<&'a RawValue>,
+}
+
+#[derive(Debug, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum LayerProperty {
+    /// New name, up to 300 bytes
+    Name(String),
+    /// false hides the layer from previews and exports
+    Visible(bool),
+    /// true protects the layer from drawing and deletion
+    Locked(bool),
+    /// Final place in the stack, counted from 0 at the bottom
+    Position(usize),
+}
+
+impl LayerProperty {
+    fn edit(&self) -> LayerEdit<'_> {
+        match self {
+            Self::Name(name) => LayerEdit::Rename(name),
+            Self::Visible(visible) => LayerEdit::Visible(*visible),
+            Self::Locked(locked) => LayerEdit::Locked(*locked),
+            Self::Position(position) => LayerEdit::Reorder(*position),
+        }
+    }
+}
+
+/// Reads the arguments of a call to `tool` as the enum whose `op` holds the names of the tools.
+pub fn parse_call<T: DeserializeOwned>(tool: &str, mut arguments: Map<String, Value>) -> Result<T, Rejection> {
+    if arguments.insert("op".into(), tool.into()).is_some() {
+        return Err(Rejection::new(EditorError::InvalidInput, "unknown field `op`"));
+    }
+    Ok(serde_json::from_value(arguments.into())?)
+}
+
+fn apply_json(operation: &RawValue, editor: &mut Editor) -> Result<(), Rejection> {
+    let Object(operation) = serde_json::from_str::<Object<Operation>>(operation.get())?;
+    operation.apply(editor)?;
+    if editor.pixel_visits > LIMITS.batch_pixel_visits {
+        return Err(EditorError::ResourceLimit.into());
+    }
+    Ok(())
+}
+
+fn operations<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<&'de RawValue>, D::Error> {
+    deserializer.deserialize_seq(Entries(LIMITS.batch_commands, PhantomData))
+}
+
+fn spanning(a: [u32; 2], b: [u32; 2]) -> Rect {
+    let side = |axis: usize| a[axis].abs_diff(b[axis]).saturating_add(1);
+    Rect { x: a[0].min(b[0]), y: a[1].min(b[1]), width: side(0), height: side(1) }
+}
+
+fn rows<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<Vec<Option<u8>>>, D::Error> {
+    let texts = Vec::<String>::deserialize(deserializer)?;
+    let first = texts.first().map_or(0, |text| text.chars().count());
+    let pixel = |row: usize, column: usize, pair: &[u8]| match pair {
+        b".." => Ok(None),
+        _ => index(pair).map(Some).ok_or_else(|| {
+            let found = String::from_utf8_lossy(pair);
+            D::Error::custom(format!("rows[{row}] has {found:?} as pixel {column}, counting from 0; write two hex digits, or .. to keep the pixel"))
+        }),
+    };
+    (0..)
+        .zip(&texts)
+        .map(|(row, text)| match text.chars().count() {
+            length if length != first => Err(D::Error::custom(format!(
+                "rows[{row}] is {length} characters long but rows[0] is {first}; every row needs the same number of pixels, two characters each"
+            ))),
+            _ => (0..).zip(text.as_bytes().chunks(2)).map(|(column, pair)| pixel(row, column, pair)).collect(),
+        })
+        .collect()
+}
+
+fn one_property<'de, D: Deserializer<'de>>(deserializer: D) -> Result<LayerProperty, D::Error> {
+    LayerProperty::deserialize(deserializer).map_err(|error| D::Error::custom(format!("change takes exactly one property: {error}")))
+}

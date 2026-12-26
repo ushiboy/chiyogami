@@ -1,95 +1,123 @@
 mod bridge;
+mod folder;
+mod session;
+mod tools;
 
-use std::sync::Arc;
+use std::{error::Error, ffi::OsString, path::Path};
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use bridge::Bridge;
+use folder::Folder;
 use rmcp::{
     ErrorData, RoleServer, ServerHandler, ServiceExt,
-    handler::server::{router::tool::ToolRouter, tool::ToolCallContext, wrapper::Parameters},
-    model::{CallToolRequestParams, CallToolResponse, ContentBlock, Implementation, ListToolsResult, PaginatedRequestParams, ServerCapabilities, ServerConfig},
-    schemars,
+    model::{
+        CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, Implementation, JsonObject, ListToolsResult, PaginatedRequestParams,
+        ServerCapabilities, ServerConfig, Tool,
+    },
     service::RequestContext,
-    tool, tool_router,
     transport::stdio,
 };
-use serde::Deserialize;
-use tokio::sync::OnceCell;
+use session::{Reason, Session};
+use tokio::sync::{Mutex, OnceCell};
+use tools::{Kind, PageTool, Request, definitions};
 
-const CONNECT_BROWSER: &str = "connect_browser";
-const USAGE: &str = "usage: chiyogami-mcp [--allow-origin ORIGIN]...";
+const INSTRUCTIONS: &str = "Draws retro game art in palette colors. Start with create_project or open_project, or with get_project if a project is open. \
+    Pixels are palette indices, and index 0 is transparent. Coordinates start at [0, 0] in the top-left corner; x grows to the right and y downwards. \
+    Answers about the open project have its revision; pass the latest one as expected_revision to edit, undo, redo or save. One edit call is at most one undo step. \
+    Look at the result with preview_image. The project is only in memory until save_project writes it to a file.";
+const USAGE: &str = "usage: chiyogami-mcp [--dir DIRECTORY] [--allow-origin ORIGIN]...";
 
-#[derive(Clone)]
 struct EditorServer {
-    tools: ToolRouter<Self>,
+    tools: Vec<(Kind, Tool)>,
     allowed_origins: Vec<String>,
-    bridge: Arc<OnceCell<Bridge>>,
+    bridge: OnceCell<Bridge>,
+    session: Mutex<Session>,
 }
 
-#[tool_router]
 impl EditorServer {
-    fn new(allowed_origins: Vec<String>) -> Self {
-        Self { tools: Self::tool_router(), allowed_origins, bridge: Arc::default() }
+    fn new(allowed_origins: Vec<String>, folder: Option<Folder>) -> serde_json::Result<Self> {
+        let session = Mutex::new(Session::new(folder));
+        Ok(Self { tools: definitions()?, allowed_origins, bridge: OnceCell::new(), session })
     }
 
-    #[tool(description = "Draw a cel as a PNG image to look at")]
-    fn preview_cel(&self, Parameters(PreviewCelRequest { width, pixels, palette }): Parameters<PreviewCelRequest>) -> Result<ContentBlock, String> {
-        editor_core::cel_to_png(width, &pixels, &palette).map(|png| ContentBlock::image(STANDARD.encode(png), "image/png")).map_err(|error| error.to_string())
+    async fn connect_browser(&self) -> CallToolResult {
+        match self.bridge.get_or_try_init(|| Bridge::open(self.allowed_origins.clone())).await {
+            Ok(bridge) => CallToolResult::success(vec![ContentBlock::text(bridge.code())]),
+            Err(error) => CallToolResult::error(vec![ContentBlock::text(format!("cannot wait for the page: {error}"))]),
+        }
     }
 
-    #[tool(
-        description = "Get the connection code for a chiyogami page open in the user's browser. Give it to the user to paste into the page; while it is connected, the other tools run in that page"
-    )]
-    async fn connect_browser(&self) -> Result<String, String> {
-        let bridge =
-            self.bridge.get_or_try_init(|| Bridge::open(self.allowed_origins.clone())).await.map_err(|error| format!("cannot wait for the page: {error}"))?;
-        Ok(bridge.code().to_owned())
+    async fn run(&self, kind: Kind, tool: &Tool, arguments: JsonObject) -> Result<CallToolResult, ErrorData> {
+        let mut session = self.session.lock().await;
+        let is_refused = !matches!(kind, Kind::Read | Kind::Page) && self.bridge.get().is_some_and(Bridge::has_page);
+        let answer = match Request::parse(kind, &tool.name, arguments) {
+            _ if is_refused => Err(Reason::PAGE_CONNECTED),
+            Ok(Request::Page(PageTool::ConnectBrowser {})) => return Ok(self.connect_browser().await),
+            Ok(Request::Read(read)) => session.read(read),
+            Ok(Request::Change { expected_revision, change }) => session.change(&expected_revision, change),
+            Ok(Request::Open(tool)) => session.open(tool, getrandom::u32().map_err(|error| ErrorData::internal_error(error.to_string(), None))?),
+            Err(rejection) => Err(rejection.into()),
+        };
+        match answer {
+            Ok(answer) => {
+                let image = answer.png().map(|png| ContentBlock::image(STANDARD.encode(png), "image/png"));
+                Ok(CallToolResult::success(image.into_iter().chain([ContentBlock::json(&answer)?]).collect()))
+            }
+            Err(reason) => Ok(CallToolResult::error(vec![ContentBlock::json(session.refusal(reason))?])),
+        }
     }
 }
 
 impl ServerHandler for EditorServer {
     fn get_info(&self) -> ServerConfig {
-        ServerConfig::new(ServerCapabilities::builder().enable_tools().build()).with_server_info(Implementation::new("chiyogami", env!("CARGO_PKG_VERSION")))
+        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+            .with_server_info(Implementation::new("chiyogami", env!("CARGO_PKG_VERSION")))
+            .with_instructions(INSTRUCTIONS)
     }
 
     async fn list_tools(&self, _request: Option<PaginatedRequestParams>, _context: RequestContext<RoleServer>) -> Result<ListToolsResult, ErrorData> {
-        Ok(ListToolsResult::with_all_items(self.tools.list_all()))
+        Ok(ListToolsResult::with_all_items(self.tools.iter().map(|(_, tool)| tool.clone()).collect()))
     }
 
-    async fn call_tool(&self, request: CallToolRequestParams, context: RequestContext<RoleServer>) -> Result<CallToolResponse, ErrorData> {
-        if request.name != CONNECT_BROWSER
+    async fn call_tool(&self, request: CallToolRequestParams, _context: RequestContext<RoleServer>) -> Result<CallToolResponse, ErrorData> {
+        let (kind, tool) = self.tools.iter().find(|(_, tool)| tool.name == request.name).ok_or(ErrorData::invalid_params("tool not found", None))?;
+        let arguments = request.arguments.unwrap_or_default();
+        if *kind == Kind::Read
             && let Some(bridge) = self.bridge.get()
-            && let Some(result) = bridge.call(&request.name, &request.arguments.clone().unwrap_or_default()).await
+            && let Some(result) = bridge.call(&tool.name, &arguments).await
         {
             return Ok(result.into());
         }
-        self.tools.call(ToolCallContext::new(self, request, context)).await
+        Ok(self.run(*kind, tool, arguments).await?.into())
     }
-}
-
-#[derive(Deserialize, schemars::JsonSchema)]
-struct PreviewCelRequest {
-    #[schemars(description = "Width of the cel in pixels")]
-    width: u32,
-    #[schemars(description = "Palette indices of the cel, row-major from the top-left")]
-    pixels: Vec<u8>,
-    #[schemars(description = "Palette entries as [r, g, b, a]")]
-    palette: Vec<[u8; 4]>,
 }
 
 #[tokio::main(flavor = "current_thread")]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    EditorServer::new(allowed_origins(std::env::args().skip(1))?).serve(stdio()).await?.waiting().await?;
+async fn main() -> Result<(), Box<dyn Error>> {
+    let Options { allowed_origins, folder } = Options::parse(std::env::args_os().skip(1))?;
+    EditorServer::new(allowed_origins, folder)?.serve(stdio()).await?.waiting().await?;
     Ok(())
 }
 
-fn allowed_origins(mut arguments: impl Iterator<Item = String>) -> Result<Vec<String>, &'static str> {
-    let mut origins = Vec::new();
-    while let Some(flag) = arguments.next() {
-        match (flag.as_str(), arguments.next()) {
-            ("--allow-origin", Some(origin)) => origins.push(origin),
-            _ => return Err(USAGE),
+#[derive(Default)]
+struct Options {
+    allowed_origins: Vec<String>,
+    folder: Option<Folder>,
+}
+
+impl Options {
+    fn parse(mut arguments: impl Iterator<Item = OsString>) -> Result<Self, Box<dyn Error>> {
+        let mut options = Self::default();
+        while let Some(flag) = arguments.next() {
+            let value = arguments.next().ok_or(USAGE)?;
+            match flag.to_str() {
+                Some("--allow-origin") => options.allowed_origins.push(value.into_string().map_err(|_| USAGE)?),
+                Some("--dir") if options.folder.is_none() => {
+                    options.folder = Some(Folder::new(Path::new(&value)).map_err(|error| format!("--dir {}: {error}", value.display()))?);
+                }
+                _ => return Err(USAGE.into()),
+            }
         }
+        Ok(options)
     }
-    Ok(origins)
 }

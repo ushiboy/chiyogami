@@ -1,19 +1,13 @@
-use editor_core::{Block, Edit, Editor, EditorError, LayerEdit, PngPalette, Project, Rect, Region, Tool, Transform};
+use editor_core::{
+    Block, Edit, Editor, EditorError, LayerEdit, PngPalette, Project, READ_TOOLS, Reading, Rect, Refusal, Region, Rejection, Tool, Transform, parse_call,
+};
 use js_sys::Error;
 use wasm_bindgen::prelude::*;
 
-/// Encodes a cel `width` pixels wide as an RGBA PNG. `palette` holds four RGBA bytes per entry.
-/// Throws for zero width, incomplete or empty rows, invalid palette data or indices, or exceeded image limits.
-#[wasm_bindgen(js_name = celToPng)]
-pub fn cel_to_png(width: u32, pixels: &[u8], palette: &[u8]) -> Result<Vec<u8>, JsError> {
-    editor_core::cel_to_png(width, pixels, palette_entries(palette)?).map_err(JsError::from)
-}
-
-fn palette_entries(palette: &[u8]) -> Result<&[[u8; 4]], JsError> {
-    match palette.as_chunks::<4>() {
-        (entries, []) => Ok(entries),
-        _ => Err(JsError::new("the palette must hold four RGBA bytes per entry")),
-    }
+/// A JSON array of the tools [`WasmEditor::read`] answers, as MCP lists them.
+#[wasm_bindgen(js_name = readTools)]
+pub fn read_tools() -> String {
+    READ_TOOLS.into()
 }
 
 #[wasm_bindgen]
@@ -54,10 +48,25 @@ impl WasmEditor {
         if !palette.is_instance_of::<js_sys::Uint8Array>() {
             return Err(error(EditorError::InvalidPalette));
         }
-        let project =
-            Project::new(name, integer(width)?, integer(height)?, palette_entries(&palette.to_vec()).map_err(|_| error(EditorError::InvalidPalette))?)
-                .map_err(error)?;
-        Ok(Self::from(project))
+        let palette = palette.to_vec();
+        let (colors, []) = palette.as_chunks() else { return Err(error(EditorError::InvalidPalette)) };
+        Project::new(name, integer(width)?, integer(height)?, colors).map(Self::from).map_err(error)
+    }
+
+    /// Answers a call to one of [`read_tools`] from the committed project, without what is being drawn or floats.
+    /// `input` is the JSON object of its arguments. `text` is the JSON answer, or the JSON refusal when `isError`.
+    #[wasm_bindgen(unchecked_return_type = "[isError: boolean, text: string, png?: Uint8Array]")]
+    pub fn read(&self, tool: &str, input: &str) -> Result<js_sys::Array, JsError> {
+        let reading = serde_json::from_str(input).map_err(Rejection::from).and_then(|input| self.editor.read(parse_call(tool, input)?));
+        let text = match &reading {
+            Ok(reading) => serde_json::to_string(reading),
+            Err(reason) => serde_json::to_string(&Refusal { reason, revision: Some(self.editor.revision_token()) }),
+        }?;
+        let answer = js_sys::Array::of2(&reading.is_err().into(), &text.into());
+        if let Ok(Reading::Image { png, .. }) = reading {
+            answer.push(&js_sys::Uint8Array::from(png.as_slice()));
+        }
+        Ok(answer)
     }
 
     pub fn name(&self) -> String {
@@ -98,9 +107,7 @@ impl WasmEditor {
     #[wasm_bindgen(js_name=openJson)]
     pub fn open_json(bytes: &js_sys::Uint8Array) -> Result<Self, Error> {
         Project::check_json_size_bytes(bytes.length() as usize).map_err(error)?;
-        let data = bytes.to_vec();
-        let json = str::from_utf8(&data).map_err(|_| error(EditorError::InvalidJson))?;
-        Project::from_json(json).map(Self::from).map_err(error)
+        Project::from_json(bytes.to_vec()).map(Self::from).map_err(error)
     }
 
     pub fn selection(&mut self, index: f64, action: &str, x: f64, y: f64, width: f64, height: f64) -> Result<(), Error> {
@@ -113,7 +120,7 @@ impl WasmEditor {
             }
             "cut" => self.clipboard = Some(self.editor.cut(index, source).map_err(error)?),
             "clear" => {
-                self.editor.apply(Edit::Region(index, Region::Clear(source))).map_err(error)?;
+                self.editor.apply(Edit::Region(index, Region::Fill(source, 0))).map_err(error)?;
             }
             "copy" => self.clipboard = Some(self.editor.project().copy(index, source).map_err(error)?),
             _ => return Err(Error::new("unknown selection action")),
@@ -184,7 +191,7 @@ impl WasmEditor {
             "up" => LayerEdit::Reorder(index + 1),
             "down" => LayerEdit::Reorder(index.checked_sub(1).ok_or_else(|| error(EditorError::InvalidReference))?),
             "delete" => LayerEdit::Delete,
-            "add" => LayerEdit::AddAbove,
+            "add" => LayerEdit::AddAbove(None),
             "lock" => LayerEdit::Locked(!layer.locked),
             "visibility" => LayerEdit::Visible(!layer.visible),
             _ => return Err(Error::new("unknown layer action")),
@@ -252,7 +259,8 @@ impl WasmEditor {
 
 impl From<Project> for WasmEditor {
     fn from(project: Project) -> Self {
-        Self { editor: Editor::new(project), clipboard: None, floating: None }
+        let session = (js_sys::Math::random() * 2f64.powi(32)) as u32;
+        Self { editor: Editor::with_session(project, session), clipboard: None, floating: None }
     }
 }
 

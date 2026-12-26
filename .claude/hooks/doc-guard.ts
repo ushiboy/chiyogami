@@ -3,6 +3,7 @@ import { denyCommitOnce, diffLines, pendingCommit, readHookInput } from './share
 const DOCS_FOR: Array<[RegExp, string[]]> = [
   [/^crates\/editor-core\//, ['docs/editor-core.md', 'docs/data-model.md', 'docs/file-format.md']],
   [/^crates\/editor-wasm\//, ['docs/architecture.md']],
+  [/^crates\/editor-files\//, ['docs/file-format.md']],
   [/^crates\/editor-(mcp|cli)\/|^apps\/web\/src\/webmcp\//, ['docs/ai-integration.md']],
   [/^apps\/web\//, ['docs/ui-design.md']],
   [
