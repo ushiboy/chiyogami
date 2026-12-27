@@ -5,6 +5,7 @@ import { counted, type Item, itemSnapshot, paint, type WasmEditor } from './edit
 import { areaBetween, clampTo, type Point, type Size } from './editor/viewport';
 import { pathOf } from './ItemList';
 import { changeLayer, type LayerAction, layerAfter, Layers } from './Layers';
+import { MapExportDialog } from './MapExportDialog';
 import { additionIssue, messageOf } from './messageOf';
 import { PictureCanvas } from './PictureCanvas';
 import { TileSheet, type ChosenTiles } from './TileSheet';
@@ -204,27 +205,37 @@ export function MapWorkspace({ onRevision, editor, items, item, onError }: Props
       <section className="frames" aria-label="Tiles">
         <strong>Tiles</strong>
         {chosen ? (
-          <>
-            <ViewportSelect
-              aria-label="Tiles"
-              value={chosen.image.id}
-              onChoose={(id) => {
-                const image = images.find((entry) => entry.id === id);
-                if (image) setChosen({ image, ...FIRST_TILE });
-              }}
-              focusViewport={surface.focus}
-            >
-              {images.map(({ id, name }) => (
-                <option key={id} value={id}>
-                  {name}
-                </option>
-              ))}
-            </ViewportSelect>
-            <TileSheet editor={editor} chosen={chosen} tile={tile} onChoose={choose} onError={onError} />
-          </>
+          <ViewportSelect
+            aria-label="Tiles"
+            value={chosen.image.id}
+            onChoose={(id) => {
+              const image = images.find((entry) => entry.id === id);
+              if (image) setChosen({ image, ...FIRST_TILE });
+            }}
+            focusViewport={surface.focus}
+          >
+            {images.map(({ id, name }) => (
+              <option key={id} value={id}>
+                {name}
+              </option>
+            ))}
+          </ViewportSelect>
         ) : (
           <p>{`No image is cut into ${tile.width} × ${tile.height} px tiles.`}</p>
         )}
+        <div className="count">
+          <MapExportDialog
+            editor={editor}
+            item={item}
+            state={state}
+            disabled={isDrawing}
+            onOpen={(open) => {
+              onError('');
+              open();
+            }}
+          />
+        </div>
+        {chosen && <TileSheet editor={editor} chosen={chosen} tile={tile} onChoose={choose} onError={onError} />}
       </section>
       <footer>
         <span ref={surface.pixel} aria-label="Cell" />

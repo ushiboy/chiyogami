@@ -925,6 +925,29 @@ it('REQ-020 places an area of tiles of an image on a map, redraws only that, and
   expect([editor.canUndo(), editor.canRedo()]).toEqual([false, false]);
 });
 
+it('REQ-021 names the files of a map, the images its tiles come from, and gives the contents, in one order', () => {
+  const { editor, map } = village();
+  const names = ['map.png', 'map-tiles-1.png', 'map-tiles-2.png', 'map.tmj'];
+  expect([editor.mapFileNames(map, 'map'), editor.mapImages(map)]).toEqual([names, [TREE, HERO]]);
+  const files = editor.mapFiles(map, 'map');
+  expect(files.map(([name]) => name)).toEqual(names);
+  const [whole, tree, hero, tiled] = files.map(([, contents]) => contents);
+  expect([sizeInHeader(whole), tree, hero]).toEqual([[3, 2], editor.png(TREE, 0), editor.png(HERO, 0)]);
+  expect(JSON.parse(new TextDecoder().decode(tiled))).toMatchObject({
+    layers: [{ name: 'Ground', data: [8, 1, 0, 0, 6, 7] }],
+    tilesets: [
+      { firstgid: 1, image: 'map-tiles-1.png' },
+      { firstgid: 7, image: 'map-tiles-2.png' },
+    ],
+  });
+  for (const ask of [
+    () => editor.mapFileNames(TREE, 'map'),
+    () => editor.mapImages(TREE),
+    () => editor.mapFiles(TREE, 'map'),
+  ])
+    expect(ask).toThrow(expect.objectContaining({ name: 'InvalidReference' }));
+});
+
 it('REQ-020 tells the image and the place of the tile seen on a cell, or that there is none', () => {
   const { editor, map } = village();
   expect([...editor.pickTile(map, 1, 1)]).toEqual([1, 2, 1]);

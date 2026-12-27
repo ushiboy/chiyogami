@@ -107,8 +107,10 @@ WebMCPやブリッジの接続がなくても編集できるようにする。
 
 再生中の表示位置は編集対象と分ける。画面は `requestAnimationFrame` の時刻と描画の予約だけを扱い、[表示するコマの決定](editor-core.md#再生位置)は毎回coreに任せる。合成とCanvasへの描画は、コマが変わったときだけ行う。合成済みの画像はためない。
 
-## P4のシート書き出し
+## P4のシートとマップの書き出し
 
 coreは[シートの配置](file-format.md#シートの配置と座標json)を計算し、見本と出力で共用する。呼び出し側から受け取った画像名を座標JSONに入れ、PNGとJSONを返す。CLIと独立MCPは、どちらも `editor-files` で両ファイルを保存する。AI向けの[全コマの一覧](ai-integration.md#全コマの一覧)も同じ配置の計算を使う。ZIPを使うのは画面だけなので、Web側で `fflate` を使ってまとめる。
 
 画面はWasmから、列数ごとの配置（`sheetLayout`）、並べた絵のRGBA（`sheetRgba`）、PNGとJSON（`sheetFiles`）を受け取る。数値でない列数は0としてcoreに渡し、理由を1つにそろえる。書き出しは「Exporting…」を表示する次の描画を待ってから、同じスレッドで行う。Web Workerは使わない。最も重い作品でも画面が止まるのは[約1.7秒](testing.md#画面のシートの書き出し)で、頻繁に行う操作ではないため。
+
+マップでは、ファイル名（`mapFileNames`）、使っている画像のID（`mapImages`）、名前と中身の組（`mapFiles`）を受け取り、そのままZIPに入れる。ZIPの作成とダウンロード、「Exporting…」の表示、失敗の知らせは、シートとマップで1つの `ExportForm` が担う。

@@ -185,9 +185,28 @@ Export ZIP を押すと、ボタンを「Exporting…」に変えて無効にし
 - 1回のドラッグが1回の Undo で戻る。
 - ポインターの下に、変わるマスの枠を出す。鉛筆では選んだ枚数の大きさ、ほかの道具では1マス。枠はドラッグ中もポインターに付いて動く。置く絵の見本は重ねない。
 - Tile picker は、見えている一番上のタイルを拾い、その画像と1枚を選ぶ。空のマスなら何も変えない。道具は Tile picker のまま。
+- 下の `Tiles` の右端に [Export map…](#マップの書き出しreq-021) を置く。
 - 位置と格子はマス単位。格子は、マスの短い辺が画面で8ピクセル以上の時に出す。
 - 一辺が4,096ピクセルを超えるマップ（16ピクセルのタイルで257マス以上）は、開いた時に全体を描けず、coreの理由を示す。描いた所だけは出る。直し方は[計測](testing.md#p4のマップの編集ページの検証2026-12-28)の結果から決める。
 
+## マップの書き出し（REQ-021）
+
+Export map… は、置いているドラッグの間は押せない。押すと、マップの名前と寸法、見えている層を重ねた絵、入るファイルの一覧を出す。絵は416×208ピクセルに収まるよう拡大・縮小する。Export ZIP を押した後の表示、取りやめ、失敗の知らせは[シート](#シートの書き出しreq-018)と同じ部品を使う。
+
+```text
+Town · 24 × 13 tiles · 384 × 208 px
+Harbor Town-Town.zip contains:
+map.tmj: the map for Tiled, with all 3 layers
+map.png: the visible layers as one picture
+map-tiles-1.png: the tiles of Meadow
+Layer Notes is hidden, so it is not in map.png.
+```
+
+- 層が1つなら「with its layer」とする。
+- 隠した層が2つ以上なら「Layers Roofs and Notes are hidden, so they are not in map.png.」の形で全て並べ、なければ出さない。
+- タイルが1枚も置かれていなければ、タイルの行はなく「No tiles are placed, so map.png is empty.」を出す。
+- 開いている間にほかのタブが保存すると、絵と文が新しくなり、書き出す中身も押した時の最新になる。
+
 ## 後続フェーズ
 
-マップの書き出しと別プレビューはまだない。外部AIのチャットは内蔵しない。AI操作の結果・競合の表示は連携機能で扱う。
+別プレビューはまだない。外部AIのチャットは内蔵しない。AI操作の結果・競合の表示は連携機能で扱う。

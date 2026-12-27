@@ -346,9 +346,10 @@ export function projectName(editor: WasmEditor) {
   return editor.name() || '(unnamed)';
 }
 
-export function exportStem(editor: WasmEditor, image: string) {
-  if (editor.images().length === 1) return fileStem(editor.name());
-  const name = fileStem(editor.itemName(image), LONGEST_STEM / 2);
+export function exportStem(editor: WasmEditor, item: string) {
+  const [first, ...others] = editor.images();
+  if (item === first && !others.length) return fileStem(editor.name());
+  const name = fileStem(editor.itemName(item), LONGEST_STEM / 2);
   return `${fileStem(editor.name(), LONGEST_STEM - 1 - Array.from(name).length)}-${name}`;
 }
 

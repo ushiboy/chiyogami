@@ -38,6 +38,11 @@ impl MapExport<'_> {
         [format!("{stem}.png")].into_iter().chain(tiles).chain([format!("{stem}.tmj")]).collect()
     }
 
+    /// The images whose tiles are on the map, in the order of their files.
+    pub fn images(&self) -> impl Iterator<Item = &Image> {
+        self.tilesets.iter().map(|tiles| tiles.image)
+    }
+
     /// In the order of the names.
     pub fn contents(&self, stem: &str) -> Result<Vec<Vec<u8>>, Rejection> {
         let mut contents = vec![self.picture()?];

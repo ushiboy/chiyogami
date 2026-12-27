@@ -1,8 +1,8 @@
 use std::str::FromStr;
 
 use editor_core::{
-    Block, CelPosition, Direction, Edit, Editor, EditorError, FrameProperty, Image, ImageId, LayerEdit, NewImage, NewMap, Operation, PngPalette, Project,
-    READ_TOOLS, Reading, Rect, Refusal, Region, Rejection, Sheet, SheetLayout, Target, Tool, Transform, parse_call,
+    Block, CelPosition, Direction, Edit, Editor, EditorError, FrameProperty, Image, ImageId, LayerEdit, MapExport, NewImage, NewMap, Operation, PngPalette,
+    Project, READ_TOOLS, Reading, Rect, Refusal, Region, Rejection, Sheet, SheetLayout, Target, Tool, Transform, parse_call,
 };
 use js_sys::Error;
 use wasm_bindgen::prelude::*;
@@ -108,6 +108,24 @@ impl WasmEditor {
     #[wasm_bindgen(js_name=mapRgba)]
     pub fn map_rgba(&self, map: &str, x: f64, y: f64, width: f64, height: f64) -> Result<Vec<u8>, Error> {
         self.editor.map_rgba(self.map_index(map)?, rect(x, y, width, height)?).map_err(error)
+    }
+    /// The files the map is exported as: its picture, the pictures of [`WasmEditor::map_images`] and the map. `stem` is what their names begin with.
+    #[wasm_bindgen(js_name=mapFileNames)]
+    pub fn map_file_names(&self, map: &str, stem: &str) -> Result<Vec<String>, Error> {
+        Ok(self.map_export(map)?.file_names(stem))
+    }
+    /// The IDs of the images whose tiles are on the map.
+    #[wasm_bindgen(js_name=mapImages)]
+    pub fn map_images(&self, map: &str) -> Result<Vec<String>, Error> {
+        Ok(self.map_export(map)?.images().map(|image| image.id().to_string()).collect())
+    }
+    /// The files of [`WasmEditor::map_file_names`] with their contents.
+    #[wasm_bindgen(js_name=mapFiles, unchecked_return_type = "[name: string, contents: Uint8Array<ArrayBuffer>][]")]
+    pub fn map_files(&self, map: &str, stem: &str) -> Result<js_sys::Array, Error> {
+        let export = self.map_export(map)?;
+        let contents = export.contents(stem).map_err(error)?;
+        let named = export.file_names(stem).into_iter().zip(contents);
+        Ok(named.map(|(name, contents)| js_sys::Array::of2(&name.into(), &js_sys::Uint8Array::from(contents.as_slice()))).collect())
     }
     /// `[first number, width, height]` of the tiles an image is cut into, or nothing.
     pub fn tiles(&self, image: &str) -> Result<Vec<u32>, Error> {
@@ -480,6 +498,10 @@ impl WasmEditor {
 
     fn sheet(&self, image: &str, columns: Option<f64>) -> Result<Sheet<'_>, Error> {
         self.image(image)?.sheet(columns.map(|columns| integer(columns).unwrap_or_default())).map_err(error)
+    }
+
+    fn map_export(&self, map: &str) -> Result<MapExport<'_>, Error> {
+        self.editor.project().map_export(self.map_index(map)?).map_err(error)
     }
 
     fn image(&self, id: &str) -> Result<&Image, Error> {

@@ -784,7 +784,7 @@ dialog .check {
   position: static;
   transform: none;
 }
-dialog.wide:has(.sheet-preview, .tiles-preview) {
+dialog.wide:has(.sheet-preview, .tiles-preview, .map-preview) {
   width: 490px;
 }
 dialog.wide:has(textarea, .facts) {
@@ -795,9 +795,13 @@ dialog:has(.png-preview) {
   width: 520px;
 }
 .png-preview,
-.tiles-preview {
+.tiles-preview,
+.map-preview {
   padding: 12px;
   background: #f1f1ee;
+}
+.map-preview ~ ul {
+  padding-left: 20px;
 }
 .tiles-preview {
   display: grid;

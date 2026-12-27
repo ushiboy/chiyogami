@@ -63,6 +63,10 @@ const V3_PROJECT = JSON.stringify({
   ],
 });
 const [VILLAGE] = JSON.parse(TOWN_WITH_MAP).maps;
+const EMPTY_ROWS = [
+  [0, 0, 0],
+  [0, 0, 0],
+];
 const LONG_NAME_PROJECT = projectNamed('x'.repeat(301));
 
 const resizeObservers = new Set<() => void>();
@@ -4311,6 +4315,121 @@ describe('REQ-020 the page of a map', () => {
   });
 });
 
+function exportDialog() {
+  const dialog = openDialog();
+  return [
+    ...dialog.getAllByRole('listitem').map(({ textContent }) => textContent),
+    ...[...document.querySelectorAll('dialog[open] form > p')].map(({ textContent }) => textContent),
+  ];
+}
+
+function mapPreview() {
+  return screen.getByLabelText<HTMLCanvasElement>('Map preview');
+}
+
+function hiding(...hidden: string[]) {
+  const town = JSON.parse(TOWN_WITH_MAP);
+  const [map] = town.maps;
+  for (const [index, name] of ['Roofs', 'Notes', 'Signs'].entries()) {
+    const id = `00000000-0000-4000-8000-00000000004${index}`;
+    map.layers.push({ id, name, visible: !hidden.includes(name), locked: false });
+    map.cells.push({ layer_id: id, rows: EMPTY_ROWS });
+  }
+  return JSON.stringify(town);
+}
+
+describe('REQ-021 Export map', () => {
+  it('downloads the files of the core in one ZIP and changes nothing', async () => {
+    const tools = agent();
+    const { canvas, painted } = await openVillage();
+    const { pass } = animationFrames();
+    const { names, create } = downloads();
+    const files = vi.spyOn(core.WasmEditor.prototype, 'mapFiles');
+    click(canvas, 2, 0);
+    const before = tools.everything();
+    fireEvent.click(button('Export map…'));
+    expect(exportDialog()).toEqual([
+      'map.tmj: the map for Tiled, with its layer',
+      'map.png: the visible layers as one picture',
+      'map-tiles-1.png: the tiles of Tree',
+      'map-tiles-2.png: the tiles of Hero',
+      'Village · 3 × 2 tiles · 3 × 2 px',
+      'Town-Village.zip contains:',
+    ]);
+    expect(painted(mapPreview())).toEqual(painted(canvas));
+    fireEvent.click(button('Export ZIP'));
+    expect([button('Exporting…').matches(':disabled'), files.mock.calls]).toEqual([true, []]);
+    pass(0);
+    await vi.waitFor(() => expect(names).toEqual(['Town-Village.zip']));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    const zip = new Uint8Array((await create.mock.lastCall?.[0].arrayBuffer()) ?? []);
+    expect(unzipSync(zip)).toEqual(Object.fromEntries(files.mock.results[0].value));
+    expect(tools.everything()).toEqual(before);
+    expect(button('Undo')).toHaveProperty('disabled', false);
+  });
+
+  it.each([
+    [[], undefined],
+    [['Notes'], 'Layer Notes is hidden, so it is not in map.png.'],
+    [['Roofs', 'Notes', 'Signs'], 'Layers Roofs, Notes, and Signs are hidden, so they are not in map.png.'],
+  ])('says which layers are hidden: %j', async (hidden, sentence) => {
+    await openVillage(hiding(...hidden));
+    fireEvent.click(button('Export map…'));
+    expect(exportDialog()[0]).toBe('map.tmj: the map for Tiled, with all 4 layers');
+    expect(exportDialog()[6]).toBe(sentence);
+  });
+
+  it('says that no tiles are placed', async () => {
+    const town = JSON.parse(TOWN_WITH_MAP);
+    town.maps[0].cells[0].rows = EMPTY_ROWS;
+    await openVillage(JSON.stringify(town));
+    fireEvent.click(button('Export map…'));
+    expect(exportDialog().slice(1)).toEqual([
+      'map.png: the visible layers as one picture',
+      'Village · 3 × 2 tiles · 3 × 2 px',
+      'Town-Village.zip contains:',
+      'No tiles are placed, so map.png is empty.',
+    ]);
+  });
+
+  it('names the map in the file although the project has one image', async () => {
+    const town = JSON.parse(TOWN_WITH_MAP);
+    town.images.pop();
+    town.maps[0].cells[0].rows = [
+      [0, 0, 7],
+      [0, 0, 0],
+    ];
+    await openVillage(JSON.stringify(town));
+    fireEvent.click(button('Export map…'));
+    expect(openDialogText()).toContain('Town-Village.zip contains:');
+  });
+
+  it('keeps the dialog open with the reason when the export fails, and can be tried again', async () => {
+    await openVillage();
+    const { pass } = animationFrames();
+    const { names } = downloads();
+    vi.spyOn(core.WasmEditor.prototype, 'mapFiles').mockImplementationOnce(() => {
+      throw new Error('no memory');
+    });
+    fireEvent.click(button('Export map…'));
+    fireEvent.click(button('Export ZIP'));
+    pass(0);
+    expect((await screen.findByRole('alert')).textContent).toBe('no memory');
+    fireEvent.click(button('Export ZIP'));
+    expect(screen.queryByRole('alert')).toBeNull();
+    pass(0);
+    await vi.waitFor(() => expect(names).toEqual(['Town-Village.zip']));
+  });
+
+  it('cannot be opened while tiles are being placed', async () => {
+    const { canvas } = await openVillage();
+    fireEvent.pointerDown(canvas, at(2, 0));
+    expect(button('Export map…')).toHaveProperty('disabled', true);
+    fireEvent.pointerUp(canvas, at(2, 0));
+    expect(button('Export map…')).toHaveProperty('disabled', false);
+  });
+});
+
 describe('REQ-032 editing the second image', () => {
   it('edits, shows and exports only that image, while the page tools read both', async () => {
     const { create, names } = downloads();
@@ -4651,6 +4770,26 @@ describe('REQ-011 another tab', () => {
     fireEvent.click(button('Undo'));
     fireEvent.click(button('Undo'));
     expect([pictures()[0], button('Undo').matches(':disabled')]).toEqual([[1, 5], true]);
+  });
+
+  it('REQ-021 shows in the open export dialog, and exports, what the other saved meanwhile', async () => {
+    const { painted } = await openTown(TOWN_WITH_MAP);
+    await saved();
+    const other = await openTab();
+    fireEvent.click(card('Village').getByRole('link'));
+    await shownCanvas(3);
+    fireEvent.click(button('Export map…'));
+    expect(painted(mapPreview())).toEqual([5]);
+    await other.open(TREE);
+    other.draw(TREE, 0);
+    await other.save.change((editor) => editor.renameItem(TREE, 'Oak'));
+    await vi.waitFor(() => expect(exportDialog()[2]).toBe('map-tiles-1.png: the tiles of Oak'));
+    expect(painted(mapPreview())).toEqual([1, 5]);
+    const { names, create } = downloads();
+    fireEvent.click(button('Export ZIP'));
+    await vi.waitFor(() => expect(names).toEqual(['Town-Village.zip']));
+    const { 'map-tiles-1.png': tree } = unzipSync(new Uint8Array(await create.mock.calls[0][0].arrayBuffer()));
+    expect(tree).toEqual(other.editor.png(TREE, 0));
   });
 
   it('chooses the first tile left on the open map after the other cut the chosen image to another size', async () => {

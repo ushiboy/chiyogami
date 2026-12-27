@@ -6,7 +6,7 @@ mod blend;
 mod png;
 
 use blend::blended;
-use editor_core::{CelPosition, Command, Edit, Editor, EditorError, LayerEdit, MapEdit, NewImage, NewMap, Project, Target};
+use editor_core::{CelPosition, Command, Edit, Editor, EditorError, Image, LayerEdit, MapEdit, NewImage, NewMap, Project, Target};
 use png::decode;
 use serde_json::{Value, json};
 
@@ -169,6 +169,9 @@ fn req_021_the_file_has_the_map_in_the_form_of_tiled_with_numbers_packed_from_on
     );
     assert_eq!(files.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>(), ["town.png", "town-tiles-1.png", "town-tiles-2.png"]);
     let images = editor.project().images();
+    let export = editor.project().map_export(0).expect("an export");
+    let used = export.images().map(Image::name).collect::<Vec<_>>();
+    assert_eq!(used, ["Image 1", "Rocks"], "in the order of their files");
     assert_eq!([&files[1].1, &files[2].1], [0, 2].map(|image: usize| images[image].to_png(0).expect("PNG")).each_ref());
 }
 
