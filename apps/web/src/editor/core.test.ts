@@ -886,6 +886,17 @@ it('REQ-019 and REQ-020 refuse bad tiles and maps with the reason of the core an
   expect(editor.revision()).toBe(0n);
 });
 
+it('REQ-019 refuses to delete the only image with its use on a map, not with being the last', () => {
+  const editor = town();
+  editor.deleteItem(HERO);
+  editor.setTileSize(TREE, 2, 1);
+  editor.addMap('Village', 1, 1, 2, 1);
+  editor.beginOnMap(editor.maps()[0], 0, 'pencil', [0, 0], TREE, [0, 0, 1, 1]);
+  editor.commit();
+  for (const ask of [() => editor.checkDeletion(TREE), () => editor.deleteItem(TREE)])
+    refused(ask, 'InvalidReference', /is used on map Village: .* layer /);
+});
+
 function alphasOf(pixels: Uint8Array) {
   return [...pixels].filter((_, index) => index % 4 === 3);
 }

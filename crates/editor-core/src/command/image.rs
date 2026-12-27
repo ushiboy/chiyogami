@@ -35,11 +35,12 @@ impl Editor {
     pub fn check_image_deletion(&self, image_index: usize) -> Result<(), Rejection> {
         self.require_idle()?;
         let images = self.project.images();
-        if images.len() == 1 {
+        let unused = self.project.check_unused(image_index);
+        if images.len() == 1 && unused.is_ok() {
             return Err(EditorError::LastImage.into());
         }
         check_unlocked("an image", images[image_index].layers())?;
-        self.project.check_unused(image_index)
+        unused
     }
 
     /// Goes on in `project`, another state of this one that has the contents of the image or the map edited last as they are here. The undos, the redos and

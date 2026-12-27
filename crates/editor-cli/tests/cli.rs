@@ -322,9 +322,8 @@ fn req_020_a_patch_keeps_the_maps_and_an_image_in_use() {
     success(&apply(r#"{"op":"add_layer","above":"layer-1","id":"layer-9"}"#));
     let written = Project::from_json(fs::read(directory.path().join(PROJECT)).expect("read")).expect("a project");
     assert_eq!((written.maps(), written.images()[0].tiles()), (project.maps(), project.images()[0].tiles()));
-    success(&apply(r##"{"op":"add_image","name":"Moon","width":1,"height":1,"palette":["#00000000"]}"##));
     let error = failure(&apply(r#"{"op":"delete_image","image":"image-1"}"#));
-    assert_eq!(error["error"], "InvalidReference");
+    assert_eq!(error["error"], "InvalidReference", "also for the only image");
     assert!(error["message"].as_str().expect("message").contains("is used on map Sky"), "{error}");
 }
 

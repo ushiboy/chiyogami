@@ -156,6 +156,24 @@ fn req_019_a_tile_on_a_map_keeps_the_tile_size_and_the_image_and_the_refusal_nam
 }
 
 #[test]
+fn req_019_the_only_image_is_refused_for_its_use_on_a_map_before_for_being_the_last() {
+    let mut editor = placed(&town(), json!([[5, 0, 0], [0, 0, 0]]));
+    editor.delete_image(2).expect("Water is not on the map");
+    editor.delete_image(0).expect("the first image is not on the map");
+    let lock = |editor: &mut Editor, locked| editor.apply(0, Edit::Layer(0, LayerEdit::Locked(locked))).expect("lock or unlock");
+    lock(&mut editor, true);
+    assert_refused(&mut editor, EditorError::LayerLocked, |editor| editor.delete_image(0));
+    lock(&mut editor, false);
+    let message = assert_refused(&mut editor, EditorError::InvalidReference, |editor| editor.delete_image(0));
+    assert_eq!(message, "Meadow is used on map Forest: 1 cell of layer Layer 1 (first at 0, 0). Erase them or delete the map first");
+    assert_eq!(editor.check_image_deletion(0).expect_err("in use").message, message, "the page asks before the deletion");
+    editor.delete_map(0).expect("the map goes");
+    assert_refused(&mut editor, EditorError::LastImage, |editor| editor.delete_image(0));
+    lock(&mut editor, true);
+    assert_refused(&mut editor, EditorError::LastImage, |editor| editor.delete_image(0));
+}
+
+#[test]
 fn req_020_an_added_map_has_one_empty_layer_and_leaves_the_rest_as_it_was() {
     let mut editor = town();
     leave_an_undo_and_a_redo(&mut editor);

@@ -74,7 +74,6 @@ async fn req_019_deleting_a_map_or_an_image_in_use_asks_for_what_is_missing_firs
     let (_folder, client) = folder_and_client().await;
     let created = success(&client, "create_project", &new_project()).await;
     let star = &first_image(&created)["id"];
-    edit(&client, "add_image", json!({"name": "Moon", "width": 1, "height": 1, "palette": ["#00000000"]})).await;
     edit(&client, "set_tile_size", json!({"image": star, "tile_size": [1, 1]})).await;
     let village = edit(&client, "add_map", json!({"name": "Village", "width": 2, "height": 2, "tile_size": [1, 1]})).await;
     let (map, layer) = (&village["map_id"], &village["layer_id"]);
@@ -82,6 +81,7 @@ async fn req_019_deleting_a_map_or_an_image_in_use_asks_for_what_is_missing_firs
     refused(&client, "delete_image", json!({"image": star, "discard_changes": true}), "InvalidReference", "is used on map Village").await;
     refused(&client, "set_tile_size", json!({"image": star, "tile_size": null}), "InvalidReference", "is used on map Village").await;
     refused(&client, "set_pixels", json!({"layer": layer, "x": 0, "y": 0, "rows": ["01"]}), "InvalidReference", "set_tiles").await;
+    edit(&client, "add_image", json!({"name": "Moon", "width": 1, "height": 1, "palette": ["#00000000"]})).await;
     refused(&client, "delete_map", json!({"map": map}), "UnsavedChanges", "save_project").await;
     edit(&client, "save_project", json!({"path": TOWN})).await;
     edit(&client, "delete_map", json!({"map": map})).await;
