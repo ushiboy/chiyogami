@@ -105,7 +105,7 @@ impl Editor {
                 let image = &project.images()[image_index];
                 let layer = image.pixels(cel).ok_or(EditorError::InvalidReference)?;
                 let rect = Rect { x, y, width: width.get(), height: height.get() };
-                match rect.area(image) {
+                match rect.area(image.rect()) {
                     Ok(pixels) if pixels <= LIMITS.batch_commands => {}
                     Ok(_) | Err(EditorError::ResourceLimit) => {
                         let message = format!(
@@ -136,7 +136,7 @@ impl Editor {
                 let (x, width) = span(x, width, image.width());
                 let (y, height) = span(y, height, image.height());
                 let rect = Rect { x, y, width, height };
-                rect.area(image).map_err(|error| match error {
+                rect.area(image.rect()).map_err(|error| match error {
                     EditorError::ResourceLimit => Rejection::new(error, format!("a preview is at most {side} pixels on each side; {ways_out}")),
                     _ => error.into(),
                 })?;

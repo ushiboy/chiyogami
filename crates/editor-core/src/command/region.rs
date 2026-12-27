@@ -1,44 +1,39 @@
 use serde::{Deserialize, Deserializer, de::IntoDeserializer};
 
-use super::{Batch, Edit, Editor};
-use crate::{
-    CelPosition, EditorError, Image,
-    model::{palette_entry, pixel_count},
-};
+use super::{Batch, Edit, Editor, Point};
+use crate::{CelPosition, EditorError, Image, model::pixel_count};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Region<'a> {
-    Fill(Rect, u8),
-    Move(Rect, (i32, i32), &'a Block),
-    Paste((i32, i32), &'a Block),
+pub enum Region<'a, V = u8> {
+    Fill(Rect, V),
+    Move(Rect, (i32, i32), &'a Block<V>),
+    Paste((i32, i32), &'a Block<V>),
 }
 
-impl<'a> Region<'a> {
-    pub(super) fn checked_pixel_visits(self, image: &Image) -> Result<usize, EditorError> {
+impl<'a, V: Copy + Default> Region<'a, V> {
+    pub(super) fn checked_visits(self, whole: Rect, check: impl Fn(V) -> Result<(), EditorError>) -> Result<usize, EditorError> {
         let mut visits = 0;
-        if let Some((rect, color)) = self.fill() {
-            visits = rect.area(image)?;
-            palette_entry(image.colors(), color)?;
+        if let Some((rect, value)) = self.fill() {
+            visits = rect.area(whole)?;
+            check(value)?;
         }
         if let Some((_, block)) = self.placement() {
-            for &color in &block.pixels {
-                palette_entry(image.colors(), color)?;
-            }
-            let source_and_destination = 2 * block.pixels.len();
+            block.values.iter().try_for_each(|&value| check(value))?;
+            let source_and_destination = 2 * block.values.len();
             visits = source_and_destination;
         }
         Ok(visits)
     }
 
-    fn fill(self) -> Option<(Rect, u8)> {
+    fn fill(self) -> Option<(Rect, V)> {
         match self {
-            Self::Fill(rect, color) => Some((rect, color)),
-            Self::Move(rect, ..) => Some((rect, 0)),
+            Self::Fill(rect, value) => Some((rect, value)),
+            Self::Move(rect, ..) => Some((rect, V::default())),
             Self::Paste(..) => None,
         }
     }
 
-    fn placement(self) -> Option<((i32, i32), &'a Block)> {
+    fn placement(self) -> Option<((i32, i32), &'a Block<V>)> {
         match self {
             Self::Fill(..) => None,
             Self::Paste(at, block) | Self::Move(_, at, block) => Some((at, block)),
@@ -55,28 +50,40 @@ pub struct Rect {
 }
 
 impl Rect {
-    pub(crate) fn area(self, image: &Image) -> Result<usize, EditorError> {
+    pub(crate) const fn whole(width: u32, height: u32) -> Self {
+        Self { x: 0, y: 0, width, height }
+    }
+
+    pub(crate) fn contains(self, (x, y): (u32, u32)) -> bool {
+        x < self.x + self.width && y < self.y + self.height && x >= self.x && y >= self.y
+    }
+
+    pub(crate) fn position(self, (x, y): (u32, u32)) -> u32 {
+        (y - self.y) * self.width + (x - self.x)
+    }
+
+    pub(crate) fn area(self, whole: Self) -> Result<usize, EditorError> {
         let area = pixel_count(self.width, self.height)?;
-        if self.width > image.width().saturating_sub(self.x) || self.height > image.height().saturating_sub(self.y) {
+        if self.width > whole.width.saturating_sub(self.x) || self.height > whole.height.saturating_sub(self.y) {
             return Err(EditorError::OutsideImage);
         }
         Ok(area)
     }
 
-    pub(crate) fn positions(self, image: &Image) -> impl Iterator<Item = u32> + use<> {
-        let start = image.position((self.x, self.y));
-        let stride = image.width();
+    pub(crate) fn positions(self, whole: Self) -> impl Iterator<Item = u32> {
+        let start = whole.position((self.x, self.y));
         (0..self.height).flat_map(move |y| {
-            let row = start + y * stride;
+            let row = start + y * whole.width;
             row..row + self.width
         })
     }
 }
 
+/// Rows of palette indices, or of tile numbers for a map.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Block {
+pub struct Block<V = u8> {
     width: u32,
-    pixels: Vec<u8>,
+    values: Vec<V>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
@@ -95,23 +102,16 @@ impl<'de> Deserialize<'de> for Transform {
     }
 }
 
-impl Block {
-    pub fn transform(&mut self, op: Transform) {
-        let (width, height) = (self.width as usize, self.height() as usize);
-        let mut pixels = vec![0; self.pixels.len()];
-        for (i, &color) in self.pixels.iter().enumerate() {
-            let (x, y) = (i % width, i / width);
-            let to = match op {
-                Transform::RotateRight => x * height + (height - 1 - y),
-                Transform::FlipX => y * width + (width - 1 - x),
-                Transform::FlipY => (height - 1 - y) * width + x,
-            };
-            pixels[to] = color;
+impl<V: Copy> Block<V> {
+    pub fn new(width: u32, values: Vec<V>) -> Result<Self, EditorError> {
+        if values.is_empty() || !values.len().is_multiple_of(width as usize) {
+            return Err(EditorError::InvalidDimensions);
         }
-        self.pixels = pixels;
-        if op == Transform::RotateRight {
-            self.width = height as u32;
-        }
+        Ok(Self { width, values })
+    }
+
+    pub(super) fn one(value: V) -> Self {
+        Self { width: 1, values: vec![value] }
     }
 
     pub const fn width(&self) -> u32 {
@@ -119,16 +119,48 @@ impl Block {
     }
 
     pub fn height(&self) -> u32 {
-        self.pixels.len() as u32 / self.width
+        self.values.len() as u32 / self.width
+    }
+
+    pub(super) fn values(&self) -> &[V] {
+        &self.values
+    }
+
+    pub(super) fn placed(&self, (left, top): Point, whole: Rect) -> impl Iterator<Item = ((u32, u32), V)> {
+        self.values.iter().zip(0..).filter_map(move |(&value, i): (_, u32)| {
+            let x = u32::try_from(left + i64::from(i % self.width)).ok()?;
+            let y = u32::try_from(top + i64::from(i / self.width)).ok()?;
+            whole.contains((x, y)).then_some(((x, y), value))
+        })
+    }
+}
+
+impl Block {
+    pub fn transform(&mut self, op: Transform) {
+        let (width, height) = (self.width as usize, self.height() as usize);
+        let mut values = vec![0; self.values.len()];
+        for (i, &color) in self.values.iter().enumerate() {
+            let (x, y) = (i % width, i / width);
+            let to = match op {
+                Transform::RotateRight => x * height + (height - 1 - y),
+                Transform::FlipX => y * width + (width - 1 - x),
+                Transform::FlipY => (height - 1 - y) * width + x,
+            };
+            values[to] = color;
+        }
+        self.values = values;
+        if op == Transform::RotateRight {
+            self.width = height as u32;
+        }
     }
 }
 
 impl Image {
     pub fn copy(&self, index: CelPosition, rect: Rect) -> Result<Block, EditorError> {
         let source = self.pixels(index).ok_or(EditorError::InvalidReference)?;
-        rect.area(self)?;
-        let pixels = rect.positions(self).map(|p| source[p as usize]).collect();
-        Ok(Block { width: rect.width, pixels })
+        rect.area(self.rect())?;
+        let values = rect.positions(self.rect()).map(|p| source[p as usize]).collect();
+        Ok(Block { width: rect.width, values })
     }
 }
 
@@ -140,29 +172,16 @@ impl Editor {
     }
 }
 
-impl Batch<'_> {
-    pub(super) fn region(&mut self, region: Region<'_>) {
-        if let Some((rect, color)) = region.fill() {
-            for position in rect.positions(self.image) {
-                self.paint(position, color);
+impl<V: Copy + Default + Eq> Batch<'_, V> {
+    pub(super) fn region(&mut self, region: Region<'_, V>) {
+        if let Some((rect, value)) = region.fill() {
+            for position in rect.positions(self.whole) {
+                self.paint(position, value);
             }
         }
-        if let Some((at, block)) = region.placement() {
-            self.place(at, block);
-        }
-    }
-
-    fn place(&mut self, (left, top): (i32, i32), block: &Block) {
-        for (i, &color) in block.pixels.iter().enumerate() {
-            if color == 0 {
-                continue;
-            }
-            let x = i64::from(left) + i64::from(i as u32 % block.width);
-            let y = i64::from(top) + i64::from(i as u32 / block.width);
-            if let (Ok(x), Ok(y)) = (u32::try_from(x), u32::try_from(y))
-                && self.image.contains((x, y))
-            {
-                self.paint(self.image.position((x, y)), color);
+        if let Some(((left, top), block)) = region.placement() {
+            for (at, value) in block.placed((left.into(), top.into()), self.whole).filter(|&(_, value)| value != V::default()) {
+                self.paint(self.whole.position(at), value);
             }
         }
     }
@@ -245,7 +264,7 @@ mod tests {
         let rect = Rect { x: 1, y: 0, width: 1, height: 1 };
         e.apply(0, Edit::Draw(CelPosition::FIRST, &[Command::fill((0, 0), 1)])).expect("fill");
         let block = e.cut(0, CelPosition::FIRST, rect).expect("cut");
-        assert_eq!(block.pixels, [1], "copied before clear");
+        assert_eq!(block.values, [1], "copied before clear");
         assert_eq!(e.project().images()[0].pixels(CelPosition::FIRST).expect("row"), [1, 0], "only selection cleared");
         e.step(Direction::Undo).expect("undo cut");
         assert_eq!(e.project().images()[0].pixels(CelPosition::FIRST).expect("row"), [1, 1], "cut restored");
@@ -303,7 +322,7 @@ mod tests {
         assert_eq!(e.project(), &before, "only committed pixels");
         assert_eq!(e.history, history, "no preview history");
         assert_eq!(e.revision(), 1, "preview does not advance revision");
-        assert_eq!(e.commit().revision, 2, "one change");
+        assert_eq!(e.commit().expect("commit").revision, 2, "one change");
         assert_eq!(e.project().images()[0].pixels(CelPosition::FIRST).expect("image"), [4, 1, 0, 0, 2, 0, 5, 3, 6], "matches preview");
         e.step(Direction::Undo).expect("undo");
         assert_eq!(e.project(), &before, "undo all at once");
@@ -325,7 +344,7 @@ mod tests {
             } else {
                 e.cancel();
             }
-            assert_eq!(e.commit().revision, 3, "nothing left to commit");
+            assert_eq!(e.commit().expect("commit").revision, 3, "nothing left to commit");
             assert_eq!(e.project(), &before, "unchanged project");
             assert_eq!(e.history, history, "both directions unchanged");
         }
@@ -345,7 +364,7 @@ mod tests {
         assert_eq!(e.project(), &before, "unchanged project");
         assert_eq!(e.history, history, "both directions unchanged");
         assert_eq!(e.revision(), 3, "same revision");
-        assert_eq!(e.commit().revision, 4, "original preview still commits");
+        assert_eq!(e.commit().expect("commit").revision, 4, "original preview still commits");
         assert_eq!(e.project().images()[0].pixels(CelPosition::FIRST).expect("image"), [0, 0, 0, 0, 1, 2, 6, 4, 6], "original move survives");
     }
 
@@ -360,12 +379,12 @@ mod tests {
         let history = e.history.clone();
         for at in [(0, 0), (-1, 0), (0, 1), (i32::MIN, i32::MAX)] {
             e.preview(0, CelPosition::FIRST, Region::Paste(at, &block)).expect("float paste");
-            assert_eq!(e.commit().revision, 3, "no change at {at:?}");
+            assert_eq!(e.commit().expect("commit").revision, 3, "no change at {at:?}");
             assert_eq!(e.history, history, "keep redo at {at:?}");
         }
         e.preview(0, CelPosition::FIRST, Region::Move(rect, (i32::MAX, i32::MIN), &block)).expect("move");
         assert_eq!(e.rgba(0, 0, e.project().images()[0].rect()), Ok(vec![0; 4]), "clear only");
-        assert_eq!(e.commit().revision, 4, "one removal");
+        assert_eq!(e.commit().expect("commit").revision, 4, "one removal");
         assert_eq!(e.project().images()[0].pixels(CelPosition::FIRST).expect("row"), [0], "cleared");
         e.step(Direction::Undo).expect("undo removal");
         assert_eq!(e.project().images()[0].pixels(CelPosition::FIRST).expect("row"), [1], "restored");
@@ -424,7 +443,7 @@ mod tests {
         e.preview(0, CelPosition { frame: 0, layer: 1 }, Region::Move(rect, (1, 0), &block)).expect("move on top");
         let image = e.rgba(0, 0, e.project().images()[0].rect()).expect("preview pixels");
         assert_eq!(image, [10, 20, 30, 255, 60, 70, 80, 255], "visible composite");
-        e.commit();
+        e.commit().expect("commit");
         assert_eq!(e.project().images()[0].pixels(CelPosition::FIRST).expect("bottom"), [1, 1], "untouched");
         assert_eq!(e.project().images()[0].pixels(CelPosition { frame: 0, layer: 1 }).expect("top"), [0, 2], "moved");
     }

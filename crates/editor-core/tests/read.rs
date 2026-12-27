@@ -337,7 +337,7 @@ fn req_016_only_committed_pixels_are_read_during_a_stroke_or_a_floating_selectio
     let block: Block = editor.project().images()[0].copy(CelPosition::FIRST, whole).expect("copy");
     editor.preview(0, CelPosition::FIRST, Region::Move(whole, (2, 0), &block)).expect("float");
     assert_eq!(all(&editor), committed, "during a floating selection");
-    editor.commit();
+    editor.commit().expect("commit");
     assert_eq!(letters(&editor, json!({"scale": 1})), ["DLR"], "after the commit");
 }
 

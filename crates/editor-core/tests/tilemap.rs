@@ -3,9 +3,11 @@
 #[path = "common/room.rs"]
 mod room;
 
+use std::collections::HashMap;
+
 use editor_core::{
-    Added, CelPosition, ChangeSet, Command, Direction, Edit, Editor, EditorError, FrameEdit, Image, LayerEdit, LayerId, NewImage, NewMap, Project, Rejection,
-    TilemapId, Tileset, Tool,
+    Added, Block, CelPosition, ChangeSet, Command, Direction, Edit, Editor, EditorError, Image, ImageId, LayerEdit, LayerId, MapEdit, NewImage, NewMap,
+    Project, Rejection, TilemapId, Tileset, Tool,
 };
 use room::{LARGEST_JSON, editor_with_json_room};
 use serde::de::DeserializeOwned;
@@ -262,8 +264,25 @@ fn req_011_an_image_saved_from_another_tab_keeps_the_saved_tiles_and_the_maps_th
     Project::from_json(merged.to_json().expect("save")).expect("every cell still has its tile");
 }
 
+type Placed = HashMap<(String, usize), (ImageId, u32)>;
+
+fn placed_tiles(project: &Project) -> Placed {
+    let source = |tile: u32| {
+        let first = |image: &Image| image.tiles().map(|tiles| tiles.first).filter(|&first| first <= tile);
+        let (first, image) = project.images().iter().filter_map(|image| Some((first(image)?, image.id()))).max_by_key(|&(first, _)| first).expect("a tile");
+        (image, tile - first)
+    };
+    let layers = project.maps().iter().flat_map(|map| map.layers().iter().enumerate().map(move |(index, layer)| (map, index, layer.id)));
+    layers
+        .flat_map(|(map, index, layer)| {
+            let cells = map.cells(index).expect("cells").iter().enumerate().filter(|(_, tile)| **tile != 0);
+            cells.map(move |(at, &tile)| ((format!("{layer:?}"), at), source(tile)))
+        })
+        .collect()
+}
+
 #[test]
-fn req_019_after_any_mix_of_edits_every_cell_has_its_tile_and_a_refused_edit_changes_nothing() {
+fn req_019_after_any_mix_of_edits_every_cell_has_the_tile_put_there_and_a_refused_edit_changes_nothing() {
     let mut seed = 0x2545_f491_u32;
     let mut random = move |below: usize| {
         seed ^= seed << 13;
@@ -271,27 +290,30 @@ fn req_019_after_any_mix_of_edits_every_cell_has_its_tile_and_a_refused_edit_cha
         seed ^= seed << 5;
         seed as usize % below
     };
-    let mut outcomes = [[0, 0]; 12];
+    let mut outcomes = [[0, 0]; 14];
     let mut editor = town();
-    for _ in 0..600 {
-        if random(10) == 0 {
-            editor = with_random_cells(&editor, &mut random);
-        }
+    let mut pictures: HashMap<String, Placed> = HashMap::new();
+    for _ in 0..1500 {
         let before = (editor.project().clone(), editor.change_set());
         let [images, maps] = [before.0.images().len(), before.0.maps().len()];
         let image_index = random(images);
+        let map_index = random(maps.max(1));
         let size = [None, Some((1, 1)), Some((2, 2)), Some((4, 2)), Some((2, 0))][random(5)];
+        let mut expected = placed_tiles(&before.0);
         let kind = random(outcomes.len());
         let result = match kind {
             0 => editor.set_tile_size(image_index, size),
-            1 => editor.add_image(image("Meadow")),
+            1 if images < 6 => editor.add_image(image("Meadow")),
             2 => editor.delete_image(image_index),
-            3 => editor.add_map(NewMap { tile_size: size.unwrap_or((2, 2)), ..FOREST }),
-            4 if maps > 0 => editor.delete_map(random(maps)),
-            5 if maps > 0 => editor.rename_map(random(maps), ["Forest", " ", "River"][random(3)]),
+            3 if maps < 4 => editor.add_map(NewMap { tile_size: size.unwrap_or((2, 2)), ..FOREST }),
+            4 if maps > 0 => editor.delete_map(map_index),
+            5 if maps > 0 => editor.rename_map(map_index, ["Forest", " ", "River"][random(3)]),
             6 => editor.apply(image_index, Edit::Draw(CelPosition::FIRST, &[Command::point((random(4) as u32, 0), 1)])).map_err(Into::into),
             7 => editor.apply(image_index, Edit::Layer(0, [LayerEdit::AddAbove(None), LayerEdit::Delete][random(2)])).map_err(Into::into),
-            8 => editor.apply(image_index, Edit::Frame(0, FrameEdit::AddAfter { id: None, duplicate: true })).map_err(Into::into),
+            8 if maps > 0 => {
+                let edit = [LayerEdit::AddAbove(None), LayerEdit::Delete, LayerEdit::Reorder(1), LayerEdit::Rename("Roofs")][random(4)];
+                editor.apply_to_map(map_index, MapEdit::Layer(0, edit)).map_err(Into::into)
+            }
             9 => editor.step(Direction::Undo).map(|(change, ..)| change).map_err(Into::into),
             10 => editor.step(Direction::Redo).map(|(change, ..)| change).map_err(Into::into),
             11 => {
@@ -302,30 +324,56 @@ fn req_019_after_any_mix_of_edits_every_cell_has_its_tile_and_a_refused_edit_cha
                 editor = Editor::new(saved);
                 Ok(editor.change_set())
             }
+            12 | 13 if maps > 0 => {
+                let map = &before.0.maps()[map_index];
+                let chosen = before.0.images()[image_index].tiles().map(|tiles| (before.0.images()[image_index].id(), tiles.first));
+                let tile = chosen.filter(|_| random(4) > 0).map_or(random(40) as u32, |(_, first)| first);
+                let at = random(6);
+                let point = (at as u32 % 3, at as u32 / 3);
+                let result = if kind == 12 {
+                    editor.apply_to_map(map_index, MapEdit::Draw(0, &[Command::point(point, tile)])).map_err(Into::into)
+                } else {
+                    let begun = editor.begin_on_map(map_index, 0, Tool::Pencil, point, Block::new(1, vec![tile]).expect("one tile"));
+                    begun
+                        .and_then(|()| {
+                            if random(2) == 0 {
+                                return editor.commit();
+                            }
+                            editor.step(Direction::Undo)?;
+                            assert_eq!((editor.project(), editor.change_set()), (&before.0, before.1), "a cancelled stroke");
+                            Err(EditorError::HistoryEmpty)
+                        })
+                        .map_err(Into::into)
+                };
+                if result.is_ok() {
+                    expected = placed_tiles(editor.project());
+                    let put = (format!("{:?}", map.layers()[0].id), at);
+                    let mut others = placed_tiles(&before.0);
+                    let source = chosen.filter(|&(_, first)| first == tile).map(|(image, _)| (image, 0));
+                    assert!(source.is_none() || expected.get(&put) == source.as_ref(), "the chosen tile is there");
+                    let new = expected.get(&put).copied();
+                    others.remove(&put);
+                    others.extend(new.map(|new| (put, new)));
+                    assert_eq!(others, expected, "no other cell changes");
+                }
+                result
+            }
             _ => continue,
         };
         outcomes[kind][usize::from(result.is_err())] += 1;
+        let saved = editor.project().to_json().expect("save");
+        let now = placed_tiles(editor.project());
         if let Err(rejection) = result {
             assert_eq!((editor.project().clone(), editor.change_set()), before, "{kind}: {}", rejection.message);
+        } else if [0, 1, 2, 3, 5, 6, 7, 11, 12, 13].contains(&kind) {
+            assert_eq!(now, expected, "{kind}: every cell still shows what was put there");
+        } else if [9, 10].contains(&kind) {
+            assert_eq!(Some(&now), pictures.get(&saved), "a step returns to a state that was there");
         }
-        let opened = Project::from_json(editor.project().to_json().expect("save")).unwrap_or_else(|error| panic!("{kind}: {error}"));
+        let opened = Project::from_json(&saved).unwrap_or_else(|error| panic!("{kind}: {error}"));
         assert_eq!(&opened, editor.project(), "what is saved can be opened");
+        pictures.insert(saved, now);
     }
     assert!(outcomes.iter().all(|[done, _]| *done > 0), "every kind of edit was done: {outcomes:?}");
-    assert!([0, 2].iter().all(|&kind| outcomes[kind][1] > 0), "tiles in use were refused: {outcomes:?}");
-}
-
-fn with_random_cells(editor: &Editor, random: &mut impl FnMut(usize) -> usize) -> Editor {
-    edited(editor, |document| {
-        let size = |owner: &Value, width: &str, height: &str| [owner[width].clone(), owner[height].clone()];
-        let sets = document["images"].clone();
-        for map in document["maps"].as_array_mut().expect("maps") {
-            let wanted = size(map, "tile_width", "tile_height");
-            let first = |image: &Value| image["tiles"]["first"].as_u64();
-            let mut choices: Vec<_> =
-                sets.as_array().expect("images").iter().filter(|image| size(&image["tiles"], "width", "height") == wanted).filter_map(first).collect();
-            choices.push(0);
-            map["cells"][0]["rows"] = (0..2).map(|_| (0..3).map(|_| choices[random(choices.len())]).collect::<Vec<_>>()).collect();
-        }
-    })
+    assert!([0, 2, 12, 13].iter().all(|&kind| outcomes[kind][1] > 0), "edits were refused: {outcomes:?}");
 }

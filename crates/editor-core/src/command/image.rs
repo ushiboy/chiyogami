@@ -102,7 +102,7 @@ impl Project {
     }
 
     pub(super) fn keep_if_it_fits(&mut self, growth: &str, undo: impl FnOnce(&mut Self)) -> Result<(), Rejection> {
-        self.check_json_size().map_err(|error| {
+        self.json_room().map(|_| ()).map_err(|error| {
             undo(self);
             Rejection::new(error, over_file_size(growth))
         })

@@ -5,7 +5,7 @@ mod room;
 
 use editor_core::{
     CelPosition, ChangeSet, Command, Direction, Edit, Editor, EditorError, FrameEdit, Image, ImageId, LayerEdit, LayerId, NewImage, Project, RangeEdit, Rect,
-    Rejection, Tool,
+    Rejection, TargetId, Tool,
 };
 use room::{LARGEST_JSON, editor_with_json_room};
 use serde::de::DeserializeOwned;
@@ -217,7 +217,7 @@ fn req_005_only_a_successful_change_to_another_image_or_the_list_clears_the_hist
         |editor| editor.apply(2, Edit::Frame(0, FrameEdit::Duration(1))),
         |editor| {
             editor.begin(2, CelPosition::FIRST, Tool::Pencil, (0, 0), 1)?;
-            Ok(editor.commit())
+            editor.commit()
         },
     ] {
         let mut editor = three_images();
@@ -247,7 +247,7 @@ fn req_005_only_a_successful_change_to_another_image_or_the_list_clears_the_hist
 #[test]
 fn req_005_undo_and_redo_change_only_the_image_edited_last_and_name_it() {
     let mut editor = three_images();
-    let ids = [0, 1, 2].map(|image| editor.project().images()[image].id());
+    let ids = [0, 1, 2].map(|image| TargetId::Image(editor.project().images()[image].id()));
     let blank = editor.project().clone();
     draw(&mut editor, 1, 0);
     editor.apply(1, Edit::Layer(0, LayerEdit::AddAbove(None))).expect("a layer");
@@ -303,7 +303,7 @@ fn req_009_a_preview_shows_on_its_own_image_and_holds_back_changes_to_the_list()
 #[test]
 fn req_009_the_area_to_repaint_names_its_image() {
     let mut editor = three_images();
-    let ids = [0, 1, 2].map(|image| editor.project().images()[image].id());
+    let ids = [0, 1, 2].map(|image| TargetId::Image(editor.project().images()[image].id()));
     let at = |x| Rect { x, y: 0, width: 1, height: 1 };
     assert_eq!(editor.take_dirty(), None, "adding an image repaints no other");
     draw(&mut editor, 1, 0);
@@ -323,7 +323,7 @@ fn req_009_the_area_to_repaint_names_its_image() {
     editor.add_image(image("Moon")).expect("an image to move the preview to");
     editor.preview(0, CelPosition::FIRST, editor_core::Region::Paste((0, 0), &block)).expect("a floating copy");
     editor.preview(1, CelPosition::FIRST, editor_core::Region::Paste((1, 0), &block)).expect("another image instead");
-    assert_eq!(editor.take_dirty(), Some((editor.project().images()[1].id(), at(1))), "the preview now shown");
+    assert_eq!(editor.take_dirty(), Some((TargetId::Image(editor.project().images()[1].id()), at(1))), "the preview now shown");
 }
 
 #[test]

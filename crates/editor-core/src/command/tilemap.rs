@@ -1,9 +1,10 @@
 use super::{
-    ChangeSet, Editor,
+    Block, ChangeSet, Command, Drawing, Editor, LayerEdit, MapLayer, Tool,
     image::{check_room, check_unlocked, refused_name},
 };
 use crate::{
     Added, EditorError, NewMap, Project, Rejection, Tilemap, Tileset,
+    history::Record,
     model::{LIMITS, TileUse, numbers_in_order},
 };
 
@@ -38,7 +39,6 @@ impl Editor {
         Ok(ChangeSet { added: Some(added), ..self.commit_project() })
     }
 
-    /// `map_index`, here and in `delete_map`, must be the position of a map in the project.
     pub fn rename_map(&mut self, map_index: usize, name: &str) -> Result<ChangeSet, Rejection> {
         self.rename("a map", name, |project| &mut project.maps[map_index].name)
     }
@@ -49,6 +49,31 @@ impl Editor {
         self.project.maps.remove(map_index);
         Ok(self.commit_project())
     }
+
+    /// `map_index`, here and in the other functions for maps, must be the position of a map in the project.
+    pub fn apply_to_map(&mut self, map_index: usize, edit: MapEdit<'_>) -> Result<ChangeSet, EditorError> {
+        self.require_idle()?;
+        match edit {
+            MapEdit::Draw(layer, commands) => self.draw(MapLayer { map_index, layer }, Drawing::Draw(commands)).map(|(change, _)| change),
+            MapEdit::Layer(index, op) => {
+                let Some((layer, change, bytes)) = self.layer_change(&self.project.maps[map_index], index, op)? else { return Ok(self.change_set()) };
+                self.commit_record(Record::MapStructure { at: MapLayer { map_index, layer }, change, bytes })
+            }
+        }
+    }
+
+    /// Puts the top left of the tiles on the cell `at`. A drag repeats them side by side, and what reaches over the edge of the map is left out. The eraser
+    /// takes one cell, and a fill spreads the first tile.
+    pub fn begin_on_map(&mut self, map_index: usize, layer: usize, tool: Tool, at: (u32, u32), tiles: Block<u32>) -> Result<(), EditorError> {
+        self.begin_on(MapLayer { map_index, layer }, tool, at, tiles)
+    }
+}
+
+/// Layer positions start at zero at the bottom of the map, and a drawn value is the number of a tile of its size, or 0 for none.
+#[derive(Clone, Copy)]
+pub enum MapEdit<'a> {
+    Draw(usize, &'a [Command<u32>]),
+    Layer(usize, LayerEdit<'a>),
 }
 
 impl Project {

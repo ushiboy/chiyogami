@@ -1,17 +1,21 @@
 mod image;
+mod preview;
 mod region;
+mod surface;
 mod tilemap;
 
-use std::collections::HashMap;
-
 use crate::{
-    Added, CelPosition, EditorError, FrameId, Image, ImageId, Layer, LayerId, Project,
-    history::{Direction, History, PixelChange, Record},
-    model::{Cel, Frame, FrameChange, FrameRange, LIMITS, LayerChange, RangeChange, StructureChange, palette_entry},
+    Added, CelPosition, EditorError, FrameId, Layer, LayerId, Project,
+    history::{Change, Changes, Direction, History, Record, changed_area, replay_values},
+    model::{Cel, Frame, FrameChange, FrameRange, LIMITS, LayerChange, LayerStack, RangeChange, StructureChange, palette_entry},
 };
+pub(crate) use preview::{Overlay, Preview};
 pub use region::{Block, Rect, Region, Transform};
+pub use surface::TargetId;
+pub(crate) use surface::{ImageCel, MapLayer, Surface, Target};
+pub use tilemap::MapEdit;
 
-const PIXELS_PER_WORD: usize = u64::BITS as usize;
+const VALUES_PER_WORD: usize = u64::BITS as usize;
 
 /// Layer positions start at zero at the bottom of the image, and frame positions at zero for the first one played.
 #[derive(Clone, Copy)]
@@ -25,34 +29,14 @@ pub enum Edit<'a> {
     Range(usize, RangeEdit<'a>),
 }
 
-impl Image {
-    pub(crate) fn rect(&self) -> Rect {
-        Rect { x: 0, y: 0, width: self.width(), height: self.height() }
-    }
-
-    fn replay(&mut self, index: CelPosition, changes: &[PixelChange], direction: Direction) {
-        let pixels = self.pixels_mut(index);
-        for change in changes {
-            pixels[change.position as usize] = match direction {
-                Direction::Undo => change.before,
-                Direction::Redo => change.after,
-            };
-        }
-    }
-
-    fn changed_area(&self, changes: &[PixelChange]) -> Option<Rect> {
-        bounds(self.width(), changes.iter().map(|change| change.position))
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum PixelEdit<'a> {
-    Draw(&'a [Command]),
-    Region(Region<'a>),
+enum Drawing<'a, V> {
+    Draw(&'a [Command<V>]),
+    Region(Region<'a, V>),
 }
 
-impl PixelEdit<'_> {
-    fn checked_pixel_visits(self, image: &Image) -> Result<usize, EditorError> {
+impl<V: Copy + Default> Drawing<'_, V> {
+    fn checked_visits(self, whole: Rect, check: impl Fn(V) -> Result<(), EditorError>) -> Result<usize, EditorError> {
         match self {
             Self::Draw(commands) => {
                 if commands.len() > LIMITS.batch_commands {
@@ -60,12 +44,12 @@ impl PixelEdit<'_> {
                 }
                 let mut remaining = LIMITS.batch_pixel_visits;
                 for &command in commands {
-                    let visits = command.checked_pixel_visits(image)?;
+                    let visits = command.checked_visits(whole, &check)?;
                     remaining = remaining_visits(remaining, visits)?;
                 }
                 Ok(LIMITS.batch_pixel_visits - remaining)
             }
-            Self::Region(region) => region.checked_pixel_visits(image),
+            Self::Region(region) => region.checked_visits(whole, check),
         }
     }
 }
@@ -133,27 +117,15 @@ impl Tool {
     }
 }
 type Point = (i64, i64);
-struct Stroke {
-    tool: Tool,
-    origin: Point,
-    last: Point,
-    color: u8,
-    remaining: usize,
-}
-pub(crate) struct Preview {
-    stroke: Option<Stroke>,
-    image_index: usize,
-    pub(crate) index: CelPosition,
-    pub(crate) pixels: HashMap<u32, u8>,
-}
 
 pub struct Editor {
     project: Project,
     session: u32,
     revision: u64,
     history: History,
-    preview: Option<Preview>,
-    dirty: Option<(ImageId, Rect)>,
+    pub(crate) preview: Option<Preview>,
+    dirty: Option<(TargetId, Rect)>,
+    least_json_room: usize,
 }
 
 impl Editor {
@@ -164,7 +136,7 @@ impl Editor {
 
     /// `session` must be a fresh random number for each project created or opened, so that tokens of different sessions differ.
     pub fn with_session(project: Project, session: u32) -> Self {
-        Self { dirty: None, preview: None, project, session, revision: 0, history: History::new(LIMITS.history_bytes) }
+        Self { dirty: None, preview: None, project, session, revision: 0, history: History::new(LIMITS.history_bytes), least_json_room: 0 }
     }
 
     pub const fn project(&self) -> &Project {
@@ -202,8 +174,8 @@ impl Editor {
     pub(crate) fn apply_with_visits(&mut self, image_index: usize, edit: Edit<'_>) -> Result<(ChangeSet, usize), EditorError> {
         self.require_idle()?;
         let change = match edit {
-            Edit::Draw(index, commands) => return self.edit_pixels(image_index, index, PixelEdit::Draw(commands)),
-            Edit::Region(index, region) => return self.edit_pixels(image_index, index, PixelEdit::Region(region)),
+            Edit::Draw(cel, commands) => return self.draw(ImageCel { image_index, cel }, Drawing::Draw(commands)),
+            Edit::Region(cel, region) => return self.draw(ImageCel { image_index, cel }, Drawing::Region(region)),
             Edit::Frame(index, op) => return self.edit_frame(image_index, index, op),
             Edit::Layer(index, op) => self.edit_layer(image_index, index, op),
             Edit::Range(index, op) => self.edit_range(image_index, index, op),
@@ -227,96 +199,39 @@ impl Editor {
         Ok((change, 0))
     }
 
-    /// The area to repaint on the image changed last. Areas of images changed before it are forgotten.
-    pub fn take_dirty(&mut self) -> Option<(ImageId, Rect)> {
+    /// The area to repaint on the image or the map changed last, in pixels or in cells. Areas of those changed before it are forgotten.
+    pub fn take_dirty(&mut self) -> Option<(TargetId, Rect)> {
         self.dirty.take()
     }
 
-    pub fn rgba(&self, image_index: usize, frame: usize, rect: Rect) -> Result<Vec<u8>, EditorError> {
-        let preview = self.preview.as_ref().filter(|preview| preview.image_index == image_index);
-        self.project.images[image_index].composite_rect(frame, rect, preview)
+    pub fn begin(&mut self, image_index: usize, cel: CelPosition, tool: Tool, at: (u32, u32), color: u8) -> Result<(), EditorError> {
+        self.begin_on(ImageCel { image_index, cel }, tool, at, Block::one(color))
     }
 
-    pub fn begin(&mut self, image_index: usize, index: CelPosition, tool: Tool, at: (u32, u32), color: u8) -> Result<(), EditorError> {
-        self.require_idle()?;
-        let (tool, color) = match tool {
-            Tool::Eraser => (Tool::Pencil, 0),
-            Tool::Fill => return self.stage(image_index, index, PixelEdit::Draw(&[Command::fill(at, color)]), None),
-            Tool::Pencil | Tool::Line | Tool::Rectangle => (tool, color),
-        };
-        self.stage(
-            image_index,
-            index,
-            PixelEdit::Draw(&[Command::point(at, color)]),
-            Some(Stroke { tool, origin: wide(at), last: wide(at), color, remaining: LIMITS.batch_pixel_visits - 1 }),
-        )
-    }
-
-    pub fn preview(&mut self, image_index: usize, index: CelPosition, region: Region<'_>) -> Result<(), EditorError> {
-        self.stage(image_index, index, PixelEdit::Region(region), None)
+    pub fn preview(&mut self, image_index: usize, cel: CelPosition, region: Region<'_>) -> Result<(), EditorError> {
+        self.stage(ImageCel { image_index, cel }, Drawing::Region(region))
     }
 
     pub fn drag(&mut self, offset: (i32, i32)) -> Result<(), EditorError> {
-        let Some(Preview { image_index, index, pixels, stroke: Some(stroke) }) = &mut self.preview else { return Err(EditorError::InvalidReference) };
-        let image = &self.project.images[*image_index];
-        let layer = image.pixels(*index).ok_or(EditorError::InvalidReference)?;
-        let to = (stroke.origin.0 + i64::from(offset.0), stroke.origin.1 + i64::from(offset.1));
-        if stroke.last == to {
-            return Ok(());
-        }
-        let mut dirty = None;
-        let append = stroke.tool == Tool::Pencil;
-        let from = if append { stroke.last } else { stroke.origin };
-        let visits = usize::try_from(stroke.tool.visits(from, to)).map_err(|_| EditorError::ResourceLimit)?;
-        if append {
-            stroke.remaining = remaining_visits(stroke.remaining, visits)?;
-        } else {
-            remaining_visits(LIMITS.batch_pixel_visits, visits)?;
-            dirty = bounds(image.width(), pixels.keys().copied());
-            pixels.clear();
-        }
-        stroke.tool.visit(from, to, |(x, y)| {
-            let (Ok(x), Ok(y)) = (u32::try_from(x), u32::try_from(y)) else { return };
-            if !image.contains((x, y)) {
-                return;
-            }
-            let pos = image.position((x, y));
-            if layer[pos as usize] != stroke.color && pixels.insert(pos, stroke.color).is_none() {
-                let point = Rect { x, y, width: 1, height: 1 };
-                dirty = Some(dirty.map_or(point, |r| union(r, point)));
-            }
-        });
-        stroke.last = to;
-        let image_index = *image_index;
-        self.invalidate(image_index, dirty);
+        let preview = self.preview.as_mut().ok_or(EditorError::InvalidReference)?;
+        let dirty = preview.drag(&self.project, offset)?;
+        let target = preview.target();
+        self.invalidate(target, dirty);
         Ok(())
     }
 
-    fn stage(&mut self, image_index: usize, index: CelPosition, edit: PixelEdit<'_>, stroke: Option<Stroke>) -> Result<(), EditorError> {
-        let (changes, _) = self.execute(image_index, index, edit)?;
-        let image = &mut self.project.images[image_index];
-        image.replay(index, &changes, Direction::Undo);
-        let dirty = image.changed_area(&changes);
-        self.cancel();
-        self.invalidate(image_index, dirty);
-        self.preview = Some(Preview { stroke, image_index, index, pixels: changes.iter().map(|c| (c.position, c.after)).collect() });
-        Ok(())
-    }
-
-    pub fn commit(&mut self) -> ChangeSet {
-        let Some(Preview { image_index, index, pixels, .. }) = self.preview.take() else { return self.change_set() };
-        let layer = self.project.images[image_index].pixels_mut(index);
-        let changes = pixels
-            .into_iter()
-            .map(|(position, after)| PixelChange { position, before: std::mem::replace(&mut layer[position as usize], after), after })
-            .collect();
-        self.record_pixels(image_index, index, changes)
+    /// Fails with `ResourceLimit` when the drawn tiles would make the file too large. The preview is gone either way.
+    pub fn commit(&mut self) -> Result<ChangeSet, EditorError> {
+        match self.preview.take() {
+            None => Ok(self.change_set()),
+            Some(Preview::Pixels(overlay)) => self.commit_overlay(overlay),
+            Some(Preview::Cells(overlay)) => self.commit_overlay(overlay),
+        }
     }
 
     pub fn cancel(&mut self) {
         if let Some(preview) = self.preview.take() {
-            let width = self.project.images[preview.image_index].width();
-            self.invalidate(preview.image_index, bounds(width, preview.pixels.keys().copied()));
+            self.invalidate(preview.target(), preview.area(&self.project));
         }
     }
 
@@ -325,39 +240,64 @@ impl Editor {
         self.history.clear();
     }
 
-    /// Undoes or redoes one edit, or cancels the preview when undoing during one. Also returns the image that changed and the position of the frame whose
-    /// pixels changed: `None` for an edit to the list of frames, their times or the ranges, for one to the layers or the palette, which all frames share, and
-    /// for a cancelled preview.
-    pub fn step(&mut self, direction: Direction) -> Result<(ChangeSet, ImageId, Option<usize>), EditorError> {
+    /// Undoes or redoes one edit, or cancels the preview when undoing during one. Also returns the image or the map that changed and the position of the frame
+    /// whose pixels changed: `None` for an edit to the list of frames, their times or the ranges, for one to the layers or the palette, which all frames share,
+    /// for one to a map, and for a cancelled preview.
+    pub fn step(&mut self, direction: Direction) -> Result<(ChangeSet, TargetId, Option<usize>), EditorError> {
         if direction == Direction::Undo
             && let Some(preview) = &self.preview
         {
-            let id = self.project.images[preview.image_index].id();
+            let id = preview.target().id(&self.project);
             self.cancel();
             return Ok((self.change_set(), id, None));
         }
         self.require_idle()?;
-        let image_index = self.history.image_index();
-        let image = &mut self.project.images[image_index];
-        let id = image.id();
-        let (dirty, frame) = match self.history.step(direction)? {
-            Record::Structure { change, .. } => {
-                change.swap(image);
-                (Some(image.rect()), None)
-            }
-            Record::Pixels(index, changes) => {
-                image.replay(*index, changes, direction);
-                (image.changed_area(changes), Some(index.frame))
-            }
-        };
-        self.invalidate(image_index, dirty);
-        Ok((self.advance_revision(), id, frame))
+        let record = self.history.step(direction)?;
+        record.replay(&mut self.project, direction);
+        let (target, dirty, frame) = (record.target(), record.area(&self.project), record.frame());
+        self.invalidate(target, dirty);
+        Ok((self.advance_revision(), target.id(&self.project), frame))
     }
 
-    fn invalidate(&mut self, image_index: usize, area: Option<Rect>) {
+    fn begin_on<S: Surface>(&mut self, surface: S, tool: Tool, at: (u32, u32), block: Block<S::Value>) -> Result<(), EditorError> {
+        self.require_idle()?;
+        let (tool, block) = match tool {
+            Tool::Eraser => (Tool::Pencil, Block::one(S::Value::default())),
+            Tool::Fill => return self.stage(surface, Drawing::Draw(&[Command::fill(at, block.values()[0])])),
+            Tool::Pencil | Tool::Line | Tool::Rectangle => (tool, block),
+        };
+        self.require_drawable(surface)?;
+        block.values().iter().copied().try_for_each(surface.checker(&self.project)?)?;
+        if !surface.target().rect(&self.project).contains(at) {
+            return Err(EditorError::OutsideImage);
+        }
+        let (overlay, dirty) = Overlay::begin(&self.project, surface, tool, wide(at), block)?;
+        self.invalidate(surface.target(), dirty);
+        self.preview = Some(S::PREVIEW(overlay));
+        Ok(())
+    }
+
+    fn stage<S: Surface>(&mut self, surface: S, drawing: Drawing<'_, S::Value>) -> Result<(), EditorError> {
+        let (changes, _) = self.execute(surface, drawing)?;
+        replay_values(surface.values_mut(&mut self.project), &changes, Direction::Undo);
+        self.cancel();
+        self.invalidate(surface.target(), changed_area(surface.target().rect(&self.project), &changes));
+        self.preview = Some(S::PREVIEW(Overlay::floating(surface, &changes)));
+        Ok(())
+    }
+
+    fn commit_overlay<S: Surface>(&mut self, Overlay { surface, values, .. }: Overlay<S>) -> Result<ChangeSet, EditorError> {
+        let below = surface.values_mut(&mut self.project);
+        let changes: Changes<_> =
+            values.into_iter().map(|(position, after)| Change { position, before: std::mem::replace(&mut below[position as usize], after), after }).collect();
+        let area = changed_area(surface.target().rect(&self.project), &changes);
+        self.record_values(surface, changes).inspect_err(|_| self.invalidate(surface.target(), area))
+    }
+
+    fn invalidate(&mut self, target: Target, area: Option<Rect>) {
         let Some(area) = area else { return };
-        let id = self.project.images[image_index].id();
-        let before = self.dirty.filter(|&(image, _)| image == id);
+        let id = target.id(&self.project);
+        let before = self.dirty.filter(|&(changed, _)| changed == id);
         self.dirty = Some((id, before.map_or(area, |(_, before)| union(before, area))));
     }
 
@@ -368,53 +308,71 @@ impl Editor {
         Ok(())
     }
 
-    fn edit_pixels(&mut self, image_index: usize, index: CelPosition, edit: PixelEdit<'_>) -> Result<(ChangeSet, usize), EditorError> {
-        let (changes, visits) = self.execute(image_index, index, edit)?;
-        self.invalidate(image_index, self.project.images[image_index].changed_area(&changes));
-        Ok((self.record_pixels(image_index, index, changes), visits))
-    }
-
-    fn execute(&mut self, image_index: usize, index: CelPosition, edit: PixelEdit<'_>) -> Result<(Box<[PixelChange]>, usize), EditorError> {
-        let image = &mut self.project.images[image_index];
-        let layer = image.layers().get(index.layer).ok_or(EditorError::InvalidReference)?;
-        if image.pixels(index).is_none() {
-            return Err(EditorError::InvalidReference);
-        }
+    fn require_drawable<S: Surface>(&self, surface: S) -> Result<(), EditorError> {
+        let (layer, _) = surface.layer(&self.project).ok_or(EditorError::InvalidReference)?;
         layer.require_unlocked()?;
         if !layer.visible {
             return Err(EditorError::LayerHidden);
         }
-        let visits = edit.checked_pixel_visits(image)?;
-        let touched = vec![0; image.pixel_count().div_ceil(PIXELS_PER_WORD)];
-        let mut batch = Batch { index, image, touched, changes: Vec::new() };
-        match edit {
-            PixelEdit::Draw(commands) => {
+        Ok(())
+    }
+
+    fn draw<S: Surface>(&mut self, surface: S, drawing: Drawing<'_, S::Value>) -> Result<(ChangeSet, usize), EditorError> {
+        let (changes, visits) = self.execute(surface, drawing)?;
+        let area = changed_area(surface.target().rect(&self.project), &changes);
+        let change = self.record_values(surface, changes)?;
+        self.invalidate(surface.target(), area);
+        Ok((change, visits))
+    }
+
+    fn execute<S: Surface>(&mut self, surface: S, drawing: Drawing<'_, S::Value>) -> Result<(Changes<S::Value>, usize), EditorError> {
+        self.require_drawable(surface)?;
+        let whole = surface.target().rect(&self.project);
+        let visits = drawing.checked_visits(whole, surface.checker(&self.project)?)?;
+        let values = surface.values_mut(&mut self.project);
+        let touched = vec![0; values.len().div_ceil(VALUES_PER_WORD)];
+        let mut batch = Batch { whole, values, touched, changes: Vec::new() };
+        match drawing {
+            Drawing::Draw(commands) => {
                 for &command in commands {
                     batch.draw(command);
                 }
             }
-            PixelEdit::Region(region) => batch.region(region),
+            Drawing::Region(region) => batch.region(region),
         }
-        let pixels = batch.image.pixels_mut(index);
-        batch.changes.retain_mut(|change| {
-            change.after = pixels[change.position as usize];
+        let Batch { values, mut changes, .. } = batch;
+        changes.retain_mut(|change| {
+            change.after = values[change.position as usize];
             change.before != change.after
         });
-        Ok((batch.changes.into_boxed_slice(), visits))
+        Ok((changes.into_boxed_slice(), visits))
     }
 
-    fn record_pixels(&mut self, image_index: usize, index: CelPosition, changes: Box<[PixelChange]>) -> ChangeSet {
+    fn record_values<S: Surface>(&mut self, surface: S, changes: Changes<S::Value>) -> Result<ChangeSet, EditorError> {
         if changes.is_empty() {
-            return self.change_set();
+            return Ok(self.change_set());
         }
-        self.history.record(image_index, Record::Pixels(index, changes));
-        self.advance_revision()
+        let bytes = |value: fn(&Change<S::Value>) -> S::Value| changes.iter().map(|change| S::json_bytes(value(change))).sum::<usize>();
+        let [before, after] = [bytes(|change| change.before), bytes(|change| change.after)];
+        let room = match (self.least_json_room + before).checked_sub(after) {
+            Some(room) => room,
+            None => self.project.json_room().inspect_err(|_| replay_values(surface.values_mut(&mut self.project), &changes, Direction::Undo))?,
+        };
+        self.history.record(S::RECORD(surface, changes));
+        let change = self.advance_revision();
+        self.least_json_room = room;
+        Ok(change)
     }
 
-    fn edit_layer(&mut self, image_index: usize, mut index: usize, op: LayerEdit<'_>) -> Result<ChangeSet, EditorError> {
-        let image = &self.project.images[image_index];
-        let layers = image.layers();
+    fn edit_layer(&mut self, image_index: usize, index: usize, op: LayerEdit<'_>) -> Result<ChangeSet, EditorError> {
+        let Some((index, change, bytes)) = self.layer_change(&self.project.images[image_index], index, op)? else { return Ok(self.change_set()) };
+        self.commit_structure(image_index, StructureChange::Layer { index, change }, bytes)
+    }
+
+    fn layer_change<L: LayerStack>(&self, stack: &L, index: usize, op: LayerEdit<'_>) -> Result<Option<LayerChangeAt<L::Contents>>, EditorError> {
+        let layers = stack.layers();
         let layer = layers.get(index).ok_or(EditorError::InvalidReference)?;
+        let mut changed = index;
         let (change, payload) = match op {
             LayerEdit::AddAbove(id) => {
                 if id.is_some_and(|id| self.project.has_layer(id)) {
@@ -423,19 +381,19 @@ impl Editor {
                 if layers.len() == LIMITS.layers {
                     return Err(EditorError::ResourceLimit);
                 }
-                let pair = image.blank_layer(id);
-                index += 1;
-                let bytes = image.layer_payload(&pair.0);
+                let pair = stack.blank_layer(id);
+                changed += 1;
+                let bytes = stack.layer_payload(&pair.0);
                 (LayerChange::Presence(Some(pair)), bytes)
             }
-            LayerEdit::Visible(value) if value == layer.visible => return Ok(self.change_set()),
-            LayerEdit::Locked(value) if value == layer.locked => return Ok(self.change_set()),
+            LayerEdit::Visible(value) if value == layer.visible => return Ok(None),
+            LayerEdit::Locked(value) if value == layer.locked => return Ok(None),
             LayerEdit::Visible(_) => (LayerChange::Visibility, 0),
             LayerEdit::Locked(_) => (LayerChange::Lock, 0),
             LayerEdit::Rename(name) => {
                 Layer::validate_name(name)?;
                 if name == layer.name {
-                    return Ok(self.change_set());
+                    return Ok(None);
                 }
                 (LayerChange::Rename(name.into()), name.len() + layer.name.len())
             }
@@ -444,7 +402,7 @@ impl Editor {
                     return Err(EditorError::InvalidReference);
                 }
                 if to == index {
-                    return Ok(self.change_set());
+                    return Ok(None);
                 }
                 (LayerChange::Move(to), 0)
             }
@@ -453,10 +411,10 @@ impl Editor {
                 if layers.len() == 1 {
                     return Err(EditorError::LastLayer);
                 }
-                (LayerChange::Presence(None), image.layer_payload(layer))
+                (LayerChange::Presence(None), stack.layer_payload(layer))
             }
         };
-        self.commit_structure(image_index, StructureChange::Layer { index, change: Box::new(change) }, size_of::<(Layer, Cel)>() + payload)
+        Ok(Some((changed, Box::new(change), size_of::<(Layer, Cel)>() + payload)))
     }
 
     fn edit_frame(&mut self, image_index: usize, index: usize, op: FrameEdit) -> Result<(ChangeSet, usize), EditorError> {
@@ -535,42 +493,49 @@ impl Editor {
         self.commit_structure(image_index, StructureChange::Range { index, change }, size_of::<FrameRange>() + payload)
     }
 
-    fn commit_structure(&mut self, image_index: usize, mut change: StructureChange, bytes: usize) -> Result<ChangeSet, EditorError> {
-        let added = change.swap(&mut self.project.images[image_index]);
-        if let Err(error) = self.project.check_json_size() {
-            change.swap(&mut self.project.images[image_index]);
+    fn commit_structure(&mut self, image_index: usize, change: StructureChange, bytes: usize) -> Result<ChangeSet, EditorError> {
+        self.commit_record(Record::Structure { image_index, change, bytes })
+    }
+
+    fn commit_record(&mut self, mut record: Record) -> Result<ChangeSet, EditorError> {
+        let added = record.replay(&mut self.project, Direction::Redo);
+        if let Err(error) = self.project.json_room() {
+            record.replay(&mut self.project, Direction::Undo);
             return Err(error);
         }
-        self.history.record(image_index, Record::Structure { change, bytes });
-        self.invalidate(image_index, Some(self.project.images[image_index].rect()));
+        self.invalidate(record.target(), record.area(&self.project));
+        self.history.record(record);
         Ok(ChangeSet { added, ..self.advance_revision() })
     }
 
     fn advance_revision(&mut self) -> ChangeSet {
         self.revision += 1;
+        self.least_json_room = 0;
         self.change_set()
     }
 }
 
-struct Batch<'a> {
-    index: CelPosition,
-    image: &'a mut Image,
+type LayerChangeAt<C> = (usize, Box<LayerChange<C>>, usize);
+
+struct Batch<'a, V> {
+    whole: Rect,
+    values: &'a mut [V],
     touched: Vec<u64>,
-    changes: Vec<PixelChange>,
+    changes: Vec<Change<V>>,
 }
 
-impl Batch<'_> {
-    fn draw(&mut self, Command { shape, from, to, color }: Command) {
+impl<V: Copy + Eq> Batch<'_, V> {
+    fn draw(&mut self, Command { shape, from, to, value }: Command<V>) {
         if shape == Tool::Fill {
-            return self.fill(from, color);
+            return self.fill(from, value);
         }
         shape.visit(wide(from), wide(to), |(x, y)| {
-            self.paint(self.image.position((x as u32, y as u32)), color);
+            self.paint(self.whole.position((x as u32, y as u32)), value);
         });
     }
 
-    fn fill(&mut self, start: (u32, u32), color: u8) {
-        let Some(source) = self.paint(self.image.position(start), color) else {
+    fn fill(&mut self, start: (u32, u32), value: V) {
+        let Some(source) = self.paint(self.whole.position(start), value) else {
             return;
         };
         let mut pending = vec![start];
@@ -578,67 +543,68 @@ impl Batch<'_> {
             for (dx, dy) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
                 let (Some(nx), Some(ny)) = (x.checked_add_signed(dx), y.checked_add_signed(dy)) else { continue };
                 let neighbor = (nx, ny);
-                if !self.image.contains(neighbor) {
+                if !self.whole.contains(neighbor) {
                     continue;
                 }
-                let position = self.image.position(neighbor);
-                if self.image.pixels_mut(self.index)[position as usize] == source {
-                    self.paint(position, color);
+                let position = self.whole.position(neighbor);
+                if self.values[position as usize] == source {
+                    self.paint(position, value);
                     pending.push(neighbor);
                 }
             }
         }
     }
 
-    fn paint(&mut self, position: u32, color: u8) -> Option<u8> {
+    fn paint(&mut self, position: u32, value: V) -> Option<V> {
         let index = position as usize;
-        let pixel = &mut self.image.pixels_mut(self.index)[index];
-        if *pixel == color {
+        let painted = &mut self.values[index];
+        if *painted == value {
             return None;
         }
-        let before = std::mem::replace(pixel, color);
-        let word = &mut self.touched[index / PIXELS_PER_WORD];
-        let bit = 1_u64 << (index % PIXELS_PER_WORD);
+        let before = std::mem::replace(painted, value);
+        let word = &mut self.touched[index / VALUES_PER_WORD];
+        let bit = 1_u64 << (index % VALUES_PER_WORD);
         if *word & bit == 0 {
             *word |= bit;
-            self.changes.push(PixelChange { position, before, after: color });
+            self.changes.push(Change { position, before, after: value });
         }
         Some(before)
     }
 }
 
+/// `value` is a palette index, or a tile number on a map. Either way 0 erases.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Command {
+pub struct Command<V = u8> {
     shape: Tool,
     from: (u32, u32),
     to: (u32, u32),
-    color: u8,
+    value: V,
 }
 
-impl Command {
-    pub const fn point(at: (u32, u32), color: u8) -> Self {
-        Self::line(at, at, color)
+impl<V: Copy> Command<V> {
+    pub const fn point(at: (u32, u32), value: V) -> Self {
+        Self::line(at, at, value)
     }
 
-    pub const fn line(from: (u32, u32), to: (u32, u32), color: u8) -> Self {
-        Self { shape: Tool::Line, from, to, color }
+    pub const fn line(from: (u32, u32), to: (u32, u32), value: V) -> Self {
+        Self { shape: Tool::Line, from, to, value }
     }
 
-    pub const fn rectangle(from: (u32, u32), to: (u32, u32), color: u8) -> Self {
-        Self { shape: Tool::Rectangle, from, to, color }
+    pub const fn rectangle(from: (u32, u32), to: (u32, u32), value: V) -> Self {
+        Self { shape: Tool::Rectangle, from, to, value }
     }
 
-    pub const fn fill(start: (u32, u32), color: u8) -> Self {
-        Self { shape: Tool::Fill, from: start, to: start, color }
+    pub const fn fill(start: (u32, u32), value: V) -> Self {
+        Self { shape: Tool::Fill, from: start, to: start, value }
     }
 
-    fn checked_pixel_visits(self, image: &Image) -> Result<usize, EditorError> {
-        palette_entry(image.colors(), self.color)?;
-        if !image.contains(self.from) || !image.contains(self.to) {
+    fn checked_visits(self, whole: Rect, check: impl Fn(V) -> Result<(), EditorError>) -> Result<usize, EditorError> {
+        check(self.value)?;
+        if !whole.contains(self.from) || !whole.contains(self.to) {
             return Err(EditorError::OutsideImage);
         }
         if self.shape == Tool::Fill {
-            return Ok(image.pixel_count());
+            return whole.area(whole);
         }
         Ok(self.shape.visits(wide(self.from), wide(self.to)) as usize)
     }
@@ -679,7 +645,7 @@ fn line(from: Point, to: Point, mut visit: impl FnMut(Point)) {
     }
 }
 
-fn bounds(width: u32, positions: impl Iterator<Item = u32>) -> Option<Rect> {
+pub(crate) fn bounds(width: u32, positions: impl Iterator<Item = u32>) -> Option<Rect> {
     positions.map(|p| Rect { x: p % width, y: p / width, width: 1, height: 1 }).reduce(union)
 }
 
@@ -696,6 +662,9 @@ pub(crate) fn remaining_visits(budget: usize, visits: usize) -> Result<usize, Ed
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::NewMap;
+
+    const FIRST_CEL: ImageCel = ImageCel { image_index: 0, cel: CelPosition::FIRST };
 
     pub(super) fn blank_editor(width: u32, height: u32) -> Editor {
         Editor::new(Project::new("Star", width, height, &[[0; 4], [255; 4]]).expect("a two-color project"))
@@ -749,7 +718,7 @@ mod tests {
         editor.apply(0, Edit::Draw(CelPosition::FIRST, &[fill, clear, Command::point((1, 0), 1)])).expect("overlapping writes");
         assert_eq!(
             editor.history.step(Direction::Undo).expect("one recorded batch"),
-            &Record::Pixels(CelPosition::FIRST, Box::new([PixelChange { position: 1, before: 0, after: 1 }])),
+            &Record::Pixels(FIRST_CEL, Box::new([Change { position: 1, before: 0, after: 1 }])),
             "only the final change survives"
         );
     }
@@ -762,6 +731,18 @@ mod tests {
             let edit = editor.apply(0, Edit::Draw(CelPosition::FIRST, &[Command::point((0, 0), 1)])).expect("the point is applied");
             assert_eq!(edit.can_undo, retained, "one batch needs exactly 72 bytes with a {budget}-byte budget");
             assert_eq!(editor.project().images()[0].pixels(CelPosition::FIRST).expect("first layer"), [1], "the edit survives eviction");
+        }
+    }
+
+    #[test]
+    fn req_005_a_cell_of_a_map_costs_twelve_bytes_of_history() {
+        for (budget, retained) in [(64 + 2 * 12 - 1, false), (64 + 2 * 12, true)] {
+            let mut editor = blank_editor(1, 1);
+            editor.set_tile_size(0, Some((1, 1))).expect("tiles");
+            editor.add_map(NewMap { name: "Village", width: 2, height: 1, tile_size: (1, 1), id: None, layer: None }).expect("a map");
+            editor.history = History::new(budget);
+            let edit = editor.apply_to_map(0, MapEdit::Draw(0, &[Command::line((0, 0), (1, 0), 1)])).expect("two tiles");
+            assert_eq!(edit.can_undo, retained, "with a {budget}-byte budget");
         }
     }
 
@@ -853,7 +834,7 @@ mod tests {
 
         assert_eq!(editor.rgba(0, 0, editor.project.images[0].rect()).expect("shown"), [[255; 4], [255; 4], [0; 4]].concat(), "still previewed");
         editor.drag((1, 0)).expect("the stroke goes on");
-        assert!(editor.commit().can_undo, "the stroke is the only edit to undo");
+        assert!(editor.commit().expect("commit").can_undo, "the stroke is the only edit to undo");
         assert_eq!(editor.project.images[0].pixels(CelPosition::FIRST).expect("layer"), [1, 1, 1], "committed whole");
     }
 
@@ -941,9 +922,7 @@ mod tests {
             editor.project().images()[0].pixels(CelPosition::FIRST).expect("first layer").iter().all(|&index| index == 1),
             "every pixel is connected to the starting corner"
         );
-        let Record::Pixels(CelPosition::FIRST, changes) = editor.history.step(Direction::Undo).expect("the fill is recorded") else {
-            panic!("expected a pixel batch")
-        };
+        let Record::Pixels(FIRST_CEL, changes) = editor.history.step(Direction::Undo).expect("the fill is recorded") else { panic!("expected a pixel batch") };
         assert_eq!(changes.len(), editor.project().images()[0].pixels(CelPosition::FIRST).expect("first layer").len(), "each pixel changes once");
     }
 
@@ -964,7 +943,7 @@ mod tests {
         assert_eq!(editor.project().images()[0].pixels(CelPosition::FIRST).expect("first layer"), [0, 1, 0, 0], "the prior edit is visible");
         let before = editor.project().clone();
         let history = editor.history.clone();
-        assert!(matches!(history.clone().step(Direction::Undo), Ok(Record::Pixels(CelPosition::FIRST, changes)) if changes.len() == 1), "one recorded pixel");
+        assert!(matches!(history.clone().step(Direction::Undo), Ok(Record::Pixels(FIRST_CEL, changes)) if changes.len() == 1), "one recorded pixel");
 
         for command in [Command::point((1, 0), 2), Command::line((0, 0), (1, 0), 2), Command::rectangle((0, 0), (1, 1), 2), Command::fill((0, 0), 2)] {
             assert_eq!(editor.apply(0, Edit::Draw(CelPosition::FIRST, &[command])), Err(EditorError::IndexOutsidePalette), "{command:?} has no palette entry");
@@ -1213,14 +1192,14 @@ mod tests {
         e.begin(0, CelPosition::FIRST, Tool::Pencil, (2, 1), 1).expect("start");
         assert_eq!(e.rgba(0, 0, rect).expect("crop"), [[0; 4], [0; 4], [0; 4], [255; 4]].concat(), "two rows");
         assert_eq!(e.project().images()[0].pixels(CelPosition::FIRST).expect("layer"), [0; 6], "still floating");
-        assert_eq!(e.commit().revision, 1, "commit once");
+        assert_eq!(e.commit().expect("commit").revision, 1, "commit once");
         assert_eq!(e.project().images()[0].pixels(CelPosition::FIRST).expect("layer"), [0, 0, 0, 0, 0, 1], "committed");
     }
 
     #[test]
     fn req_008_pencil_updates_only_the_new_segment_and_undo_restores_the_whole_stroke() {
         let mut e = blank_editor(4, 2);
-        let image = e.project.images[0].id();
+        let image = Target::Image(0).id(&e.project);
         e.begin(0, CelPosition::FIRST, Tool::Pencil, (0, 0), 1).expect("start");
         e.drag((3, 0)).expect("across");
         e.take_dirty();
@@ -1228,7 +1207,7 @@ mod tests {
         let dirty = e.take_dirty();
         assert_eq!(dirty, Some((image, Rect { x: 3, y: 1, width: 1, height: 1 })), "new pixel only");
         assert_eq!(e.project().images()[0].pixels(CelPosition::FIRST).expect("committed"), [0; 8], "floating");
-        let change = e.commit();
+        let change = e.commit().expect("commit");
         assert_eq!(change.revision, 1, "one edit");
         assert_eq!(e.project().images()[0].pixels(CelPosition::FIRST).expect("row"), [1, 1, 1, 1, 0, 0, 0, 1], "connected");
         e.take_dirty();
@@ -1246,7 +1225,7 @@ mod tests {
         for offset in [(-2, 1), (5, 1), (5, 3), (2, 2)] {
             e.drag(offset).expect("captured pointer");
         }
-        e.commit();
+        e.commit().expect("commit");
         assert_eq!(e.project().images()[0].pixels(CelPosition::FIRST).expect("layer"), [1, 0, 0, 0, 1, 1, 1, 1, 0, 0, 1, 1], "no line along the right edge");
     }
 
@@ -1258,11 +1237,11 @@ mod tests {
             e.drag((0, 2)).expect("first");
             e.take_dirty();
             e.drag((3, 2)).expect("reshape");
-            assert_eq!(e.take_dirty(), Some((e.project.images[0].id(), e.project.images[0].rect())), "clear previous outline");
+            assert_eq!(e.take_dirty(), Some((Target::Image(0).id(&e.project), e.project.images[0].rect())), "clear previous outline");
             e.drag((0, 0)).expect("shrink");
-            assert_eq!(e.take_dirty(), Some((e.project.images[0].id(), e.project.images[0].rect())), "repaint everything the longer shape covered");
+            assert_eq!(e.take_dirty(), Some((Target::Image(0).id(&e.project), e.project.images[0].rect())), "repaint everything the longer shape covered");
             e.drag((3, 2)).expect("reshape again");
-            e.commit();
+            e.commit().expect("commit");
             assert_eq!(e.project().images()[0].pixels(CelPosition::FIRST).expect("layer"), expected, "{tool:?}");
         }
     }
@@ -1309,7 +1288,7 @@ mod tests {
             e.drag((1 - i % 2, 0)).expect("short segment");
         }
         e.drag((2, 0)).expect("final pixel");
-        assert_eq!(e.commit().revision, 1, "one commit");
+        assert_eq!(e.commit().expect("commit").revision, 1, "one commit");
         assert_eq!(e.project().images()[0].pixels(CelPosition::FIRST).expect("row"), [1, 1, 1], "first and last pixels retained");
         assert!(!e.step(Direction::Undo).expect("undo stroke").0.can_undo, "one history entry");
         assert_eq!(e.project().images()[0].pixels(CelPosition::FIRST).expect("row"), [0, 0, 0], "blank again");

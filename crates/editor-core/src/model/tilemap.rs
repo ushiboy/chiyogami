@@ -1,9 +1,10 @@
 use std::ops::Range;
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use uuid::Uuid;
 
-use super::{EditorError, Image, LIMITS, Layer, LayerId, Project, check_sides, json};
+use super::{EditorError, Image, LIMITS, Layer, LayerId, LayerStack, Project, check_sides, json};
+use crate::Rect;
 
 /// The layers run from the bottom up. The size is in tiles, and a tile is measured in pixels.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -28,7 +29,7 @@ impl Tilemap {
         Layer::validate_name(name)?;
         let id = id.unwrap_or_else(|| TilemapId(Uuid::new_v4()));
         let layer = Layer::new(layer, &[]);
-        let cells = vec![LayerCells { layer_id: layer.id, rows: vec![vec![0; width as usize]; height as usize] }];
+        let cells = vec![LayerCells::blank(layer.id, Rect::whole(width, height))];
         Ok(Self { id, name: name.to_owned(), width, height, tile_width, tile_height, layers: vec![layer], cells })
     }
 
@@ -44,13 +45,71 @@ impl Tilemap {
         &self.layers
     }
 
+    /// The tile numbers of a layer row by row, with 0 for none.
+    pub fn cells(&self, layer: usize) -> Option<&[u32]> {
+        self.cells.get(layer).map(|cells| cells.rows.tiles.as_slice())
+    }
+
+    pub(crate) fn cells_mut(&mut self, layer: usize) -> &mut [u32] {
+        &mut self.cells[layer].rows.tiles
+    }
+
+    pub(crate) const fn rect(&self) -> Rect {
+        Rect::whole(self.width, self.height)
+    }
+
+    pub(crate) const fn tile_size(&self) -> (u32, u32) {
+        (self.tile_width, self.tile_height)
+    }
+
+    pub(crate) fn tile_checker(&self, images: &[Image]) -> Result<impl Fn(u32) -> Result<(), EditorError> + use<>, EditorError> {
+        let is_same_size = |tiles: Tileset| (tiles.width, tiles.height) == self.tile_size();
+        let placeable = numbers_in_order(images.iter().filter(|image| image.tiles.is_some_and(is_same_size)))?;
+        Ok(move |tile| {
+            if tile != 0 && !placeable.iter().any(|numbers| numbers.contains(&tile)) {
+                return Err(EditorError::InvalidReference);
+            }
+            Ok(())
+        })
+    }
+
     pub(crate) fn uses(&self, numbers: &Range<u32>) -> impl Iterator<Item = TileUse<'_>> {
         self.layers.iter().zip(&self.cells).filter_map(|(layer, cells)| {
-            let rows = (0..).zip(&cells.rows);
-            let mut used = rows.flat_map(|(y, row)| (0..).zip(row).filter(|(_, tile)| numbers.contains(tile)).map(move |(x, _)| (x, y)));
-            let first = used.next()?;
-            Some(TileUse { layer: &layer.name, first, count: 1 + used.count() })
+            let mut used = (0..).zip(&cells.rows.tiles).filter(|(_, tile)| numbers.contains(tile)).map(|(position, _)| position);
+            let first: u32 = used.next()?;
+            Some(TileUse { layer: &layer.name, first: (first % self.width, first / self.width), count: 1 + used.count() })
         })
+    }
+}
+
+impl LayerStack for Tilemap {
+    type Contents = LayerCells;
+
+    fn layers(&self) -> &[Layer] {
+        &self.layers
+    }
+
+    fn layer_mut(&mut self, index: usize) -> &mut Layer {
+        &mut self.layers[index]
+    }
+
+    fn blank_layer(&self, id: Option<LayerId>) -> (Layer, LayerCells) {
+        let layer = Layer::new(id, &self.layers);
+        let cells = LayerCells::blank(layer.id, self.rect());
+        (layer, cells)
+    }
+
+    fn layer_payload(&self, layer: &Layer) -> usize {
+        layer.name.len() + (self.width * self.height) as usize * size_of::<u32>()
+    }
+
+    fn insert(&mut self, index: usize, (layer, cells): (Layer, LayerCells)) {
+        self.layers.insert(index, layer);
+        self.cells.insert(index, cells);
+    }
+
+    fn remove(&mut self, index: usize) -> (Layer, LayerCells) {
+        (self.layers.remove(index), self.cells.remove(index))
     }
 }
 
@@ -68,9 +127,37 @@ pub struct NewMap<'a> {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct LayerCells {
+pub(crate) struct LayerCells {
     pub(super) layer_id: LayerId,
-    pub(super) rows: Vec<Vec<u32>>,
+    pub(super) rows: Rows,
+}
+
+impl LayerCells {
+    fn blank(layer_id: LayerId, map: Rect) -> Self {
+        Self { layer_id, rows: Rows { width: map.width, tiles: vec![0; (map.width * map.height) as usize] } }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Rows {
+    pub(super) width: u32,
+    pub(super) tiles: Vec<u32>,
+}
+
+impl Serialize for Rows {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_seq(self.tiles.chunks(self.width as usize))
+    }
+}
+
+impl<'de> Deserialize<'de> for Rows {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        const FITS_NO_MAP: usize = 0;
+        let rows = Vec::<Vec<u32>>::deserialize(deserializer)?;
+        let first = rows.first().map_or(FITS_NO_MAP, Vec::len);
+        let width = if rows.iter().all(|row| row.len() == first) { first } else { FITS_NO_MAP };
+        Ok(Self { width: width as u32, tiles: rows.concat() })
+    }
 }
 
 pub(crate) struct TileUse<'a> {
@@ -125,6 +212,18 @@ impl Image {
 impl Project {
     pub fn maps(&self) -> &[Tilemap] {
         &self.maps
+    }
+
+    pub(crate) fn tile(&self, number: u32) -> Result<(&Image, Rect), EditorError> {
+        for image in &self.images {
+            if let Some(Tileset { first, width, height }) = image.tiles
+                && image.tile_numbers()?.is_some_and(|numbers| numbers.contains(&number))
+            {
+                let (index, columns) = (number - first, image.width / width);
+                return Ok((image, Rect { x: index % columns * width, y: index / columns * height, width, height }));
+            }
+        }
+        Err(EditorError::InvalidReference)
     }
 }
 

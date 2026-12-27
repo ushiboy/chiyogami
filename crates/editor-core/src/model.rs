@@ -6,8 +6,10 @@ use std::ops::RangeInclusive;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+pub(crate) use tilemap::{LayerCells, TileUse, numbers_in_order};
 pub use tilemap::{NewMap, Tilemap, TilemapId, Tileset};
-pub(crate) use tilemap::{TileUse, numbers_in_order};
+
+use crate::Rect;
 
 const SIDE_PX: u32 = 1024;
 const DEFAULT_DURATION_MS: u32 = 100;
@@ -252,29 +254,15 @@ impl Image {
 
     pub(crate) fn pixel(&self, index: CelPosition, point: (u32, u32)) -> Option<u8> {
         let pixels = self.pixels(index)?;
-        self.contains(point).then(|| pixels[self.position(point) as usize])
+        self.rect().contains(point).then(|| pixels[self.rect().position(point) as usize])
     }
 
-    pub(crate) fn contains(&self, (x, y): (u32, u32)) -> bool {
-        x < self.width && y < self.height
-    }
-
-    pub(crate) fn position(&self, (x, y): (u32, u32)) -> u32 {
-        y * self.width + x
+    pub(crate) const fn rect(&self) -> Rect {
+        Rect::whole(self.width, self.height)
     }
 
     pub(crate) fn pixel_count(&self) -> usize {
         (self.width * self.height) as usize
-    }
-
-    pub(crate) fn blank_layer(&self, id: Option<LayerId>) -> (Layer, Vec<Cel>) {
-        let layer = Layer::new(id, &self.layers);
-        let cel = Cel { layer_id: layer.id, pixels: vec![0; self.pixel_count()] };
-        (layer, vec![cel; self.frames.len()])
-    }
-
-    pub(crate) fn layer_payload(&self, layer: &Layer) -> usize {
-        layer.name.len() + self.frames.len() * self.pixel_count() + (self.frames.len() - 1) * size_of::<Cel>()
     }
 
     pub(crate) fn check_range_at(&self, index: usize, range: &FrameRange) -> Result<(), EditorError> {
@@ -324,9 +312,27 @@ impl Image {
         let frame = self.frames.get(frame).ok_or(EditorError::InvalidReference)?;
         Ok(self.layers.iter().zip(&frame.cels).enumerate().filter(|(_, (layer, _))| layer.visible).map(|(i, (_, cel))| (i, cel.pixels.as_slice())))
     }
+}
 
-    fn remove(&mut self, index: usize) -> (Layer, Vec<Cel>) {
-        (self.layers.remove(index), self.frames.iter_mut().map(|frame| frame.cels.remove(index)).collect())
+impl LayerStack for Image {
+    type Contents = Vec<Cel>;
+
+    fn layers(&self) -> &[Layer] {
+        &self.layers
+    }
+
+    fn layer_mut(&mut self, index: usize) -> &mut Layer {
+        &mut self.layers[index]
+    }
+
+    fn blank_layer(&self, id: Option<LayerId>) -> (Layer, Vec<Cel>) {
+        let layer = Layer::new(id, &self.layers);
+        let cel = Cel { layer_id: layer.id, pixels: vec![0; self.pixel_count()] };
+        (layer, vec![cel; self.frames.len()])
+    }
+
+    fn layer_payload(&self, layer: &Layer) -> usize {
+        layer.name.len() + self.frames.len() * self.pixel_count() + (self.frames.len() - 1) * size_of::<Cel>()
     }
 
     fn insert(&mut self, index: usize, (layer, cels): (Layer, Vec<Cel>)) {
@@ -335,6 +341,21 @@ impl Image {
             frame.cels.insert(index, cel);
         }
     }
+
+    fn remove(&mut self, index: usize) -> (Layer, Vec<Cel>) {
+        (self.layers.remove(index), self.frames.iter_mut().map(|frame| frame.cels.remove(index)).collect())
+    }
+}
+
+pub(crate) trait LayerStack {
+    type Contents;
+
+    fn layers(&self) -> &[Layer];
+    fn layer_mut(&mut self, index: usize) -> &mut Layer;
+    fn blank_layer(&self, id: Option<LayerId>) -> (Layer, Self::Contents);
+    fn layer_payload(&self, layer: &Layer) -> usize;
+    fn insert(&mut self, index: usize, layer: (Layer, Self::Contents));
+    fn remove(&mut self, index: usize) -> (Layer, Self::Contents);
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -506,7 +527,7 @@ fn check_name_size(name: &str) -> Result<(), EditorError> {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum StructureChange {
-    Layer { index: usize, change: Box<LayerChange> },
+    Layer { index: usize, change: Box<LayerChange<Vec<Cel>>> },
     Frame { index: usize, change: FrameChange },
     Range { index: usize, change: RangeChange },
     Color(u8, [u8; 4]),
@@ -514,12 +535,12 @@ pub(crate) enum StructureChange {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum LayerChange {
+pub(crate) enum LayerChange<C> {
     Visibility,
     Lock,
     Rename(String),
     Move(usize),
-    Presence(Option<(Layer, Vec<Cel>)>),
+    Presence(Option<(Layer, C)>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -621,30 +642,34 @@ impl RangeChange {
     }
 }
 
-impl LayerChange {
-    fn swap(&mut self, image: &mut Image, index: &mut usize) -> Option<Added> {
+impl<C> LayerChange<C> {
+    pub(crate) const fn is_toggle(&self) -> bool {
+        matches!(self, Self::Visibility | Self::Lock)
+    }
+
+    pub(crate) fn swap(&mut self, stack: &mut impl LayerStack<Contents = C>, index: &mut usize) -> Option<Added> {
         match self {
             Self::Visibility => {
-                let layer = &mut image.layers[*index];
+                let layer = stack.layer_mut(*index);
                 layer.visible = !layer.visible;
             }
             Self::Lock => {
-                let layer = &mut image.layers[*index];
+                let layer = stack.layer_mut(*index);
                 layer.locked = !layer.locked;
             }
-            Self::Rename(name) => std::mem::swap(name, &mut image.layers[*index].name),
+            Self::Rename(name) => std::mem::swap(name, &mut stack.layer_mut(*index).name),
             Self::Move(to) => {
-                let pair = image.remove(*index);
-                image.insert(*to, pair);
+                let pair = stack.remove(*index);
+                stack.insert(*to, pair);
                 std::mem::swap(index, to);
             }
             Self::Presence(stored) => {
                 if let Some(pair) = stored.take() {
                     let id = pair.0.id;
-                    image.insert(*index, pair);
+                    stack.insert(*index, pair);
                     return Some(Added::LayerId(id));
                 }
-                *stored = Some(image.remove(*index));
+                *stored = Some(stack.remove(*index));
             }
         }
         None
@@ -840,7 +865,7 @@ mod tests {
         assert_eq!(preview(&editor), before);
         assert_eq!(editor.project().images[0].to_png(1).expect("committed"), png);
         assert_eq!(editor.project().images[0].pixels(CelPosition { frame: 1, layer: 0 }), Some(&[2][..]));
-        editor.commit();
+        editor.commit().expect("commit");
         assert_ne!(preview(&editor), before);
         assert_ne!(editor.project().images[0].to_png(1).expect("after commit"), png);
     }

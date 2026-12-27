@@ -2,7 +2,7 @@ use std::str::FromStr;
 
 use editor_core::{
     Block, CelPosition, Direction, Edit, Editor, EditorError, FrameProperty, Image, ImageId, LayerEdit, NewImage, Operation, PngPalette, Project, READ_TOOLS,
-    Reading, Rect, Refusal, Region, Rejection, Sheet, SheetLayout, Tool, Transform, parse_call,
+    Reading, Rect, Refusal, Region, Rejection, Sheet, SheetLayout, TargetId, Tool, Transform, parse_call,
 };
 use js_sys::Error;
 use wasm_bindgen::prelude::*;
@@ -357,7 +357,7 @@ impl WasmEditor {
     /// `[x, y, width, height]` around what changed in the image since the last call, or nothing. A change to another image is forgotten too.
     #[wasm_bindgen(js_name=takeDirty)]
     pub fn take_dirty(&mut self, image: &str) -> Result<Vec<u32>, Error> {
-        let shown = self.image(image)?.id();
+        let shown = TargetId::Image(self.image(image)?.id());
         let dirty = self.editor.take_dirty().filter(|&(changed, _)| changed == shown);
         Ok(dirty.map_or_else(Vec::new, |(_, r)| vec![r.x, r.y, r.width, r.height]))
     }
@@ -376,21 +376,22 @@ impl WasmEditor {
         self.editor.revision()
     }
 
-    pub fn commit(&mut self) {
-        self.editor.commit();
+    pub fn commit(&mut self) -> Result<(), Error> {
         self.floating = None;
+        self.editor.commit().map(|_| ()).map_err(error)
     }
 
     /// Ends the work on the image: applies what floats, drops an unfinished stroke, then forgets what was copied and every undo and redo.
     #[wasm_bindgen(js_name=leaveImage)]
-    pub fn leave_image(&mut self) {
+    pub fn leave_image(&mut self) -> Result<(), Error> {
         if self.floating.is_some() {
-            self.commit();
+            self.commit()?;
         } else {
             self.cancel();
         }
         self.clipboard = None;
         self.editor.clear_history();
+        Ok(())
     }
 
     pub fn rgba(&self, image: &str, frame: f64, x: f64, y: f64, width: f64, height: f64) -> Result<Vec<u8>, Error> {

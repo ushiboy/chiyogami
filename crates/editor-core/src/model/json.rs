@@ -7,7 +7,10 @@ use serde::{
 use serde_json::ser::{CompactFormatter, Formatter, Serializer};
 use uuid::Uuid;
 
-use super::{Cel, EditorError, Image, LIMITS, Layer, LayerId, Project, ProjectId, Tilemap, Tileset, tilemap::numbers_in_order};
+use super::{
+    Cel, EditorError, Image, LIMITS, Layer, LayerId, Project, ProjectId, Tilemap, Tileset,
+    tilemap::{Rows, numbers_in_order},
+};
 
 pub(super) const SCHEMA_VERSION: i128 = 5;
 
@@ -72,7 +75,7 @@ impl Project {
         for map in maps {
             map.check_contents_and_order_cells(images)?;
         }
-        project.check_json_size()?;
+        project.json_room()?;
         Ok(project)
     }
 
@@ -83,7 +86,7 @@ impl Project {
         Ok(json)
     }
 
-    pub(crate) fn check_json_size(&mut self) -> Result<(), EditorError> {
+    pub(crate) fn json_room(&mut self) -> Result<usize, EditorError> {
         let mut room = LIMITS.json_bytes;
         for image in &self.images {
             let blank: Vec<_> = image.layers.iter().map(|layer| Cel { layer_id: layer.id, pixels: Vec::new() }).collect();
@@ -103,7 +106,7 @@ impl Project {
         result
     }
 
-    fn write_json(&self, output: impl io::Write, remaining: usize) -> Result<(), EditorError> {
+    fn write_json(&self, output: impl io::Write, remaining: usize) -> Result<usize, EditorError> {
         let document = Document {
             schema_version: SCHEMA_VERSION,
             id: self.id,
@@ -112,7 +115,9 @@ impl Project {
             maps: Cow::Borrowed(&self.maps),
         };
         let lines = EntryLines { is_key: false, is_listed: false, arrays: Vec::new() };
-        document.serialize(&mut Serializer::with_formatter(JsonWriter { output, remaining }, lines)).map_err(|_| EditorError::ResourceLimit)
+        let mut serializer = Serializer::with_formatter(JsonWriter { output, remaining }, lines);
+        document.serialize(&mut serializer).map_err(|_| EditorError::ResourceLimit)?;
+        Ok(serializer.into_inner().remaining)
     }
 }
 
@@ -160,15 +165,12 @@ impl Tilemap {
         super::check_sides(self.tile_width, self.tile_height, LIMITS.side_px)?;
         check_names(&self.name, &self.layers)?;
         order_by_layer(&self.layers, &mut self.cells, |cells| cells.layer_id)?;
-        let is_same_size = |tiles: Tileset| (tiles.width, tiles.height) == (self.tile_width, self.tile_height);
-        let placeable = numbers_in_order(images.iter().filter(|image| image.tiles.is_some_and(is_same_size)))?;
-        for rows in self.cells.iter().map(|cells| &cells.rows) {
-            if rows.len() != self.height as usize || rows.iter().any(|row| row.len() != self.width as usize) {
+        let check = self.tile_checker(images)?;
+        for Rows { width, tiles } in self.cells.iter().map(|cells| &cells.rows) {
+            if *width != self.width || tiles.len() != (self.width * self.height) as usize {
                 return Err(EditorError::InvalidDimensions);
             }
-            if rows.iter().flatten().any(|&tile| tile != 0 && !placeable.iter().any(|numbers| numbers.contains(&tile))) {
-                return Err(EditorError::InvalidReference);
-            }
+            tiles.iter().copied().try_for_each(&check)?;
         }
         Ok(())
     }
@@ -386,7 +388,7 @@ pub(crate) mod colors {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{Cel, EditorError, Frame, FrameId, FrameRange, ImageId, LIMITS, LayerId, NewMap, Project, Tilemap};
+    use super::super::{Cel, EditorError, Frame, FrameId, FrameRange, ImageId, LIMITS, LayerId, LayerStack, NewMap, Project, Tilemap};
 
     #[test]
     fn req_027_decoding_keeps_one_extra_entry_to_detect_oversized_palettes_and_pixels() {
@@ -444,7 +446,7 @@ mod tests {
             for number in 0..layers {
                 let map = NewMap { name: names[number % names.len()], width: 7, height: 1 + number as u32, tile_size: (1, 1), id: None, layer: None };
                 let mut map = Tilemap::new(map).expect("a map");
-                for (tile, digits) in map.cells[0].rows.iter_mut().flatten().zip((0..=9).cycle()) {
+                for (tile, digits) in map.cells[0].rows.tiles.iter_mut().zip((0..=9).cycle()) {
                     *tile = 10_u32.pow(digits) - 1;
                 }
                 project.maps.push(map);
@@ -455,7 +457,7 @@ mod tests {
                 project.name = format!("{name}{}", "x".repeat(filler));
                 let before = project.clone();
                 assert_eq!(project.to_json().map(|json| json.len()), expected, "the written bytes");
-                assert_eq!(project.check_json_size(), expected.map(|_| ()), "the check without writing pixels");
+                assert_eq!(project.json_room(), expected.map(|bytes| LIMITS.json_bytes - bytes), "the room without writing pixels");
                 assert_eq!(project, before, "checking leaves the project as it was");
             }
         }

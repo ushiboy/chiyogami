@@ -11,7 +11,7 @@ mod summary;
 mod target;
 
 pub use codec::PngPalette;
-pub use command::{Block, ChangeSet, Command, Edit, Editor, FrameEdit, LayerEdit, RangeEdit, Rect, Region, Tool, Transform};
+pub use command::{Block, ChangeSet, Command, Edit, Editor, FrameEdit, LayerEdit, MapEdit, RangeEdit, Rect, Region, TargetId, Tool, Transform};
 pub use history::Direction;
 pub use model::{
     Added, CelPosition, EditorError, FrameId, FrameRange, Image, ImageId, Layer, LayerId, NewImage, NewMap, Project, Tilemap, TilemapId, Tileset,

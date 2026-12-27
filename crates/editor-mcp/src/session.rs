@@ -3,7 +3,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use editor_core::{Added, Direction, Editor, EditorError, EditorState, ImageId, Project, Read, Reading, Refusal, Rejection, SheetLayout};
+use editor_core::{Added, Direction, Editor, EditorError, EditorState, ImageId, Project, Read, Reading, Refusal, Rejection, SheetLayout, TargetId};
 use editor_files::{Existing, Failure, FileErrorKind, Place, parse_project, read_file, write, write_sheet};
 use serde::Serialize;
 
@@ -45,8 +45,8 @@ impl Session {
                     HistoryTool::Undo {} => Direction::Undo,
                     HistoryTool::Redo {} => Direction::Redo,
                 };
-                let (_, image_id, _) = editor.step(direction)?;
-                Ok(Answer::Stepped { state: editor.state(), image_id })
+                let (_, target, _) = editor.step(direction)?;
+                Ok(Answer::Stepped { state: editor.state(), target })
             }
             Change::Save(SaveTool::SaveProject { path, overwrite }) => opened.save(allowed(self.folder.as_ref())?, path, overwrite),
             Change::Save(SaveTool::ExportSheet { image, path, columns, overwrite }) => {
@@ -172,7 +172,8 @@ pub enum Answer {
     Stepped {
         #[serde(flatten)]
         state: EditorState,
-        image_id: ImageId,
+        #[serde(flatten)]
+        target: TargetId,
     },
     Saved {
         revision: String,
