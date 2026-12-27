@@ -1,6 +1,6 @@
 import { deploymentKey } from '../deploymentKey';
 
-const PROJECT = deploymentKey('chiyogami');
+const PROJECT = deploymentKey();
 export const EDITING = 'editing';
 export const REPLACING = 'replacing';
 const SHARED_PROJECT: Lock = { slot: EDITING, name: PROJECT, mode: 'shared' };
@@ -12,11 +12,11 @@ const SHARED_PROJECT: Lock = { slot: EDITING, name: PROJECT, mode: 'shared' };
 export class TabLocks {
   private readonly held = new Map<string, () => Promise<unknown>>();
   private readonly trying = new Map<string, Promise<boolean>>();
-  private released: Promise<unknown> = Promise.resolve();
+  private released: Promise<void> = Promise.resolve();
 
   /** Waits until no other tab edits the image or replaces the project. Answers false once `signal` is aborted. */
   async waitForImage(id: string, signal: AbortSignal, onWait: () => void) {
-    for (const lock of [SHARED_PROJECT, { slot: id, name: nameOf(id) }]) {
+    for (const lock of [SHARED_PROJECT, imageLock(id)]) {
       if (lock === SHARED_PROJECT && this.held.has(REPLACING)) {
         void this.request(lock, { signal });
         continue;
@@ -30,7 +30,7 @@ export class TabLocks {
   }
 
   tryImage(id: string) {
-    return this.try({ slot: id, name: nameOf(id) });
+    return this.try(imageLock(id));
   }
 
   /** Keeps other tabs from replacing the project. */
@@ -48,7 +48,7 @@ export class TabLocks {
   }
 
   isImageElsewhere(id: string) {
-    return this.isElsewhere(nameOf(id), [id]);
+    return this.isElsewhere(imageLock(id).name, [id]);
   }
 
   isProjectElsewhere() {
@@ -62,8 +62,10 @@ export class TabLocks {
 
   /** The browser takes a lock back only some time after it is let go, and until then refuses it to this tab as well. */
   private release(slot: string) {
-    this.released = Promise.all([this.released, this.held.get(slot)?.()]);
+    const giveBack = this.held.get(slot);
+    if (!giveBack) return;
     this.held.delete(slot);
+    this.released = Promise.all([this.released, giveBack()]).then(() => {});
   }
 
   private try(lock: Lock) {
@@ -112,6 +114,6 @@ interface Lock {
   mode?: LockMode;
 }
 
-function nameOf(image: string) {
-  return `${PROJECT} ${image}`;
+function imageLock(id: string): Lock {
+  return { slot: id, name: `${PROJECT} ${id}` };
 }

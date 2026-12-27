@@ -28,14 +28,18 @@ interface Saved {
   bytes?: unknown;
 }
 
-type Outcome<T> = { answer: T } | { refusal: unknown };
+type Edit = (editor: WasmEditor) => void;
 
-interface Step<T> {
+interface Outcome {
+  refusal?: unknown;
+}
+
+interface Step {
   hasRead: boolean;
   isLost: boolean;
   taken: Unsaved;
   merged?: WasmEditor;
-  outcome?: Outcome<T>;
+  outcome?: Outcome;
 }
 
 interface Events {
@@ -181,7 +185,7 @@ export class Autosave {
    * Changes the list of images in its latest saved state, and saves it. Resolves once that is done, also when only the save failed. Refuses while another tab
    * replaces the project, once it was replaced, and while another tab edits the image `deleted`.
    */
-  change<T>(edit: (editor: WasmEditor) => T, deleted?: string): Promise<T> {
+  change(edit: Edit, deleted?: string) {
     return this.inTurn(async () => {
       if (!(await this.locks.tryEditing())) throw new Error(PROJECT_IS_OPEN);
       if (deleted) {
@@ -189,10 +193,9 @@ export class Autosave {
         this.deleting.add(deleted);
       }
       if (this.isWritable()) return this.sync(edit);
-      const outcome = this.apply(edit);
-      if ('refusal' in outcome) throw outcome.refusal;
+      const { refusal } = this.apply(edit);
+      if (refusal) throw refusal;
       this.publishUnsaved();
-      return outcome.answer;
     });
   }
 
@@ -306,12 +309,10 @@ export class Autosave {
     }
   }
 
-  private async sync(): Promise<void>;
-  private async sync<T>(edit: ((editor: WasmEditor) => T) | undefined, isFirst?: boolean): Promise<T>;
-  private async sync<T>(edit?: (editor: WasmEditor) => T, isFirst = false) {
+  private async sync(edit?: Edit, isFirst = false) {
     this.clear();
     if (isAny(this.unsaved)) this.publish({ kind: 'saving' });
-    const step: Step<T> = { hasRead: false, isLost: false, taken: NOTHING };
+    const step: Step = { hasRead: false, isLost: false, taken: NOTHING };
     try {
       const saved = await transact('readwrite', (store) => this.write(store, step, edit, isFirst));
       if (saved !== undefined) {
@@ -326,13 +327,13 @@ export class Autosave {
     } finally {
       step.merged?.free();
     }
-    if (!step.outcome) return;
-    if ('answer' in step.outcome) return step.outcome.answer;
-    if (edit) throw step.outcome.refusal;
-    this.events.onNotice(messageOf(step.outcome.refusal));
+    const refusal = step.outcome?.refusal;
+    if (!refusal) return;
+    if (edit) throw refusal;
+    this.events.onNotice(messageOf(refusal));
   }
 
-  private async write<T>(store: IDBObjectStore, step: Step<T>, edit?: (editor: WasmEditor) => T, isFirst = false) {
+  private async write(store: IDBObjectStore, step: Step, edit?: Edit, isFirst = false) {
     const saved = await read(store, this.seen);
     const { serial, bytes } = saved;
     step.hasRead = true;
@@ -379,7 +380,7 @@ export class Autosave {
     }
   }
 
-  private take(step: Pick<Step<unknown>, 'taken'>, taken: Unsaved) {
+  private take(step: Step, taken: Unsaved) {
     step.taken = taken;
     this.unsaved = { ...NOTHING, list: this.unsaved.list && !taken.list };
     this.publish({ kind: 'saving' });
@@ -403,13 +404,13 @@ export class Autosave {
     return this.editor;
   }
 
-  private apply<T>(edit: (editor: WasmEditor) => T): Outcome<T> {
+  private apply(edit: Edit): Outcome {
     try {
       const editor = this.current();
       const { project, list, images, added } = this.unsaved;
       const saved = new Map(editor.images().map((image) => [image, editor.imageName(image)]));
       for (const image of added) saved.delete(image);
-      const answer = edit(editor);
+      edit(editor);
       if (editor.revision() !== this.revision) {
         const left = new Set(editor.images());
         this.unsaved = {
@@ -421,9 +422,9 @@ export class Autosave {
         this.revision = editor.revision();
         this.events.onProject(editor);
       }
-      return { answer };
-    } catch (error) {
-      return { refusal: error };
+      return {};
+    } catch (refusal) {
+      return { refusal };
     }
   }
 
@@ -478,7 +479,7 @@ class UnreadableError extends Error {
 
 function newChannel() {
   if (typeof BroadcastChannel === 'undefined') return;
-  return new BroadcastChannel(deploymentKey('chiyogami'));
+  return new BroadcastChannel(deploymentKey());
 }
 
 function isAny(unsaved: Unsaved) {
@@ -526,7 +527,7 @@ function answerOf<T>(request: IDBRequest<T>) {
 /** Runs `work` in one transaction, which it keeps open by awaiting nothing but requests to the store. Nothing is written when it fails. */
 function transact<T>(mode: IDBTransactionMode, work: (store: IDBObjectStore) => Promise<T>) {
   return new Promise<T>((resolve, reject) => {
-    const request = indexedDB.open(deploymentKey('chiyogami'));
+    const request = indexedDB.open(deploymentKey());
     request.addEventListener('upgradeneeded', () => request.result.createObjectStore('projects'));
     request.addEventListener('error', () => reject(request.error));
     request.addEventListener('success', () => {

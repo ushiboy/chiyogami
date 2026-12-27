@@ -96,7 +96,6 @@ impl WasmEditor {
     pub fn rename_image(&mut self, image: &str, name: &str) -> Result<(), Error> {
         self.editor.rename_image(self.image_index(image)?, name).map(|_| ()).map_err(error)
     }
-    /// Throws the reason [`WasmEditor::delete_image`] would refuse for.
     #[wasm_bindgen(js_name=checkImageDeletion)]
     pub fn check_image_deletion(&self, image: &str) -> Result<(), Error> {
         self.editor.check_image_deletion(self.image_index(image)?).map_err(error)

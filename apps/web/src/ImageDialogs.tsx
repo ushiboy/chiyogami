@@ -23,9 +23,10 @@ export function AddImage({ editor, images, save, onError, onAdd }: AddProps) {
   const [first] = images;
   async function add(form: FormData) {
     const fields = imageFields(form);
-    const [added] = await save.change((project) => {
+    let added = '';
+    await save.change((project) => {
       project.addImage(...fields);
-      return project.images().slice(-1);
+      [added] = project.images().slice(-1);
     });
     onAdd(added);
   }

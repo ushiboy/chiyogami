@@ -184,7 +184,7 @@ pub enum Operation {
         /// UUID for its frame, likewise; the answer gives it as frame_id
         frame_id: Option<FrameId>,
     },
-    /// Rename an image. This is not an undo step and clears the undo steps.
+    /// Rename an image. This is not an undo step and clears the undo steps; giving it the name it has changes nothing.
     RenameImage {
         /// ID of the image
         image: ImageId,

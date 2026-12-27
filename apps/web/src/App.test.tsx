@@ -11,8 +11,8 @@ import { beforeEach, afterEach, describe, expect, it, type MockInstance, onTestF
 
 import { App } from './App';
 import * as bridge from './bridge/connectBridge';
-import { Autosave } from './editor/autosave';
 import * as core from './editor/core';
+import { closeTabs, failWrites, openTab } from './editor/tabsForTests';
 import { HERO, TOWN, TOWN_PROJECT, TREE } from './editor/townForTests';
 import { exportStem } from './Files';
 
@@ -3723,6 +3723,7 @@ it.each([
   ['Town', ['a:b', 'Tree'], 'Town-a_b'],
   ['x'.repeat(70), ['Hero', 'Tree'], `${'x'.repeat(55)}-Hero`],
   ['x'.repeat(70), ['y'.repeat(70), 'Tree'], `${'x'.repeat(29)}-${'y'.repeat(30)}`],
+  ['x'.repeat(70), ['😀'.repeat(31), 'Tree'], `${'x'.repeat(29)}-${'😀'.repeat(30)}`],
 ])('REQ-032 names what is exported from the project "%s" with the images %j "%s"', async (project, images, stem) => {
   await core.loadCore();
   const editor = new core.WasmEditor(project, 1, 1, new Uint8Array(4));
@@ -3935,9 +3936,7 @@ describe('REQ-011 save notices', () => {
     'tells why a write failed on the %s page and retries',
     async (page) => {
       const { canvas } = await workspace();
-      const put = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(() => {
-        throw new DOMException('Full storage', 'QuotaExceededError');
-      });
+      const put = failWrites();
       dot(canvas, 0);
       pages[page]();
       fireEvent(window, new Event('pagehide'));
@@ -3986,41 +3985,22 @@ function released() {
   return vi.waitFor(async () => expect((await locks.query()).held).toEqual([]));
 }
 
+async function townInTwoTabs() {
+  await openTown();
+  await saved();
+  return openTab();
+}
+
 describe('REQ-011 another tab', () => {
-  const tabs: (() => void)[] = [];
   beforeEach(() => {
     Object.defineProperty(navigator, 'locks', { value: locks, configurable: true });
   });
   afterEach(async () => {
     cleanup();
-    for (const close of tabs.splice(0)) close();
+    closeTabs();
     await released();
     Reflect.deleteProperty(navigator, 'locks');
   });
-
-  async function townInTwoTabs() {
-    await openTown();
-    await saved();
-    let editor: core.WasmEditor | undefined;
-    const editors = new Set<core.WasmEditor>();
-    const show = (next: core.WasmEditor) => editors.add((editor = next));
-    const save = new Autosave({ onState: () => {}, onProject: show, onNotice: () => {} });
-    const restored = await save.restore();
-    if (!restored) throw new Error('Nothing was saved');
-    show(restored);
-    save.attach(restored);
-    tabs.push(() => {
-      save.dispose();
-      for (const each of editors) each.free();
-    });
-    const open = (image: string) => save.open(image, () => {});
-    const draw = (image: string) => {
-      editor?.begin(image, 0, 0, 'pencil', [1, 0], 1);
-      editor?.commit();
-      if (editor) save.changed(editor.revision(), image);
-    };
-    return { save, open, draw };
-  }
 
   it('waits for the image that the other edits, and opens it with what was drawn there', async () => {
     const other = await townInTwoTabs();
@@ -4030,7 +4010,7 @@ describe('REQ-011 another tab', () => {
       selector: '[role="status"]',
     });
     expect(screen.queryByLabelText('Canvas')).toBeNull();
-    other.draw(HERO);
+    other.draw(HERO, 1);
     other.save.leave();
     const canvas = await shownCanvas(2);
     fireEvent.click(button('Color 0'));
@@ -4111,14 +4091,12 @@ describe('REQ-011 another tab', () => {
     const { open, draw, save } = await townInTwoTabs();
     fireEvent.click(card('Hero').getByRole('link'));
     click(await shownCanvas(2), 1, 0);
-    const put = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(() => {
-      throw new DOMException('Full storage', 'QuotaExceededError');
-    });
+    const put = failWrites();
     manage();
     await vi.waitFor(() => expect(saveProblem()).toMatch(/^Save failed/));
     put.mockRestore();
     await open(TREE);
-    draw(TREE);
+    draw(TREE, 1);
     save.leave();
     await vi.waitFor(async () => expect((await locks.query()).held).toHaveLength(2));
     fireEvent.click(card('Tree').getByRole('link'));
@@ -4150,9 +4128,7 @@ describe('REQ-011 another tab', () => {
 
   it('asks to make a change to the list again when the other saved before it', async () => {
     const { save } = await townInTwoTabs();
-    const put = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(() => {
-      throw new DOMException('Full storage', 'QuotaExceededError');
-    });
+    const put = failWrites();
     fireEvent.click(card('Tree').getByRole('button', { name: 'Rename…' }));
     fillField('Name', 'Oak');
     await confirm('Rename');

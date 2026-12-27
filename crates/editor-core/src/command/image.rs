@@ -41,7 +41,6 @@ impl Editor {
         Ok(self.commit_images())
     }
 
-    /// Whether [`Editor::delete_image`] would delete the image, and the reason when it would not.
     pub fn check_image_deletion(&self, image_index: usize) -> Result<(), Rejection> {
         self.require_idle()?;
         let images = self.project.images();

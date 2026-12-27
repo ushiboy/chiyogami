@@ -186,6 +186,7 @@ async fn req_028_deleting_an_image_needs_a_saved_project_or_the_word_of_the_user
     let opened = success(&client, "open_project", &json!({"path": TOWN, "discard_changes": true})).await;
     assert_eq!(opened["images"], saved["images"], "the file still has the image");
     fill(&client, &tree["layer_id"]).await;
+    refused(&client, "delete_image", delete, "UnsavedChanges", &["save_project"]).await;
     edit(&client, "delete_image", json!({"image": tree["image_id"], "discard_changes": true})).await;
     assert_eq!(listed(&project(&client).await).len(), 1, "deleted on request");
     refused(&client, "delete_image", json!({"image": star["id"], "discard_changes": true}), "LastImage", &["add another image first"]).await;
@@ -240,5 +241,6 @@ async fn req_012_the_descriptions_tell_which_edits_undo_can_take_back() {
     for tool in ["add_image", "rename_image", "delete_image"] {
         describes(tool, &["clears the undo steps"]);
     }
+    describes("rename_image", &["the name it has changes nothing"]);
     describes("delete_image", &["cannot be undone", "saved file"]);
 }
