@@ -254,7 +254,7 @@ canvas {
   flex-direction: row;
   flex: auto;
 }
-.frames > strong + fieldset + .count {
+.count {
   margin-left: auto;
 }
 .playback {

@@ -1,5 +1,5 @@
 import { useCallback, useRef, useLayoutEffect, useState } from 'react';
-import { Link, matchPath, useLocation, useMatch, useNavigate } from 'react-router';
+import { Link, useLocation, useMatch, useNavigate } from 'react-router';
 
 import { BridgeConnection } from './bridge/BridgeConnection';
 import { Autosave, type SaveProblem } from './editor/autosave';
@@ -88,12 +88,12 @@ export function App() {
   }, [install]);
   const navigate = useNavigate();
   const location = useLocation();
-  const isImagesAddress = useMatch('/') !== null;
-  const isMisplaced = session && !editing && !isImagesAddress;
   useLayoutEffect(() => {
+    if (!session) return;
+    const isMisplaced = !editing && location.pathname !== '/';
     if (isMisplaced) void navigate('/', { replace: true });
-    return () => setProblem(isMisplaced && matchPath(IMAGE_ROUTE, location.pathname) ? MISSING_IMAGE : '');
-  }, [isMisplaced, location, navigate]);
+    return () => setProblem(isMisplaced && imageAddress ? MISSING_IMAGE : '');
+  }, [editing, imageAddress, location, navigate, session]);
   const name = session && projectName(session.editor);
   useLayoutEffect(() => {
     if (name) document.title = `${name} – chiyogami`;

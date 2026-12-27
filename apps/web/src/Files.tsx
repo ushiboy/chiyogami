@@ -184,7 +184,7 @@ export function Files({ actions, editor, onError, replace }: Props) {
               Replacing the current project can’t be undone. Save project downloads the current project without
               replacing it.
             </p>
-            <SaveProject editor={editor} onError={onError} />
+            <SaveProject editor={editor} onError={setIssue} />
             <button onClick={() => close(mode)}>Replace</button>
           </>
         )}

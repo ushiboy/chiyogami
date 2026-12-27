@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { crc32, deflateSync } from 'node:zlib';
 
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { IDBFactory, IDBObjectStore } from 'fake-indexeddb';
 import { unzipSync } from 'fflate';
 import { StrictMode } from 'react';
@@ -3028,6 +3028,7 @@ describe('REQ-033 pages', () => {
 
   it.each([
     ['/images/00000000-0000-4000-8000-000000000000', 'This project has no image at that address.'],
+    ['/%69mages/00000000-0000-4000-8000-000000000000', 'This project has no image at that address.'],
     ['/index.html', undefined],
     ['/maps', undefined],
   ])('shows the images instead of %s', async (address, notice) => {
@@ -3130,6 +3131,44 @@ describe('REQ-033 pages', () => {
     fireEvent.click(button(name));
     expect([screen.queryByRole('alert'), names]).toEqual([null, [file]]);
   });
+
+  it.each([
+    ['the link', () => fireEvent.click(screen.getByRole('link', { name: 'chiyogami' })), ''],
+    ['the browser back', () => act(() => history.back()), '?earlier'],
+  ])('keeps telling why the app did not start after %s', async (_way, go, there) => {
+    history.replaceState(null, '', '/?earlier');
+    history.pushState(null, '', '/?failed');
+    vi.spyOn(core, 'loadCore').mockRejectedValueOnce(new Error('Wasm is blocked'));
+    render(<Page />);
+    await screen.findByText('Wasm is blocked');
+    go();
+    await vi.waitFor(() => expect(location.search).toBe(there));
+    await act(async () => {});
+    expect([screen.queryByRole('alert')?.textContent, screen.queryByRole('status')]).toEqual(['Wasm is blocked', null]);
+  });
+
+  it.each(['Save project', 'Replace', 'Cancel', 'Escape'])(
+    'tells in the confirmation why saving failed there, until %s',
+    async (next) => {
+      const { names } = downloads();
+      dialogs();
+      await workspace();
+      manage();
+      fireEvent.click(button('New project'));
+      fireEvent.click(button('Create'));
+      const dialog = within(screen.getByRole('dialog'));
+      vi.spyOn(core.WasmEditor.prototype, 'json').mockImplementationOnce(() => {
+        throw new Error('Out of memory');
+      });
+      fireEvent.click(dialog.getByRole('button', { name: 'Save project' }));
+      expect(screen.getAllByRole('alert')).toEqual([dialog.getByRole('alert')]);
+      expect([dialog.getByRole('alert').textContent, names]).toEqual(['Out of memory', []]);
+      if (next === 'Escape') fireEvent(screen.getByRole('dialog'), new Event('cancel', { cancelable: true }));
+      else fireEvent.click(dialog.getByRole('button', { name: next }));
+      expect(screen.queryByText('Out of memory')).toBeNull();
+      expect(names).toEqual(next === 'Save project' ? ['Untitled.chiyogami.json'] : []);
+    },
+  );
 
   it('drops the message of one page when the other opens', async () => {
     await workspace();
