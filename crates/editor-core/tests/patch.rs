@@ -34,11 +34,11 @@ fn req_015_each_operation_of_a_patch_sees_the_results_of_those_before_it() {
         ]))
         .expect("a valid patch");
     assert_eq!(
-        [0, 1].map(|position| patched.image().pixels(CelPosition { frame: 0, layer: position })),
+        [0, 1].map(|position| patched.images()[0].pixels(CelPosition { frame: 0, layer: position })),
         [Some(&[2, 2, 0][..]), Some(&[0, 0, 0][..])],
         "the new layer is painted and moved down"
     );
-    assert_eq!(patched.image().colors(), [[0; 4], [255; 4], [0x11, 0x22, 0x33, 0x44]], "the new color");
+    assert_eq!(patched.images()[0].colors(), [[0; 4], [255; 4], [0x11, 0x22, 0x33, 0x44]], "the new color");
 }
 
 #[test]
@@ -108,7 +108,7 @@ fn req_017_a_patch_draws_on_the_frame_it_added() {
             r#"{"op":"draw_line","frame":"frame-2","layer":"layer-1","from":[1,0],"to":[1,0],"color":1}"#,
         ]))
         .expect("a valid patch");
-    assert_eq!([0, 1].map(|frame| patched.image().pixels(CelPosition { frame, layer: 0 })), [Some(&[1, 0][..]), Some(&[1, 1][..])]);
+    assert_eq!([0, 1].map(|frame| patched.images()[0].pixels(CelPosition { frame, layer: 0 })), [Some(&[1, 0][..]), Some(&[1, 1][..])]);
 }
 
 #[test]

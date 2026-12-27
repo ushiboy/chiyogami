@@ -46,10 +46,6 @@ impl Project {
         &self.name
     }
 
-    pub fn image(&self) -> &Image {
-        &self.images[0]
-    }
-
     pub fn images(&self) -> &[Image] {
         &self.images
     }
@@ -653,7 +649,7 @@ mod tests {
             assert_eq!(Project::new("Star", width, height, &COLORS), Err(EditorError::ResourceLimit), "{width} by {height} exceeds the image limit");
         }
         let largest = Project::new("Star", 1024, 1024, &COLORS).expect("the maximum dimensions are inclusive");
-        assert_eq!(largest.image().pixels(CelPosition::FIRST).expect("first layer").len(), 1024 * 1024, "the entire image fits at the limit");
+        assert_eq!(largest.images[0].pixels(CelPosition::FIRST).expect("first layer").len(), 1024 * 1024, "the entire image fits at the limit");
     }
 
     #[test]
@@ -670,7 +666,7 @@ mod tests {
         }
         for count in [1, 256] {
             let project = Project::new("Star", 1, 1, &vec![[0; 4]; count]).expect("a valid palette length");
-            assert_eq!(project.image().colors().len(), count, "both palette limits are inclusive");
+            assert_eq!(project.images[0].colors().len(), count, "both palette limits are inclusive");
         }
     }
 
@@ -688,9 +684,9 @@ mod tests {
         let image = &project.images[0];
 
         assert_eq!(project.name, "Star", "the project keeps its name");
-        assert_eq!((project.image().width(), project.image().height()), (3, 2), "the requested dimensions");
-        assert_eq!(project.image().colors(), COLORS, "all supplied RGBA values are preserved");
-        assert_eq!(project.image().pixels(CelPosition::FIRST).expect("first layer"), [0; 6], "the entire image is transparent");
+        assert_eq!((project.images[0].width(), project.images[0].height()), (3, 2), "the requested dimensions");
+        assert_eq!(project.images[0].colors(), COLORS, "all supplied RGBA values are preserved");
+        assert_eq!(project.images[0].pixels(CelPosition::FIRST).expect("first layer"), [0; 6], "the entire image is transparent");
         assert_eq!(image.frames[0].cels[0].layer_id, image.layers[0].id, "the cel belongs to the image layer");
     }
 
@@ -731,7 +727,7 @@ mod tests {
             check(&editor, expected);
             assert_eq!(editor.step(Direction::Undo).expect("undo").2, None, "no single frame changed");
             check(&editor, [&[1, 2], &[2, 1]]);
-            editor.redo().expect("redo");
+            editor.step(Direction::Redo).expect("redo");
             check(&editor, expected);
         }
     }
@@ -751,7 +747,7 @@ mod tests {
         let editor = Editor::new(two_frames(1, 1));
         let project = editor.project();
         let read = |frame: Option<FrameId>| {
-            let mut request = serde_json::json!({"op":"get_pixels","layer":project.image().layers()[0].id,"x":0,"y":0,"width":1,"height":1});
+            let mut request = serde_json::json!({"op":"get_pixels","layer":project.images[0].layers()[0].id,"x":0,"y":0,"width":1,"height":1});
             if let Some(id) = frame {
                 request["frame"] = serde_json::json!(id);
             }
@@ -770,17 +766,17 @@ mod tests {
     #[test]
     fn req_017_edits_and_history_target_only_the_requested_cel() {
         let mut editor = Editor::new(two_frames(2, 1));
-        let layer = editor.project().image().layers()[0].id;
+        let layer = editor.project().images[0].layers()[0].id;
         let [first, second] = [0, 1].map(|i| editor.project().images[0].frames[i].id);
         let set = |editor: &mut Editor, frame, row| {
             let request = serde_json::json!({"op":"set_pixels","frame":frame,"layer":layer,"x":0,"y":0,"rows":[row]});
             serde_json::from_value::<crate::Operation>(request).expect("set_pixels").apply(editor)
         };
-        let pixels = |editor: &Editor| [0, 1].map(|frame| editor.project().image().pixels(CelPosition { frame, layer: 0 }).expect("cel").to_vec());
+        let pixels = |editor: &Editor| [0, 1].map(|frame| editor.project().images[0].pixels(CelPosition { frame, layer: 0 }).expect("cel").to_vec());
         set(&mut editor, Some(second), "00..").expect("paint second");
         assert_eq!(pixels(&editor), [[1, 1, 1, 1], [0, 2, 2, 2]]);
         set(&mut editor, Some(first), "..02").expect("paint first");
-        editor.undo().expect("undo first");
+        editor.step(Direction::Undo).expect("undo first");
         let before = editor.project().clone();
         let state = editor.change_set();
         for (frame, error) in [(None, EditorError::InvalidInput), (Some(FrameId(Uuid::nil())), EditorError::InvalidReference)] {
@@ -792,7 +788,7 @@ mod tests {
         assert_eq!(pixels(&editor), [[1, 1, 1, 1], [2, 2, 2, 2]]);
         assert_eq!(editor.step(Direction::Redo).expect("redo second").2, Some(1));
         assert_eq!(pixels(&editor), [[1, 1, 1, 1], [0, 2, 2, 2]]);
-        editor.redo().expect("redo first");
+        editor.step(Direction::Redo).expect("redo first");
         assert_eq!(pixels(&editor), [[1, 2, 1, 1], [0, 2, 2, 2]]);
     }
 
@@ -801,7 +797,7 @@ mod tests {
         let mut project = two_frames(2, 1);
         project.images[0].frames[1].cels[0].pixels[1] = 0;
         let request = serde_json::json!({
-            "op":"copy_region","frame":project.images[0].frames[1].id,"layer":project.image().layers()[0].id,
+            "op":"copy_region","frame":project.images[0].frames[1].id,"layer":project.images[0].layers()[0].id,
             "x":0,"y":0,"width":1,"height":1,"to":[1,0],"erase_source":true
         });
         let mut editor = Editor::new(project);
@@ -820,17 +816,17 @@ mod tests {
             png
         };
         let before = preview(&editor);
-        let png = editor.project().image().to_png(1).expect("second frame");
-        assert_ne!(png, editor.project().image().to_png(0).expect("first frame"));
+        let png = editor.project().images[0].to_png(1).expect("second frame");
+        assert_ne!(png, editor.project().images[0].to_png(0).expect("first frame"));
         editor.begin(0, CelPosition { frame: 1, layer: 0 }, crate::Tool::Pencil, (0, 0), 0).expect("preview");
-        assert_eq!(editor.rgba(0, 0, editor.project().image().rect()), Ok(COLORS[1].to_vec()));
-        assert_eq!(editor.rgba(0, 1, editor.project().image().rect()), Ok(COLORS[0].to_vec()));
-        assert_eq!(editor.project().image().pick(1, (0, 0)), Ok(2));
+        assert_eq!(editor.rgba(0, 0, editor.project().images[0].rect()), Ok(COLORS[1].to_vec()));
+        assert_eq!(editor.rgba(0, 1, editor.project().images[0].rect()), Ok(COLORS[0].to_vec()));
+        assert_eq!(editor.project().images[0].pick(1, (0, 0)), Ok(2));
         assert_eq!(preview(&editor), before);
-        assert_eq!(editor.project().image().to_png(1).expect("committed"), png);
-        assert_eq!(editor.project().image().pixels(CelPosition { frame: 1, layer: 0 }), Some(&[2][..]));
+        assert_eq!(editor.project().images[0].to_png(1).expect("committed"), png);
+        assert_eq!(editor.project().images[0].pixels(CelPosition { frame: 1, layer: 0 }), Some(&[2][..]));
         editor.commit();
         assert_ne!(preview(&editor), before);
-        assert_ne!(editor.project().image().to_png(1).expect("after commit"), png);
+        assert_ne!(editor.project().images[0].to_png(1).expect("after commit"), png);
     }
 }

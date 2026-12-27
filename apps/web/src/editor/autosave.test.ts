@@ -28,7 +28,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 function edit() {
-  editor.layer(0, 'lock');
+  editor.layer(editor.images()[0], 0, 'lock');
   save.changed(editor.revision());
 }
 async function savedJson() {

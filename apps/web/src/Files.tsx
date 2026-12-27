@@ -245,16 +245,17 @@ function FileButton({ format, onStart, onFile }: FileButtonProps) {
 }
 
 function PngPreview({ editor, change, removed, onError }: Preview & Pick<Props, 'onError'>) {
-  const width = editor.width(),
-    height = editor.height(),
-    colors = editor.colors().length / 4;
+  const [image] = editor.images(),
+    width = editor.width(image),
+    height = editor.height(image),
+    colors = editor.colors(image).length / 4;
   return (
     <>
       <PictureCanvas
         label="PNG preview"
         width={width}
         height={height}
-        pixels={() => editor.frameRgba(0)}
+        pixels={() => editor.frameRgba(image, 0)}
         onError={onError}
       />
       <p>

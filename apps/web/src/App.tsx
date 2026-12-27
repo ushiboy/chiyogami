@@ -1,4 +1,4 @@
-import { useCallback, useRef, useLayoutEffect, useState } from 'react';
+import { useCallback, useMemo, useRef, useLayoutEffect, useState } from 'react';
 import { Link, useLocation, useMatch, useNavigate } from 'react-router';
 
 import { BridgeConnection } from './bridge/BridgeConnection';
@@ -29,11 +29,15 @@ export function App() {
   }, []);
   const [problem, setProblem] = useState('');
   const imageAddress = useMatch(IMAGE_ROUTE);
-  const editing = session && imageAddress?.params.id === session.editor.imageId() ? session : undefined;
+  const image = session?.editor.images().find((id) => id === imageAddress?.params.id);
+  const editing = useMemo(() => (session && image ? { ...session, image } : undefined), [session, image]);
+  const [timesLeft, setTimesLeft] = useState(0);
   useLayoutEffect(
     () => () => {
-      editing?.editor.leaveImage();
-      editing?.save.changed(editing.editor.revision());
+      if (!editing) return;
+      editing.editor.leaveImage();
+      editing.save.changed(editing.editor.revision());
+      setTimesLeft((times) => times + 1);
     },
     [editing],
   );
@@ -101,7 +105,7 @@ export function App() {
   function replace(next: WasmEditor, opensImage: boolean) {
     if (!session) return;
     install(next, session.save, 'replace');
-    if (opensImage) void navigate(imagePath(next));
+    if (opensImage) void navigate(imagePath(next.images()[0]));
   }
   return (
     <main>
@@ -117,7 +121,7 @@ export function App() {
               </Link>
               <strong title={name}>{name}</strong>
               <small>
-                {editing.editor.width()} × {editing.editor.height()} px
+                {editing.editor.width(editing.image)} × {editing.editor.height(editing.image)} px
               </small>
             </>
           ) : (
@@ -162,7 +166,13 @@ export function App() {
       )}
       {!session && !problem && <p role="status">Loading…</p>}
       {editing && (
-        <Workspace onRevision={editing.save.changed} key={editing.id} editor={editing.editor} onError={setProblem} />
+        <Workspace
+          onRevision={editing.save.changed}
+          key={`${editing.image} ${timesLeft}`}
+          editor={editing.editor}
+          image={editing.image}
+          onError={setProblem}
+        />
       )}
       {session && !editing && (
         <ImagesPage sessionId={session.id} editor={session.editor} replace={replace} onError={setProblem} />

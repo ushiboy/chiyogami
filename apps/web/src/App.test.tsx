@@ -11,6 +11,7 @@ import { beforeEach, afterEach, describe, expect, it, onTestFinished, vi } from 
 import { App } from './App';
 import * as bridge from './bridge/connectBridge';
 import * as core from './editor/core';
+import { HERO, TOWN, TOWN_PROJECT, TREE } from './editor/townForTests';
 
 const PROJECT_WITH_NUMBERED_IDS = JSON.stringify({
   schema_version: 4,
@@ -421,7 +422,7 @@ it('REQ-013 reads the project opened last through the tools registered once, and
     replies.push(call('get_project'));
   };
   const source = new core.WasmEditor('From JSON', 3, 1, new Uint8Array(4));
-  const [json, png] = [new Uint8Array(source.json()), new Uint8Array(source.png(0))];
+  const [json, png] = [new Uint8Array(source.json()), new Uint8Array(source.png(source.images()[0], 0))];
   source.free();
 
   fireEvent.click(button('New project'));
@@ -1729,9 +1730,10 @@ it('REQ-024 and REQ-027 preserve edits on refused or cancelled PNGs and autosave
   choose(new File([], 'bad.png'));
   expect((await screen.findByRole('alert')).textContent).toMatch(/corrupt/);
   const source = new core.WasmEditor('', 2, 1, new Uint8Array([0, 0, 0, 0, 10, 20, 30, 255]));
-  source.begin(0, 0, 'pencil', 1, 0, 1);
+  const [picture] = source.images();
+  source.begin(picture, 0, 0, 'pencil', [1, 0], 1);
   source.commit();
-  const bytes = source.png(0);
+  const bytes = source.png(picture, 0);
   source.free();
   const file = new File([new Uint8Array(bytes)], '花.PNG');
   choose(file);
@@ -1838,11 +1840,7 @@ function frameThumbnail(number: number) {
   return found;
 }
 
-async function openFrames(count: number, ranges: { name: string; first: number; last: number }[] = []) {
-  const thumbnails = thumbnailObservers();
-  dialogs();
-  await workspace();
-  manage();
+function recordPictures() {
   const pictures = new Map<HTMLCanvasElement, Uint8Array>();
   function pictureOf(target: HTMLCanvasElement) {
     const drawn = pictures.get(target);
@@ -1858,6 +1856,16 @@ async function openFrames(count: number, ranges: { name: string; first: number; 
       },
     });
   });
+  return (target: HTMLCanvasElement) =>
+    target.width ? [...pictureOf(target)].flatMap((alpha, index) => (alpha ? [index] : [])) : 'blank';
+}
+
+async function openFrames(count: number, ranges: { name: string; first: number; last: number }[] = []) {
+  const thumbnails = thumbnailObservers();
+  dialogs();
+  await workspace();
+  manage();
+  const painted = recordPictures();
   const source = new core.WasmEditor('Walk', 32, 32, new Uint8Array([0, 0, 0, 0, 24, 24, 24, 255]));
   const project = JSON.parse(new TextDecoder().decode(source.json()));
   source.free();
@@ -1868,9 +1876,6 @@ async function openFrames(count: number, ranges: { name: string; first: number; 
   await openProject(JSON.stringify(project));
   const canvas = await openImage();
   acceptPointers(canvas);
-  function painted(target: HTMLCanvasElement) {
-    return target.width ? [...pictureOf(target)].flatMap((alpha, index) => (alpha ? [index] : [])) : 'blank';
-  }
   return { ...thumbnails, canvas, ids, thumbnail: frameThumbnail, painted };
 }
 
@@ -1942,7 +1947,7 @@ it('REQ-017 draws on the selected frame only, and shows and exports each frame o
     fireEvent.click(button('Export PNG'));
     const png = new Uint8Array((await create.mock.lastCall?.[0].arrayBuffer()) ?? []);
     const image = core.WasmEditor.importPng('', png).intoEditor();
-    const alphas = [...image.rgba(0, 0, 0, 32, 1)].filter((_, index) => index % 4 === 3);
+    const alphas = [...image.rgba(image.images()[0], 0, 0, 0, 32, 1)].filter((_, index) => index % 4 === 3);
     image.free();
     return alphas.flatMap((alpha, column) => (alpha ? [column] : []));
   };
@@ -2802,9 +2807,10 @@ async function unzipped(blob: Blob | undefined) {
   expect(Buffer.from(zip).includes(Buffer.from(png))).toBe(true);
   const coordinates = JSON.parse(new TextDecoder().decode(json));
   const picture = core.WasmEditor.importPng('', png).intoEditor();
-  const size = [picture.width(), picture.height()];
+  const [only] = picture.images();
+  const size = [picture.width(only), picture.height(only)];
   const cells = coordinates.frames.map(({ frame }: { frame: Record<'x' | 'y' | 'w' | 'h', number> }) =>
-    [...picture.rgba(0, frame.x, frame.y, frame.w, frame.h)].flatMap((value, index) =>
+    [...picture.rgba(only, 0, frame.x, frame.y, frame.w, frame.h)].flatMap((value, index) =>
       index % 4 === 3 && value ? [(index - 3) / 4] : [],
     ),
   );
@@ -3121,7 +3127,7 @@ describe('REQ-033 pages', () => {
     expect(thumbnail()).toEqual([32, [5]]);
     expect(cards()[0][0]).toBe('Walk32 × 32 px · 2 frames');
     const sameSize = new core.WasmEditor('Blank', 32, 32, new Uint8Array([0, 0, 0, 0, 24, 24, 24, 255]));
-    sameSize.begin(0, 0, 'pencil', 7, 0, 1);
+    sameSize.begin(sameSize.images()[0], 0, 0, 'pencil', [7, 0], 1);
     sameSize.commit();
     await openProject(new TextDecoder().decode(sameSize.json()));
     sameSize.free();
@@ -3309,6 +3315,196 @@ describe('REQ-033 leaving the image', () => {
     expect([waiting.size, call('get_project').answer.revision]).toEqual([0, revision]);
     await openImage();
     expect([played(), selectedFrame()]).toEqual([undefined, '1']);
+  });
+});
+
+async function openTree() {
+  thumbnailObservers();
+  dialogs();
+  await workspace();
+  manage();
+  const painted = recordPictures();
+  await openProject(TOWN_PROJECT);
+  visit(TREE);
+  return { painted, canvas: treeCanvas() };
+}
+
+function visit(image: string) {
+  history.pushState(null, '', `/images/${image}`);
+  fireEvent.popState(window);
+}
+
+function treeCanvas() {
+  const canvas = screen.getByLabelText<HTMLCanvasElement>('Canvas');
+  acceptPointers(canvas);
+  return canvas;
+}
+
+function at(x: number, y: number) {
+  return { pointerId: 1, button: 0, clientX: 10 + ((x + 0.5) * 320) / 3, clientY: 20 + ((y + 0.5) * 320) / 2 };
+}
+
+function click(canvas: HTMLElement, x: number, y: number) {
+  fireEvent.pointerDown(canvas, at(x, y));
+  fireEvent.pointerUp(canvas, at(x, y));
+}
+
+async function savedImages(create: ReturnType<typeof downloads>['create']) {
+  fireEvent.click(button('Save project'));
+  return JSON.parse((await create.mock.lastCall?.[0].text()) ?? '').images;
+}
+
+describe('REQ-032 editing the second image', () => {
+  it('edits, shows and exports only that image, while the page tools read both', async () => {
+    const { create } = downloads();
+    const { call } = agent();
+    const { canvas, painted } = await openTree();
+    expect([canvas.width, canvas.height, painted(canvas)]).toEqual([3, 2, [1]]);
+    expect(screen.getByRole('banner').textContent).toContain('3 × 2 px');
+    const hero = () => [call('get_project').answer.images?.[0], call('preview_image', { image: HERO, scale: 1 }).image];
+    const tree = () => call('get_project').answer.images?.[1];
+    const before = [hero(), tree()];
+    const edit = (change: () => void) => {
+      const [unedited, revision] = [tree(), call('get_project').answer.revision];
+      change();
+      expect(hero()).toEqual(before[0]);
+      expect(call('get_project').answer.revision).not.toBe(revision);
+      return expect(tree()).not.toEqual(unedited);
+    };
+
+    click(canvas, 2, 1);
+    expect(painted(canvas)).toEqual([1, 5]);
+    expect(painted(frameThumbnail(1))).toEqual([1, 5]);
+    const [trunk, leaves] = TOWN[1].layers.map(({ id }) => id);
+    const pixels = (layer: string) =>
+      call('get_pixels', { frame: TOWN[1].frames[0].id, layer, x: 0, y: 0, width: 3, height: 2 });
+    expect(pixels(trunk).answer.rows).toEqual(['000200', '000001']);
+    fireEvent.click(button('Color picker'));
+    click(canvas, 1, 0);
+    expect(button('Color 2').getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(button('Pencil'));
+
+    for (const name of [
+      'Add color',
+      'Hide — Trunk',
+      'Add layer',
+      'Move down',
+      'Duplicate',
+      'Move right',
+      'Delete frame',
+    ])
+      edit(() => fireEvent.click(name.startsWith('Hide') ? button('Visible — Trunk') : button(name)));
+    edit(() => {
+      fillField('Layer name', 'Fog');
+      fireEvent.click(button('Rename'));
+    });
+    edit(() => {
+      durationInput().valueAsNumber = 90;
+      fireEvent.click(button('Apply'));
+    });
+    fireEvent.change(rangeSelect(), { target: { value: 'same' } });
+    fireEvent.click(button('Edit range…'));
+    edit(() => fireEvent.click(button('Delete range')));
+
+    while (!button('Undo').matches(':disabled')) fireEvent.click(button('Undo'));
+    expect([hero(), tree()]).toEqual(before);
+    expect(painted(canvas)).toEqual([1]);
+    expect(pixels(leaves).answer.rows).toEqual(['000000', '000000']);
+
+    fireEvent.click(button('Frame 2'));
+    expect(painted(canvas)).toEqual([5]);
+    fireEvent.click(button('Export PNG'));
+    const png = new Uint8Array((await create.mock.lastCall?.[0].arrayBuffer()) ?? []);
+    const picture = core.WasmEditor.importPng('', png).intoEditor();
+    const [only] = picture.images();
+    expect([picture.width(only), picture.height(only), picture.rgba(only, 0, 2, 1, 1, 1).toHex()]).toEqual([
+      3,
+      2,
+      '778899ff',
+    ]);
+    picture.free();
+    fireEvent.click(button('Export sheet…'));
+    expect(screen.getByRole('dialog').textContent).toContain('2 frames · 3 × 2 px each');
+    fireEvent.click(button('Export ZIP'));
+    await vi.waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(await unzipped(create.mock.lastCall?.[0])).toMatchObject({ size: [6, 2], cells: [[1], [5]] });
+    manage();
+    expect(await savedImages(create)).toEqual(TOWN);
+  });
+
+  it('plays the frames of that image for their own times', async () => {
+    await openTree();
+    const { pass } = animationFrames();
+    fireEvent.click(button('Play'));
+    pass(0);
+    expect(played()).toContain('1');
+    pass(60);
+    expect(played()).toContain('2');
+    pass(60);
+    expect(played()).toContain('1');
+  });
+
+  it.each([
+    ['the link', manage],
+    ['the browser back', () => act(() => history.back())],
+  ])('settles a floating selection when left by %s, and restores what it saved at its address', async (_way, leave) => {
+    const { create } = downloads();
+    const { canvas } = await openTree();
+    fireEvent.click(button('Select'));
+    click(canvas, 1, 0);
+    fireEvent.pointerDown(canvas, at(1, 0));
+    fireEvent.pointerMove(canvas, at(2, 1));
+    leave();
+    await leavesTheEditor();
+    const settled = await savedImages(create);
+    expect(settled[0]).toEqual(TOWN[0]);
+    expect(settled[1].frames.map(({ cels }: { cels: { pixels: string }[] }) => cels[0].pixels)).toEqual([
+      '000000000002',
+      '000000000002',
+    ]);
+    await saved();
+    visit(TREE);
+    expect([button('Undo'), button('Redo'), button('Paste')].map((entry) => entry.matches(':disabled'))).toEqual([
+      true,
+      true,
+      true,
+    ]);
+    cleanup();
+    const { call } = agent();
+    render(<Page />);
+    await screen.findByLabelText('Canvas');
+    expect(location.pathname).toBe(`/images/${TREE}`);
+    manage();
+    expect(await savedImages(create)).toEqual(settled);
+    expect(call('get_project').answer.images).toHaveLength(2);
+  });
+
+  it('opens another image without passing the images page with nothing of the last one left', async () => {
+    const { create } = downloads();
+    const { canvas, painted } = await openTree();
+    click(canvas, 2, 1);
+    fireEvent.click(button('Select'));
+    click(canvas, 1, 0);
+    fireEvent.click(button('Copy'));
+    fireEvent.click(button('Flip horizontal'));
+    fireEvent.keyDown(document, { key: 'ArrowRight' });
+    visit(HERO);
+    const shown = treeCanvas();
+    expect([shown.width, shown.height, painted(shown)]).toEqual([2, 1, [0]]);
+    expect(screen.queryByLabelText('Selection')).toBeNull();
+    expect([button('Undo'), button('Redo'), button('Paste')].map((entry) => entry.matches(':disabled'))).toEqual([
+      true,
+      true,
+      true,
+    ]);
+    act(() => history.back());
+    await vi.waitFor(() => expect(screen.getByLabelText<HTMLCanvasElement>('Canvas').width).toBe(3));
+    expect(painted(treeCanvas())).toEqual([2, 5]);
+    await saved();
+    manage();
+    const images = await savedImages(create);
+    expect(images[0]).toEqual(TOWN[0]);
+    expect(images[1].frames[0].cels[0].pixels).toBe('000002000001');
   });
 });
 

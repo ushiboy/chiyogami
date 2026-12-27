@@ -100,8 +100,8 @@ fn assert_refused(editor: &mut Editor, json: &str, error: EditorError, reasons: 
         assert!(rejection.message.contains(&known_ids(reason)), "{reason} is missing: {}", rejection.message);
     }
     assert_eq!((editor.project(), editor.change_set()), (&before.0, before.1), "{json} changes nothing");
-    editor.redo().expect("the redo still works");
-    editor.undo().expect("and so does the undo");
+    editor.step(Direction::Redo).expect("the redo still works");
+    editor.step(Direction::Undo).expect("and so does the undo");
     assert_eq!(editor.project(), &before.0, "{json} leaves the history as it was");
 }
 
@@ -109,7 +109,7 @@ fn leave_an_undo_and_a_redo(editor: &mut Editor) {
     for rgba in ["#11111111", "#22222222"] {
         apply(editor, &json!({"op":"add_color","rgba":rgba}).to_string());
     }
-    editor.undo().expect("leave a redo");
+    editor.step(Direction::Undo).expect("leave a redo");
 }
 
 #[test]
@@ -123,12 +123,12 @@ fn req_017_an_added_frame_is_empty_and_follows_the_given_one() {
     assert_eq!(added, [frame("frame-1", 80, &["0000", "0202"]), frame("frame-2", 100, &["0000", "0000"])]);
     assert_eq!(json!(change.added), json!({"frame_id": known_ids("frame-2")}), "the answer names the new frame");
     let Some(Added::FrameId(between)) = apply(&mut editor, r#"{"op":"add_frame","after":"frame-1"}"#).added else { panic!("a new ID") };
-    assert_eq!(editor.project().image().frame_ids().nth(1), Some(between), "a chosen ID for the frame directly after the first");
-    editor.undo().expect("take back the third frame");
+    assert_eq!(editor.project().images()[0].frame_ids().nth(1), Some(between), "a chosen ID for the frame directly after the first");
+    editor.step(Direction::Undo).expect("take back the third frame");
     assert_eq!(frames(&editor), added);
-    editor.undo().expect("take back the second frame");
+    editor.step(Direction::Undo).expect("take back the second frame");
     assert_eq!(frames(&editor), added[..1]);
-    editor.redo().expect("add it again");
+    editor.step(Direction::Redo).expect("add it again");
     assert_eq!(frames(&editor), added, "with the same ID");
 }
 
@@ -150,14 +150,14 @@ fn req_017_a_duplicate_copies_every_layer_and_stays_independent_after_undo_and_r
     let drawn = [frame("frame-1", 80, &["0101", "0202"]), frame("frame-2", 80, &["0101", "0302"])];
     assert_eq!(frames(&editor), drawn, "only the copy changes");
     for _ in 0..3 {
-        editor.undo().expect("back to one frame");
+        editor.step(Direction::Undo).expect("back to one frame");
     }
     assert_eq!(frames(&editor), drawn[..1]);
     for _ in 0..3 {
-        editor.redo().expect("forward again");
+        editor.step(Direction::Redo).expect("forward again");
     }
     assert_eq!(frames(&editor), drawn);
-    editor.undo().expect("the copy as it was made");
+    editor.step(Direction::Undo).expect("the copy as it was made");
     apply(&mut editor, &point("frame-1"));
     assert_eq!(frames(&editor), [frame("frame-1", 80, &["0101", "0302"]), copied[1].clone()], "only the original changes");
 }
@@ -186,11 +186,11 @@ fn req_017_history_restores_every_cel_across_mixed_frame_layer_and_pixel_edits()
         states.push(editor.project().clone());
     }
     for state in states.iter().rev().skip(1) {
-        editor.undo().expect("undo");
+        editor.step(Direction::Undo).expect("undo");
         assert_eq!(editor.project(), state);
     }
     for state in &states[1..] {
-        editor.redo().expect("redo");
+        editor.step(Direction::Redo).expect("redo");
         assert_eq!(editor.project(), state);
     }
 }
@@ -314,11 +314,11 @@ fn req_017_a_drawn_frame_comes_back_after_a_reorder_and_a_deletion_are_undone() 
     let end = editor.project().clone();
     assert_eq!(frames(&editor), [frame("frame-1", 100, &["0100"])]);
     for _ in 0..3 {
-        editor.undo().expect("undo");
+        editor.step(Direction::Undo).expect("undo");
     }
     assert_eq!(editor.project(), &start);
     for _ in 0..3 {
-        editor.redo().expect("redo");
+        editor.step(Direction::Redo).expect("redo");
     }
     assert_eq!(editor.project(), &end);
 }
@@ -343,9 +343,9 @@ fn req_017_a_frame_keeps_its_time_and_every_cel_wherever_it_moves() {
         let before = editor.project().clone();
         apply(&mut editor, &update(name, "position", position));
         assert_eq!(frames(&editor).iter().collect::<Vec<_>>(), expected, "{name} to {position}, with a locked layer");
-        editor.undo().expect("one undo");
+        editor.step(Direction::Undo).expect("one undo");
         assert_eq!(editor.project(), &before);
-        editor.redo().expect("one redo");
+        editor.step(Direction::Redo).expect("one redo");
     }
 }
 
@@ -387,7 +387,7 @@ fn req_017_a_time_with_more_digits_than_the_file_has_room_for_is_refused() {
     for duration_ms in [98, 97] {
         apply(&mut editor, &update("frame-1", "duration_ms", duration_ms));
     }
-    editor.undo().expect("leave a redo");
+    editor.step(Direction::Undo).expect("leave a redo");
     assert_refused(&mut editor, &update("frame-1", "duration_ms", 100), EditorError::ResourceLimit, &["16 MiB"]);
 }
 
@@ -397,7 +397,7 @@ fn req_017_a_move_keeps_the_frames_of_every_range_or_names_the_ranges_in_the_way
     for _ in 1..4 {
         apply(&mut base, r#"{"op":"add_frame","after":"frame-1"}"#);
     }
-    let ids: Vec<_> = base.project().image().frame_ids().collect();
+    let ids: Vec<_> = base.project().images()[0].frame_ids().collect();
     let spans: Vec<_> = (0..4).flat_map(|first| (first..4).map(move |last| (first, last))).collect();
     let pairs = spans.iter().flat_map(|&a| spans.iter().map(move |&b| [a, b]));
     let (mut moved, mut refused) = (0, 0);
@@ -422,7 +422,7 @@ fn req_017_a_move_keeps_the_frames_of_every_range_or_names_the_ranges_in_the_way
             }
             moved += 1;
             result.expect(&case);
-            let order: Vec<_> = editor.project().image().frame_ids().collect();
+            let order: Vec<_> = editor.project().images()[0].frame_ids().collect();
             assert_eq!(order[to], ids[index], "{case}");
             for (number, (first, last)) in pair.into_iter().enumerate() {
                 let mut members: Vec<_> = (first..=last).map(|member| ids[member]).collect();
@@ -441,9 +441,9 @@ fn req_017_a_move_keeps_the_frames_of_every_range_or_names_the_ranges_in_the_way
             }
             let after = editor.project().clone();
             assert_eq!(Project::from_json(after.to_json().expect("save")).as_ref(), Ok(&after), "{case}: it opens again");
-            editor.undo().expect("undo");
+            editor.step(Direction::Undo).expect("undo");
             assert_eq!(editor.project(), &project, "{case}: undone");
-            editor.redo().expect("redo");
+            editor.step(Direction::Redo).expect("redo");
             assert_eq!(editor.project(), &after, "{case}: redone");
         }
     }
@@ -469,11 +469,11 @@ fn req_017_a_range_is_added_changed_and_deleted_in_one_undo_step_each() {
         states.push(editor.project().clone());
     }
     for state in states.iter().rev().skip(1) {
-        editor.undo().expect("one undo");
+        editor.step(Direction::Undo).expect("one undo");
         assert_eq!(editor.project(), state);
     }
     for state in &states[1..] {
-        editor.redo().expect("one redo");
+        editor.step(Direction::Redo).expect("one redo");
         assert_eq!(editor.project(), state);
     }
 }
@@ -556,7 +556,7 @@ fn req_017_a_range_the_file_has_no_room_for_is_refused() {
     for name in ["walx", "waly"] {
         apply(&mut editor, &change_range(if name == "walx" { "walk" } else { "walx" }, name, "frame-1", "frame-1"));
     }
-    editor.undo().expect("leave a redo");
+    editor.step(Direction::Undo).expect("leave a redo");
     for operation in [change_range("walx", "walks", "frame-1", "frame-1"), set_range("run", "frame-1", "frame-1")] {
         assert_refused(&mut editor, &operation, EditorError::ResourceLimit, &["16 MiB"]);
     }
@@ -572,7 +572,7 @@ fn req_017_changing_or_deleting_a_range_frees_the_frame_it_ended_at() {
         apply(&mut editor, &fix);
         apply(&mut editor, DELETE_FIRST);
         for _ in 0..2 {
-            editor.undo().expect("undo");
+            editor.step(Direction::Undo).expect("undo");
         }
     }
 }

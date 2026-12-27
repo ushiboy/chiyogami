@@ -28,7 +28,7 @@ async function pageTools() {
 }
 
 function bottomLayer(): string {
-  return JSON.parse(open?.layers() ?? '')[0].id;
+  return JSON.parse(open?.layers(open.images()[0]) ?? '')[0].id;
 }
 
 async function call(name: string, input: object = {}) {
@@ -58,7 +58,7 @@ describe('editorTools', () => {
 
   beforeEach(() => {
     const editor = new WasmEditor('Test', 2, 1, PALETTE);
-    editor.begin(0, 0, 'pencil', 1, 0, 1);
+    editor.begin(editor.images()[0], 0, 0, 'pencil', [1, 0], 1);
     editor.commit();
     open = editor;
     return () => editor.free();
@@ -97,11 +97,11 @@ describe('editorTools', () => {
   });
 
   it('REQ-016 shows every frame in one picture as the server does and lists where each is', async () => {
-    open?.frame(open.frames()[0], 'addFrame');
-    open?.setDuration(open.frames()[1], 250);
+    open?.frame(open.frames(open.images()[0])[0], 'addFrame');
+    open?.setDuration(open.frames(open.images()[0])[1], 250);
     const preview = await call('preview_image', { frame: 'all', scale: 4 });
     expect(preview.content[0].data).toBe(EVERY_FRAME_FROM_THE_SERVER);
-    const [first, second] = open?.frames() ?? [];
+    const [first, second] = open?.frames(open.images()[0]) ?? [];
     expect(JSON.parse(preview.content[1].text)).toEqual({
       revision: expect.stringMatching(/-3$/),
       x: 0,

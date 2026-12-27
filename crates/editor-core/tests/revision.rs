@@ -1,6 +1,6 @@
 #![cfg(test)]
 
-use editor_core::{CelPosition, Command, Edit, Editor, EditorError, Project};
+use editor_core::{CelPosition, Command, Direction, Edit, Editor, EditorError, Project};
 
 const SESSION: u32 = 0x00F3_A91C;
 
@@ -31,8 +31,8 @@ fn req_028_every_change_undo_and_redo_outdates_the_revisions_before_it() {
     for step in ["draw", "undo", "redo"] {
         match step {
             "draw" => draw(&mut editor, 0),
-            "undo" => assert!(editor.undo().is_ok(), "undo the point"),
-            _ => assert!(editor.redo().is_ok(), "redo the point"),
+            "undo" => assert!(editor.step(Direction::Undo).is_ok(), "undo the point"),
+            _ => assert!(editor.step(Direction::Redo).is_ok(), "redo the point"),
         }
         for old in &seen {
             assert_eq!(editor.expect_revision(old), Err(EditorError::RevisionConflict), "{old} is outdated after {step}");
@@ -49,7 +49,7 @@ fn req_028_refuses_any_text_other_than_the_current_revision_without_changing_any
     let mut editor = editor(SESSION);
     draw(&mut editor, 0);
     draw(&mut editor, 1);
-    editor.undo().expect("a redo is available");
+    editor.step(Direction::Undo).expect("a redo is available");
     let (project, state) = (editor.project().clone(), editor.change_set());
     assert_eq!(editor.expect_revision("00f3a91c-3"), Ok(()), "the exact text");
     for text in [
@@ -75,6 +75,6 @@ fn req_028_refuses_any_text_other_than_the_current_revision_without_changing_any
         assert_eq!(editor.expect_revision(text), Err(EditorError::RevisionConflict), "{text:?}");
         assert_eq!((editor.project(), editor.change_set()), (&project, state), "nothing changes after {text:?}");
     }
-    editor.redo().expect("the redo survives");
-    assert_eq!(editor.project().image().pixels(CelPosition::FIRST).expect("first layer"), [1, 1], "the redo restores the second point");
+    editor.step(Direction::Redo).expect("the redo survives");
+    assert_eq!(editor.project().images()[0].pixels(CelPosition::FIRST).expect("first layer"), [1, 1], "the redo restores the second point");
 }

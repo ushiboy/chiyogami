@@ -1,6 +1,5 @@
 import { generatePath, Link } from 'react-router';
 
-import type { WasmEditor } from './editor/core';
 import { Files, projectName, type Props as FilesProps } from './Files';
 import { PictureCanvas } from './PictureCanvas';
 
@@ -14,9 +13,10 @@ interface Props extends Omit<FilesProps, 'actions'> {
 export function ImagesPage({ sessionId, ...files }: Props) {
   const { editor, onError } = files;
   const name = projectName(editor);
-  const width = editor.width();
-  const height = editor.height();
-  const frameCount = editor.frames().length;
+  const [image] = editor.images();
+  const width = editor.width(image);
+  const height = editor.height(image);
+  const frameCount = editor.frames(image).length;
   const fit = Math.min(LARGEST_WIDTH_PX / width, LARGEST_HEIGHT_PX / height);
   return (
     <div className="images-page">
@@ -27,14 +27,14 @@ export function ImagesPage({ sessionId, ...files }: Props) {
       </div>
       <ul className="cards">
         <li>
-          <Link to={imagePath(editor)}>
+          <Link to={imagePath(image)}>
             <span className="thumbnail">
               <PictureCanvas
                 key={sessionId}
                 width={width}
                 height={height}
                 scale={fit > 1 ? Math.floor(fit) : fit}
-                pixels={() => editor.frameRgba(0)}
+                pixels={() => editor.frameRgba(image, 0)}
                 onError={onError}
               />
             </span>
@@ -49,6 +49,6 @@ export function ImagesPage({ sessionId, ...files }: Props) {
   );
 }
 
-export function imagePath(editor: WasmEditor) {
-  return generatePath(IMAGE_ROUTE, { id: editor.imageId() });
+export function imagePath(id: string) {
+  return generatePath(IMAGE_ROUTE, { id });
 }

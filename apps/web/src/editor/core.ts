@@ -21,22 +21,22 @@ export function readToolDefinitions() {
   return parseList<ToolDefinition>('tool', readTools(), { name: 'string', description: 'string' });
 }
 
-export function snapshot(editor: WasmEditor) {
-  const colors = editor.colors().toHex().match(/.{8}/g) ?? [];
+export function snapshot(editor: WasmEditor, image: string) {
+  const colors = editor.colors(image).toHex().match(/.{8}/g) ?? [];
   return {
     colors,
-    frames: editor.frames(),
-    durationsMs: editor.durations(),
+    frames: editor.frames(image),
+    durationsMs: editor.durations(image),
     revision: editor.revision(),
     canUndo: editor.canUndo(),
     canRedo: editor.canRedo(),
-    layers: parseList<Layer>('layer', editor.layers(), {
+    layers: parseList<Layer>('layer', editor.layers(image), {
       id: 'string',
       name: 'string',
       visible: 'boolean',
       locked: 'boolean',
     }),
-    ranges: parseList<FrameRange>('range', editor.ranges(), { name: 'string', from: 'string', to: 'string' }),
+    ranges: parseList<FrameRange>('range', editor.ranges(image), { name: 'string', from: 'string', to: 'string' }),
   };
 }
 

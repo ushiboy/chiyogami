@@ -55,15 +55,16 @@ type Change = 'undo' | 'redo' | LayerAction | FrameAction | 'duration' | 'set' |
 interface Props {
   onRevision: (revision: bigint) => void;
   editor: WasmEditor;
+  image: string;
   onError: (message: string) => void;
 }
-export function Workspace({ onRevision, editor, onError }: Props) {
-  const [size] = useState(() => ({ width: editor.width(), height: editor.height() }));
+export function Workspace({ onRevision, editor, image, onError }: Props) {
+  const [size] = useState(() => ({ width: editor.width(image), height: editor.height(image) }));
   const [tool, setTool] = useState<Tool>('pencil');
   const [area, setArea] = useState<Area>();
   const [copySize, setCopySize] = useState<Pick<Area, 'width' | 'height'>>();
   const [isDrawing, setDrawing] = useState(false);
-  const [state, setState] = useState(() => snapshot(editor));
+  const [state, setState] = useState(() => snapshot(editor, image));
   useLayoutEffect(() => onRevision(state.revision), [onRevision, state.revision]);
   const [layer, setLayer] = useState(0);
   const [playingFrame, setPlayingFrame] = useState<number>();
@@ -86,8 +87,8 @@ export function Workspace({ onRevision, editor, onError }: Props) {
     if (!rgb.current || !alpha.current) return;
     const [r, g, b] = Uint8Array.fromHex(rgb.current.value.slice(1));
     const a = alpha.current.valueAsNumber;
-    if (action === 'append') editor.appendColor(r, g, b, a);
-    else editor.setColor(color, r, g, b, a);
+    if (action === 'append') editor.appendColor(image, r, g, b, a);
+    else editor.setColor(image, color, r, g, b, a);
   }
   const selected = layers[layer];
   const palette = useRef<HTMLDivElement>(null);
@@ -108,7 +109,8 @@ export function Workspace({ onRevision, editor, onError }: Props) {
           target.width = size.width;
           target.height = size.height;
           try {
-            paint(target, editor.frameRgba(state.frames.indexOf(target.dataset.frame ?? '')), 0, 0, size.width);
+            const position = state.frames.indexOf(target.dataset.frame ?? '');
+            paint(target, editor.frameRgba(image, position), 0, 0, size.width);
           } catch (error) {
             onError(messageOf(error));
           }
@@ -118,7 +120,7 @@ export function Workspace({ onRevision, editor, onError }: Props) {
     );
     for (const thumbnail of list.querySelectorAll('canvas')) observer.observe(thumbnail);
     return () => observer.disconnect();
-  }, [editor, state, size, onError]);
+  }, [editor, image, state, size, onError]);
   useLayoutEffect(() => reveal(palette.current, color), [color]);
   useLayoutEffect(() => reveal(layerList.current, layers.length - 1 - layer), [layer, layers.length]);
   const nameInput = useRef<HTMLInputElement>(null);
@@ -176,11 +178,11 @@ export function Workspace({ onRevision, editor, onError }: Props) {
   const shownFrame = playingFrame ?? frame;
   useLayoutEffect(() => {
     try {
-      paint(canvas.current, editor.rgba(shownFrame, 0, 0, size.width, size.height), 0, 0, size.width);
+      paint(canvas.current, editor.rgba(image, shownFrame, 0, 0, size.width, size.height), 0, 0, size.width);
     } catch (error) {
       onError(messageOf(error));
     }
-  }, [editor, shownFrame, size, onError]);
+  }, [editor, image, shownFrame, size, onError]);
   useLayoutEffect(() => {
     if (!isPlaying) return;
     const controller = new AbortController();
@@ -189,7 +191,7 @@ export function Workspace({ onRevision, editor, onError }: Props) {
     function advance(now: number) {
       request = requestAnimationFrame(advance);
       startedAt ??= now;
-      const due = editor.frameAt(chosenRange || undefined, now - startedAt);
+      const due = editor.frameAt(image, chosenRange || undefined, now - startedAt);
       flushSync(() => setPlayingFrame((current) => (current === undefined ? current : due)));
     }
     document.addEventListener(
@@ -203,9 +205,9 @@ export function Workspace({ onRevision, editor, onError }: Props) {
       controller.abort();
       cancelAnimationFrame(request);
     };
-  }, [editor, isPlaying, chosenRange]);
+  }, [editor, image, isPlaying, chosenRange]);
   function play() {
-    prepareAction(() => setPlayingFrame(editor.frameAt(chosenRange || undefined, 0)));
+    prepareAction(() => setPlayingFrame(editor.frameAt(image, chosenRange || undefined, 0)));
   }
   function stop() {
     setPlayingFrame(undefined);
@@ -250,8 +252,8 @@ export function Workspace({ onRevision, editor, onError }: Props) {
   const isRangeListPointed = useRef(false);
   function rangeChanged(name: string) {
     setChosenRange(name);
-    setState(snapshot(editor));
-    editor.takeDirty();
+    setState(snapshot(editor, image));
+    editor.takeDirty(image);
     onError('');
   }
   function zoom(step: number, x?: number, y?: number) {
@@ -395,8 +397,8 @@ export function Workspace({ onRevision, editor, onError }: Props) {
   }
 
   function refresh() {
-    const [x, y, width, height] = editor.takeDirty();
-    if (width) paint(canvas.current, editor.rgba(frame, x, y, width, height), x, y, width);
+    const [x, y, width, height] = editor.takeDirty(image);
+    if (width) paint(canvas.current, editor.rgba(image, frame, x, y, width, height), x, y, width);
   }
 
   function showFloating() {
@@ -407,7 +409,7 @@ export function Workspace({ onRevision, editor, onError }: Props) {
     onError('');
   }
   function beginMove() {
-    if (area && !area.floating) editor.selection(frame, layer, 'float', selectionBounds(area));
+    if (area && !area.floating) editor.selection(image, frame, layer, 'float', selectionBounds(area));
   }
   function move(x: number, y: number) {
     try {
@@ -435,7 +437,7 @@ export function Workspace({ onRevision, editor, onError }: Props) {
           area?.x ?? 0,
           area?.y ?? 0,
         );
-        editor.paste(frame, layer, ...origin);
+        editor.paste(image, frame, layer, ...origin);
         showFloating();
       } else if (area) {
         if (isTransform(action)) {
@@ -443,9 +445,9 @@ export function Workspace({ onRevision, editor, onError }: Props) {
           editor.transform(action);
           return showFloating();
         }
-        editor.selection(frame, layer, action, selectionBounds(area));
+        editor.selection(image, frame, layer, action, selectionBounds(area));
         if (action === 'copy' || action === 'cut') setCopySize({ width: area.width, height: area.height });
-        setState(snapshot(editor));
+        setState(snapshot(editor, image));
         refresh();
       }
       onError('');
@@ -466,7 +468,7 @@ export function Workspace({ onRevision, editor, onError }: Props) {
   }
   function exportPng() {
     prepareAction(() => {
-      const blob = new Blob([new Uint8Array(editor.png(frame))], { type: 'image/png' });
+      const blob = new Blob([new Uint8Array(editor.png(image, frame))], { type: 'image/png' });
       downloadBlob(blob, fileStem(editor.name()) + '.png');
       onError('');
     });
@@ -477,7 +479,7 @@ export function Workspace({ onRevision, editor, onError }: Props) {
   function commit() {
     editor.commit();
     setArea(undefined);
-    setState(snapshot(editor));
+    setState(snapshot(editor, image));
     refresh();
     onError('');
   }
@@ -498,7 +500,7 @@ export function Workspace({ onRevision, editor, onError }: Props) {
       if (action === 'set' || action === 'append') applyColor(action);
       else if (action === 'rename') {
         if (composing.current || !nameInput.current) return;
-        editor.rename(layer, nameInput.current.value);
+        editor.rename(image, layer, nameInput.current.value);
       } else if (action === 'duration') {
         if (composing.current || !durationInput.current) return;
         editor.setDuration(frameId, durationInput.current.valueAsNumber);
@@ -508,8 +510,8 @@ export function Workspace({ onRevision, editor, onError }: Props) {
       } else if (isFrameAction(action)) {
         editor.frame(frameId, action);
         if (action === 'addFrame' || action === 'duplicateFrame') shown = frame + 1;
-      } else editor.layer(targetLayer, action);
-      const next = snapshot(editor);
+      } else editor.layer(image, targetLayer, action);
+      const next = snapshot(editor, image);
       const nextId =
         shown === undefined
           ? (frames.findLast((id, index) => index <= frame && next.frames.includes(id)) ?? next.frames[0])
@@ -527,7 +529,7 @@ export function Workspace({ onRevision, editor, onError }: Props) {
       setColor(action === 'append' ? colors.length : Math.min(color, next.colors.length - 1));
       setState(next);
       if (next.frames[frame] === nextId) refresh();
-      else editor.takeDirty();
+      else editor.takeDirty(image);
       onError('');
     } catch (error) {
       const message = messageOf(error);
@@ -606,14 +608,14 @@ export function Workspace({ onRevision, editor, onError }: Props) {
         return;
       }
       if (!stroke && tool === 'picker') {
-        setColor(editor.pick(frame, x, y));
+        setColor(editor.pick(image, frame, x, y));
         onError('');
         return;
       }
       if (!stroke) {
         target.setPointerCapture(id);
         active.current = { kind: 'draw', target, pointer: id, x, y };
-        editor.begin(frame, layer, tool, x, y, color);
+        editor.begin(image, frame, layer, tool, [x, y], color);
         setDrawing(true);
       } else {
         editor.drag(x - stroke.x, y - stroke.y);
@@ -632,7 +634,7 @@ export function Workspace({ onRevision, editor, onError }: Props) {
       onError(messageOf(error));
     }
   }
-  const rangeDialog = { editor, frame, frames, onChange: rangeChanged, onOpen: prepareAction };
+  const rangeDialog = { editor, image, frame, frames, onChange: rangeChanged, onOpen: prepareAction };
   const sharedNote = hasFrameList && (
     <>
       {' '}
@@ -937,7 +939,13 @@ export function Workspace({ onRevision, editor, onError }: Props) {
             Export PNG
           </button>
           {hasFrameList && (
-            <SheetDialog editor={editor} frameCount={frames.length} disabled={isDrawing} onOpen={prepareAction} />
+            <SheetDialog
+              editor={editor}
+              image={image}
+              frameCount={frames.length}
+              disabled={isDrawing}
+              onOpen={prepareAction}
+            />
           )}
           <span>
             {frame + 1} of {frames.length}

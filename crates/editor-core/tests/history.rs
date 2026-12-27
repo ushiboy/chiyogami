@@ -1,6 +1,6 @@
 #![cfg(test)]
 
-use editor_core::{CelPosition, Command, Edit, Editor, EditorError, LayerEdit, Project};
+use editor_core::{CelPosition, Command, Direction, Edit, Editor, EditorError, LayerEdit, Project};
 
 const MIDDLE: Command = Command::point((1, 0), 1);
 const LEFT: Command = Command::fill((0, 0), 2);
@@ -14,7 +14,7 @@ fn a_failed_batch_with_overlapping_writes_preserves_the_project_revision_undo_an
     let mut editor = editor(3, 1);
     editor.apply(0, Edit::Draw(CelPosition::FIRST, &[MIDDLE])).expect("the first edit");
     editor.apply(0, Edit::Draw(CelPosition::FIRST, &[LEFT])).expect("the second edit");
-    editor.undo().expect("leave one edit on each side of the cursor");
+    editor.step(Direction::Undo).expect("leave one edit on each side of the cursor");
     let before = editor.project().clone();
     let revision = editor.revision();
     let invalid = Command::point((3, 0), 1);
@@ -23,11 +23,11 @@ fn a_failed_batch_with_overlapping_writes_preserves_the_project_revision_undo_an
     assert_eq!(result, Err(EditorError::OutsideImage), "the third command fails");
     assert_eq!(editor.project(), &before, "the overlapping pixel keeps its original value");
     assert_eq!(editor.revision(), revision, "the failed batch did not advance revision");
-    editor.redo().expect("the original redo remains");
-    assert_eq!(editor.project().image().pixels(CelPosition::FIRST).expect("first layer"), [2, 1, 0], "redo restores the second edit");
-    editor.undo().expect("undo the second edit");
-    editor.undo().expect("the original undo remains");
-    assert_eq!(editor.project().image().pixels(CelPosition::FIRST).expect("first layer"), [0, 0, 0], "undo reaches the original image");
+    editor.step(Direction::Redo).expect("the original redo remains");
+    assert_eq!(editor.project().images()[0].pixels(CelPosition::FIRST).expect("first layer"), [2, 1, 0], "redo restores the second edit");
+    editor.step(Direction::Undo).expect("undo the second edit");
+    editor.step(Direction::Undo).expect("the original undo remains");
+    assert_eq!(editor.project().images()[0].pixels(CelPosition::FIRST).expect("first layer"), [0, 0, 0], "undo reaches the original image");
 }
 
 #[test]
@@ -35,16 +35,16 @@ fn editing_after_undo_discards_only_the_redo_branch() {
     let mut editor = editor(3, 1);
     editor.apply(0, Edit::Draw(CelPosition::FIRST, &[MIDDLE])).expect("first batch");
     editor.apply(0, Edit::Draw(CelPosition::FIRST, &[LEFT])).expect("second batch");
-    editor.undo().expect("undo the second batch");
+    editor.step(Direction::Undo).expect("undo the second batch");
     let branch = editor.apply(0, Edit::Draw(CelPosition::FIRST, &[Command::point((2, 0), 2)])).expect("start a new branch");
 
-    assert_eq!(editor.redo(), Err(EditorError::HistoryEmpty), "the old branch is gone");
+    assert_eq!(editor.step(Direction::Redo), Err(EditorError::HistoryEmpty), "the old branch is gone");
     assert_eq!(editor.revision(), branch.revision, "an unavailable redo leaves the revision alone");
-    assert_eq!(editor.project().image().pixels(CelPosition::FIRST).expect("first layer"), [0, 1, 2], "the new branch remains visible");
-    editor.undo().expect("undo the new branch");
-    assert_eq!(editor.project().image().pixels(CelPosition::FIRST).expect("first layer"), [0, 1, 0], "the common parent is preserved");
-    editor.undo().expect("undo the first batch");
-    assert_eq!(editor.undo(), Err(EditorError::HistoryEmpty), "no more edits remain");
+    assert_eq!(editor.project().images()[0].pixels(CelPosition::FIRST).expect("first layer"), [0, 1, 2], "the new branch remains visible");
+    editor.step(Direction::Undo).expect("undo the new branch");
+    assert_eq!(editor.project().images()[0].pixels(CelPosition::FIRST).expect("first layer"), [0, 1, 0], "the common parent is preserved");
+    editor.step(Direction::Undo).expect("undo the first batch");
+    assert_eq!(editor.step(Direction::Undo), Err(EditorError::HistoryEmpty), "no more edits remain");
     assert_eq!(editor.revision(), branch.revision + 2, "an unavailable undo leaves the revision alone");
 }
 
@@ -52,15 +52,15 @@ fn editing_after_undo_discards_only_the_redo_branch() {
 fn batches_with_no_net_change_preserve_revision_and_redo() {
     let mut editor = editor(3, 1);
     editor.apply(0, Edit::Draw(CelPosition::FIRST, &[MIDDLE])).expect("an edit to redo");
-    let before = editor.undo().expect("return to empty pixels");
+    let (before, ..) = editor.step(Direction::Undo).expect("return to empty pixels");
     let erase = Command::point((1, 0), 0);
     for commands in [&[][..], &[erase], &[MIDDLE, erase]] {
         let change = editor.apply(0, Edit::Draw(CelPosition::FIRST, commands)).expect("a valid no-op");
         assert_eq!(change, before, "{commands:?} leaves the edit state unchanged");
-        assert_eq!(editor.project().image().pixels(CelPosition::FIRST).expect("first layer"), [0, 0, 0], "no pixels changed");
+        assert_eq!(editor.project().images()[0].pixels(CelPosition::FIRST).expect("first layer"), [0, 0, 0], "no pixels changed");
     }
-    editor.redo().expect("all no-ops kept redo");
-    assert_eq!(editor.project().image().pixels(CelPosition::FIRST).expect("first layer"), [0, 1, 0], "the original batch was redone");
+    editor.step(Direction::Redo).expect("all no-ops kept redo");
+    assert_eq!(editor.project().images()[0].pixels(CelPosition::FIRST).expect("first layer"), [0, 1, 0], "the original batch was redone");
 }
 
 #[test]
@@ -69,9 +69,9 @@ fn an_oversized_batch_is_rejected_before_any_command_is_processed() {
     let mut commands = vec![MIDDLE; 10_001];
     commands[0] = Command::point((32, 0), 1);
     assert_eq!(editor.apply(0, Edit::Draw(CelPosition::FIRST, &commands)), Err(EditorError::ResourceLimit), "count is checked before coordinates");
-    assert_eq!(editor.project().image().pixels(CelPosition::FIRST).expect("first layer"), [0; 32 * 32], "no pixels changed");
+    assert_eq!(editor.project().images()[0].pixels(CelPosition::FIRST).expect("first layer"), [0; 32 * 32], "no pixels changed");
     assert_eq!(editor.revision(), 0, "no revision was consumed");
-    assert_eq!(editor.undo(), Err(EditorError::HistoryEmpty), "nothing was recorded");
+    assert_eq!(editor.step(Direction::Undo), Err(EditorError::HistoryEmpty), "nothing was recorded");
     let boundary = editor.apply(0, Edit::Draw(CelPosition::FIRST, &commands[1..])).expect("exactly 10,000 commands fit");
     assert_eq!(boundary.revision, 1, "the maximum batch is one edit");
 }
@@ -80,16 +80,16 @@ fn an_oversized_batch_is_rejected_before_any_command_is_processed() {
 fn exceeding_the_batch_pixel_visit_budget_by_one_preserves_the_project_revision_and_redo() {
     let mut editor = editor(1024, 1024);
     editor.apply(0, Edit::Draw(CelPosition::FIRST, &[MIDDLE])).expect("an edit to redo");
-    let before = editor.undo().expect("back to an empty image");
+    let (before, ..) = editor.step(Direction::Undo).expect("back to an empty image");
     let mut commands = vec![Command::fill((0, 0), 0); 8];
     assert_eq!(editor.apply(0, Edit::Draw(CelPosition::FIRST, &commands)), Ok(before), "eight full-image estimates fit even when the fills do nothing");
     commands.push(MIDDLE);
     assert_eq!(editor.apply(0, Edit::Draw(CelPosition::FIRST, &commands)), Err(EditorError::ResourceLimit), "the point exceeds 8,388,608 visits by one");
     assert_eq!(editor.revision(), before.revision, "the batch consumed no revision");
-    assert!(editor.project().image().pixels(CelPosition::FIRST).expect("first layer").iter().all(|&pixel| pixel == 0), "no command changed the image");
-    assert_eq!(editor.undo(), Err(EditorError::HistoryEmpty), "the rejected batch created no history");
-    editor.redo().expect("the original redo remains available");
-    assert_eq!(editor.project().image().pixels(CelPosition::FIRST).expect("first layer")[1], 1, "redo restores the original point");
+    assert!(editor.project().images()[0].pixels(CelPosition::FIRST).expect("first layer").iter().all(|&pixel| pixel == 0), "no command changed the image");
+    assert_eq!(editor.step(Direction::Undo), Err(EditorError::HistoryEmpty), "the rejected batch created no history");
+    editor.step(Direction::Redo).expect("the original redo remains available");
+    assert_eq!(editor.project().images()[0].pixels(CelPosition::FIRST).expect("first layer")[1], 1, "redo restores the original point");
 }
 
 #[test]
@@ -111,10 +111,10 @@ fn the_default_history_budget_retains_seven_of_eight_full_image_fills() {
         editor.apply(0, Edit::Draw(CelPosition::FIRST, &[Command::fill((0, 0), color)])).expect("a full fill");
     }
     for color in [1, 2, 1, 2, 1, 2, 1] {
-        editor.undo().expect("one of seven retained batches");
-        assert!(editor.project().image().pixels(CelPosition::FIRST).expect("first layer").iter().all(|&index| index == color), "undo restores every pixel");
+        editor.step(Direction::Undo).expect("one of seven retained batches");
+        assert!(editor.project().images()[0].pixels(CelPosition::FIRST).expect("first layer").iter().all(|&index| index == color), "undo restores every pixel");
     }
-    assert_eq!(editor.undo(), Err(EditorError::HistoryEmpty), "the oldest full fill no longer fits");
+    assert_eq!(editor.step(Direction::Undo), Err(EditorError::HistoryEmpty), "the oldest full fill no longer fits");
 }
 
 #[test]
@@ -134,18 +134,18 @@ fn undo_and_redo_restore_every_pixel_changed_by_a_batch() {
     let before = editor.project().clone();
     let applied = editor.apply(0, Edit::Draw(CelPosition::FIRST, &[MIDDLE, LEFT, Command::point((1, 0), 2)])).expect("an ordered batch");
     assert_eq!(
-        editor.project().image().pixels(CelPosition::FIRST).expect("first layer"),
+        editor.project().images()[0].pixels(CelPosition::FIRST).expect("first layer"),
         [2, 2, 0],
         "the middle point blocked the fill before being overwritten"
     );
     assert_eq!(applied.revision, 1, "one revision for the whole batch");
     let after = editor.project().clone();
 
-    let undone = editor.undo().expect("undo the whole batch");
+    let (undone, ..) = editor.step(Direction::Undo).expect("undo the whole batch");
     assert_eq!(editor.project(), &before, "all original pixels are restored");
     assert_eq!(undone.revision, 2, "undo increments the revision once");
 
-    let redone = editor.redo().expect("redo the whole batch");
+    let (redone, ..) = editor.step(Direction::Redo).expect("redo the whole batch");
     assert_eq!(editor.project(), &after, "all final pixels are restored");
     assert_eq!(redone.revision, 3, "redo increments the revision once");
 }
@@ -155,15 +155,15 @@ fn req_010_inserts_a_transparent_layer_above_the_selected_layer() {
     let mut e = editor(3, 1);
     e.apply(0, Edit::Layer(0, LayerEdit::AddAbove(None))).expect("second layer");
     e.apply(0, Edit::Layer(0, LayerEdit::AddAbove(None))).expect("insert between");
-    assert_eq!(e.project().image().layers().iter().map(|l| l.name.as_str()).collect::<Vec<_>>(), ["Layer 1", "Layer 3", "Layer 2"], "bottom to top");
-    assert_eq!(e.project().image().pixels(CelPosition { frame: 0, layer: 1 }), Some([0; 3].as_slice()), "the entire new cel is transparent");
+    assert_eq!(e.project().images()[0].layers().iter().map(|l| l.name.as_str()).collect::<Vec<_>>(), ["Layer 1", "Layer 3", "Layer 2"], "bottom to top");
+    assert_eq!(e.project().images()[0].pixels(CelPosition { frame: 0, layer: 1 }), Some([0; 3].as_slice()), "the entire new cel is transparent");
     assert_eq!(e.revision(), 2, "one revision per layer");
 }
 
 #[test]
 fn req_010_a_new_layer_never_takes_the_default_name_of_another_one() {
     let mut e = editor(1, 1);
-    let names = |e: &Editor| e.project().image().layers().iter().map(|layer| layer.name.clone()).collect::<Vec<_>>();
+    let names = |e: &Editor| e.project().images()[0].layers().iter().map(|layer| layer.name.clone()).collect::<Vec<_>>();
     for _ in 0..2 {
         e.apply(0, Edit::Layer(0, LayerEdit::AddAbove(None))).expect("add");
     }
@@ -186,20 +186,20 @@ fn req_005_restores_deleted_pixels_and_layer_order_with_one_undo() {
     let before = e.project().clone();
     e.apply(0, Edit::Layer(1, LayerEdit::Delete)).expect("delete");
     let deleted = e.project().clone();
-    assert_eq!(deleted.image().layers().len(), 1, "one layer left");
-    e.undo().expect("restore");
+    assert_eq!(deleted.images()[0].layers().len(), 1, "one layer left");
+    e.step(Direction::Undo).expect("restore");
     assert_eq!(e.project(), &before, "order and pixels restored");
-    e.redo().expect("delete again");
+    e.step(Direction::Redo).expect("delete again");
     assert_eq!(e.project(), &deleted, "redo removes the same layer");
-    e.undo().expect("restore again");
-    e.undo().expect("undo drawing");
-    assert_eq!(e.project().image().pixels(CelPosition { frame: 0, layer: 1 }), Some([0; 3].as_slice()), "the correct cel is cleared");
-    e.undo().expect("undo addition");
+    e.step(Direction::Undo).expect("restore again");
+    e.step(Direction::Undo).expect("undo drawing");
+    assert_eq!(e.project().images()[0].pixels(CelPosition { frame: 0, layer: 1 }), Some([0; 3].as_slice()), "the correct cel is cleared");
+    e.step(Direction::Undo).expect("undo addition");
     e.apply(0, Edit::Layer(0, LayerEdit::AddAbove(None))).expect("branch");
-    assert_ne!(e.project().image().layers()[1].id, before.image().layers()[1].id, "each added layer has an ID of its own");
+    assert_ne!(e.project().images()[0].layers()[1].id, before.images()[0].layers()[1].id, "each added layer has an ID of its own");
     e.apply(0, Edit::Layer(1, LayerEdit::Delete)).expect("delete on branch");
     let next = e.apply(0, Edit::Layer(0, LayerEdit::AddAbove(None))).expect("add after delete");
-    assert_eq!(e.project().image().layers()[1].name, "Layer 2", "the name counts the layers there are");
+    assert_eq!(e.project().images()[0].layers()[1].name, "Layer 2", "the name counts the layers there are");
     assert_eq!(next.revision, 11, "every operation advances");
 }
 
@@ -212,12 +212,12 @@ fn req_005_undo_restores_layer_order_after_moving_a_painted_cel() {
     }
     let before = e.project().clone();
     e.apply(0, Edit::Layer(0, LayerEdit::Reorder(2))).expect("move to top");
-    assert_eq!(e.project().image().pixels(CelPosition { frame: 0, layer: 2 }), Some([0, 1, 0].as_slice()), "pixels follow their layer");
-    assert_eq!(e.project().image().layers()[0].id, before.image().layers()[1].id, "other layers keep their order");
+    assert_eq!(e.project().images()[0].pixels(CelPosition { frame: 0, layer: 2 }), Some([0, 1, 0].as_slice()), "pixels follow their layer");
+    assert_eq!(e.project().images()[0].layers()[0].id, before.images()[0].layers()[1].id, "other layers keep their order");
     let moved = e.project().clone();
-    e.undo().expect("restore");
+    e.step(Direction::Undo).expect("restore");
     assert_eq!(e.project(), &before, "initial order");
-    e.redo().expect("move again");
+    e.step(Direction::Redo).expect("move again");
     assert_eq!(e.project(), &moved, "moved order");
 }
 
@@ -227,12 +227,12 @@ fn req_005_rename_accepts_duplicate_names_and_undo_restores_the_old_name() {
     e.apply(0, Edit::Layer(0, LayerEdit::AddAbove(None))).expect("add");
     let change = e.apply(0, Edit::Layer(1, LayerEdit::Rename("Layer 1"))).expect("duplicate name");
     assert_eq!(change.revision, 2, "rename advances");
-    assert_eq!(e.project().image().layers()[1].name, "Layer 1", "duplicates allowed");
+    assert_eq!(e.project().images()[0].layers()[1].name, "Layer 1", "duplicates allowed");
     assert_eq!(e.apply(0, Edit::Layer(1, LayerEdit::Rename("Layer 1"))), Ok(change), "same name is a no-op");
-    e.undo().expect("undo");
-    assert_eq!(e.project().image().layers()[1].name, "Layer 2", "original name");
-    e.redo().expect("redo");
-    assert_eq!(e.project().image().layers()[1].name, "Layer 1", "new name");
+    e.step(Direction::Undo).expect("undo");
+    assert_eq!(e.project().images()[0].layers()[1].name, "Layer 2", "original name");
+    e.step(Direction::Redo).expect("redo");
+    assert_eq!(e.project().images()[0].layers()[1].name, "Layer 1", "new name");
 }
 
 #[test]
@@ -246,18 +246,18 @@ fn req_005_consecutive_toggles_of_the_same_layer_attribute_cancel_only_their_his
             assert_eq!(e.project() == &before, value, "the flag changes each time");
         }
         assert_eq!(e.revision(), 3, "both changes advance");
-        e.undo().expect("undo drawing");
-        assert_eq!(e.project().image().pixels(CelPosition::FIRST), Some([0; 3].as_slice()), "no empty toggle remains");
-        assert_eq!(e.undo(), Err(EditorError::HistoryEmpty), "only the drawing was recorded");
-        e.redo().expect("draw again");
+        e.step(Direction::Undo).expect("undo drawing");
+        assert_eq!(e.project().images()[0].pixels(CelPosition::FIRST), Some([0; 3].as_slice()), "no empty toggle remains");
+        assert_eq!(e.step(Direction::Undo), Err(EditorError::HistoryEmpty), "only the drawing was recorded");
+        e.step(Direction::Redo).expect("draw again");
         e.apply(0, Edit::Layer(0, toggle(!initial))).expect("toggle");
-        e.undo().expect("leave the toggle in redo");
+        e.step(Direction::Undo).expect("leave the toggle in redo");
         let repeated = e.apply(0, Edit::Layer(0, toggle(!initial))).expect("the same toggle again");
         assert!(!repeated.can_redo, "it replaces redo instead of merging with it");
-        e.undo().expect("undo the new toggle");
+        e.step(Direction::Undo).expect("undo the new toggle");
         assert_eq!(e.project(), &before, "the flag is back");
-        e.undo().expect("undo drawing");
-        assert_eq!(e.project().image().pixels(CelPosition::FIRST), Some([0; 3].as_slice()), "the drawing is still a separate step");
+        e.step(Direction::Undo).expect("undo drawing");
+        assert_eq!(e.project().images()[0].pixels(CelPosition::FIRST), Some([0; 3].as_slice()), "the drawing is still a separate step");
     }
 }
 
@@ -268,16 +268,16 @@ fn req_005_toggles_do_not_merge_across_layers_attributes_or_a_redo_branch() {
     for (i, op) in [(0, LayerEdit::Visible(false)), (1, LayerEdit::Visible(false)), (1, LayerEdit::Locked(true))] {
         e.apply(0, Edit::Layer(i, op)).expect("toggle");
     }
-    e.undo().expect("undo lock");
-    assert!(!e.project().image().layers()[1].locked && !e.project().image().layers()[1].visible, "lock and visibility are independent");
+    e.step(Direction::Undo).expect("undo lock");
+    assert!(!e.project().images()[0].layers()[1].locked && !e.project().images()[0].layers()[1].visible, "lock and visibility are independent");
     e.apply(0, Edit::Layer(1, LayerEdit::Visible(true))).expect("replace redo");
-    assert_eq!(e.redo(), Err(EditorError::HistoryEmpty), "branch discarded");
-    e.undo().expect("undo showing");
-    assert!(!e.project().image().layers()[1].visible, "the prior hide was not merged");
-    e.undo().expect("undo hiding upper");
-    assert!(!e.project().image().layers()[0].visible && e.project().image().layers()[1].visible, "different layers are independent");
-    e.undo().expect("undo hiding lower");
-    assert!(e.project().image().layers()[0].visible, "both shown");
+    assert_eq!(e.step(Direction::Redo), Err(EditorError::HistoryEmpty), "branch discarded");
+    e.step(Direction::Undo).expect("undo showing");
+    assert!(!e.project().images()[0].layers()[1].visible, "the prior hide was not merged");
+    e.step(Direction::Undo).expect("undo hiding upper");
+    assert!(!e.project().images()[0].layers()[0].visible && e.project().images()[0].layers()[1].visible, "different layers are independent");
+    e.step(Direction::Undo).expect("undo hiding lower");
+    assert!(e.project().images()[0].layers()[0].visible, "both shown");
 }
 
 #[test]
@@ -294,14 +294,14 @@ fn req_031_changes_every_layer_using_the_edited_palette_entry() {
     let change = editor.apply(0, Edit::SetColor(1, color)).expect("edit the shared palette");
     assert_eq!(change.revision, 6, "one revision for the whole palette edit");
     for index in 0..2 {
-        let pixels = editor.project().image().pixels(CelPosition { frame: 0, layer: index }).expect("layer");
+        let pixels = editor.project().images()[0].pixels(CelPosition { frame: 0, layer: index }).expect("layer");
         assert_eq!(pixels, [0, 1, 0], "indices stay fixed");
-        assert_eq!(editor.project().image().colors()[usize::from(pixels[1])], color, "the new RGBA applies on both layers");
+        assert_eq!(editor.project().images()[0].colors()[usize::from(pixels[1])], color, "the new RGBA applies on both layers");
     }
     let edited = editor.project().clone();
-    editor.undo().expect("undo the color change");
+    editor.step(Direction::Undo).expect("undo the color change");
     assert_eq!(editor.project(), &before, "the original color is restored");
-    editor.redo().expect("redo the color change");
+    editor.step(Direction::Redo).expect("redo the color change");
     assert_eq!(editor.project(), &edited, "the updated color is restored");
 }
 
@@ -310,13 +310,13 @@ fn req_031_reapplying_the_same_color_preserves_revision_and_redo() {
     let mut editor = editor(3, 1);
     editor.apply(0, Edit::SetColor(1, [8; 4])).expect("first change");
     editor.apply(0, Edit::SetColor(1, [9; 4])).expect("next change");
-    let before = editor.undo().expect("undo");
+    let (before, ..) = editor.step(Direction::Undo).expect("undo");
     assert_eq!(editor.apply(0, Edit::SetColor(1, [8; 4])), Ok(before), "same color is a no-op");
-    editor.redo().expect("redo remains");
-    assert_eq!(editor.project().image().colors()[1], [9; 4], "redo restores the next color");
-    editor.undo().expect("undo next change");
-    editor.undo().expect("undo first change");
-    assert_eq!(editor.project().image().colors()[1], [255; 4], "original color");
+    editor.step(Direction::Redo).expect("redo remains");
+    assert_eq!(editor.project().images()[0].colors()[1], [9; 4], "redo restores the next color");
+    editor.step(Direction::Undo).expect("undo next change");
+    editor.step(Direction::Undo).expect("undo first change");
+    assert_eq!(editor.project().images()[0].colors()[1], [255; 4], "original color");
 }
 
 #[test]
@@ -326,19 +326,19 @@ fn req_031_undo_and_redo_keep_added_colors_available_while_pixels_reference_them
     let color = [5, 9, 13, 127];
     let change = editor.apply(0, Edit::AppendColor(color)).expect("append the last color");
     assert_eq!(change.revision, 1, "one revision for the added entry");
-    assert_eq!(editor.project().image().colors().len(), 256, "the palette is full");
-    assert_eq!(editor.project().image().colors()[255], color, "added at the end");
+    assert_eq!(editor.project().images()[0].colors().len(), 256, "the palette is full");
+    assert_eq!(editor.project().images()[0].colors()[255], color, "added at the end");
     let added = editor.project().clone();
     editor.apply(0, Edit::Draw(CelPosition::FIRST, &[Command::point((0, 0), 255)])).expect("use the new color");
     let painted = editor.project().clone();
-    let step = editor.undo().expect("remove paint");
+    let (step, ..) = editor.step(Direction::Undo).expect("remove paint");
     assert_eq!(step.revision, 3, "undo advances");
     assert_eq!(editor.project(), &added, "the color remains after undoing the drawing");
-    editor.undo().expect("remove color");
+    editor.step(Direction::Undo).expect("remove color");
     assert_eq!(editor.project(), &initial, "the original palette is restored");
-    editor.redo().expect("add color");
+    editor.step(Direction::Redo).expect("add color");
     assert_eq!(editor.project(), &added, "color is restored before the drawing");
-    editor.redo().expect("draw");
+    editor.step(Direction::Redo).expect("draw");
     assert_eq!(editor.project(), &painted, "both edits restored");
     assert_eq!(Project::from_json(editor.project().to_json().expect("save")), Ok(painted), "the index survives a round trip");
 }

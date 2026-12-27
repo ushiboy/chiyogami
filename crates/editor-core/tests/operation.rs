@@ -3,7 +3,7 @@
 #[path = "common/ids.rs"]
 mod ids;
 
-use editor_core::{CelPosition, ChangeSet, Editor, EditorError, Operation, Project, Rejection};
+use editor_core::{CelPosition, ChangeSet, Direction, Editor, EditorError, Operation, Project, Rejection};
 use ids::{known_ids, known_project};
 
 const COLORS: [[u8; 4]; 4] = [[0; 4], [255; 4], [128; 4], [64; 4]];
@@ -25,7 +25,7 @@ fn apply(editor: &mut Editor, json: &str) -> Result<ChangeSet, EditorError> {
 }
 
 fn pixels(editor: &Editor) -> &[u8] {
-    editor.project().image().pixels(CelPosition::FIRST).expect("first layer")
+    editor.project().images()[0].pixels(CelPosition::FIRST).expect("first layer")
 }
 
 #[test]
@@ -34,7 +34,7 @@ fn req_012_set_pixels_writes_a_block_that_one_undo_removes() {
     let change = apply(&mut editor, r#"{"op":"set_pixels","layer":"layer-1","x":1,"y":1,"rows":["0102","0301"]}"#).expect("a block");
     assert_eq!(pixels(&editor), [0, 0, 0, 0, 0, 1, 2, 0, 0, 3, 1, 0], "rows start at x, y");
     assert_eq!((change.revision, change.can_undo), (1, true), "one revision for the whole block");
-    editor.undo().expect("one undo");
+    editor.step(Direction::Undo).expect("one undo");
     assert_eq!(pixels(&editor), [0; 12], "the whole block is gone");
 }
 
@@ -44,7 +44,7 @@ fn req_012_set_pixels_erases_with_00_and_keeps_pixels_under_two_dots() {
     apply(&mut editor, r#"{"op":"set_pixels","layer":"layer-1","x":0,"y":0,"rows":["01010101"]}"#).expect("a base row");
     apply(&mut editor, r#"{"op":"set_pixels","layer":"layer-1","x":0,"y":0,"rows":["00..02.."]}"#).expect("a sparse row");
     assert_eq!(pixels(&editor), [0, 1, 2, 1], "00 erases and .. keeps");
-    editor.undo().expect("one undo");
+    editor.step(Direction::Undo).expect("one undo");
     assert_eq!(pixels(&editor), [1; 4], "the base row is back");
 }
 
@@ -107,7 +107,7 @@ fn req_012_each_shape_draws_its_pixels_as_one_undo_step() {
         let change = apply(&mut editor, &format!(r#"{{"layer":"layer-1",{shape}}}"#)).expect("a shape");
         assert_eq!(pixels(&editor), expected, "{shape}");
         assert_eq!(change.revision, 2, "one revision for {shape}");
-        editor.undo().expect("one undo");
+        editor.step(Direction::Undo).expect("one undo");
         assert_eq!(pixels(&editor), [1; 12], "one undo removes {shape}");
     }
 }
@@ -138,9 +138,9 @@ fn req_012_a_filled_rectangle_covers_its_inside_in_either_corner_order_and_erase
         apply(&mut editor, &format!(r#"{{"op":"draw_rectangle","layer":"layer-1","from":{from:?},"to":{to:?},"color":{color},"filled":true}}"#))
             .expect("a filled rectangle");
         assert_eq!(pixels(&editor), expected, "{from:?} to {to:?}");
-        editor.undo().expect("one undo");
+        editor.step(Direction::Undo).expect("one undo");
         assert_eq!(pixels(&editor), before, "one undo restores the image");
-        editor.redo().expect("one redo");
+        editor.step(Direction::Redo).expect("one redo");
     }
 }
 
@@ -171,7 +171,7 @@ fn req_012_copy_region_flips_in_place_as_one_undo_step() {
         .expect("an in-place transform");
         assert_eq!(pixels(&editor), expected, "{transform}");
         assert_eq!(change.revision, 2, "one revision for {transform}");
-        editor.undo().expect("one undo");
+        editor.step(Direction::Undo).expect("one undo");
         assert_eq!(pixels(&editor), [1, 2, 3, 3, 0, 3], "one undo restores the original");
     }
 }
@@ -193,7 +193,7 @@ fn req_012_copy_region_keeps_pixels_under_zero_and_clips_at_the_edges() {
 }
 
 fn layers(editor: &Editor) -> Vec<String> {
-    editor.project().image().layers().iter().map(|layer| format!("{} {} {}", layer.name, layer.visible, layer.locked)).collect()
+    editor.project().images()[0].layers().iter().map(|layer| format!("{} {} {}", layer.name, layer.visible, layer.locked)).collect()
 }
 
 #[test]
@@ -213,7 +213,7 @@ fn req_012_each_layer_operation_is_one_undo_step() {
         let change = apply(&mut editor, &format!("{{{operation}}}")).expect("a layer operation");
         assert_eq!(layers(&editor), expected, "{operation}");
         assert_eq!(change.revision, 2, "one revision for {operation}");
-        editor.undo().expect("one undo");
+        editor.step(Direction::Undo).expect("one undo");
         assert_eq!(layers(&editor), [BOTTOM, TOP], "one undo reverts {operation}");
     }
 }
@@ -225,7 +225,7 @@ fn req_012_a_layer_keeps_its_id_as_the_target_after_the_order_changes() {
     apply(&mut editor, r#"{"op":"update_layer","layer":"layer-1","change":{"position":1}}"#).expect("the first layer moves up");
     apply(&mut editor, r#"{"op":"flood_fill","layer":"layer-1","at":[0,0],"color":1}"#).expect("a fill by ID");
     assert_eq!(
-        [0, 1].map(|position| editor.project().image().pixels(CelPosition { frame: 0, layer: position })),
+        [0, 1].map(|position| editor.project().images()[0].pixels(CelPosition { frame: 0, layer: position })),
         [Some(&[0][..]), Some(&[1][..])],
         "the moved layer is painted"
     );
@@ -248,10 +248,10 @@ fn req_012_each_color_operation_is_one_undo_step() {
     ] {
         let mut editor = editor(1, 1);
         let change = apply(&mut editor, &format!("{{{operation}}}")).expect("a color operation");
-        assert_eq!(editor.project().image().colors(), expected, "{operation}");
+        assert_eq!(editor.project().images()[0].colors(), expected, "{operation}");
         assert_eq!(change.revision, 1, "one revision for {operation}");
-        editor.undo().expect("one undo");
-        assert_eq!(editor.project().image().colors(), COLORS, "one undo reverts {operation}");
+        editor.step(Direction::Undo).expect("one undo");
+        assert_eq!(editor.project().images()[0].colors(), COLORS, "one undo reverts {operation}");
     }
 }
 
@@ -268,7 +268,7 @@ fn req_028_a_refused_operation_leaves_the_project_history_and_revision_as_they_w
     apply(&mut editor, r#"{"op":"add_layer","above":"layer-1","id":"layer-2"}"#).expect("a second layer");
     apply(&mut editor, r#"{"op":"update_layer","layer":"layer-2","change":{"locked":true}}"#).expect("a locked layer");
     apply(&mut editor, r#"{"op":"flood_fill","layer":"layer-1","at":[0,0],"color":1}"#).expect("a fill");
-    editor.undo().expect("a redo is available");
+    editor.step(Direction::Undo).expect("a redo is available");
     let before = editor.project().clone();
     let state = editor.change_set();
     for (operation, error) in [
@@ -290,7 +290,7 @@ fn req_028_a_refused_operation_leaves_the_project_history_and_revision_as_they_w
         assert_eq!(editor.project(), &before, "the project after {operation}");
         assert_eq!(editor.change_set(), state, "the revision and history after {operation}");
     }
-    editor.redo().expect("the redo survives");
+    editor.step(Direction::Redo).expect("the redo survives");
     assert_eq!(pixels(&editor), [1, 1], "the redo restores the fill");
 }
 
@@ -324,7 +324,7 @@ fn req_012_a_layer_position_out_of_range_is_refused_with_the_usable_range() {
 #[test]
 fn req_012_an_added_layer_takes_the_id_it_is_given_or_a_new_uuid() {
     let mut editor = editor(1, 1);
-    let ids = |editor: &Editor| editor.project().image().layers().iter().map(|layer| serde_json::to_value(layer.id).expect("an ID")).collect::<Vec<_>>();
+    let ids = |editor: &Editor| editor.project().images()[0].layers().iter().map(|layer| serde_json::to_value(layer.id).expect("an ID")).collect::<Vec<_>>();
     apply(&mut editor, r#"{"op":"add_layer","above":"layer-1","id":"layer-2"}"#).expect("a chosen ID");
     for omitted in [r#"{"op":"add_layer","above":"layer-2"}"#, r#"{"op":"add_layer","above":"layer-2","id":null}"#] {
         apply(&mut editor, omitted).expect("an ID of its own");
@@ -342,7 +342,7 @@ fn req_012_adding_a_layer_with_an_id_in_use_is_refused_with_the_way_out() {
     let mut editor = editor(1, 1);
     apply(&mut editor, r#"{"op":"add_layer","above":"layer-1","id":"layer-2"}"#).expect("a second layer");
     apply(&mut editor, r#"{"op":"add_layer","above":"layer-2"}"#).expect("a third layer");
-    editor.undo().expect("a redo is available");
+    editor.step(Direction::Undo).expect("a redo is available");
     let before = (editor.project().clone(), editor.change_set());
     for (taken, written) in [("layer-1", known_ids("layer-1")), ("layer-2", known_ids("layer-2").replace('-', "").to_uppercase())] {
         let rejection = answer(&mut editor, &format!(r#"{{"op":"add_layer","above":"layer-1","id":"{written}"}}"#)).expect_err(taken);
@@ -350,7 +350,7 @@ fn req_012_adding_a_layer_with_an_id_in_use_is_refused_with_the_way_out() {
         assert_eq!(rejection.message, known_ids(&format!(r#"a layer already has the ID "{taken}"; leave id out or use a new UUID"#)), "what to do next");
         assert_eq!((editor.project().clone(), editor.change_set()), before, "nothing changes for {written}");
     }
-    editor.redo().expect("the redo survives");
+    editor.step(Direction::Redo).expect("the redo survives");
 }
 
 #[test]
@@ -358,14 +358,14 @@ fn req_005_the_id_of_a_deleted_or_undone_layer_can_be_used_again_without_ever_be
     const ADD: &str = r#"{"op":"add_layer","above":"layer-1","id":"layer-2"}"#;
     let mut editor = editor(1, 1);
     apply(&mut editor, ADD).expect("add");
-    editor.undo().expect("take it back");
+    editor.step(Direction::Undo).expect("take it back");
     apply(&mut editor, ADD).expect("the undone layer is gone for good");
     apply(&mut editor, r#"{"op":"delete_layer","layer":"layer-2"}"#).expect("delete");
     apply(&mut editor, ADD).expect("the deleted layer waits in the history");
-    let layers = |editor: &Editor| editor.project().image().layers().len();
-    for (steps, step) in [([1, 2, 1], Editor::undo as fn(&mut Editor) -> _), ([2, 1, 2], Editor::redo)] {
+    let layers = |editor: &Editor| editor.project().images()[0].layers().len();
+    for (steps, direction) in [([1, 2, 1], Direction::Undo), ([2, 1, 2], Direction::Redo)] {
         for expected in steps {
-            step(&mut editor).expect("a step");
+            editor.step(direction).expect("a step");
             assert_eq!(layers(&editor), expected, "one layer of that ID comes or goes with each step");
             assert_eq!(Project::from_json(editor.project().to_json().expect("save")).as_ref(), Ok(editor.project()), "loading refuses equal IDs");
         }

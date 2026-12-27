@@ -36,7 +36,7 @@ fn draw(editor: &mut Editor, image: usize, x: u32) -> ChangeSet {
 fn leave_an_undo_and_a_redo(editor: &mut Editor, image: usize) {
     draw(editor, image, 0);
     draw(editor, image, 1);
-    editor.undo().expect("leave a redo");
+    editor.step(Direction::Undo).expect("leave a redo");
 }
 
 fn assert_refused(editor: &mut Editor, error: EditorError, edit: impl FnOnce(&mut Editor) -> Result<ChangeSet, Rejection>) {
@@ -181,8 +181,8 @@ fn req_005_only_a_successful_change_to_another_image_or_the_list_clears_the_hist
         let before = saved(&editor);
         let answer = change(&mut editor).expect("an edit to another image");
         assert_eq!((answer.can_undo, answer.can_redo), (true, false), "only the new edit can be taken back");
-        editor.undo().expect("the new edit");
-        assert_eq!((saved(&editor), editor.undo()), (before, Err(EditorError::HistoryEmpty)), "the older edits stay as they are");
+        editor.step(Direction::Undo).expect("the new edit");
+        assert_eq!((saved(&editor), editor.step(Direction::Undo)), (before, Err(EditorError::HistoryEmpty)), "the older edits stay as they are");
     }
 
     let mut editor = three_images();
@@ -195,8 +195,8 @@ fn req_005_only_a_successful_change_to_another_image_or_the_list_clears_the_hist
     editor.cancel();
     assert_eq!(editor.change_set(), state, "none of them clears the history");
     let edited = saved(&editor);
-    editor.redo().expect("the redo is still there");
-    editor.undo().expect("undo it again");
+    editor.step(Direction::Redo).expect("the redo is still there");
+    editor.step(Direction::Undo).expect("undo it again");
     assert_eq!(saved(&editor), edited, "the history still fits the project");
 }
 
@@ -226,17 +226,21 @@ fn req_005_a_layer_id_used_again_in_another_image_or_a_moved_image_cannot_be_rea
     let mut editor = three_images();
     let add = Edit::Layer(0, LayerEdit::AddAbove(Some(id(7))));
     editor.apply(1, add).expect("a layer");
-    editor.undo().expect("free its ID");
+    editor.step(Direction::Undo).expect("free its ID");
     editor.apply(2, add).expect("use the ID in another image");
-    assert_eq!(editor.undo().map(|change| change.can_undo), Ok(false), "only the second addition");
-    editor.redo().expect("the second addition");
-    assert_eq!(editor.redo(), Err(EditorError::HistoryEmpty), "the first one cannot return");
+    assert_eq!(editor.step(Direction::Undo).map(|(change, ..)| change.can_undo), Ok(false), "only the second addition");
+    editor.step(Direction::Redo).expect("the second addition");
+    assert_eq!(editor.step(Direction::Redo), Err(EditorError::HistoryEmpty), "the first one cannot return");
     Project::from_json(editor.project().to_json().expect("save")).expect("no ID is repeated");
 
     leave_an_undo_and_a_redo(&mut editor, 1);
     editor.delete_image(0).expect("move the others up");
     let before = editor.project().clone();
-    assert_eq!((editor.undo(), editor.redo()), (Err(EditorError::HistoryEmpty), Err(EditorError::HistoryEmpty)), "nothing to step to");
+    assert_eq!(
+        (editor.step(Direction::Undo), editor.step(Direction::Redo)),
+        (Err(EditorError::HistoryEmpty), Err(EditorError::HistoryEmpty)),
+        "nothing to step to"
+    );
     assert_eq!(editor.project(), &before, "no other image is changed instead");
 }
 
@@ -265,7 +269,7 @@ fn req_009_the_area_to_repaint_names_its_image() {
     draw(&mut editor, 2, 1);
     assert_eq!(editor.take_dirty(), Some((ids[2], at(1))), "an area of another image is not joined");
     editor.delete_image(0).expect("move the others up");
-    editor.undo().expect_err("no step is left");
+    editor.step(Direction::Undo).expect_err("no step is left");
     draw(&mut editor, 0, 0);
     editor.apply(0, Edit::Draw(CelPosition::FIRST, &point(0, 0))).expect("erase");
     editor.delete_image(1).expect("another image");

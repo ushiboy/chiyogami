@@ -3,7 +3,7 @@
 #[path = "common/ids.rs"]
 mod ids;
 
-use editor_core::{ChangeSet, Editor, EditorError, Operation, Project, Read, Reading, Rejection};
+use editor_core::{ChangeSet, Direction, Editor, EditorError, Operation, Project, Read, Reading, Rejection};
 use ids::{known_ids, known_project};
 use serde_json::{Value, json};
 
@@ -26,7 +26,7 @@ fn two_images_with_an_undo_and_a_redo() -> Editor {
     for color in [1, 0] {
         apply(&mut editor, &format!(r#"{{"op":"flood_fill","layer":"layer-2","at":[0,0],"color":{color}}}"#));
     }
-    editor.undo().expect("leave a redo");
+    editor.step(Direction::Undo).expect("leave a redo");
     editor
 }
 

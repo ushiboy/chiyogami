@@ -6,7 +6,8 @@ mod ids;
 mod picture;
 
 use editor_core::{
-    Block, CelPosition, Command, Edit, Editor, EditorError, FrameEdit, LayerEdit, Operation, Project, READ_TOOLS, Read, Reading, Rect, Region, Rejection, Tool,
+    Block, CelPosition, Command, Direction, Edit, Editor, EditorError, FrameEdit, LayerEdit, Operation, Project, READ_TOOLS, Read, Reading, Rect, Region,
+    Rejection, Tool,
 };
 use ids::{known_ids, known_project};
 use picture::decode;
@@ -208,7 +209,7 @@ fn req_016_the_same_area_of_every_frame_is_cut_out() {
 fn req_016_the_answer_about_every_frame_lists_where_each_is_and_how_long_it_is_shown() {
     let mut editor = frames(16, 16, &[UNPAINTED; 32]);
     editor.apply(0, Edit::Frame(31, FrameEdit::Duration(250))).expect("a time");
-    let ids: Vec<_> = editor.project().image().frame_ids().collect();
+    let ids: Vec<_> = editor.project().images()[0].frame_ids().collect();
     let answered = answer(&editor, "preview_image", json!({"frame": "all"}));
     let image = preview(&editor, json!({"frame": "all"}));
     assert_eq!([image[0].len(), image.len()], [960, 960], "six columns and six rows, since seven do not fit at 11 times");
@@ -315,7 +316,7 @@ fn req_016_a_project_is_read_with_its_revision_and_the_directions_of_its_history
         expected[key] = value;
     }
     assert_eq!(answer(&editor, "get_project", json!({})), expected, "the summary and the state of the session");
-    editor.undo().expect("undo");
+    editor.step(Direction::Undo).expect("undo");
     let result = answer(&editor, "get_project", json!({}));
     assert_eq!([&result["revision"], &result["can_undo"], &result["can_redo"]], [&json!("7f3a91c2-2"), &json!(false), &json!(true)], "after an undo");
 }
@@ -333,7 +334,7 @@ fn req_016_only_committed_pixels_are_read_during_a_stroke_or_a_floating_selectio
     assert_eq!(all(&editor), committed, "during a stroke");
     editor.cancel();
     let whole = Rect { x: 0, y: 0, width: 3, height: 1 };
-    let block: Block = editor.project().image().copy(CelPosition::FIRST, whole).expect("copy");
+    let block: Block = editor.project().images()[0].copy(CelPosition::FIRST, whole).expect("copy");
     editor.preview(0, CelPosition::FIRST, Region::Move(whole, (2, 0), &block)).expect("float");
     assert_eq!(all(&editor), committed, "during a floating selection");
     editor.commit();

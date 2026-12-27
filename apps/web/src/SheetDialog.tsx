@@ -12,27 +12,28 @@ const JSON_NAME = 'sheet.json';
 
 interface Props extends Pick<DialogProps, 'disabled' | 'onOpen'> {
   editor: WasmEditor;
+  image: string;
   frameCount: number;
 }
-export function SheetDialog({ editor, frameCount, ...dialog }: Props) {
+export function SheetDialog({ disabled, onOpen, ...form }: Props) {
   return (
-    <DialogButton title="Export sheet" {...dialog}>
-      {(close) => <SheetForm editor={editor} frameCount={frameCount} close={close} />}
+    <DialogButton title="Export sheet" disabled={disabled} onOpen={onOpen}>
+      {(close) => <SheetForm {...form} close={close} />}
     </DialogButton>
   );
 }
 
-function SheetForm({ editor, frameCount, close }: Pick<Props, 'editor' | 'frameCount'> & { close: () => void }) {
+function SheetForm({ editor, image, frameCount, close }: Omit<Props, keyof DialogProps> & { close: () => void }) {
   const [text, setText] = useState('');
   const [isExporting, setExporting] = useState(false);
   const [failure, setFailure] = useState('');
   const columns = text.trim() ? Number(text) : undefined;
-  const arrangement = arrange(editor, columns);
+  const arrangement = arrange(editor, image, columns);
   const issue = failure || arrangement.issue;
   const archive = fileStem(editor.name()) + '.zip';
   const exportZip = useEffectEvent(() => {
     try {
-      const [png, json] = editor.sheetFiles(columns, PNG_NAME);
+      const [png, json] = editor.sheetFiles(image, columns, PNG_NAME);
       const zip = zipSync({ [PNG_NAME]: [png, { level: 0 }], [JSON_NAME]: strToU8(json) });
       downloadBlob(new Blob([zip], { type: 'application/zip' }), archive);
       close();
@@ -52,7 +53,7 @@ function SheetForm({ editor, frameCount, close }: Pick<Props, 'editor' | 'frameC
     >
       <h2>Export sheet</h2>
       <p>
-        {frameCount} frames · {editor.width()} × {editor.height()} px each
+        {frameCount} frames · {editor.width(image)} × {editor.height(image)} px each
       </p>
       <label>
         Columns
@@ -76,7 +77,7 @@ function SheetForm({ editor, frameCount, close }: Pick<Props, 'editor' | 'frameC
               label="Sheet preview"
               width={arrangement.layout.width}
               height={arrangement.layout.height}
-              pixels={() => editor.sheetRgba(columns)}
+              pixels={() => editor.sheetRgba(image, columns)}
               onError={setFailure}
             />
             <strong>{describe(arrangement.layout)}</strong>
@@ -99,9 +100,9 @@ function SheetForm({ editor, frameCount, close }: Pick<Props, 'editor' | 'frameC
   );
 }
 
-function arrange(editor: WasmEditor, chosen: number | undefined) {
+function arrange(editor: WasmEditor, image: string, chosen: number | undefined) {
   try {
-    const [columns, rows, width, height] = editor.sheetLayout(chosen);
+    const [columns, rows, width, height] = editor.sheetLayout(image, chosen);
     return { layout: { columns, rows, width, height } };
   } catch (error) {
     return { issue: messageOf(error) };

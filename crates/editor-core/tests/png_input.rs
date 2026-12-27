@@ -13,9 +13,9 @@ fn req_024_rgba_import_preserves_visible_colors_in_first_use_order() {
     let png = image((3, 2), Rgba, Eight, &[], &[], [full, half, clear, none, full, half].as_flattened());
     let (project, change) = Project::from_png("sprite", &png).unwrap();
     assert_eq!(change, PngPalette::Created);
-    assert_eq!(project.image().colors(), &[[0; 4], [3, 4, 5, 255], [1, 2, 3, 128]]);
-    assert_eq!(project.image().pixels(CelPosition::FIRST).unwrap(), [1, 2, 0, 0, 1, 2]);
-    assert_eq!(known_project(&Project::from_png("sprite", &project.image().to_png(0).unwrap()).unwrap().0), known_project(&project));
+    assert_eq!(project.images()[0].colors(), &[[0; 4], [3, 4, 5, 255], [1, 2, 3, 128]]);
+    assert_eq!(project.images()[0].pixels(CelPosition::FIRST).unwrap(), [1, 2, 0, 0, 1, 2]);
+    assert_eq!(known_project(&Project::from_png("sprite", &project.images()[0].to_png(0).unwrap()).unwrap().0), known_project(&project));
 }
 
 fn image(size: (u32, u32), kind: png::ColorType, depth: png::BitDepth, palette: &[u8], alpha: &[u8], data: &[u8]) -> Vec<u8> {
@@ -45,9 +45,9 @@ fn req_024_only_the_first_transparent_index_moves_and_padding_never_becomes_a_pi
         let png = image((3, 2), Indexed, Two, &[1, 2, 3, 4, 5, 6, 4, 5, 6], alpha, &[0x1b, 0x93]);
         let (p, c) = Project::from_png("", &png).unwrap();
         assert_eq!(c, change);
-        assert_eq!(p.image().pixels(CelPosition::FIRST).unwrap(), expected);
+        assert_eq!(p.images()[0].pixels(CelPosition::FIRST).unwrap(), expected);
         for (i, [r, g, b]) in [[1, 2, 3], [4, 5, 6], [4, 5, 6]].into_iter().enumerate() {
-            assert_eq!(p.image().colors()[expected[i] as usize], [r, g, b, alpha.get(i).copied().unwrap_or(255)]);
+            assert_eq!(p.images()[0].colors()[expected[i] as usize], [r, g, b, alpha.get(i).copied().unwrap_or(255)]);
         }
     }
 }
@@ -59,8 +59,8 @@ fn req_024_only_the_last_unused_color_can_make_room_for_transparency() {
         let png = image((2, 1), Indexed, Eight, &palette[..3 * n], &[], &[0, (n - 1) as u8]);
         let (p, c) = Project::from_png("", &png).unwrap();
         assert_eq!(c, if n == 255 { PngPalette::Shifted } else { PngPalette::Removed(254, [254, 1, 2, 255]) });
-        assert_eq!(p.image().colors().len(), 256);
-        assert_eq!(p.image().pixels(CelPosition::FIRST).unwrap(), [1, 255]);
+        assert_eq!(p.images()[0].colors().len(), 256);
+        assert_eq!(p.images()[0].pixels(CelPosition::FIRST).unwrap(), [1, 255]);
     }
     let png = image((256, 1), Indexed, Eight, &palette, &[], &(0..=255).collect::<Vec<_>>());
     assert_eq!(Project::from_png("", &png), Err(EditorError::PaletteFull));
@@ -80,7 +80,7 @@ fn req_027_png_size_and_dimensions_are_checked_before_image_data() {
         assert_eq!(Project::from_png("", &bytes[..33]), Err(EditorError::PngDimensions));
     }
     let bytes = image((1024, 1024), Rgba, Sixteen, &[], &[], &vec![0; 8 * 1024 * 1024]);
-    assert_eq!(Project::from_png("", &bytes).unwrap().0.image().colors(), &[[0; 4]]);
+    assert_eq!(Project::from_png("", &bytes).unwrap().0.images()[0].colors(), &[[0; 4]]);
     assert_eq!(Project::from_png(&"x".repeat(301), &bytes), Err(EditorError::NameTooLong), "a long file name is refused, not cut");
 }
 
@@ -110,8 +110,8 @@ fn req_024_transparency_is_compared_before_scaling_or_truncation() {
         (Rgba, Sixteen, &[1, 2, 3, 4, 5, 6, 7, 8, 1, 2, 3, 4, 5, 6, 0, 1], &[], [1, 3, 5, 7]),
     ] {
         let (p, _) = Project::from_png("", &image((2, 1), kind, depth, &[], alpha, data)).unwrap();
-        assert_eq!(p.image().colors(), &[[0; 4], expected], "{kind:?} {depth:?}");
-        assert_eq!(p.image().pixels(CelPosition::FIRST).unwrap(), [1, 0]);
+        assert_eq!(p.images()[0].colors(), &[[0; 4], expected], "{kind:?} {depth:?}");
+        assert_eq!(p.images()[0].pixels(CelPosition::FIRST).unwrap(), [1, 0]);
     }
 }
 
@@ -121,7 +121,7 @@ fn req_024_transparency_counts_towards_the_color_limit() {
         let data: Vec<_> = (0..n).flat_map(|i: u32| [i as u8, (i >> 8) as u8, 0]).collect();
         let result = Project::from_png("", &image((n, 1), Rgb, Eight, &[], &[], &data));
         if n <= 255 {
-            assert_eq!(result.unwrap().0.image().colors().len(), n as usize + 1);
+            assert_eq!(result.unwrap().0.images()[0].colors().len(), n as usize + 1);
         } else {
             assert_eq!(result, Err(EditorError::TooManyColors));
         }
@@ -135,9 +135,9 @@ const ADAM7: &[u8] = &[
 
 #[test]
 fn req_024_adam7_reassembles_packed_rows() {
-    assert_eq!(Project::from_png("", ADAM7).unwrap().0.image().pixels(CelPosition::FIRST).unwrap(), [2, 1, 2, 1, 2, 1]);
+    assert_eq!(Project::from_png("", ADAM7).unwrap().0.images()[0].pixels(CelPosition::FIRST).unwrap(), [2, 1, 2, 1, 2, 1]);
     let png = image((1, 1), Indexed, Four, &[1, 2, 3], &[], &[15]);
-    assert_eq!(Project::from_png("", &png).unwrap().0.image().pixels(CelPosition::FIRST).unwrap(), [1]);
+    assert_eq!(Project::from_png("", &png).unwrap().0.images()[0].pixels(CelPosition::FIRST).unwrap(), [1]);
 }
 
 #[test]
@@ -164,7 +164,7 @@ fn req_027_truncation_and_corruption_do_not_panic() {
     let mut extra = ADAM7.to_vec();
     extra.splice(79..79, ADAM7[51..79].iter().copied());
     assert_eq!(
-        Project::from_png("", &extra).unwrap().0.image().pixels(CelPosition::FIRST).unwrap(),
+        Project::from_png("", &extra).unwrap().0.images()[0].pixels(CelPosition::FIRST).unwrap(),
         [2, 1, 2, 1, 2, 1],
         "a second copy of the pixels is ignored"
     );

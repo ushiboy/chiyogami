@@ -4,7 +4,7 @@ P1では `Project::new` による画像とパレットの作成・入力検査�
 
 ## P1の編集単位（REQ-001〜003、005、027）
 
-`Editor` が[プロジェクト](data-model.md)、revision、Undo/Redo履歴をまとめて所有する。描画は `apply(Edit::Draw(CelPosition, &[Command]))` で行い、単独のコマンドも1件のバッチとして渡す。`apply`、`undo`、`redo` は `Result<ChangeSet, EditorError>` を返す。`ChangeSet` には操作後の `revision` と、次にUndo・Redoできるかを示す `can_undo`・`can_redo` が入る。UndoまたはRedoの対象がない場合は状態を変えず `HistoryEmpty` を返す。`clear_history` はUndoとRedoの全履歴を消し、予算を空に戻す。プロジェクト、revision、進行中の仮表示は変えない。画面が[編集ページを離れるとき](ui-design.md#管理ページと編集ページreq-033)に使う。
+`Editor` が[プロジェクト](data-model.md)、revision、Undo/Redo履歴をまとめて所有する。描画は `apply(Edit::Draw(CelPosition, &[Command]))` で行い、単独のコマンドも1件のバッチとして渡す。`apply` は `Result<ChangeSet, EditorError>` を返し、`step(Direction)` がUndoかRedoを1回行う。`ChangeSet` には操作後の `revision` と、次にUndo・Redoできるかを示す `can_undo`・`can_redo` が入る。UndoまたはRedoの対象がない場合は状態を変えず `HistoryEmpty` を返す。`clear_history` はUndoとRedoの全履歴を消し、予算を空に戻す。プロジェクト、revision、進行中の仮表示は変えない。画面が[編集ページを離れるとき](ui-design.md#管理ページと編集ページreq-033)に使う。
 
 層や色を追加すると、挿入時に決まった層のIDか色の番号が、その操作の `ChangeSet` の `added` に入る。ほかの編集、Undo・Redo、現在の状態を読む `change_set()` では `None` とし、`Editor` に直前の追加結果を残さない。
 
@@ -82,7 +82,7 @@ UndoとRedoは1つの履歴を共有し、カーソルの前をUndo、後をRedo
 
 ### 確定と履歴
 
-`Image` は名前、寸法、色、層、コマと範囲を持つ。`Project::images()` は追加した順の一覧を返す。`Project::image()` は先頭の画像を返す。画面が画像を選べるようになるまで使う。画素の取得、合成、スポイト、コピー、PNGとシートの出力は、どれも `Image` の処理である。コマは列で持ち、層と対応するcelを全コマの同じ位置で出し入れする。新規作成とPNGの読み込みではコマは1件。新規作品の最初の画像も、足す画像も `Image::new` が作る。初期層と追加層はどちらも `Layer` が名前を決め、`Image` がその層のIDを持つ透明なcelをコマごとに作る。合成とスポイトは同じ可視層のcelを逆の順にたどる。
+`Image` は名前、寸法、色、層、コマと範囲を持つ。`Project::images()` は追加した順の一覧を返す。画素の取得、合成、スポイト、コピー、PNGとシートの出力は、どれも `Image` の処理である。コマは列で持ち、層と対応するcelを全コマの同じ位置で出し入れする。新規作成とPNGの読み込みではコマは1件。新規作品の最初の画像も、足す画像も `Image::new` が作る。初期層と追加層はどちらも `Layer` が名前を決め、`Image` がその層のIDを持つ透明なcelをコマごとに作る。合成とスポイトは同じ可視層のcelを逆の順にたどる。
 
 `Image::layers()` は下から上の順で層を返し、`pixels(CelPosition)` はその層の番号列を返す。位置は最下層を0とし、並べ替え先は移動後の位置で指定する。`Editor::apply` は編集する画像の位置と、一層の描画バッチ、`Edit::Region(CelPosition, Region)`、`Edit::Layer(層位置, LayerEdit)`、パレット編集のどれかを受け取る。[保存容量を検査する編集](file-format.md#保存容量の検査)は確定前に検査し、超過時には同じ履歴操作で元に戻す。保存される実変更はすべてUndoの対象で、確定ごとにrevisionを1増やす。選択、コピー、ズーム、仮表示は含めない。失敗・取消・差分なしは確定状態と両方向の履歴を保つ。
 
@@ -212,7 +212,7 @@ CLIの `apply` が使う。MCPは操作を1件ずつ `Operation::apply` に渡�
 
 ## コマの指定（REQ-017）
 
-描画、領域編集、仮表示と画素の履歴は、[コマと層](data-model.md#コマと層の対応req-017)の位置の組 `CelPosition` を受け取る。どの画像かは組に入れず、`Editor` の `apply`、`begin`、`preview`、`cut`、`rgba` が最初の引数で受け取り、そこで `Image` を取り出す。層、コマ、範囲と色の編集も同じ引数で画像を決める。画面はまだ0を渡す。Undo・Redoは[履歴を持つ画像](#複数の画像と履歴)に行う。外から渡されたIDは操作のたびに現在の順序で引き直す。並べ替えも同じ履歴に入るので、Undoでその前の画素差分を使うときには元の位置に戻っている。スポイトと合成にはコマの位置だけが要る。仮表示の差分は同じコマの同じ層だけに重ねる。`Editor::step` はUndoかRedoを1回行い、`ChangeSet`、変わった画像のID、画素が変わったコマの位置を組にして返す。コマの追加・削除・移動・表示時間、範囲、層とパレットの変更、仮表示の取消ではコマの位置を返さない。`undo` と `redo` は `ChangeSet` だけを返す。
+描画、領域編集、仮表示と画素の履歴は、[コマと層](data-model.md#コマと層の対応req-017)の位置の組 `CelPosition` を受け取る。どの画像かは組に入れず、`Editor` の `apply`、`begin`、`preview`、`cut`、`rgba` が最初の引数で受け取り、そこで `Image` を取り出す。層、コマ、範囲と色の編集も同じ引数で画像を決める。画面が渡す画像のIDは、[Wasmの境界](architecture.md#p2の実装方針編集セッション描画レイヤーパレットファイル操作は実装済み)で位置に直す。Undo・Redoは[履歴を持つ画像](#複数の画像と履歴)に行う。外から渡されたIDは操作のたびに現在の順序で引き直す。並べ替えも同じ履歴に入るので、Undoでその前の画素差分を使うときには元の位置に戻っている。スポイトと合成にはコマの位置だけが要る。仮表示の差分は同じコマの同じ層だけに重ねる。`Editor::step` はUndoかRedoを1回行い、`ChangeSet`、変わった画像のID、画素が変わったコマの位置を組にして返す。コマの追加・削除・移動・表示時間、範囲、層とパレットの変更、仮表示の取消ではコマの位置を返さない。
 
 ## コマの追加と削除（REQ-017）
 

@@ -3,7 +3,7 @@
 #[path = "common/ids.rs"]
 mod ids;
 
-use editor_core::{CelPosition, Command, Edit, Editor, EditorError, FrameEdit, LayerEdit, Project, Rect};
+use editor_core::{CelPosition, Command, Direction, Edit, Editor, EditorError, FrameEdit, LayerEdit, Project, Rect};
 use ids::{known_ids, known_project};
 use serde_json::{Value, json};
 
@@ -63,8 +63,8 @@ fn many_images(count: usize) -> String {
 #[test]
 fn req_006_the_documented_json_v4_example_round_trips_without_losing_data() {
     let project = Project::from_json(documented_example()).expect("load the documented example");
-    assert_eq!(project.image().pixels(CelPosition::FIRST).expect("first layer"), [2, 0, 1, 1, 2, 0], "the example's row-major indices");
-    assert_eq!(project.image().colors(), [[0; 4], [51, 68, 85, 255], [170, 187, 204, 128]], "all RGBA bytes");
+    assert_eq!(project.images()[0].pixels(CelPosition::FIRST).expect("first layer"), [2, 0, 1, 1, 2, 0], "the example's row-major indices");
+    assert_eq!(project.images()[0].colors(), [[0; 4], [51, 68, 85, 255], [170, 187, 204, 128]], "all RGBA bytes");
     let json = project.to_json().expect("save the example");
     let compact = known_ids(concat!(
         r#"{"schema_version":4,"id":"project-1","name":"星","#,
@@ -214,7 +214,7 @@ fn req_027_a_failed_json_load_leaves_the_active_project_revision_and_history_int
     let mut editor = Editor::new(Project::from_json(documented_example()).expect("a project"));
     editor.apply(0, Edit::Draw(CelPosition::FIRST, &[Command::point((0, 0), 0)])).expect("an edit to undo");
     editor.apply(0, Edit::Draw(CelPosition::FIRST, &[Command::point((0, 1), 0)])).expect("an edit to redo");
-    editor.undo().expect("leave both history directions available");
+    editor.step(Direction::Undo).expect("leave both history directions available");
     let before = editor.project().clone();
     let revision = editor.revision();
 
@@ -231,11 +231,11 @@ fn req_027_a_failed_json_load_leaves_the_active_project_revision_and_history_int
     }
     assert_eq!(editor.project(), &before, "the active project is intact");
     assert_eq!(editor.revision(), revision, "loading did not consume a revision");
-    editor.redo().expect("redo remains available");
-    assert_eq!(editor.project().image().pixels(CelPosition::FIRST).expect("first layer"), [0, 0, 1, 0, 2, 0], "redo restores the second edit");
-    editor.undo().expect("undo the second edit");
-    editor.undo().expect("the first edit is still in history");
-    assert_eq!(editor.project().image().pixels(CelPosition::FIRST).expect("first layer"), [2, 0, 1, 1, 2, 0], "the original pixels are recoverable");
+    editor.step(Direction::Redo).expect("redo remains available");
+    assert_eq!(editor.project().images()[0].pixels(CelPosition::FIRST).expect("first layer"), [0, 0, 1, 0, 2, 0], "redo restores the second edit");
+    editor.step(Direction::Undo).expect("undo the second edit");
+    editor.step(Direction::Undo).expect("the first edit is still in history");
+    assert_eq!(editor.project().images()[0].pixels(CelPosition::FIRST).expect("first layer"), [2, 0, 1, 1, 2, 0], "the original pixels are recoverable");
 }
 
 #[test]
@@ -400,7 +400,7 @@ fn req_017_loading_frames_checks_their_number_ids_and_durations() {
         document.to_string()
     };
     let most = Project::from_json(frames(256)).expect("256 frames");
-    assert_eq!(most.image().frame_ids().len(), 256, "every frame is kept");
+    assert_eq!(most.images()[0].frame_ids().len(), 256, "every frame is kept");
     assert_eq!(Project::from_json(most.to_json().expect("save")), Ok(most), "all of them survive a round trip");
     assert_eq!(Project::from_json(frames(257)), Err(EditorError::ResourceLimit), "one frame too many");
     let repeated = modified("/images/0/frames/1/id", json!(known_ids("frame-1")));
@@ -495,8 +495,8 @@ fn req_006_ids_repeated_in_another_image_are_refused() {
 fn req_006_an_added_layer_or_frame_cannot_take_an_id_from_another_image() {
     let mut editor = Editor::new(Project::from_json(two_images().to_string()).expect("two images"));
     let before = editor.project().clone();
-    let layer = before.image().layers()[0].id;
-    let frame = before.image().frame_ids().next();
+    let layer = before.images()[0].layers()[0].id;
+    let frame = before.images()[0].frame_ids().next();
     for edit in [Edit::Layer(0, LayerEdit::AddAbove(Some(layer))), Edit::Frame(0, FrameEdit::AddAfter { id: frame, duplicate: true })] {
         assert_eq!(editor.apply(1, edit), Err(EditorError::InvalidReference), "the saved project could not be opened again");
     }
@@ -577,7 +577,7 @@ fn req_027_the_json_budget_covers_all_images_together() {
 #[test]
 fn req_006_a_new_project_and_an_imported_png_name_their_image() {
     let project = Project::new("Star", 1, 1, &[[0; 4]]).expect("a project");
-    let png = project.image().to_png(0).expect("a PNG");
+    let png = project.images()[0].to_png(0).expect("a PNG");
     for project in [Project::from_png("Moon", &png).expect("an imported PNG").0, project] {
         assert_eq!(parse(&project.to_json().expect("save"))["images"][0]["name"], "Image 1", "the first image");
     }
