@@ -1,5 +1,5 @@
 use crate::model::{LIMITS, pixel_count, validate_pixels};
-use crate::{EditorError, Project};
+use crate::{EditorError, Image, Project};
 use png::Transformations;
 use std::{collections::HashMap, io::Cursor};
 
@@ -122,7 +122,7 @@ fn indexed_palette(info: &png::Info<'_>, pixels: &mut [u8]) -> Result<(Vec<[u8; 
     Ok((colors, change))
 }
 
-impl Project {
+impl Image {
     pub fn to_png(&self, frame: usize) -> Result<Vec<u8>, EditorError> {
         encode_png(self.width(), self.height(), &self.rgba(frame)?)
     }

@@ -12,7 +12,7 @@ fn exporting_an_edited_project_preserves_image_size_colours_and_transparency() {
     let mut editor = Editor::new(Project::new("Star", 3, 2, &palette).expect("a 3x2 image"));
     editor.apply(Edit::Draw(CelPosition::FIRST, &[Command::point((2, 0), 2), Command::point((0, 1), 1)])).expect("edit both rows");
 
-    let png = editor.project().to_png(0).expect("the edited project encodes");
+    let png = editor.project().image().to_png(0).expect("the edited project encodes");
 
     assert_eq!(
         decode(&png),
@@ -28,9 +28,9 @@ fn req_007_exports_the_visible_layers_in_stacking_order() {
     editor.apply(Edit::Draw(CelPosition::FIRST, &[Command::point((0, 0), 1)])).expect("blue");
     editor.apply(Edit::Layer(0, LayerEdit::AddAbove(None))).expect("add layer");
     editor.apply(Edit::Draw(CelPosition { frame: 0, layer: 1 }, &[Command::point((0, 0), 2)])).expect("red");
-    assert_eq!(decode(&editor.project().to_png(0).expect("export")), (1, 1, vec![[170, 0, 85, 192]]), "red over blue");
+    assert_eq!(decode(&editor.project().image().to_png(0).expect("export")), (1, 1, vec![[170, 0, 85, 192]]), "red over blue");
     editor.apply(Edit::Layer(1, LayerEdit::Reorder(0))).expect("move red below blue");
-    assert_eq!(decode(&editor.project().to_png(0).expect("export")), (1, 1, vec![[85, 0, 170, 192]]), "blue over red");
+    assert_eq!(decode(&editor.project().image().to_png(0).expect("export")), (1, 1, vec![[85, 0, 170, 192]]), "blue over red");
 }
 
 #[test]
@@ -41,14 +41,14 @@ fn req_007_picks_the_top_visible_nontransparent_index_even_when_locked() {
     editor.apply(Edit::Layer(0, LayerEdit::AddAbove(None))).expect("add");
     editor.apply(Edit::Draw(CelPosition { frame: 0, layer: 1 }, &[Command::point((0, 1), 2), Command::point((1, 1), 3)])).expect("two alpha values");
     editor.apply(Edit::Layer(1, LayerEdit::Locked(true))).expect("lock");
-    assert_eq!(editor.project().pick(0, (0, 1)), Ok(2), "even alpha one counts");
-    assert_eq!(editor.project().pick(0, (1, 1)), Ok(1), "skip transparent nonzero indices");
+    assert_eq!(editor.project().image().pick(0, (0, 1)), Ok(2), "even alpha one counts");
+    assert_eq!(editor.project().image().pick(0, (1, 1)), Ok(1), "skip transparent nonzero indices");
     editor.apply(Edit::Layer(0, LayerEdit::Visible(false))).expect("hide blue");
-    assert_eq!(editor.project().pick(0, (1, 1)), Ok(0), "all transparent");
+    assert_eq!(editor.project().image().pick(0, (1, 1)), Ok(0), "all transparent");
     editor.apply(Edit::Layer(1, LayerEdit::Visible(false))).expect("hide red");
-    assert_eq!(editor.project().pick(0, (0, 1)), Ok(0), "all hidden");
+    assert_eq!(editor.project().image().pick(0, (0, 1)), Ok(0), "all hidden");
     for point in [(2, 0), (1, 2), (u32::MAX, u32::MAX)] {
-        assert_eq!(editor.project().pick(0, point), Err(EditorError::OutsideImage), "reject {point:?} before indexing");
+        assert_eq!(editor.project().image().pick(0, point), Err(EditorError::OutsideImage), "reject {point:?} before indexing");
     }
 }
 
@@ -64,7 +64,7 @@ fn req_007_rounds_every_stage_before_compositing_the_next_layer() {
     }
     editor.apply(Edit::Draw(CelPosition { frame: 0, layer: 2 }, &[Command::point((1, 0), 4)])).expect("opaque white");
     assert_eq!(
-        decode(&editor.project().to_png(0).expect("export")),
+        decode(&editor.project().image().to_png(0).expect("export")),
         (2, 1, vec![[1, 0, 0, 255], [255; 4]]),
         "red rounds up to one twice and white replaces the lower layers"
     );
@@ -80,8 +80,8 @@ fn req_007_preserves_the_lowest_visible_transparent_rgb_until_all_layers_are_hid
     editor.apply(Edit::Draw(CelPosition { frame: 0, layer: 1 }, &[Command::point((0, 0), 1)])).expect("transparent color");
     editor.apply(Edit::Layer(1, LayerEdit::AddAbove(None))).expect("transparent top layer");
     for layer in [2, 1] {
-        assert_eq!(decode(&editor.project().to_png(0).expect("export")).2, [[4, 5, 6, 0]], "keep the middle layer's RGB");
+        assert_eq!(decode(&editor.project().image().to_png(0).expect("export")).2, [[4, 5, 6, 0]], "keep the middle layer's RGB");
         editor.apply(Edit::Layer(layer, LayerEdit::Visible(false))).expect("hide");
     }
-    assert_eq!(decode(&editor.project().to_png(0).expect("export")).2, [[0; 4]], "no visible layers");
+    assert_eq!(decode(&editor.project().image().to_png(0).expect("export")).2, [[0; 4]], "no visible layers");
 }

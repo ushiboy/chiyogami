@@ -40,14 +40,15 @@ impl Editor {
 
     pub fn summary(&self) -> ProjectSummary {
         let project = self.project();
+        let image = project.image();
         ProjectSummary {
             name: project.name().to_owned(),
-            width: project.width(),
-            height: project.height(),
-            palette: project.colors().to_vec(),
-            layers: project.layers().to_vec(),
-            frames: project.image.frames.iter().map(|frame| FrameSummary { id: frame.id, duration_ms: frame.duration_ms }).collect(),
-            ranges: project.image.ranges.clone(),
+            width: image.width(),
+            height: image.height(),
+            palette: image.colors().to_vec(),
+            layers: image.layers().to_vec(),
+            frames: image.frames.iter().map(|frame| FrameSummary { id: frame.id, duration_ms: frame.duration_ms }).collect(),
+            ranges: image.ranges().to_vec(),
         }
     }
 }

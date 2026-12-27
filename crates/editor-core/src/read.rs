@@ -95,14 +95,14 @@ pub struct ShownFrame {
 
 impl Editor {
     pub fn read(&self, read: Read) -> Result<Reading, Rejection> {
-        let project = self.project();
+        let image = self.project().image();
         let revision = self.revision_token();
         match read {
             Read::GetProject {} => Ok(Reading::Project { state: self.state(), summary: self.summary() }),
             Read::GetPixels { frame, layer, x, y, width, height } => {
-                let layer = project.pixels(project.cel_position(frame, layer)?).ok_or(EditorError::InvalidReference)?;
+                let layer = image.pixels(image.cel_position(frame, layer)?).ok_or(EditorError::InvalidReference)?;
                 let rect = Rect { x, y, width: width.get(), height: height.get() };
-                match rect.area(project) {
+                match rect.area(image) {
                     Ok(pixels) if pixels <= LIMITS.batch_commands => {}
                     Ok(_) | Err(EditorError::ResourceLimit) => {
                         let message = format!(
@@ -114,21 +114,21 @@ impl Editor {
                     Err(error) => return Err(error.into()),
                 }
                 let columns = x as usize..(x + rect.width) as usize;
-                let rows = layer.chunks(project.width() as usize).skip(y as usize).take(rect.height as usize);
+                let rows = layer.chunks(image.width() as usize).skip(y as usize).take(rect.height as usize);
                 Ok(Reading::Pixels { revision, rows: rows.map(|row| hex(&row[columns.clone()])).collect() })
             }
             Read::PreviewImage { frame, x, y, width, height, scale } => {
-                let one = |id| project.frame_position(id).map(|position| (position, 1, "preview a smaller area"));
+                let one = |id| image.frame_position(id).map(|position| (position, 1, "preview a smaller area"));
                 let (first, count, ways_out) = match frame {
-                    Some(FrameChoice::All) => (0, project.frame_ids().len() as u32, "preview a smaller area, or one frame by its ID"),
+                    Some(FrameChoice::All) => (0, image.frame_ids().len() as u32, "preview a smaller area, or one frame by its ID"),
                     Some(FrameChoice::One(id)) => one(Some(id))?,
                     None => one(None)?,
                 };
                 let side = LIMITS.preview_side_px;
-                let (x, width) = span(x, width, project.width());
-                let (y, height) = span(y, height, project.height());
+                let (x, width) = span(x, width, image.width());
+                let (y, height) = span(y, height, image.height());
                 let rect = Rect { x, y, width, height };
-                rect.area(project).map_err(|error| match error {
+                rect.area(image).map_err(|error| match error {
                     EditorError::ResourceLimit => Rejection::new(error, format!("a preview is at most {side} pixels on each side; {ways_out}")),
                     _ => error.into(),
                 })?;
@@ -144,9 +144,9 @@ impl Editor {
                     return Err(Rejection::new(EditorError::ResourceLimit, message));
                 }
                 let grid = grid(scale);
-                let png = grid.to_png(|index| project.enlarge_over_checkerboard(first + index, rect, scale))?;
+                let png = grid.to_png(|index| image.enlarge_over_checkerboard(first + index, rect, scale))?;
                 let listed = || {
-                    let frames = project.frame_ids().zip(project.durations_ms()).zip(grid.corners()).enumerate();
+                    let frames = image.frame_ids().zip(image.durations_ms()).zip(grid.corners()).enumerate();
                     frames.map(|(position, ((id, duration_ms), corner))| ShownFrame { id, position, at: [corner.x, corner.y], duration_ms }).collect()
                 };
                 let frames = matches!(frame, Some(FrameChoice::All)).then(listed);

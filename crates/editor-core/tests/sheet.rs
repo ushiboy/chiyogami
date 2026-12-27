@@ -27,7 +27,7 @@ fn paint(editor: &mut Editor, frame: usize, layer: usize, pixels: &[(u32, u32, u
 }
 
 fn sheet(project: &Project, columns: Option<u32>) -> ((u32, u32, Vec<[u8; 4]>), Value) {
-    let sheet = project.sheet(columns).expect("a sheet");
+    let sheet = project.image().sheet(columns).expect("a sheet");
     let json = sheet.to_json("walk.png").expect("coordinates");
     (decode(&sheet.to_png().expect("a PNG")), serde_json::from_str(&json).expect("JSON"))
 }
@@ -37,7 +37,7 @@ fn number(value: &Value) -> usize {
 }
 
 fn size(project: &Project, columns: Option<u32>) -> Result<[usize; 2], EditorError> {
-    let sheet = project.sheet(columns).map_err(|rejection| rejection.error)?;
+    let sheet = project.image().sheet(columns).map_err(|rejection| rejection.error)?;
     let json: Value = serde_json::from_str(&sheet.to_json("walk.png").expect("coordinates")).expect("JSON");
     Ok([number(&json["meta"]["size"]["w"]), number(&json["meta"]["size"]["h"])])
 }
@@ -64,10 +64,10 @@ fn req_018_the_coordinates_follow_the_array_form_of_aseprite() {
     let mut editor = frames(16, 8, 2);
     editor.apply(Edit::Frame(0, FrameEdit::Duration(120))).expect("a time");
     editor.apply(Edit::Frame(1, FrameEdit::Duration(80))).expect("a time");
-    let ids: Vec<_> = editor.project().frame_ids().collect();
+    let ids: Vec<_> = editor.project().image().frame_ids().collect();
     editor.apply(Edit::Range(0, RangeEdit::Set { name: "down", from: ids[0], to: ids[1] })).expect("a range");
     editor.apply(Edit::Range(1, RangeEdit::Set { name: "stand", from: ids[1], to: ids[1] })).expect("a range");
-    let json = editor.project().sheet(None).expect("a sheet").to_json("walk.png").expect("coordinates");
+    let json = editor.project().image().sheet(None).expect("a sheet").to_json("walk.png").expect("coordinates");
     let expected = concat!(
         r#"{"frames":["#,
         r#"{"filename":"0","frame":{"x":0,"y":0,"w":16,"h":8},"rotated":false,"trimmed":false,"spriteSourceSize":{"x":0,"y":0,"w":16,"h":8},"sourceSize":{"w":16,"h":8},"duration":120},"#,
@@ -91,7 +91,7 @@ fn req_018_cutting_the_png_by_the_coordinates_gives_every_frame_back() {
         editor.apply(Edit::Frame(frame, FrameEdit::Duration(10 * bits))).expect("a time");
     }
     let project = editor.project();
-    let expected: Vec<_> = (0..7).map(|frame| project.rgba(frame).expect("a frame").as_chunks().0.to_vec()).collect();
+    let expected: Vec<_> = (0..7).map(|frame| project.image().rgba(frame).expect("a frame").as_chunks().0.to_vec()).collect();
     for columns in (1..=7).map(Some).chain([None]) {
         let ((width, height, pixels), json) = sheet(project, columns);
         assert_eq!([&json["meta"]["size"]["w"], &json["meta"]["size"]["h"]].map(number), [width as usize, height as usize], "{columns:?}");
@@ -130,9 +130,9 @@ fn req_018_a_project_of_one_frame_makes_a_sheet_of_that_frame() {
 fn req_018_names_with_quotes_controls_and_japanese_stay_the_same_in_the_json() {
     let name = "歩く \"left\" \\ \u{1}\n\u{7f}\u{9b}";
     let mut editor = frames(1, 1, 1);
-    let frame = editor.project().frame_ids().next().expect("a frame");
+    let frame = editor.project().image().frame_ids().next().expect("a frame");
     editor.apply(Edit::Range(0, RangeEdit::Set { name, from: frame, to: frame })).expect("a range");
-    let json = editor.project().sheet(None).expect("a sheet").to_json("歩\"\u{2}.png").expect("coordinates");
+    let json = editor.project().image().sheet(None).expect("a sheet").to_json("歩\"\u{2}.png").expect("coordinates");
     let json: Value = serde_json::from_str(&json).expect("JSON");
     assert_eq!((json["meta"]["frameTags"][0]["name"].as_str(), json["meta"]["image"].as_str()), (Some(name), Some("歩\"\u{2}.png")));
 }
@@ -142,7 +142,7 @@ fn req_018_the_number_of_columns_is_from_one_to_the_number_of_frames() {
     let editor = frames(2, 3, 5);
     assert_eq!([1, 2, 5].map(|columns| size(editor.project(), Some(columns)).expect("a sheet")), [[2, 15], [4, 9], [10, 3]]);
     for columns in [0, 6, u32::MAX] {
-        let refused = editor.project().sheet(Some(columns)).err().expect("a refusal");
+        let refused = editor.project().image().sheet(Some(columns)).err().expect("a refusal");
         assert_eq!(refused.error, EditorError::InvalidInput);
         assert!(refused.message.contains("from 1 to 5"), "{}", refused.message);
     }
@@ -174,7 +174,7 @@ fn req_018_columns_that_do_not_fit_are_refused_with_a_number_that_does() {
         [(1, 1024, 5, 1, "1x5120", "5 columns"), (1024, 1, 5, 5, "5120x1", "4 columns"), (1024, 683, 9, 9, "9216x683", "4 columns")]
     {
         let editor = frames(width, height, count);
-        let refused = editor.project().sheet(Some(columns)).err().expect("a refusal");
+        let refused = editor.project().image().sheet(Some(columns)).err().expect("a refusal");
         assert_eq!(refused.error, EditorError::ResourceLimit);
         for part in [size, "4096", fitting] {
             assert!(refused.message.contains(part), "{part}: {}", refused.message);
@@ -187,7 +187,7 @@ fn req_018_the_arrangement_and_its_pixels_can_be_read_before_encoding() {
     let mut editor = frames(2, 3, 5);
     paint(&mut editor, 4, 0, &[(1, 2, 2)]);
     for (choice, columns, rows, width, height) in [(None, 5, 1, 10, 3), (Some(2), 2, 3, 4, 9), (Some(1), 1, 5, 2, 15)] {
-        let sheet = editor.project().sheet(choice).expect("a sheet");
+        let sheet = editor.project().image().sheet(choice).expect("a sheet");
         assert_eq!(sheet.layout(), SheetLayout { width, height, columns, rows, frame_count: 5 }, "{choice:?}");
         let picture = decode(&sheet.to_png().expect("a PNG"));
         assert_eq!((picture.0, picture.1, picture.2.as_flattened()), (width, height, sheet.rgba().expect("pixels").as_slice()), "{choice:?}");

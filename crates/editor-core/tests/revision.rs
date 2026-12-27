@@ -76,5 +76,5 @@ fn req_028_refuses_any_text_other_than_the_current_revision_without_changing_any
         assert_eq!((editor.project(), editor.change_set()), (&project, state), "nothing changes after {text:?}");
     }
     editor.redo().expect("the redo survives");
-    assert_eq!(editor.project().pixels(CelPosition::FIRST).expect("first layer"), [1, 1], "the redo restores the second point");
+    assert_eq!(editor.project().image().pixels(CelPosition::FIRST).expect("first layer"), [1, 1], "the redo restores the second point");
 }

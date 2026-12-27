@@ -31,8 +31,27 @@ pub(crate) const LIMITS: Limits = Limits {
 pub struct Project {
     id: ProjectId,
     name: String,
-    palette: Palette,
     pub(crate) image: Image,
+}
+
+impl Project {
+    pub fn new(name: &str, width: u32, height: u32, colors: &[[u8; 4]]) -> Result<Self, EditorError> {
+        let pixels = pixel_count(width, height)?;
+        validate_project(name, colors)?;
+        let palette = Palette { id: PaletteId(Uuid::new_v4()), colors: colors.to_vec() };
+        let layers = vec![Layer::new(None, &[])];
+        let frames = vec![Frame::blank(&layers, pixels)];
+        let image = Image { id: ImageId(Uuid::new_v4()), width, height, palette, layers, frames, ranges: Vec::new() };
+        Ok(Self { id: ProjectId(Uuid::new_v4()), name: name.to_owned(), image })
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub const fn image(&self) -> &Image {
+        &self.image
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -43,71 +62,6 @@ pub struct CelPosition {
 
 impl CelPosition {
     pub const FIRST: Self = Self { frame: 0, layer: 0 };
-}
-
-impl Project {
-    pub fn new(name: &str, width: u32, height: u32, colors: &[[u8; 4]]) -> Result<Self, EditorError> {
-        let pixels = pixel_count(width, height)?;
-        validate_project(name, colors)?;
-        let palette = Palette { id: PaletteId(Uuid::new_v4()), colors: colors.to_vec() };
-        let layers = vec![Layer::new(None, &[])];
-        let frames = vec![Frame::blank(&layers, pixels)];
-        let image = Image { id: ImageId(Uuid::new_v4()), width, height, palette_id: palette.id, layers, frames, ranges: Vec::new() };
-        Ok(Self { id: ProjectId(Uuid::new_v4()), name: name.to_owned(), palette, image })
-    }
-
-    pub fn name(&self) -> &str {
-        &self.name
-    }
-
-    pub fn image_id(&self) -> impl std::fmt::Display + use<> {
-        self.image.id.0
-    }
-
-    pub const fn width(&self) -> u32 {
-        self.image.width
-    }
-
-    pub const fn height(&self) -> u32 {
-        self.image.height
-    }
-
-    pub fn colors(&self) -> &[[u8; 4]] {
-        &self.palette.colors
-    }
-
-    pub fn frame_ids(&self) -> impl ExactSizeIterator<Item = FrameId> {
-        self.image.frames.iter().map(|frame| frame.id)
-    }
-
-    pub fn durations_ms(&self) -> impl ExactSizeIterator<Item = u32> {
-        self.image.frames.iter().map(|frame| frame.duration_ms)
-    }
-
-    pub fn layers(&self) -> &[Layer] {
-        &self.image.layers
-    }
-
-    pub fn ranges(&self) -> &[FrameRange] {
-        &self.image.ranges
-    }
-
-    pub fn pixels(&self, index: CelPosition) -> Option<&[u8]> {
-        self.image.frames.get(index.frame)?.cels.get(index.layer).map(|cel| cel.pixels.as_slice())
-    }
-
-    pub(crate) fn pixel(&self, index: CelPosition, point: (u32, u32)) -> Option<u8> {
-        let pixels = self.pixels(index)?;
-        self.contains(point).then(|| pixels[self.position(point) as usize])
-    }
-
-    pub(crate) fn contains(&self, (x, y): (u32, u32)) -> bool {
-        x < self.width() && y < self.height()
-    }
-
-    pub(crate) fn position(&self, (x, y): (u32, u32)) -> u32 {
-        y * self.width() + x
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -205,11 +159,12 @@ struct Palette {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct Image {
+pub struct Image {
     id: ImageId,
     width: u32,
     height: u32,
-    palette_id: PaletteId,
+    #[serde(rename = "palette_id", with = "json::palette_id")]
+    palette: Palette,
     #[serde(deserialize_with = "json::entries::<{ LIMITS.layers }, _, _>")]
     layers: Vec<Layer>,
     #[serde(deserialize_with = "json::entries::<{ LIMITS.frames }, _, _>")]
@@ -219,6 +174,55 @@ pub(crate) struct Image {
 }
 
 impl Image {
+    pub fn id(&self) -> impl std::fmt::Display + use<> {
+        self.id.0
+    }
+
+    pub const fn width(&self) -> u32 {
+        self.width
+    }
+
+    pub const fn height(&self) -> u32 {
+        self.height
+    }
+
+    pub fn colors(&self) -> &[[u8; 4]] {
+        &self.palette.colors
+    }
+
+    pub fn frame_ids(&self) -> impl ExactSizeIterator<Item = FrameId> {
+        self.frames.iter().map(|frame| frame.id)
+    }
+
+    pub fn durations_ms(&self) -> impl ExactSizeIterator<Item = u32> {
+        self.frames.iter().map(|frame| frame.duration_ms)
+    }
+
+    pub fn layers(&self) -> &[Layer] {
+        &self.layers
+    }
+
+    pub fn ranges(&self) -> &[FrameRange] {
+        &self.ranges
+    }
+
+    pub fn pixels(&self, index: CelPosition) -> Option<&[u8]> {
+        self.frames.get(index.frame)?.cels.get(index.layer).map(|cel| cel.pixels.as_slice())
+    }
+
+    pub(crate) fn pixel(&self, index: CelPosition, point: (u32, u32)) -> Option<u8> {
+        let pixels = self.pixels(index)?;
+        self.contains(point).then(|| pixels[self.position(point) as usize])
+    }
+
+    pub(crate) fn contains(&self, (x, y): (u32, u32)) -> bool {
+        x < self.width && y < self.height
+    }
+
+    pub(crate) fn position(&self, (x, y): (u32, u32)) -> u32 {
+        y * self.width + x
+    }
+
     pub(crate) fn pixel_count(&self) -> usize {
         (self.width * self.height) as usize
     }
@@ -504,14 +508,14 @@ impl StructureChange {
     pub(crate) fn swap(&mut self, project: &mut Project) -> Option<Added> {
         match self {
             Self::Append(entry) => {
+                let colors = &mut project.image.palette.colors;
                 if let Some(color) = entry.take() {
-                    let index = project.palette.colors.len();
-                    project.palette.colors.push(color);
-                    return Some(Added::ColorIndex(index));
+                    colors.push(color);
+                    return Some(Added::ColorIndex(colors.len() - 1));
                 }
-                *entry = project.palette.colors.pop();
+                *entry = colors.pop();
             }
-            Self::Color(index, color) => std::mem::swap(color, &mut project.palette.colors[usize::from(*index)]),
+            Self::Color(index, color) => std::mem::swap(color, &mut project.image.palette.colors[usize::from(*index)]),
             Self::Layer { index, change } => return change.swap(&mut project.image, index),
             Self::Frame { index, change } => return change.swap(&mut project.image, index),
             Self::Range { index, change } => change.swap(&mut project.image.ranges, *index),
@@ -603,7 +607,7 @@ mod tests {
             assert_eq!(Project::new("Star", width, height, &COLORS), Err(EditorError::ResourceLimit), "{width} by {height} exceeds the image limit");
         }
         let largest = Project::new("Star", 1024, 1024, &COLORS).expect("the maximum dimensions are inclusive");
-        assert_eq!(largest.pixels(CelPosition::FIRST).expect("first layer").len(), 1024 * 1024, "the entire image fits at the limit");
+        assert_eq!(largest.image().pixels(CelPosition::FIRST).expect("first layer").len(), 1024 * 1024, "the entire image fits at the limit");
     }
 
     #[test]
@@ -620,7 +624,7 @@ mod tests {
         }
         for count in [1, 256] {
             let project = Project::new("Star", 1, 1, &vec![[0; 4]; count]).expect("a valid palette length");
-            assert_eq!(project.colors().len(), count, "both palette limits are inclusive");
+            assert_eq!(project.image().colors().len(), count, "both palette limits are inclusive");
         }
     }
 
@@ -638,10 +642,11 @@ mod tests {
         let image = &project.image;
 
         assert_eq!(project.name, "Star", "the project keeps its name");
-        assert_eq!((project.width(), project.height()), (3, 2), "the requested dimensions");
-        assert_eq!(project.colors(), COLORS, "all supplied RGBA values are preserved");
-        assert_eq!(project.pixels(CelPosition::FIRST).expect("first layer"), [0; 6], "the entire image is transparent");
-        assert_eq!(image.palette_id, project.palette.id, "the image refers to the project palette");
+        assert_eq!((project.image().width(), project.image().height()), (3, 2), "the requested dimensions");
+        assert_eq!(project.image().colors(), COLORS, "all supplied RGBA values are preserved");
+        assert_eq!(project.image().pixels(CelPosition::FIRST).expect("first layer"), [0; 6], "the entire image is transparent");
+        let saved: serde_json::Value = serde_json::from_str(&project.to_json().expect("save")).expect("JSON");
+        assert_eq!(saved["images"][0]["palette_id"], saved["palettes"][0]["id"], "the image refers to the project palette");
         assert_eq!(image.frames[0].cels[0].layer_id, image.layers[0].id, "the cel belongs to the image layer");
     }
 
@@ -702,7 +707,7 @@ mod tests {
         let editor = Editor::new(two_frames(1, 1));
         let project = editor.project();
         let read = |frame: Option<FrameId>| {
-            let mut request = serde_json::json!({"op":"get_pixels","layer":project.layers()[0].id,"x":0,"y":0,"width":1,"height":1});
+            let mut request = serde_json::json!({"op":"get_pixels","layer":project.image().layers()[0].id,"x":0,"y":0,"width":1,"height":1});
             if let Some(id) = frame {
                 request["frame"] = serde_json::json!(id);
             }
@@ -721,13 +726,13 @@ mod tests {
     #[test]
     fn req_017_edits_and_history_target_only_the_requested_cel() {
         let mut editor = Editor::new(two_frames(2, 1));
-        let layer = editor.project().layers()[0].id;
+        let layer = editor.project().image().layers()[0].id;
         let [first, second] = [0, 1].map(|i| editor.project().image.frames[i].id);
         let set = |editor: &mut Editor, frame, row| {
             let request = serde_json::json!({"op":"set_pixels","frame":frame,"layer":layer,"x":0,"y":0,"rows":[row]});
             serde_json::from_value::<crate::Operation>(request).expect("set_pixels").apply(editor)
         };
-        let pixels = |editor: &Editor| [0, 1].map(|frame| editor.project().pixels(CelPosition { frame, layer: 0 }).expect("cel").to_vec());
+        let pixels = |editor: &Editor| [0, 1].map(|frame| editor.project().image().pixels(CelPosition { frame, layer: 0 }).expect("cel").to_vec());
         set(&mut editor, Some(second), "00..").expect("paint second");
         assert_eq!(pixels(&editor), [[1, 1, 1, 1], [0, 2, 2, 2]]);
         set(&mut editor, Some(first), "..02").expect("paint first");
@@ -752,7 +757,7 @@ mod tests {
         let mut project = two_frames(2, 1);
         project.image.frames[1].cels[0].pixels[1] = 0;
         let request = serde_json::json!({
-            "op":"copy_region","frame":project.image.frames[1].id,"layer":project.layers()[0].id,
+            "op":"copy_region","frame":project.image.frames[1].id,"layer":project.image().layers()[0].id,
             "x":0,"y":0,"width":1,"height":1,"to":[1,0],"erase_source":true
         });
         let mut editor = Editor::new(project);
@@ -771,17 +776,17 @@ mod tests {
             png
         };
         let before = preview(&editor);
-        let png = editor.project().to_png(1).expect("second frame");
-        assert_ne!(png, editor.project().to_png(0).expect("first frame"));
+        let png = editor.project().image().to_png(1).expect("second frame");
+        assert_ne!(png, editor.project().image().to_png(0).expect("first frame"));
         editor.begin(CelPosition { frame: 1, layer: 0 }, crate::Tool::Pencil, (0, 0), 0).expect("preview");
-        assert_eq!(editor.rgba(0, editor.project().rect()), Ok(COLORS[1].to_vec()));
-        assert_eq!(editor.rgba(1, editor.project().rect()), Ok(COLORS[0].to_vec()));
-        assert_eq!(editor.project().pick(1, (0, 0)), Ok(2));
+        assert_eq!(editor.rgba(0, editor.project().image().rect()), Ok(COLORS[1].to_vec()));
+        assert_eq!(editor.rgba(1, editor.project().image().rect()), Ok(COLORS[0].to_vec()));
+        assert_eq!(editor.project().image().pick(1, (0, 0)), Ok(2));
         assert_eq!(preview(&editor), before);
-        assert_eq!(editor.project().to_png(1).expect("committed"), png);
-        assert_eq!(editor.project().pixels(CelPosition { frame: 1, layer: 0 }), Some(&[2][..]));
+        assert_eq!(editor.project().image().to_png(1).expect("committed"), png);
+        assert_eq!(editor.project().image().pixels(CelPosition { frame: 1, layer: 0 }), Some(&[2][..]));
         editor.commit();
         assert_ne!(preview(&editor), before);
-        assert_ne!(editor.project().to_png(1).expect("after commit"), png);
+        assert_ne!(editor.project().image().to_png(1).expect("after commit"), png);
     }
 }

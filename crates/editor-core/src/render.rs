@@ -1,14 +1,14 @@
-use crate::{EditorError, Project, Rect, command::Preview};
+use crate::{EditorError, Image, Rect, command::Preview};
 
 const CHECKERBOARD: [[u8; 4]; 2] = [[0x99, 0x99, 0x99, 255], [0xCC, 0xCC, 0xCC, 255]];
 
-impl Project {
+impl Image {
     pub fn pick(&self, frame: usize, at: (u32, u32)) -> Result<u8, EditorError> {
         if !self.contains(at) {
             return Err(EditorError::OutsideImage);
         }
         let position = self.position(at) as usize;
-        Ok(self.image.visible_cels(frame)?.rev().map(|(_, pixels)| pixels[position]).find(|&index| self.colors()[usize::from(index)][3] != 0).unwrap_or(0))
+        Ok(self.visible_cels(frame)?.rev().map(|(_, pixels)| pixels[position]).find(|&index| self.colors()[usize::from(index)][3] != 0).unwrap_or(0))
     }
 
     /// The whole frame as committed, without the preview that [`crate::Editor::rgba`] draws over it.
@@ -18,7 +18,7 @@ impl Project {
 
     pub(crate) fn composite_rect(&self, frame: usize, rect: Rect, preview: Option<&Preview>) -> Result<Vec<u8>, EditorError> {
         let mut rgba = vec![[0; 4]; rect.area(self)?];
-        for (order, (index, layer)) in self.image.visible_cels(frame)?.enumerate() {
+        for (order, (index, layer)) in self.visible_cels(frame)?.enumerate() {
             let overlay = preview.filter(|p| p.index.frame == frame && p.index.layer == index);
             for (pixel, pos) in rgba.iter_mut().zip(rect.positions(self)) {
                 let color = overlay.and_then(|p| p.pixels.get(&pos)).copied().unwrap_or(layer[pos as usize]);

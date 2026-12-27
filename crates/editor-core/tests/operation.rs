@@ -25,7 +25,7 @@ fn apply(editor: &mut Editor, json: &str) -> Result<ChangeSet, EditorError> {
 }
 
 fn pixels(editor: &Editor) -> &[u8] {
-    editor.project().pixels(CelPosition::FIRST).expect("first layer")
+    editor.project().image().pixels(CelPosition::FIRST).expect("first layer")
 }
 
 #[test]
@@ -193,7 +193,7 @@ fn req_012_copy_region_keeps_pixels_under_zero_and_clips_at_the_edges() {
 }
 
 fn layers(editor: &Editor) -> Vec<String> {
-    editor.project().layers().iter().map(|layer| format!("{} {} {}", layer.name, layer.visible, layer.locked)).collect()
+    editor.project().image().layers().iter().map(|layer| format!("{} {} {}", layer.name, layer.visible, layer.locked)).collect()
 }
 
 #[test]
@@ -225,7 +225,7 @@ fn req_012_a_layer_keeps_its_id_as_the_target_after_the_order_changes() {
     apply(&mut editor, r#"{"op":"update_layer","layer":"layer-1","change":{"position":1}}"#).expect("the first layer moves up");
     apply(&mut editor, r#"{"op":"flood_fill","layer":"layer-1","at":[0,0],"color":1}"#).expect("a fill by ID");
     assert_eq!(
-        [0, 1].map(|position| editor.project().pixels(CelPosition { frame: 0, layer: position })),
+        [0, 1].map(|position| editor.project().image().pixels(CelPosition { frame: 0, layer: position })),
         [Some(&[0][..]), Some(&[1][..])],
         "the moved layer is painted"
     );
@@ -248,10 +248,10 @@ fn req_012_each_color_operation_is_one_undo_step() {
     ] {
         let mut editor = editor(1, 1);
         let change = apply(&mut editor, &format!("{{{operation}}}")).expect("a color operation");
-        assert_eq!(editor.project().colors(), expected, "{operation}");
+        assert_eq!(editor.project().image().colors(), expected, "{operation}");
         assert_eq!(change.revision, 1, "one revision for {operation}");
         editor.undo().expect("one undo");
-        assert_eq!(editor.project().colors(), COLORS, "one undo reverts {operation}");
+        assert_eq!(editor.project().image().colors(), COLORS, "one undo reverts {operation}");
     }
 }
 
@@ -324,7 +324,7 @@ fn req_012_a_layer_position_out_of_range_is_refused_with_the_usable_range() {
 #[test]
 fn req_012_an_added_layer_takes_the_id_it_is_given_or_a_new_uuid() {
     let mut editor = editor(1, 1);
-    let ids = |editor: &Editor| editor.project().layers().iter().map(|layer| serde_json::to_value(layer.id).expect("an ID")).collect::<Vec<_>>();
+    let ids = |editor: &Editor| editor.project().image().layers().iter().map(|layer| serde_json::to_value(layer.id).expect("an ID")).collect::<Vec<_>>();
     apply(&mut editor, r#"{"op":"add_layer","above":"layer-1","id":"layer-2"}"#).expect("a chosen ID");
     for omitted in [r#"{"op":"add_layer","above":"layer-2"}"#, r#"{"op":"add_layer","above":"layer-2","id":null}"#] {
         apply(&mut editor, omitted).expect("an ID of its own");
@@ -362,7 +362,7 @@ fn req_005_the_id_of_a_deleted_or_undone_layer_can_be_used_again_without_ever_be
     apply(&mut editor, ADD).expect("the undone layer is gone for good");
     apply(&mut editor, r#"{"op":"delete_layer","layer":"layer-2"}"#).expect("delete");
     apply(&mut editor, ADD).expect("the deleted layer waits in the history");
-    let layers = |editor: &Editor| editor.project().layers().len();
+    let layers = |editor: &Editor| editor.project().image().layers().len();
     for (steps, step) in [([1, 2, 1], Editor::undo as fn(&mut Editor) -> _), ([2, 1, 2], Editor::redo)] {
         for expected in steps {
             step(&mut editor).expect("a step");

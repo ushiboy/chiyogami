@@ -75,16 +75,16 @@ impl WasmEditor {
     }
     #[wasm_bindgen(js_name=imageId)]
     pub fn image_id(&self) -> String {
-        self.editor.project().image_id().to_string()
+        self.editor.project().image().id().to_string()
     }
     pub fn width(&self) -> u32 {
-        self.editor.project().width()
+        self.editor.project().image().width()
     }
     pub fn height(&self) -> u32 {
-        self.editor.project().height()
+        self.editor.project().image().height()
     }
     pub fn png(&self, frame: f64) -> Result<Vec<u8>, Error> {
-        self.editor.project().to_png(integer(frame)?).map_err(error)
+        self.editor.project().image().to_png(integer(frame)?).map_err(error)
     }
 
     pub fn json(&self) -> Result<Vec<u8>, Error> {
@@ -142,14 +142,14 @@ impl WasmEditor {
         let source = rect(x, y, width, height)?;
         match action {
             "float" => {
-                let block = self.editor.project().copy(index, source).map_err(error)?;
+                let block = self.editor.project().image().copy(index, source).map_err(error)?;
                 self.floating = Some(Floating::start(&mut self.editor, index, Some(source), block, (source.x as i32, source.y as i32))?);
             }
             "cut" => self.clipboard = Some(self.editor.cut(index, source).map_err(error)?),
             "clear" => {
                 self.editor.apply(Edit::Region(index, Region::Fill(source, 0))).map_err(error)?;
             }
-            "copy" => self.clipboard = Some(self.editor.project().copy(index, source).map_err(error)?),
+            "copy" => self.clipboard = Some(self.editor.project().image().copy(index, source).map_err(error)?),
             _ => return Err(Error::new("unknown selection action")),
         }
         Ok(())
@@ -186,11 +186,11 @@ impl WasmEditor {
     }
 
     pub fn pick(&self, frame: f64, x: f64, y: f64) -> Result<u8, Error> {
-        self.editor.project().pick(integer(frame)?, (integer(x)?, integer(y)?)).map_err(error)
+        self.editor.project().image().pick(integer(frame)?, (integer(x)?, integer(y)?)).map_err(error)
     }
 
     pub fn colors(&self) -> Vec<u8> {
-        self.editor.project().colors().as_flattened().to_vec()
+        self.editor.project().image().colors().as_flattened().to_vec()
     }
 
     #[wasm_bindgen(js_name=setColor)]
@@ -204,26 +204,26 @@ impl WasmEditor {
     }
 
     pub fn frames(&self) -> Vec<String> {
-        self.editor.project().frame_ids().map(|id| id.to_string()).collect()
+        self.editor.project().image().frame_ids().map(|id| id.to_string()).collect()
     }
 
     /// Milliseconds of each frame, in the order of [`Self::frames`].
     pub fn durations(&self) -> Vec<u32> {
-        self.editor.project().durations_ms().collect()
+        self.editor.project().image().durations_ms().collect()
     }
 
     /// The index in [`Self::frames`] of the one shown `elapsed_ms` after playback of the named range, or of every frame, began.
     #[wasm_bindgen(js_name=frameAt)]
     pub fn frame_at(&self, range: Option<String>, elapsed_ms: f64) -> Result<usize, Error> {
-        self.editor.project().frame_at(range.as_deref(), elapsed_ms as u64).map_err(error)
+        self.editor.project().image().frame_at(range.as_deref(), elapsed_ms as u64).map_err(error)
     }
 
     pub fn layers(&self) -> Result<String, JsError> {
-        Ok(serde_json::to_string(self.editor.project().layers())?)
+        Ok(serde_json::to_string(self.editor.project().image().layers())?)
     }
 
     pub fn ranges(&self) -> Result<String, JsError> {
-        Ok(serde_json::to_string(self.editor.project().ranges())?)
+        Ok(serde_json::to_string(self.editor.project().image().ranges())?)
     }
 
     pub fn rename(&mut self, index: f64, name: &str) -> Result<(), Error> {
@@ -232,7 +232,7 @@ impl WasmEditor {
 
     pub fn layer(&mut self, index: f64, action: &str) -> Result<(), Error> {
         let index: usize = integer(index)?;
-        let layer = self.editor.project().layers().get(index).ok_or_else(|| error(EditorError::InvalidReference))?;
+        let layer = self.editor.project().image().layers().get(index).ok_or_else(|| error(EditorError::InvalidReference))?;
         let edit = match action {
             "up" => LayerEdit::Reorder(index + 1),
             "down" => LayerEdit::Reorder(index.checked_sub(1).ok_or_else(|| error(EditorError::InvalidReference))?),
@@ -247,7 +247,7 @@ impl WasmEditor {
 
     pub fn frame(&mut self, id: &str, action: &str) -> Result<(), Error> {
         let frame = frame_id(id)?;
-        let position = self.editor.project().frame_position(Some(frame)).map_err(error)?;
+        let position = self.editor.project().image().frame_position(Some(frame)).map_err(error)?;
         let reorder = |position| Operation::UpdateFrame { frame, change: FrameProperty::Position(position) };
         let operation = match action {
             "addFrame" => Operation::AddFrame { after: frame, duplicate: false, id: None },
@@ -351,13 +351,13 @@ impl WasmEditor {
 
     #[wasm_bindgen(js_name=frameRgba)]
     pub fn frame_rgba(&self, frame: f64) -> Result<Vec<u8>, Error> {
-        self.editor.project().rgba(integer(frame)?).map_err(error)
+        self.editor.project().image().rgba(integer(frame)?).map_err(error)
     }
 }
 
 impl WasmEditor {
     fn sheet(&self, columns: Option<f64>) -> Result<Sheet<'_>, Error> {
-        self.editor.project().sheet(columns.map(|columns| integer(columns).unwrap_or_default())).map_err(error)
+        self.editor.project().image().sheet(columns.map(|columns| integer(columns).unwrap_or_default())).map_err(error)
     }
 }
 

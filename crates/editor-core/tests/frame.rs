@@ -123,7 +123,7 @@ fn req_017_an_added_frame_is_empty_and_follows_the_given_one() {
     assert_eq!(added, [frame("frame-1", 80, &["0000", "0202"]), frame("frame-2", 100, &["0000", "0000"])]);
     assert_eq!(json!(change.added), json!({"frame_id": known_ids("frame-2")}), "the answer names the new frame");
     let Some(Added::FrameId(between)) = apply(&mut editor, r#"{"op":"add_frame","after":"frame-1"}"#).added else { panic!("a new ID") };
-    assert_eq!(editor.project().frame_ids().nth(1), Some(between), "a chosen ID for the frame directly after the first");
+    assert_eq!(editor.project().image().frame_ids().nth(1), Some(between), "a chosen ID for the frame directly after the first");
     editor.undo().expect("take back the third frame");
     assert_eq!(frames(&editor), added);
     editor.undo().expect("take back the second frame");
@@ -397,7 +397,7 @@ fn req_017_a_move_keeps_the_frames_of_every_range_or_names_the_ranges_in_the_way
     for _ in 1..4 {
         apply(&mut base, r#"{"op":"add_frame","after":"frame-1"}"#);
     }
-    let ids: Vec<_> = base.project().frame_ids().collect();
+    let ids: Vec<_> = base.project().image().frame_ids().collect();
     let spans: Vec<_> = (0..4).flat_map(|first| (first..4).map(move |last| (first, last))).collect();
     let pairs = spans.iter().flat_map(|&a| spans.iter().map(move |&b| [a, b]));
     let (mut moved, mut refused) = (0, 0);
@@ -422,7 +422,7 @@ fn req_017_a_move_keeps_the_frames_of_every_range_or_names_the_ranges_in_the_way
             }
             moved += 1;
             result.expect(&case);
-            let order: Vec<_> = editor.project().frame_ids().collect();
+            let order: Vec<_> = editor.project().image().frame_ids().collect();
             assert_eq!(order[to], ids[index], "{case}");
             for (number, (first, last)) in pair.into_iter().enumerate() {
                 let mut members: Vec<_> = (first..=last).map(|member| ids[member]).collect();

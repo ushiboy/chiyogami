@@ -57,9 +57,10 @@ impl Project {
         {
             return Err(EditorError::InvalidJson);
         }
-        if image.palette_id != palette.id {
+        if image.palette.id != palette.id {
             return Err(EditorError::InvalidReference);
         }
+        image.palette = palette;
         if image.frames.iter().any(|frame| !LIMITS.duration_ms.contains(&frame.duration_ms)) {
             return Err(EditorError::InvalidInput);
         }
@@ -78,11 +79,11 @@ impl Project {
                 let pixels = &frame.cels[i].pixels;
                 super::validate_pixels(image.width, image.height, pixels)?;
                 for &index in pixels {
-                    super::palette_entry(&palette.colors, index)?;
+                    super::palette_entry(&image.palette.colors, index)?;
                 }
             }
         }
-        let mut project = Self { id: document.id, name: document.name.into_owned(), palette, image };
+        let mut project = Self { id: document.id, name: document.name.into_owned(), image };
         project.check_json_size()?;
         Ok(project)
     }
@@ -112,7 +113,7 @@ impl Project {
             schema_version: SCHEMA_VERSION,
             id: self.id,
             name: Cow::Borrowed(&self.name),
-            palette: Cow::Borrowed(&self.palette),
+            palette: Cow::Borrowed(&self.image.palette),
             image: Cow::Borrowed(&self.image),
         };
         let lines = FrameLines { is_key: false, is_frames: false, arrays: Vec::new() };
@@ -294,6 +295,20 @@ pub(crate) mod colors {
             .filter(|hex| hex.len() == 8 && hex.bytes().all(|b| b.is_ascii_hexdigit()))
             .ok_or_else(|| E::custom("expected #RRGGBBAA"))?;
         u32::from_str_radix(hex, 16).map(u32::to_be_bytes).map_err(E::custom)
+    }
+}
+
+pub(super) mod palette_id {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    use super::super::{Palette, PaletteId};
+
+    pub fn serialize<S: Serializer>(palette: &Palette, serializer: S) -> Result<S::Ok, S::Error> {
+        palette.id.serialize(serializer)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Palette, D::Error> {
+        Ok(Palette { id: PaletteId::deserialize(deserializer)?, colors: Vec::new() })
     }
 }
 

@@ -169,7 +169,7 @@ fn req_015_an_existing_output_needs_force_even_when_it_is_the_input() {
     assert_eq!(fs::read(&path).expect("read"), before, "the input is kept");
     success(&run_with_input(directory.path(), &[&arguments[..], &["--force"]].concat(), &patch(&[FILL])));
     let written = Project::from_json(fs::read(&path).expect("read")).expect("a project");
-    assert_eq!(written.pixels(editor_core::CelPosition::FIRST), Some(&[1, 1][..]), "the input is replaced in place");
+    assert_eq!(written.image().pixels(editor_core::CelPosition::FIRST), Some(&[1, 1][..]), "the input is replaced in place");
 }
 
 #[test]
@@ -189,7 +189,7 @@ fn req_027_a_patch_from_standard_input_stops_at_the_byte_limit() {
 fn req_007_export_writes_the_png_of_the_visible_layers() {
     let directory = workspace();
     assert_eq!(success(&run(directory.path(), &["export", PROJECT, "--output", "hero.png"])), json!({"output": "hero.png"}), "the written file");
-    assert_eq!(fs::read(directory.path().join("hero.png")).expect("read"), project(2, 1).to_png(0).expect("encode"), "the core's PNG");
+    assert_eq!(fs::read(directory.path().join("hero.png")).expect("read"), project(2, 1).image().to_png(0).expect("encode"), "the core's PNG");
     assert_eq!(failure(&run(directory.path(), &["export", PROJECT, "--output", "hero.png"]))["error"], "FileExists", "the same rule as for projects");
 }
 
@@ -206,7 +206,7 @@ fn req_017_export_writes_the_listed_frame_and_refuses_an_unknown_or_missing_id_b
     }
     for (index, id) in ["frame-1", "frame-2"].into_iter().enumerate() {
         success(&export(&["--frame", &known_ids(id)]));
-        assert_eq!(fs::read(directory.path().join("hero.png")).expect("read"), project.to_png(index).expect("encode"), "{id}");
+        assert_eq!(fs::read(directory.path().join("hero.png")).expect("read"), project.image().to_png(index).expect("encode"), "{id}");
     }
 }
 
@@ -229,7 +229,7 @@ fn req_018_export_sheet_writes_the_png_and_its_coordinates_with_or_without_colum
     for (columns, arguments) in [(None, &[][..]), (Some(1), &["--columns", "1"]), (Some(2), &["--columns", "2"])] {
         let output = run(directory.path(), &[&["export-sheet", PROJECT, "--output", "walk.png", "--force"], arguments].concat());
         assert_eq!(success(&output), json!({"output": "walk.png", "json": "walk.json"}), "the written files");
-        let sheet = project.sheet(columns).expect("a sheet");
+        let sheet = project.image().sheet(columns).expect("a sheet");
         assert_eq!(fs::read(directory.path().join("walk.png")).expect("read"), sheet.to_png().expect("PNG"), "{columns:?}");
         assert_eq!(fs::read_to_string(directory.path().join("walk.json")).expect("read"), sheet.to_json("walk.png").expect("JSON"), "{columns:?}");
     }

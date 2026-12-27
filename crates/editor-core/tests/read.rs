@@ -208,7 +208,7 @@ fn req_016_the_same_area_of_every_frame_is_cut_out() {
 fn req_016_the_answer_about_every_frame_lists_where_each_is_and_how_long_it_is_shown() {
     let mut editor = frames(16, 16, &[UNPAINTED; 32]);
     editor.apply(Edit::Frame(31, FrameEdit::Duration(250))).expect("a time");
-    let ids: Vec<_> = editor.project().frame_ids().collect();
+    let ids: Vec<_> = editor.project().image().frame_ids().collect();
     let answered = answer(&editor, "preview_image", json!({"frame": "all"}));
     let image = preview(&editor, json!({"frame": "all"}));
     assert_eq!([image[0].len(), image.len()], [960, 960], "six columns and six rows, since seven do not fit at 11 times");
@@ -333,7 +333,7 @@ fn req_016_only_committed_pixels_are_read_during_a_stroke_or_a_floating_selectio
     assert_eq!(all(&editor), committed, "during a stroke");
     editor.cancel();
     let whole = Rect { x: 0, y: 0, width: 3, height: 1 };
-    let block: Block = editor.project().copy(CelPosition::FIRST, whole).expect("copy");
+    let block: Block = editor.project().image().copy(CelPosition::FIRST, whole).expect("copy");
     editor.preview(CelPosition::FIRST, Region::Move(whole, (2, 0), &block)).expect("float");
     assert_eq!(all(&editor), committed, "during a floating selection");
     editor.commit();

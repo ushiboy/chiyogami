@@ -32,7 +32,7 @@ fn contents(directory: &TempDir) -> Vec<(String, Vec<u8>)> {
 
 fn export(directory: &TempDir, name: impl AsRef<Path>, existing: Existing) -> Result<String, (String, String)> {
     let place = Place { path: directory.path().join(&name), name: name.as_ref().into() };
-    let written = write_sheet(&place, &project().sheet(None).expect("a sheet"), existing);
+    let written = write_sheet(&place, &project().image().sheet(None).expect("a sheet"), existing);
     written.map(|json| json.display().to_string()).map_err(|failure: Failure| {
         assert!(!failure.to_string().contains(directory.path().to_str().expect("UTF-8")), "only the given name is told: {failure}");
         let error = serde_json::to_value(&failure).expect("JSON")["error"].as_str().expect("a kind").to_owned();
@@ -54,7 +54,7 @@ fn req_018_the_png_and_its_coordinates_are_written_side_by_side_under_one_name()
     let directory = files(&[]);
     assert_eq!(export(&directory, "walk.v2.png", Existing::Refuse), Ok("walk.v2.json".into()), "only the last extension is replaced");
     let project = project();
-    let sheet = project.sheet(None).expect("a sheet");
+    let sheet = project.image().sheet(None).expect("a sheet");
     let expected = [("walk.v2.json", sheet.to_json("walk.v2.png").expect("JSON").into_bytes()), ("walk.v2.png", sheet.to_png().expect("PNG"))];
     assert_eq!(contents(&directory), expected.map(|(name, bytes)| (name.to_owned(), bytes)));
 }

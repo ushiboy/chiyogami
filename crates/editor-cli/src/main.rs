@@ -57,9 +57,10 @@ impl Command {
             }
             Self::Export { project, frame, destination } => {
                 let project = read_project(&project)?;
-                destination.write(&project.to_png(project.frame_position(frame)?)?)
+                let image = project.image();
+                destination.write(&image.to_png(image.frame_position(frame)?)?)
             }
-            Self::ExportSheet { project, columns, destination } => destination.write_sheet(&read_project(&project)?.sheet(columns)?),
+            Self::ExportSheet { project, columns, destination } => destination.write_sheet(&read_project(&project)?.image().sheet(columns)?),
         }
     }
 }

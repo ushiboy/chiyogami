@@ -7,7 +7,7 @@ use serde::{
 use serde_json::{Map, Value, value::RawValue};
 
 use crate::{
-    CelPosition, ChangeSet, Command, Edit, Editor, EditorError, FrameEdit, FrameId, LayerEdit, LayerId, Project, RangeEdit, Rect, Region, Transform,
+    CelPosition, ChangeSet, Command, Edit, Editor, EditorError, FrameEdit, FrameId, Image, LayerEdit, LayerId, Project, RangeEdit, Rect, Region, Transform,
     command::remaining_visits,
     model::{
         FrameRange, LIMITS,
@@ -168,68 +168,68 @@ impl Operation {
     }
 
     fn apply_with_visits(self, editor: &mut Editor) -> Result<(ChangeSet, usize), Rejection> {
-        let project = editor.project();
+        let image = editor.project().image();
         let (commands, mut block, property, range_name): (Vec<_>, _, _, String);
         let edit = match self {
             Self::SetPixels { frame, layer, x, y, rows } => {
-                let cel = project.cel_position(frame, layer)?;
+                let cel = image.cel_position(frame, layer)?;
                 commands = (0..)
                     .zip(rows)
                     .flat_map(|(dy, row)| (0..).zip(row).map(move |(dx, color)| ((x.saturating_add(dx), y.saturating_add(dy)), color)))
                     .take(LIMITS.batch_commands + 1)
-                    .map(|(point, color)| Command::point(point, color.or_else(|| project.pixel(cel, point)).unwrap_or(0)))
+                    .map(|(point, color)| Command::point(point, color.or_else(|| image.pixel(cel, point)).unwrap_or(0)))
                     .collect();
                 Edit::Draw(cel, &commands)
             }
             Self::DrawLine { frame, layer, from, to, color } => {
                 commands = vec![Command::line(from.into(), to.into(), color)];
-                Edit::Draw(project.cel_position(frame, layer)?, &commands)
+                Edit::Draw(image.cel_position(frame, layer)?, &commands)
             }
             Self::DrawRectangle { frame, layer, from, to, color, filled: false } => {
                 commands = vec![Command::rectangle(from.into(), to.into(), color)];
-                Edit::Draw(project.cel_position(frame, layer)?, &commands)
+                Edit::Draw(image.cel_position(frame, layer)?, &commands)
             }
             Self::DrawRectangle { frame, layer, from, to, color, filled: true } => {
-                Edit::Region(project.cel_position(frame, layer)?, Region::Fill(spanning(from, to), color))
+                Edit::Region(image.cel_position(frame, layer)?, Region::Fill(spanning(from, to), color))
             }
             Self::FloodFill { frame, layer, at, color } => {
                 commands = vec![Command::fill(at.into(), color)];
-                Edit::Draw(project.cel_position(frame, layer)?, &commands)
+                Edit::Draw(image.cel_position(frame, layer)?, &commands)
             }
             Self::CopyRegion { frame, layer, x, y, width, height, to, transform, erase_source } => {
-                let cel = project.cel_position(frame, layer)?;
+                let cel = image.cel_position(frame, layer)?;
                 let source = Rect { x, y, width, height };
-                block = project.copy(cel, source)?;
+                block = image.copy(cel, source)?;
                 if let Some(transform) = transform {
                     block.transform(transform);
                 }
                 Edit::Region(cel, if erase_source { Region::Move(source, to.into(), &block) } else { Region::Paste(to.into(), &block) })
             }
-            Self::AddFrame { after, duplicate, id } => Edit::Frame(project.frame_position(Some(after))?, FrameEdit::AddAfter { id, duplicate }),
-            Self::DeleteFrame { frame } => Edit::Frame(project.frame_position(Some(frame))?, FrameEdit::Delete),
+            Self::AddFrame { after, duplicate, id } => Edit::Frame(image.frame_position(Some(after))?, FrameEdit::AddAfter { id, duplicate }),
+            Self::DeleteFrame { frame } => Edit::Frame(image.frame_position(Some(frame))?, FrameEdit::Delete),
             Self::UpdateFrame { frame, change } => {
                 let edit = match change {
                     FrameProperty::Position(position) => FrameEdit::Reorder(position),
                     FrameProperty::DurationMs(duration_ms) => FrameEdit::Duration(duration_ms),
                 };
-                Edit::Frame(project.frame_position(Some(frame))?, edit)
+                Edit::Frame(image.frame_position(Some(frame))?, edit)
             }
             Self::SetRange { name, from, to, previous_name } => {
-                let index = previous_name.map_or(Ok(project.image.ranges.len()), |previous| project.range_position(&previous))?;
+                let index = previous_name.map_or(Ok(image.ranges.len()), |previous| image.range_position(&previous))?;
                 range_name = name;
                 Edit::Range(index, RangeEdit::Set { name: &range_name, from, to })
             }
-            Self::DeleteRange { name } => Edit::Range(project.range_position(&name)?, RangeEdit::Delete),
-            Self::AddLayer { above, id } => Edit::Layer(project.layer_position(above)?, LayerEdit::AddAbove(id)),
-            Self::DeleteLayer { layer } => Edit::Layer(project.layer_position(layer)?, LayerEdit::Delete),
+            Self::DeleteRange { name } => Edit::Range(image.range_position(&name)?, RangeEdit::Delete),
+            Self::AddLayer { above, id } => Edit::Layer(image.layer_position(above)?, LayerEdit::AddAbove(id)),
+            Self::DeleteLayer { layer } => Edit::Layer(image.layer_position(layer)?, LayerEdit::Delete),
             Self::UpdateLayer { layer, change } => {
                 property = change;
-                Edit::Layer(project.layer_position(layer)?, property.edit())
+                Edit::Layer(image.layer_position(layer)?, property.edit())
             }
             Self::SetColor { index, rgba } => Edit::SetColor(index, rgba),
             Self::AddColor { rgba } => Edit::AppendColor(rgba),
         };
-        editor.apply_with_visits(edit).map_err(|error| Rejection::new(error, reason(edit, error, editor.project())))
+        editor.apply_with_visits(edit).map_err(|error| Rejection::new(error, reason(edit, error, editor.project().image())))
     }
 }
 
@@ -248,7 +248,9 @@ impl Project {
         }
         Ok(editor.into_project())
     }
+}
 
+impl Image {
     pub fn frame_position(&self, frame: Option<FrameId>) -> Result<usize, Rejection> {
         match frame {
             Some(id) => self.frame_ids().position(|other| other == id).ok_or_else(|| {
@@ -262,11 +264,11 @@ impl Project {
     /// The position among all frames of the one shown `elapsed_ms` after playback of the named range, or of every frame, began. Playback repeats.
     pub fn frame_at(&self, range: Option<&str>, elapsed_ms: u64) -> Result<usize, Rejection> {
         let span = match range {
-            Some(name) => self.image.span(&self.image.ranges[self.range_position(name)?]),
-            None => 0..=self.image.frames.len() - 1,
+            Some(name) => self.span(&self.ranges[self.range_position(name)?]),
+            None => 0..=self.frames.len() - 1,
         };
         let first = *span.start();
-        let durations = self.image.frames[span].iter().map(|frame| u64::from(frame.duration_ms));
+        let durations = self.frames[span].iter().map(|frame| u64::from(frame.duration_ms));
         let elapsed_in_loop = elapsed_ms % durations.clone().sum::<u64>();
         let mut end = 0;
         let is_over = |duration: &u64| {
@@ -281,7 +283,7 @@ impl Project {
     }
 
     fn range_position(&self, name: &str) -> Result<usize, Rejection> {
-        self.image.ranges.iter().position(|range| range.name == name).ok_or_else(|| {
+        self.ranges.iter().position(|range| range.name == name).ok_or_else(|| {
             Rejection::new(EditorError::InvalidReference, format!("no range has the name {}; use a range name from get_project or validate", quoted(name)))
         })
     }
@@ -390,11 +392,10 @@ fn operations<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<&'de Raw
     deserializer.deserialize_seq(Entries(LIMITS.batch_commands, PhantomData))
 }
 
-fn reason(edit: Edit<'_>, error: EditorError, project: &Project) -> String {
-    let image = &project.image;
+fn reason(edit: Edit<'_>, error: EditorError, image: &Image) -> String {
     match (edit, error) {
         (Edit::Layer(_, LayerEdit::Reorder(to)), EditorError::InvalidReference) => {
-            format!("position {to} is out of range; use 0 (bottom) to {} (top)", project.layers().len() - 1)
+            format!("position {to} is out of range; use 0 (bottom) to {} (top)", image.layers().len() - 1)
         }
         (Edit::Layer(_, LayerEdit::AddAbove(Some(LayerId(id)))), EditorError::InvalidReference) => taken_id("layer", &id),
         (Edit::Frame(_, FrameEdit::AddAfter { id: Some(id), .. }), EditorError::InvalidReference) => taken_id("frame", &id),
@@ -424,7 +425,7 @@ fn reason(edit: Edit<'_>, error: EditorError, project: &Project) -> String {
         }
         (Edit::Range(..), EditorError::ResourceLimit) => over_file_size("this range"),
         (Edit::Range(_, RangeEdit::Set { from, to, .. }), EditorError::InvalidReference) => {
-            let unknown = [from, to].into_iter().find_map(|end| project.frame_position(Some(end)).err());
+            let unknown = [from, to].into_iter().find_map(|end| image.frame_position(Some(end)).err());
             unknown.map_or_else(|| "the range starts after it ends; swap its two ends".into(), |rejection| rejection.message)
         }
         _ => error.to_string(),

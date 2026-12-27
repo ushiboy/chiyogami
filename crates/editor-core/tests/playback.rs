@@ -5,11 +5,11 @@ use serde_json::{Value, json};
 
 fn animation(durations_ms: &[u32], ranges: &[(&str, usize, usize)]) -> Editor {
     let mut editor = Editor::new(Project::new("Walk", 1, 1, &[[0; 4]]).expect("a project"));
-    let first = editor.project().frame_ids().next().expect("a frame");
+    let first = editor.project().image().frame_ids().next().expect("a frame");
     for _ in 1..durations_ms.len() {
         apply(&mut editor, json!({"op": "add_frame", "after": first}));
     }
-    let ids: Vec<_> = editor.project().frame_ids().collect();
+    let ids: Vec<_> = editor.project().image().frame_ids().collect();
     for (id, duration_ms) in ids.iter().zip(durations_ms) {
         apply(&mut editor, json!({"op": "update_frame", "frame": id, "change": {"duration_ms": duration_ms}}));
     }
@@ -24,7 +24,7 @@ fn apply(editor: &mut Editor, operation: Value) {
 }
 
 fn shown(editor: &Editor, range: Option<&str>, times_ms: &[u64]) -> Vec<usize> {
-    times_ms.iter().map(|&elapsed_ms| editor.project().frame_at(range, elapsed_ms).expect("a frame")).collect()
+    times_ms.iter().map(|&elapsed_ms| editor.project().image().frame_at(range, elapsed_ms).expect("a frame")).collect()
 }
 
 #[test]
@@ -43,7 +43,7 @@ fn req_017_every_millisecond_of_mixed_times_shows_the_frame_it_belongs_to() {
         let times: Vec<_> = (0..period).map(|elapsed| loops * period + elapsed).collect();
         assert!(shown(&editor, None, &times) == expected, "after {loops} loops");
     }
-    assert!(editor.project().frame_at(None, u64::MAX).expect("any time") < durations.len());
+    assert!(editor.project().image().frame_at(None, u64::MAX).expect("any time") < durations.len());
 }
 
 #[test]
@@ -59,7 +59,7 @@ fn req_017_playing_an_unknown_range_names_it_and_asking_never_changes_the_projec
     let mut editor = animation(&[10, 20], &[("walk", 0, 1)]);
     editor.undo().expect("leave a redo");
     let before = (editor.project().clone(), editor.change_set());
-    let refused = editor.project().frame_at(Some("walk"), 0).expect_err("the range was undone");
+    let refused = editor.project().image().frame_at(Some("walk"), 0).expect_err("the range was undone");
     assert_eq!(refused.error, EditorError::InvalidReference);
     assert!(refused.message.contains("\"walk\""), "{}", refused.message);
     assert_eq!(shown(&editor, None, &[15]), [1]);

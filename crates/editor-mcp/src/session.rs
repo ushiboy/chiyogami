@@ -119,7 +119,7 @@ impl Opened {
 
     fn export_sheet(&self, folder: &Folder, path: &str, columns: Option<u32>, overwrite: bool) -> Result<Answer, Reason> {
         let place = folder.find(Path::new(path))?;
-        let sheet = self.editor.project().sheet(columns)?;
+        let sheet = self.editor.project().image().sheet(columns)?;
         let existing = if overwrite { Existing::Replace } else { Existing::Refuse };
         let json = write_sheet(&place, &sheet, existing).map_err(suggest_overwrite)?;
         Ok(Answer::Exported { revision: self.editor.revision_token(), path: shown(&place.name), json_path: shown(&json), layout: sheet.layout() })
