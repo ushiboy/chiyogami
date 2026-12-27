@@ -229,7 +229,7 @@ impl Operation {
             Self::SetColor { index, rgba } => Edit::SetColor(index, rgba),
             Self::AddColor { rgba } => Edit::AppendColor(rgba),
         };
-        editor.apply_with_visits(edit).map_err(|error| Rejection::new(error, reason(edit, error, editor.project().image())))
+        editor.apply_with_visits(0, edit).map_err(|error| Rejection::new(error, reason(edit, error, editor.project().image())))
     }
 }
 

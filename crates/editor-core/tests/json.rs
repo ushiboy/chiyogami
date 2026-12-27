@@ -176,8 +176,8 @@ fn loading_json_rejects_duplicate_ids_and_missing_or_extra_objects() {
 #[test]
 fn req_027_a_failed_json_load_leaves_the_active_project_revision_and_history_intact() {
     let mut editor = Editor::new(Project::from_json(documented_example()).expect("a project"));
-    editor.apply(Edit::Draw(CelPosition::FIRST, &[Command::point((0, 0), 0)])).expect("an edit to undo");
-    editor.apply(Edit::Draw(CelPosition::FIRST, &[Command::point((0, 1), 0)])).expect("an edit to redo");
+    editor.apply(0, Edit::Draw(CelPosition::FIRST, &[Command::point((0, 0), 0)])).expect("an edit to undo");
+    editor.apply(0, Edit::Draw(CelPosition::FIRST, &[Command::point((0, 1), 0)])).expect("an edit to redo");
     editor.undo().expect("leave both history directions available");
     let before = editor.project().clone();
     let revision = editor.revision();
@@ -250,14 +250,14 @@ fn req_006_json_v3_requires_one_integer_schema_version() {
 fn req_027_project_and_layer_names_hold_300_utf8_bytes_and_one_more_is_refused_everywhere() {
     for longest in ["x".repeat(300), "星".repeat(100), "\0".repeat(300)] {
         let mut editor = Editor::new(Project::new(&longest, 1, 1, &[[0; 4]]).expect("the longest project name"));
-        editor.apply(Edit::Layer(0, LayerEdit::Rename(&longest))).expect("the longest layer name");
+        editor.apply(0, Edit::Layer(0, LayerEdit::Rename(&longest))).expect("the longest layer name");
         let json = editor.project().to_json().expect("save");
         assert_eq!(Project::from_json(&json).as_ref(), Ok(editor.project()), "both names reload");
 
         let long = longest + "x";
         assert_eq!(Project::new(&long, 1, 1, &[[0; 4]]), Err(EditorError::NameTooLong), "creation");
         let before = editor.change_set();
-        assert_eq!(editor.apply(Edit::Layer(0, LayerEdit::Rename(&long))), Err(EditorError::NameTooLong), "renaming");
+        assert_eq!(editor.apply(0, Edit::Layer(0, LayerEdit::Rename(&long))), Err(EditorError::NameTooLong), "renaming");
         assert_eq!(editor.change_set(), before, "a refused name is not an edit");
         for path in ["/name", "/images/0/layers/0/name"] {
             assert_eq!(Project::from_json(modified(path, json!(long))), Err(EditorError::NameTooLong), "loading {path}");
@@ -270,12 +270,12 @@ fn req_027_project_and_layer_names_hold_300_utf8_bytes_and_one_more_is_refused_e
 fn req_027_a_document_that_fills_the_json_budget_stays_editable_and_reloads() {
     let mut editor = Editor::new(known_project(&Project::new("Star", 1004, 928, &[[0; 4]; 256]).expect("a large project")));
     for _ in 1..9 {
-        editor.apply(Edit::Layer(0, LayerEdit::AddAbove(None))).expect("nine layers of 931,712 pixels");
+        editor.apply(0, Edit::Layer(0, LayerEdit::AddAbove(None))).expect("nine layers of 931,712 pixels");
     }
     let room = 16 * 1024 * 1024 - editor.project().to_json().expect("measure").len() + "Layer 1".len();
     let name = "\0".repeat(room / r"\u0000".len()) + &"x".repeat(room % r"\u0000".len());
-    editor.apply(Edit::Layer(0, LayerEdit::Rename(&name))).expect("exactly 16 MiB is allowed");
-    editor.apply(Edit::Draw(CelPosition::FIRST, &[Command::point((0, 0), 255)])).expect("an edit at the limit");
+    editor.apply(0, Edit::Layer(0, LayerEdit::Rename(&name))).expect("exactly 16 MiB is allowed");
+    editor.apply(0, Edit::Draw(CelPosition::FIRST, &[Command::point((0, 0), 255)])).expect("an edit at the limit");
     let edited = editor.project().to_json().expect("the edited image still fits");
     assert_eq!(edited.len(), 16 * 1024 * 1024, "pixel changes preserve size");
     assert!(edited.contains(r#""pixels":"FF00"#), "the highest index uses two uppercase digits");
@@ -286,7 +286,7 @@ fn req_027_a_document_that_fills_the_json_budget_stays_editable_and_reloads() {
 fn a_json_round_trip_preserves_the_edited_projects_logical_data() {
     let project = Project::new("星 \"A\"", 3, 2, &[[1, 2, 3, 0], [4, 5, 6, 128]]).expect("a valid project");
     let mut editor = Editor::new(project);
-    editor.apply(Edit::Draw(CelPosition::FIRST, &[Command::point((2, 1), 1)])).expect("an edit with history");
+    editor.apply(0, Edit::Draw(CelPosition::FIRST, &[Command::point((2, 1), 1)])).expect("an edit with history");
 
     let json = editor.project().to_json().expect("serialize the project");
     let restored = Project::from_json(&json).expect("read the saved project");

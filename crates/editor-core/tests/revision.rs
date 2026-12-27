@@ -9,7 +9,7 @@ fn editor(session: u32) -> Editor {
 }
 
 fn draw(editor: &mut Editor, x: u32) {
-    editor.apply(Edit::Draw(CelPosition::FIRST, &[Command::point((x, 0), 1)])).expect("a point");
+    editor.apply(0, Edit::Draw(CelPosition::FIRST, &[Command::point((x, 0), 1)])).expect("a point");
 }
 
 #[test]

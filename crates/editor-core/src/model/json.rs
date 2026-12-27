@@ -83,7 +83,7 @@ impl Project {
                 }
             }
         }
-        let mut project = Self { id: document.id, name: document.name.into_owned(), image };
+        let mut project = Self { id: document.id, name: document.name.into_owned(), images: vec![image] };
         project.check_json_size()?;
         Ok(project)
     }
@@ -96,13 +96,14 @@ impl Project {
     }
 
     pub(crate) fn check_json_size(&mut self) -> Result<(), EditorError> {
-        let blank: Vec<_> = self.image.layers.iter().map(|layer| Cel { layer_id: layer.id, pixels: Vec::new() }).collect();
+        let image = &mut self.images[0];
+        let blank: Vec<_> = image.layers.iter().map(|layer| Cel { layer_id: layer.id, pixels: Vec::new() }).collect();
         let headers = serde_json::to_string(&blank).map_err(|_| EditorError::ResourceLimit)?.len() - "[]".len();
-        let frame_cels = headers + 2 * blank.len() * self.image.pixel_count();
-        let room = LIMITS.json_bytes.checked_sub(self.image.frames.len() * frame_cels).ok_or(EditorError::ResourceLimit)?;
-        let detached: Vec<_> = self.image.frames.iter_mut().map(|frame| std::mem::take(&mut frame.cels)).collect();
+        let frame_cels = headers + 2 * blank.len() * image.pixel_count();
+        let room = LIMITS.json_bytes.checked_sub(image.frames.len() * frame_cels).ok_or(EditorError::ResourceLimit)?;
+        let detached: Vec<_> = image.frames.iter_mut().map(|frame| std::mem::take(&mut frame.cels)).collect();
         let result = self.write_json(io::sink(), room);
-        for (frame, cels) in self.image.frames.iter_mut().zip(detached) {
+        for (frame, cels) in self.images[0].frames.iter_mut().zip(detached) {
             frame.cels = cels;
         }
         result
@@ -113,8 +114,8 @@ impl Project {
             schema_version: SCHEMA_VERSION,
             id: self.id,
             name: Cow::Borrowed(&self.name),
-            palette: Cow::Borrowed(&self.image.palette),
-            image: Cow::Borrowed(&self.image),
+            palette: Cow::Borrowed(&self.image().palette),
+            image: Cow::Borrowed(self.image()),
         };
         let lines = FrameLines { is_key: false, is_frames: false, arrays: Vec::new() };
         document.serialize(&mut Serializer::with_formatter(JsonWriter { output, remaining }, lines)).map_err(|_| EditorError::ResourceLimit)
@@ -351,17 +352,18 @@ mod tests {
         for (layers, frames) in [(1, 1), (1, LIMITS.frames), (LIMITS.layers, 1), (LIMITS.layers, 6), (LIMITS.layers, LIMITS.frames)] {
             let mut project = Project::new(&names.concat(), 5, 3, &[[0; 4], [255; 4]]).expect("a project");
             for number in 2..=layers {
-                let (mut layer, cels) = project.image.blank_layer(None);
+                let (mut layer, cels) = project.images[0].blank_layer(None);
                 layer.name = names[number % names.len()].into();
                 layer.locked = number % 3 == 0;
-                project.image.insert(number - 1, (layer, cels));
+                project.images[0].insert(number - 1, (layer, cels));
             }
-            let first = project.image.frames[0].clone();
+            let first = project.images[0].frames[0].clone();
             for duration_ms in [1, 99, 100, 9_999, 60_000].into_iter().cycle().take(frames - 1) {
-                project.image.frames.push(Frame { id: FrameId(uuid::Uuid::new_v4()), duration_ms, ..first.clone() });
+                project.images[0].frames.push(Frame { id: FrameId(uuid::Uuid::new_v4()), duration_ms, ..first.clone() });
             }
             for name in names {
-                project.image.ranges.push(FrameRange { name: name.into(), from: first.id, to: project.image.frames[frames / 2].id });
+                let image = &mut project.images[0];
+                image.ranges.push(FrameRange { name: name.into(), from: first.id, to: image.frames[frames / 2].id });
             }
             let room = LIMITS.json_bytes - project.to_json().expect("measure").len();
             let name = project.name.clone();

@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 #[test]
 fn req_015_a_summary_lists_the_project_and_its_layers() {
     let mut editor = Editor::new(known_project(&Project::new("星", 3, 2, &[[0; 4], [0x11, 0xAB, 0, 0xFF]]).expect("a project")));
-    editor.apply(Edit::Layer(0, LayerEdit::Visible(false))).expect("hide the layer");
+    editor.apply(0, Edit::Layer(0, LayerEdit::Visible(false))).expect("hide the layer");
     assert_eq!(
         serde_json::to_value(editor.summary()).expect("a summary as JSON"),
         json!({

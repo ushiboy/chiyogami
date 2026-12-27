@@ -31,7 +31,7 @@ pub(crate) const LIMITS: Limits = Limits {
 pub struct Project {
     id: ProjectId,
     name: String,
-    pub(crate) image: Image,
+    pub(crate) images: Vec<Image>,
 }
 
 impl Project {
@@ -42,15 +42,15 @@ impl Project {
         let layers = vec![Layer::new(None, &[])];
         let frames = vec![Frame::blank(&layers, pixels)];
         let image = Image { id: ImageId(Uuid::new_v4()), width, height, palette, layers, frames, ranges: Vec::new() };
-        Ok(Self { id: ProjectId(Uuid::new_v4()), name: name.to_owned(), image })
+        Ok(Self { id: ProjectId(Uuid::new_v4()), name: name.to_owned(), images: vec![image] })
     }
 
     pub fn name(&self) -> &str {
         &self.name
     }
 
-    pub const fn image(&self) -> &Image {
-        &self.image
+    pub fn image(&self) -> &Image {
+        &self.images[0]
     }
 }
 
@@ -505,20 +505,20 @@ pub enum Added {
 }
 
 impl StructureChange {
-    pub(crate) fn swap(&mut self, project: &mut Project) -> Option<Added> {
+    pub(crate) fn swap(&mut self, image: &mut Image) -> Option<Added> {
         match self {
             Self::Append(entry) => {
-                let colors = &mut project.image.palette.colors;
+                let colors = &mut image.palette.colors;
                 if let Some(color) = entry.take() {
                     colors.push(color);
                     return Some(Added::ColorIndex(colors.len() - 1));
                 }
                 *entry = colors.pop();
             }
-            Self::Color(index, color) => std::mem::swap(color, &mut project.image.palette.colors[usize::from(*index)]),
-            Self::Layer { index, change } => return change.swap(&mut project.image, index),
-            Self::Frame { index, change } => return change.swap(&mut project.image, index),
-            Self::Range { index, change } => change.swap(&mut project.image.ranges, *index),
+            Self::Color(index, color) => std::mem::swap(color, &mut image.palette.colors[usize::from(*index)]),
+            Self::Layer { index, change } => return change.swap(image, index),
+            Self::Frame { index, change } => return change.swap(image, index),
+            Self::Range { index, change } => change.swap(&mut image.ranges, *index),
         }
         None
     }
@@ -639,7 +639,7 @@ mod tests {
     #[test]
     fn creating_a_project_makes_an_empty_image_of_the_requested_size_and_palette() {
         let project = Project::new("Star", 3, 2, &COLORS).expect("a valid project");
-        let image = &project.image;
+        let image = &project.images[0];
 
         assert_eq!(project.name, "Star", "the project keeps its name");
         assert_eq!((project.image().width(), project.image().height()), (3, 2), "the requested dimensions");
@@ -652,7 +652,7 @@ mod tests {
 
     fn two_frames(side: u32, layers: usize) -> Project {
         let mut project = Project::new("Walk", side, side, &COLORS).expect("project");
-        let image = &mut project.image;
+        let image = &mut project.images[0];
         for i in 1..layers {
             image.insert(i, image.blank_layer(None));
         }
@@ -676,14 +676,14 @@ mod tests {
         ] {
             let mut editor = Editor::new(two_frames(1, 2));
             let check = |editor: &Editor, pixels: [&[u8]; 2]| {
-                let image = &editor.project().image;
+                let image = &editor.project().images[0];
                 assert_eq!(image.frames.len(), pixels.len());
                 for (frame, expected) in image.frames.iter().zip(pixels) {
                     assert_eq!(frame.cels.iter().map(|cel| cel.pixels[0]).collect::<Vec<_>>(), expected);
                     assert!(frame.cels.iter().map(|cel| cel.layer_id).eq(image.layers.iter().map(|layer| layer.id)));
                 }
             };
-            editor.apply(Edit::Layer(0, edit)).expect("edit");
+            editor.apply(0, Edit::Layer(0, edit)).expect("edit");
             check(&editor, expected);
             assert_eq!(editor.step(Direction::Undo).expect("undo").1, None, "no single frame changed");
             check(&editor, [&[1, 2], &[2, 1]]);
@@ -697,7 +697,7 @@ mod tests {
         let before = two_frames(LIMITS.side_px, 3);
         let mut editor = Editor::new(before.clone());
         let state = editor.change_set();
-        assert_eq!(editor.apply(Edit::Layer(0, LayerEdit::AddAbove(None))), Err(EditorError::ResourceLimit));
+        assert_eq!(editor.apply(0, Edit::Layer(0, LayerEdit::AddAbove(None))), Err(EditorError::ResourceLimit));
         assert_eq!(editor.project(), &before);
         assert_eq!(editor.change_set(), state);
     }
@@ -713,7 +713,7 @@ mod tests {
             }
             editor.read(serde_json::from_value(request).expect("get_pixels")).map(|value| serde_json::to_value(value).expect("rows")["rows"].clone())
         };
-        assert_eq!(read(Some(project.image.frames[1].id)), Ok(serde_json::json!(["02"])));
+        assert_eq!(read(Some(project.images[0].frames[1].id)), Ok(serde_json::json!(["02"])));
         let missing = read(None).expect_err("ambiguous");
         assert_eq!(missing.error, EditorError::InvalidInput);
         assert!(missing.message.contains("get_project"));
@@ -727,7 +727,7 @@ mod tests {
     fn req_017_edits_and_history_target_only_the_requested_cel() {
         let mut editor = Editor::new(two_frames(2, 1));
         let layer = editor.project().image().layers()[0].id;
-        let [first, second] = [0, 1].map(|i| editor.project().image.frames[i].id);
+        let [first, second] = [0, 1].map(|i| editor.project().images[0].frames[i].id);
         let set = |editor: &mut Editor, frame, row| {
             let request = serde_json::json!({"op":"set_pixels","frame":frame,"layer":layer,"x":0,"y":0,"rows":[row]});
             serde_json::from_value::<crate::Operation>(request).expect("set_pixels").apply(editor)
@@ -755,21 +755,21 @@ mod tests {
     #[test]
     fn req_017_copy_region_moves_pixels_within_one_frame() {
         let mut project = two_frames(2, 1);
-        project.image.frames[1].cels[0].pixels[1] = 0;
+        project.images[0].frames[1].cels[0].pixels[1] = 0;
         let request = serde_json::json!({
-            "op":"copy_region","frame":project.image.frames[1].id,"layer":project.image().layers()[0].id,
+            "op":"copy_region","frame":project.images[0].frames[1].id,"layer":project.image().layers()[0].id,
             "x":0,"y":0,"width":1,"height":1,"to":[1,0],"erase_source":true
         });
         let mut editor = Editor::new(project);
         serde_json::from_value::<crate::Operation>(request).expect("copy_region").apply(&mut editor).expect("move");
-        assert_eq!(editor.project().image.frames[0].cels[0].pixels, [1, 1, 1, 1]);
-        assert_eq!(editor.project().image.frames[1].cels[0].pixels, [0, 2, 2, 2]);
+        assert_eq!(editor.project().images[0].frames[0].cels[0].pixels, [1, 1, 1, 1]);
+        assert_eq!(editor.project().images[0].frames[1].cels[0].pixels, [0, 2, 2, 2]);
     }
 
     #[test]
     fn req_017_a_preview_only_overlays_its_frame_and_reads_stay_committed() {
         let mut editor = Editor::new(two_frames(1, 1));
-        let frame = editor.project().image.frames[1].id;
+        let frame = editor.project().images[0].frames[1].id;
         let preview = |editor: &Editor| {
             let request = serde_json::json!({"op":"preview_image","frame":frame,"scale":1});
             let crate::Reading::Image { png, .. } = editor.read(serde_json::from_value(request).expect("preview_image")).expect("image") else { panic!("PNG") };
@@ -778,9 +778,9 @@ mod tests {
         let before = preview(&editor);
         let png = editor.project().image().to_png(1).expect("second frame");
         assert_ne!(png, editor.project().image().to_png(0).expect("first frame"));
-        editor.begin(CelPosition { frame: 1, layer: 0 }, crate::Tool::Pencil, (0, 0), 0).expect("preview");
-        assert_eq!(editor.rgba(0, editor.project().image().rect()), Ok(COLORS[1].to_vec()));
-        assert_eq!(editor.rgba(1, editor.project().image().rect()), Ok(COLORS[0].to_vec()));
+        editor.begin(0, CelPosition { frame: 1, layer: 0 }, crate::Tool::Pencil, (0, 0), 0).expect("preview");
+        assert_eq!(editor.rgba(0, 0, editor.project().image().rect()), Ok(COLORS[1].to_vec()));
+        assert_eq!(editor.rgba(0, 1, editor.project().image().rect()), Ok(COLORS[0].to_vec()));
         assert_eq!(editor.project().image().pick(1, (0, 0)), Ok(2));
         assert_eq!(preview(&editor), before);
         assert_eq!(editor.project().image().to_png(1).expect("committed"), png);

@@ -145,9 +145,9 @@ impl WasmEditor {
                 let block = self.editor.project().image().copy(index, source).map_err(error)?;
                 self.floating = Some(Floating::start(&mut self.editor, index, Some(source), block, (source.x as i32, source.y as i32))?);
             }
-            "cut" => self.clipboard = Some(self.editor.cut(index, source).map_err(error)?),
+            "cut" => self.clipboard = Some(self.editor.cut(0, index, source).map_err(error)?),
             "clear" => {
-                self.editor.apply(Edit::Region(index, Region::Fill(source, 0))).map_err(error)?;
+                self.editor.apply(0, Edit::Region(index, Region::Fill(source, 0))).map_err(error)?;
             }
             "copy" => self.clipboard = Some(self.editor.project().image().copy(index, source).map_err(error)?),
             _ => return Err(Error::new("unknown selection action")),
@@ -195,12 +195,12 @@ impl WasmEditor {
 
     #[wasm_bindgen(js_name=setColor)]
     pub fn set_color(&mut self, index: f64, r: f64, g: f64, b: f64, a: f64) -> Result<(), Error> {
-        self.editor.apply(Edit::SetColor(integer(index)?, rgba(r, g, b, a)?)).map(|_| ()).map_err(error)
+        self.editor.apply(0, Edit::SetColor(integer(index)?, rgba(r, g, b, a)?)).map(|_| ()).map_err(error)
     }
 
     #[wasm_bindgen(js_name=appendColor)]
     pub fn append_color(&mut self, r: f64, g: f64, b: f64, a: f64) -> Result<(), Error> {
-        self.editor.apply(Edit::AppendColor(rgba(r, g, b, a)?)).map(|_| ()).map_err(error)
+        self.editor.apply(0, Edit::AppendColor(rgba(r, g, b, a)?)).map(|_| ()).map_err(error)
     }
 
     pub fn frames(&self) -> Vec<String> {
@@ -227,7 +227,7 @@ impl WasmEditor {
     }
 
     pub fn rename(&mut self, index: f64, name: &str) -> Result<(), Error> {
-        self.editor.apply(Edit::Layer(integer(index)?, LayerEdit::Rename(name))).map(|_| ()).map_err(error)
+        self.editor.apply(0, Edit::Layer(integer(index)?, LayerEdit::Rename(name))).map(|_| ()).map_err(error)
     }
 
     pub fn layer(&mut self, index: f64, action: &str) -> Result<(), Error> {
@@ -242,7 +242,7 @@ impl WasmEditor {
             "visibility" => LayerEdit::Visible(!layer.visible),
             _ => return Err(Error::new("unknown layer action")),
         };
-        self.editor.apply(Edit::Layer(index, edit)).map(|_| ()).map_err(error)
+        self.editor.apply(0, Edit::Layer(index, edit)).map(|_| ()).map_err(error)
     }
 
     pub fn frame(&mut self, id: &str, action: &str) -> Result<(), Error> {
@@ -287,7 +287,7 @@ impl WasmEditor {
             "fill" => Tool::Fill,
             _ => return Err(Error::new("unknown tool")),
         };
-        self.editor.begin(cel(frame, layer)?, tool, (integer(x)?, integer(y)?), integer(color)?).map_err(error)
+        self.editor.begin(0, cel(frame, layer)?, tool, (integer(x)?, integer(y)?), integer(color)?).map_err(error)
     }
 
     pub fn drag(&mut self, dx: f64, dy: f64) -> Result<(), Error> {
@@ -346,7 +346,7 @@ impl WasmEditor {
     }
 
     pub fn rgba(&self, frame: f64, x: f64, y: f64, width: f64, height: f64) -> Result<Vec<u8>, Error> {
-        self.editor.rgba(integer(frame)?, rect(x, y, width, height)?).map_err(error)
+        self.editor.rgba(0, integer(frame)?, rect(x, y, width, height)?).map_err(error)
     }
 
     #[wasm_bindgen(js_name=frameRgba)]
@@ -386,7 +386,7 @@ impl Floating {
             Some(source) => Region::Move(source, at, &self.block),
             None => Region::Paste(at, &self.block),
         };
-        editor.preview(self.index, region).map_err(error)?;
+        editor.preview(0, self.index, region).map_err(error)?;
         self.at = at;
         Ok(())
     }

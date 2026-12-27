@@ -8,7 +8,7 @@ use tempfile::TempDir;
 
 fn project() -> Project {
     let mut editor = Editor::new(Project::new("Walk", 2, 1, &[[0; 4]]).expect("a project"));
-    editor.apply(Edit::Frame(0, FrameEdit::AddAfter { id: None, duplicate: false })).expect("a second frame");
+    editor.apply(0, Edit::Frame(0, FrameEdit::AddAfter { id: None, duplicate: false })).expect("a second frame");
     editor.project().clone()
 }
 

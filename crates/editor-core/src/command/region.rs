@@ -133,9 +133,9 @@ impl Image {
 }
 
 impl Editor {
-    pub fn cut(&mut self, index: CelPosition, rect: Rect) -> Result<Block, EditorError> {
-        let block = self.project.image.copy(index, rect)?;
-        self.apply(Edit::Region(index, Region::Fill(rect, 0)))?;
+    pub fn cut(&mut self, image_index: usize, index: CelPosition, rect: Rect) -> Result<Block, EditorError> {
+        let block = self.project.images[image_index].copy(index, rect)?;
+        self.apply(image_index, Edit::Region(index, Region::Fill(rect, 0)))?;
         Ok(block)
     }
 }
@@ -182,17 +182,20 @@ mod tests {
     fn pattern() -> (Editor, Rect, Block) {
         let mut e = Editor::new(Project::new("Pattern", 3, 3, &[[0; 4], [1; 4], [2; 4], [3; 4], [4; 4], [5; 4], [6; 4]]).expect("palette"));
         let rect = Rect { x: 0, y: 0, width: 3, height: 2 };
-        e.apply(Edit::Draw(
-            CelPosition::FIRST,
-            &[
-                Command::point((0, 0), 1),
-                Command::point((1, 0), 2),
-                Command::point((2, 0), 3),
-                Command::point((0, 1), 4),
-                Command::point((2, 1), 5),
-                Command::line((0, 2), (2, 2), 6),
-            ],
-        ))
+        e.apply(
+            0,
+            Edit::Draw(
+                CelPosition::FIRST,
+                &[
+                    Command::point((0, 0), 1),
+                    Command::point((1, 0), 2),
+                    Command::point((2, 0), 3),
+                    Command::point((0, 1), 4),
+                    Command::point((2, 1), 5),
+                    Command::line((0, 2), (2, 2), 6),
+                ],
+            ),
+        )
         .expect("pattern");
         let block = e.project().image().copy(CelPosition::FIRST, rect).expect("copy");
         (e, rect, block)
@@ -201,9 +204,9 @@ mod tests {
     #[test]
     fn req_004_leaves_destination_pixels_intact_under_pasted_index_zero() {
         let mut e = Editor::new(Project::new("Paste", 4, 1, &[[0; 4], [255; 4], [1, 2, 3, 0]]).expect("palette"));
-        e.apply(Edit::Draw(CelPosition::FIRST, &[Command::point((1, 0), 2), Command::line((2, 0), (3, 0), 1)])).expect("source and destination");
+        e.apply(0, Edit::Draw(CelPosition::FIRST, &[Command::point((1, 0), 2), Command::line((2, 0), (3, 0), 1)])).expect("source and destination");
         let block = e.project().image().copy(CelPosition::FIRST, Rect { x: 0, y: 0, width: 2, height: 1 }).expect("two pixels");
-        let change = e.apply(Edit::Region(CelPosition::FIRST, Region::Paste((2, 0), &block))).expect("paste");
+        let change = e.apply(0, Edit::Region(CelPosition::FIRST, Region::Paste((2, 0), &block))).expect("paste");
         assert_eq!(e.project().image().pixels(CelPosition::FIRST).expect("row"), [0, 2, 1, 2], "only zero skips a write");
         assert_eq!(change.revision, 2, "one paste");
         e.undo().expect("undo paste");
@@ -213,9 +216,9 @@ mod tests {
     #[test]
     fn req_004_rejects_even_clipped_indices_removed_by_undo() {
         let mut e = blank_editor(2, 1);
-        e.apply(Edit::Draw(CelPosition::FIRST, &[Command::point((0, 0), 1)])).expect("base");
-        e.apply(Edit::AppendColor([3; 4])).expect("third color");
-        e.apply(Edit::Draw(CelPosition::FIRST, &[Command::point((1, 0), 2)])).expect("new index");
+        e.apply(0, Edit::Draw(CelPosition::FIRST, &[Command::point((0, 0), 1)])).expect("base");
+        e.apply(0, Edit::AppendColor([3; 4])).expect("third color");
+        e.apply(0, Edit::Draw(CelPosition::FIRST, &[Command::point((1, 0), 2)])).expect("new index");
         let block = e.project().image().copy(CelPosition::FIRST, Rect { x: 0, y: 0, width: 2, height: 1 }).expect("copy");
         e.undo().expect("undo draw");
         e.undo().expect("undo append");
@@ -225,12 +228,12 @@ mod tests {
     #[test]
     fn req_004_moves_overlapping_pixels_from_the_original_rectangle_in_one_step() {
         let mut e = blank_editor(4, 1);
-        e.apply(Edit::Draw(CelPosition::FIRST, &[Command::point((0, 0), 1), Command::line((2, 0), (3, 0), 1)])).expect("pattern");
+        e.apply(0, Edit::Draw(CelPosition::FIRST, &[Command::point((0, 0), 1), Command::line((2, 0), (3, 0), 1)])).expect("pattern");
         let rect = Rect { x: 0, y: 0, width: 3, height: 1 };
         let block = e.project().image().copy(CelPosition::FIRST, rect).expect("original");
-        let change = e.apply(Edit::Region(CelPosition::FIRST, Region::Move(rect, (0, 0), &block))).expect("stay");
+        let change = e.apply(0, Edit::Region(CelPosition::FIRST, Region::Move(rect, (0, 0), &block))).expect("stay");
         assert_eq!(change.revision, 1, "same location");
-        e.apply(Edit::Region(CelPosition::FIRST, Region::Move(rect, (1, 0), &block))).expect("overlap");
+        e.apply(0, Edit::Region(CelPosition::FIRST, Region::Move(rect, (1, 0), &block))).expect("overlap");
         assert_eq!(e.project().image().pixels(CelPosition::FIRST).expect("row"), [0, 1, 0, 1], "read before clearing");
         e.undo().expect("undo both parts");
         assert_eq!(e.project().image().pixels(CelPosition::FIRST).expect("row"), [1, 0, 1, 1], "restored");
@@ -240,22 +243,22 @@ mod tests {
     fn req_004_cut_returns_the_original_pixels_only_after_a_successful_clear() {
         let mut e = blank_editor(2, 1);
         let rect = Rect { x: 1, y: 0, width: 1, height: 1 };
-        e.apply(Edit::Draw(CelPosition::FIRST, &[Command::fill((0, 0), 1)])).expect("fill");
-        let block = e.cut(CelPosition::FIRST, rect).expect("cut");
+        e.apply(0, Edit::Draw(CelPosition::FIRST, &[Command::fill((0, 0), 1)])).expect("fill");
+        let block = e.cut(0, CelPosition::FIRST, rect).expect("cut");
         assert_eq!(block.pixels, [1], "copied before clear");
         assert_eq!(e.project().image().pixels(CelPosition::FIRST).expect("row"), [1, 0], "only selection cleared");
         e.undo().expect("undo cut");
         assert_eq!(e.project().image().pixels(CelPosition::FIRST).expect("row"), [1, 1], "cut restored");
         for (op, error) in [(LayerEdit::Locked(true), EditorError::LayerLocked), (LayerEdit::Visible(false), EditorError::LayerHidden)] {
-            e.apply(Edit::Layer(0, op)).expect("protect");
-            e.apply(Edit::Layer(0, LayerEdit::Rename("temp"))).expect("create redo");
+            e.apply(0, Edit::Layer(0, op)).expect("protect");
+            e.apply(0, Edit::Layer(0, LayerEdit::Rename("temp"))).expect("create redo");
             e.undo().expect("undo rename");
             assert_eq!(e.project().image().copy(CelPosition::FIRST, rect), Ok(block.clone()), "copy allowed");
             assert_rejected(&mut e, Edit::Region(CelPosition::FIRST, Region::Fill(rect, 0)), error);
             assert_rejected(&mut e, Edit::Region(CelPosition::FIRST, Region::Paste((0, 0), &block)), error);
             assert_rejected(&mut e, Edit::Region(CelPosition::FIRST, Region::Move(rect, (0, 0), &block)), error);
             let before = (e.project.clone(), e.history.clone(), e.revision);
-            assert_eq!(e.cut(CelPosition::FIRST, rect), Err(error), "no replacement clipboard");
+            assert_eq!(e.cut(0, CelPosition::FIRST, rect), Err(error), "no replacement clipboard");
             assert_eq!((&e.project, &e.history, e.revision), (&before.0, &before.1, before.2), "no changes");
             e.undo().expect("unprotect");
         }
@@ -266,7 +269,7 @@ mod tests {
         for (op, expected) in [(Transform::FlipX, [3, 2, 1, 5, 0, 4, 6, 6, 6]), (Transform::FlipY, [4, 0, 5, 1, 2, 3, 6, 6, 6])] {
             let (mut e, rect, mut block) = pattern();
             block.transform(op);
-            e.apply(Edit::Region(CelPosition::FIRST, Region::Move(rect, (0, 0), &block))).expect("flip");
+            e.apply(0, Edit::Region(CelPosition::FIRST, Region::Move(rect, (0, 0), &block))).expect("flip");
             assert_eq!(e.project().image().pixels(CelPosition::FIRST).expect("image"), expected, "{op:?}");
         }
     }
@@ -277,7 +280,7 @@ mod tests {
         let original = block.clone();
         block.transform(Transform::RotateRight);
         assert_eq!((block.width, block.height()), (2, 3), "rotated size");
-        e.apply(Edit::Region(CelPosition::FIRST, Region::Move(rect, (0, 0), &block))).expect("rotate");
+        e.apply(0, Edit::Region(CelPosition::FIRST, Region::Move(rect, (0, 0), &block))).expect("rotate");
         assert_eq!(e.project().image().pixels(CelPosition::FIRST).expect("image"), [4, 1, 0, 0, 2, 0, 5, 3, 6], "top left fixed");
         for _ in 0..3 {
             block.transform(Transform::RotateRight);
@@ -290,12 +293,12 @@ mod tests {
         let (mut e, rect, mut block) = pattern();
         let before = e.project.clone();
         let history = e.history.clone();
-        e.preview(CelPosition::FIRST, Region::Move(rect, (-2, 0), &block)).expect("partially clipped");
-        let first = e.rgba(0, e.project().image().rect()).expect("preview pixels");
+        e.preview(0, CelPosition::FIRST, Region::Move(rect, (-2, 0), &block)).expect("partially clipped");
+        let first = e.rgba(0, 0, e.project().image().rect()).expect("preview pixels");
         assert_eq!(first, [[3; 4], [0; 4], [0; 4], [5; 4], [0; 4], [0; 4], [6; 4], [6; 4], [6; 4]].concat(), "negative destination");
         block.transform(Transform::RotateRight);
-        e.preview(CelPosition::FIRST, Region::Move(rect, (0, 0), &block)).expect("rotate full copy");
-        let second = e.rgba(0, e.project().image().rect()).expect("preview pixels");
+        e.preview(0, CelPosition::FIRST, Region::Move(rect, (0, 0), &block)).expect("rotate full copy");
+        let second = e.rgba(0, 0, e.project().image().rect()).expect("preview pixels");
         assert_eq!(second, [[4; 4], [1; 4], [0; 4], [0; 4], [2; 4], [0; 4], [5; 4], [3; 4], [6; 4]].concat(), "recomputed from the full block");
         assert_eq!(e.project(), &before, "only committed pixels");
         assert_eq!(e.history, history, "no preview history");
@@ -311,12 +314,12 @@ mod tests {
     #[test]
     fn req_004_cancel_and_undo_discard_floating_pixels_without_touching_either_history_direction() {
         let (mut e, rect, block) = pattern();
-        e.apply(Edit::Region(CelPosition::FIRST, Region::Fill(rect, 0))).expect("clear");
+        e.apply(0, Edit::Region(CelPosition::FIRST, Region::Fill(rect, 0))).expect("clear");
         e.undo().expect("create redo");
         let before = e.project.clone();
         let history = e.history.clone();
         for undo in [false, true] {
-            e.preview(CelPosition::FIRST, Region::Move(rect, (1, 1), &block)).expect("float");
+            e.preview(0, CelPosition::FIRST, Region::Move(rect, (1, 1), &block)).expect("float");
             if undo {
                 e.undo().expect("cancel by undo");
             } else {
@@ -331,14 +334,14 @@ mod tests {
     #[test]
     fn req_004_an_intervening_edit_or_failed_preview_cannot_invalidate_a_floating_move() {
         let (mut e, rect, block) = pattern();
-        e.apply(Edit::Region(CelPosition::FIRST, Region::Fill(rect, 0))).expect("clear");
+        e.apply(0, Edit::Region(CelPosition::FIRST, Region::Fill(rect, 0))).expect("clear");
         e.undo().expect("create redo");
         let before = e.project.clone();
         let history = e.history.clone();
-        e.preview(CelPosition::FIRST, Region::Move(rect, (1, 1), &block)).expect("float");
+        e.preview(0, CelPosition::FIRST, Region::Move(rect, (1, 1), &block)).expect("float");
         assert_rejected(&mut e, Edit::Layer(0, LayerEdit::Locked(true)), EditorError::PreviewActive);
         assert_eq!(e.redo(), Err(EditorError::PreviewActive), "cannot advance history");
-        assert_eq!(e.preview(CelPosition { frame: 0, layer: 1 }, Region::Fill(rect, 0)), Err(EditorError::InvalidReference), "bad replacement");
+        assert_eq!(e.preview(0, CelPosition { frame: 0, layer: 1 }, Region::Fill(rect, 0)), Err(EditorError::InvalidReference), "bad replacement");
         assert_eq!(e.project(), &before, "unchanged project");
         assert_eq!(e.history, history, "both directions unchanged");
         assert_eq!(e.revision(), 3, "same revision");
@@ -350,18 +353,18 @@ mod tests {
     fn req_004_only_a_move_clears_the_source_when_every_pixel_lands_outside() {
         let mut e = blank_editor(1, 1);
         let rect = Rect { x: 0, y: 0, width: 1, height: 1 };
-        e.apply(Edit::Draw(CelPosition::FIRST, &[Command::point((0, 0), 1)])).expect("point");
+        e.apply(0, Edit::Draw(CelPosition::FIRST, &[Command::point((0, 0), 1)])).expect("point");
         let block = e.project().image().copy(CelPosition::FIRST, rect).expect("one pixel");
-        e.apply(Edit::Region(CelPosition::FIRST, Region::Fill(rect, 0))).expect("clear");
+        e.apply(0, Edit::Region(CelPosition::FIRST, Region::Fill(rect, 0))).expect("clear");
         e.undo().expect("redo available");
         let history = e.history.clone();
         for at in [(0, 0), (-1, 0), (0, 1), (i32::MIN, i32::MAX)] {
-            e.preview(CelPosition::FIRST, Region::Paste(at, &block)).expect("float paste");
+            e.preview(0, CelPosition::FIRST, Region::Paste(at, &block)).expect("float paste");
             assert_eq!(e.commit().revision, 3, "no change at {at:?}");
             assert_eq!(e.history, history, "keep redo at {at:?}");
         }
-        e.preview(CelPosition::FIRST, Region::Move(rect, (i32::MAX, i32::MIN), &block)).expect("move");
-        assert_eq!(e.rgba(0, e.project().image().rect()), Ok(vec![0; 4]), "clear only");
+        e.preview(0, CelPosition::FIRST, Region::Move(rect, (i32::MAX, i32::MIN), &block)).expect("move");
+        assert_eq!(e.rgba(0, 0, e.project().image().rect()), Ok(vec![0; 4]), "clear only");
         assert_eq!(e.commit().revision, 4, "one removal");
         assert_eq!(e.project().image().pixels(CelPosition::FIRST).expect("row"), [0], "cleared");
         e.undo().expect("undo removal");
@@ -371,7 +374,7 @@ mod tests {
     #[test]
     fn req_004_rejects_empty_oversized_and_out_of_bounds_sources_before_writing() {
         let (mut e, rect, block) = pattern();
-        e.apply(Edit::Region(CelPosition::FIRST, Region::Fill(rect, 0))).expect("clear");
+        e.apply(0, Edit::Region(CelPosition::FIRST, Region::Fill(rect, 0))).expect("clear");
         e.undo().expect("create redo");
         for (bad, error) in [
             (Rect { width: 0, ..rect }, EditorError::InvalidDimensions),
@@ -388,12 +391,12 @@ mod tests {
     #[test]
     fn req_004_transformed_blocks_skip_only_zero_beyond_the_source() {
         let mut e = Editor::new(Project::new("Transparent", 3, 3, &[[0; 4], [255; 4], [1, 2, 3, 0]]).expect("palette"));
-        e.apply(Edit::Draw(CelPosition::FIRST, &[Command::point((2, 0), 2), Command::line((0, 2), (2, 2), 1)])).expect("pattern");
+        e.apply(0, Edit::Draw(CelPosition::FIRST, &[Command::point((2, 0), 2), Command::line((0, 2), (2, 2), 1)])).expect("pattern");
         let rect = Rect { x: 0, y: 0, width: 3, height: 2 };
         for (op, at, expected) in [(Transform::RotateRight, (0, 0), [1, 2, 1]), (Transform::FlipX, (0, 2), [2, 1, 1]), (Transform::FlipY, (0, 1), [1, 1, 2])] {
             let mut block = e.project().image().copy(CelPosition::FIRST, rect).expect("copy");
             block.transform(op);
-            e.apply(Edit::Region(CelPosition::FIRST, Region::Move(rect, at, &block))).expect("transform");
+            e.apply(0, Edit::Region(CelPosition::FIRST, Region::Move(rect, at, &block))).expect("transform");
             assert_eq!(&e.project().image().pixels(CelPosition::FIRST).expect("image")[6..], expected, "{op:?} keeps zero only");
             e.undo().expect("restore");
         }
@@ -404,7 +407,7 @@ mod tests {
         let (mut e, _, block) = pattern();
         let before = e.project.clone();
         for at in [(i32::MAX, i32::MAX), (i32::MIN, i32::MIN)] {
-            let change = e.apply(Edit::Region(CelPosition::FIRST, Region::Paste(at, &block))).expect("fully clipped");
+            let change = e.apply(0, Edit::Region(CelPosition::FIRST, Region::Paste(at, &block))).expect("fully clipped");
             assert_eq!(change.revision, 1, "outside at {at:?}");
             assert_eq!(e.project(), &before, "unchanged pixels");
         }
@@ -413,13 +416,13 @@ mod tests {
     #[test]
     fn req_004_previews_one_layer_through_the_visible_stack() {
         let mut e = Editor::new(Project::new("Stack", 2, 1, &[[0; 4], [10, 20, 30, 255], [110, 120, 130, 128]]).expect("palette"));
-        e.apply(Edit::Draw(CelPosition::FIRST, &[Command::fill((0, 0), 1)])).expect("opaque bottom");
-        e.apply(Edit::Layer(0, LayerEdit::AddAbove(None))).expect("top");
-        e.apply(Edit::Draw(CelPosition { frame: 0, layer: 1 }, &[Command::point((0, 0), 2)])).expect("translucent top");
+        e.apply(0, Edit::Draw(CelPosition::FIRST, &[Command::fill((0, 0), 1)])).expect("opaque bottom");
+        e.apply(0, Edit::Layer(0, LayerEdit::AddAbove(None))).expect("top");
+        e.apply(0, Edit::Draw(CelPosition { frame: 0, layer: 1 }, &[Command::point((0, 0), 2)])).expect("translucent top");
         let rect = Rect { x: 0, y: 0, width: 1, height: 1 };
         let block = e.project().image().copy(CelPosition { frame: 0, layer: 1 }, rect).expect("top pixel");
-        e.preview(CelPosition { frame: 0, layer: 1 }, Region::Move(rect, (1, 0), &block)).expect("move on top");
-        let image = e.rgba(0, e.project().image().rect()).expect("preview pixels");
+        e.preview(0, CelPosition { frame: 0, layer: 1 }, Region::Move(rect, (1, 0), &block)).expect("move on top");
+        let image = e.rgba(0, 0, e.project().image().rect()).expect("preview pixels");
         assert_eq!(image, [10, 20, 30, 255, 60, 70, 80, 255], "visible composite");
         e.commit();
         assert_eq!(e.project().image().pixels(CelPosition::FIRST).expect("bottom"), [1, 1], "untouched");

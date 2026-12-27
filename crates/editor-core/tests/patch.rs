@@ -44,7 +44,7 @@ fn req_015_each_operation_of_a_patch_sees_the_results_of_those_before_it() {
 #[test]
 fn req_015_a_patch_without_operations_keeps_the_project() {
     let mut editor = Editor::new(blank(2, 1));
-    editor.apply(Edit::Draw(CelPosition::FIRST, &[Command::point((1, 0), 1)])).expect("a point");
+    editor.apply(0, Edit::Draw(CelPosition::FIRST, &[Command::point((1, 0), 1)])).expect("a point");
     let project = editor.project().clone();
     assert_eq!(project.clone().apply_patch(patch(&[])), Ok(project), "nothing changes");
 }

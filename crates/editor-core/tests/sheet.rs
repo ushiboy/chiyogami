@@ -15,14 +15,14 @@ const RED_OVER_BLUE: [u8; 4] = [170, 0, 85, 192];
 fn frames(width: u32, height: u32, count: usize) -> Editor {
     let mut editor = Editor::new(Project::new("Walk", width, height, &[CLEAR, BLUE, RED]).expect("a project"));
     for frame in 1..count {
-        editor.apply(Edit::Frame(frame - 1, FrameEdit::AddAfter { id: None, duplicate: false })).expect("another frame");
+        editor.apply(0, Edit::Frame(frame - 1, FrameEdit::AddAfter { id: None, duplicate: false })).expect("another frame");
     }
     editor
 }
 
 fn paint(editor: &mut Editor, frame: usize, layer: usize, pixels: &[(u32, u32, u8)]) {
     for &(x, y, color) in pixels {
-        editor.apply(Edit::Draw(CelPosition { frame, layer }, &[Command::point((x, y), color)])).expect("a pixel");
+        editor.apply(0, Edit::Draw(CelPosition { frame, layer }, &[Command::point((x, y), color)])).expect("a pixel");
     }
 }
 
@@ -45,14 +45,14 @@ fn size(project: &Project, columns: Option<u32>) -> Result<[usize; 2], EditorErr
 #[test]
 fn req_018_frames_fill_rows_from_the_top_left_without_gaps_and_the_unused_cell_is_transparent() {
     let mut editor = frames(2, 1, 3);
-    editor.apply(Edit::Layer(0, LayerEdit::AddAbove(None))).expect("a second layer");
-    editor.apply(Edit::Layer(1, LayerEdit::AddAbove(None))).expect("a third layer");
+    editor.apply(0, Edit::Layer(0, LayerEdit::AddAbove(None))).expect("a second layer");
+    editor.apply(0, Edit::Layer(1, LayerEdit::AddAbove(None))).expect("a third layer");
     paint(&mut editor, 0, 0, &[(0, 0, 1)]);
     paint(&mut editor, 1, 0, &[(1, 0, 1)]);
     paint(&mut editor, 1, 1, &[(1, 0, 2)]);
     paint(&mut editor, 2, 1, &[(0, 0, 2)]);
     paint(&mut editor, 2, 2, &[(1, 0, 1)]);
-    editor.apply(Edit::Layer(2, LayerEdit::Visible(false))).expect("hide the third layer");
+    editor.apply(0, Edit::Layer(2, LayerEdit::Visible(false))).expect("hide the third layer");
     let (picture, json) = sheet(editor.project(), Some(2));
     assert_eq!(picture, (4, 2, vec![BLUE, CLEAR, CLEAR, RED_OVER_BLUE, RED, CLEAR, CLEAR, CLEAR]), "two frames above, one below");
     let corners: Vec<_> = json["frames"].as_array().expect("frames").iter().map(|frame| [&frame["frame"]["x"], &frame["frame"]["y"]].map(number)).collect();
@@ -62,11 +62,11 @@ fn req_018_frames_fill_rows_from_the_top_left_without_gaps_and_the_unused_cell_i
 #[test]
 fn req_018_the_coordinates_follow_the_array_form_of_aseprite() {
     let mut editor = frames(16, 8, 2);
-    editor.apply(Edit::Frame(0, FrameEdit::Duration(120))).expect("a time");
-    editor.apply(Edit::Frame(1, FrameEdit::Duration(80))).expect("a time");
+    editor.apply(0, Edit::Frame(0, FrameEdit::Duration(120))).expect("a time");
+    editor.apply(0, Edit::Frame(1, FrameEdit::Duration(80))).expect("a time");
     let ids: Vec<_> = editor.project().image().frame_ids().collect();
-    editor.apply(Edit::Range(0, RangeEdit::Set { name: "down", from: ids[0], to: ids[1] })).expect("a range");
-    editor.apply(Edit::Range(1, RangeEdit::Set { name: "stand", from: ids[1], to: ids[1] })).expect("a range");
+    editor.apply(0, Edit::Range(0, RangeEdit::Set { name: "down", from: ids[0], to: ids[1] })).expect("a range");
+    editor.apply(0, Edit::Range(1, RangeEdit::Set { name: "stand", from: ids[1], to: ids[1] })).expect("a range");
     let json = editor.project().image().sheet(None).expect("a sheet").to_json("walk.png").expect("coordinates");
     let expected = concat!(
         r#"{"frames":["#,
@@ -81,14 +81,14 @@ fn req_018_the_coordinates_follow_the_array_form_of_aseprite() {
 #[test]
 fn req_018_cutting_the_png_by_the_coordinates_gives_every_frame_back() {
     let mut editor = frames(3, 2, 7);
-    editor.apply(Edit::Layer(0, LayerEdit::AddAbove(None))).expect("a second layer");
+    editor.apply(0, Edit::Layer(0, LayerEdit::AddAbove(None))).expect("a second layer");
     for frame in 0..7 {
         let bits = frame as u32 + 1;
         let pixels =
             |shift: u32, color| (0..6).filter(move |bit| (bits * 37 + shift) >> bit & 1 == 1).map(move |bit| (bit % 3, bit / 3, color)).collect::<Vec<_>>();
         paint(&mut editor, frame, 0, &pixels(0, 1));
         paint(&mut editor, frame, 1, &pixels(11, 2));
-        editor.apply(Edit::Frame(frame, FrameEdit::Duration(10 * bits))).expect("a time");
+        editor.apply(0, Edit::Frame(frame, FrameEdit::Duration(10 * bits))).expect("a time");
     }
     let project = editor.project();
     let expected: Vec<_> = (0..7).map(|frame| project.image().rgba(frame).expect("a frame").as_chunks().0.to_vec()).collect();
@@ -131,7 +131,7 @@ fn req_018_names_with_quotes_controls_and_japanese_stay_the_same_in_the_json() {
     let name = "歩く \"left\" \\ \u{1}\n\u{7f}\u{9b}";
     let mut editor = frames(1, 1, 1);
     let frame = editor.project().image().frame_ids().next().expect("a frame");
-    editor.apply(Edit::Range(0, RangeEdit::Set { name, from: frame, to: frame })).expect("a range");
+    editor.apply(0, Edit::Range(0, RangeEdit::Set { name, from: frame, to: frame })).expect("a range");
     let json = editor.project().image().sheet(None).expect("a sheet").to_json("歩\"\u{2}.png").expect("coordinates");
     let json: Value = serde_json::from_str(&json).expect("JSON");
     assert_eq!((json["meta"]["frameTags"][0]["name"].as_str(), json["meta"]["image"].as_str()), (Some(name), Some("歩\"\u{2}.png")));

@@ -21,7 +21,7 @@ const COLORS: [[u8; 4]; 3] = [[7, 8, 9, 0], RED, [200, 0, 100, 128]];
 fn editor(width: u32, height: u32, pixels: &[u8]) -> Editor {
     let mut editor = Editor::with_session(known_project(&Project::new("Star", width, height, &COLORS).expect("a project")), 0x7f3a_91c2);
     let points: Vec<_> = (0..).zip(pixels).map(|(at, &color)| Command::point((at % width, at / width), color)).collect();
-    editor.apply(Edit::Draw(CelPosition::FIRST, &points)).expect("draw");
+    editor.apply(0, Edit::Draw(CelPosition::FIRST, &points)).expect("draw");
     editor
 }
 
@@ -29,10 +29,10 @@ fn frames(width: u32, height: u32, painted: &[&[(u32, u32)]]) -> Editor {
     let mut editor = editor(width, height, &[]);
     for (frame, points) in painted.iter().enumerate() {
         if frame > 0 {
-            editor.apply(Edit::Frame(frame - 1, FrameEdit::AddAfter { id: None, duplicate: false })).expect("another frame");
+            editor.apply(0, Edit::Frame(frame - 1, FrameEdit::AddAfter { id: None, duplicate: false })).expect("another frame");
         }
         let points: Vec<_> = points.iter().map(|&at| Command::point(at, 1)).collect();
-        editor.apply(Edit::Draw(CelPosition { frame, layer: 0 }, &points)).expect("draw");
+        editor.apply(0, Edit::Draw(CelPosition { frame, layer: 0 }, &points)).expect("draw");
     }
     editor
 }
@@ -113,11 +113,11 @@ fn req_016_translucent_pixels_are_blended_over_each_gray() {
 #[test]
 fn req_016_visible_layers_are_composited_and_hidden_ones_leave_the_checkerboard() {
     let mut editor = editor(2, 1, &[1, 1]);
-    editor.apply(Edit::Layer(0, LayerEdit::AddAbove(None))).expect("add a layer");
-    editor.apply(Edit::Draw(CelPosition { frame: 0, layer: 1 }, &[Command::point((0, 0), 2)])).expect("draw above");
+    editor.apply(0, Edit::Layer(0, LayerEdit::AddAbove(None))).expect("add a layer");
+    editor.apply(0, Edit::Draw(CelPosition { frame: 0, layer: 1 }, &[Command::point((0, 0), 2)])).expect("draw above");
     assert_eq!(preview(&editor, json!({"scale": 1})), [[[227, 0, 50, 255], RED]], "the upper layer is blended over the lower one");
-    editor.apply(Edit::Layer(0, LayerEdit::Visible(false))).expect("hide");
-    editor.apply(Edit::Layer(1, LayerEdit::Visible(false))).expect("hide");
+    editor.apply(0, Edit::Layer(0, LayerEdit::Visible(false))).expect("hide");
+    editor.apply(0, Edit::Layer(1, LayerEdit::Visible(false))).expect("hide");
     assert_eq!(letters(&editor, json!({"scale": 2})), ["DLDL", "LDLD"], "nothing is visible");
 }
 
@@ -207,7 +207,7 @@ fn req_016_the_same_area_of_every_frame_is_cut_out() {
 #[test]
 fn req_016_the_answer_about_every_frame_lists_where_each_is_and_how_long_it_is_shown() {
     let mut editor = frames(16, 16, &[UNPAINTED; 32]);
-    editor.apply(Edit::Frame(31, FrameEdit::Duration(250))).expect("a time");
+    editor.apply(0, Edit::Frame(31, FrameEdit::Duration(250))).expect("a time");
     let ids: Vec<_> = editor.project().image().frame_ids().collect();
     let answered = answer(&editor, "preview_image", json!({"frame": "all"}));
     let image = preview(&editor, json!({"frame": "all"}));
@@ -283,8 +283,8 @@ fn req_016_pixels_are_read_as_rows_that_set_pixels_writes_back() {
 #[test]
 fn req_016_pixels_of_hidden_and_locked_layers_can_be_read() {
     let mut editor = editor(1, 1, &[1]);
-    editor.apply(Edit::Layer(0, LayerEdit::Locked(true))).expect("lock");
-    editor.apply(Edit::Layer(0, LayerEdit::Visible(false))).expect("hide");
+    editor.apply(0, Edit::Layer(0, LayerEdit::Locked(true))).expect("lock");
+    editor.apply(0, Edit::Layer(0, LayerEdit::Visible(false))).expect("hide");
     assert_eq!(
         answer(&editor, "get_pixels", json!({"layer": known_ids("layer-1"), "x": 0, "y": 0, "width": 1, "height": 1}))["rows"],
         json!(["01"]),
@@ -328,13 +328,13 @@ fn req_016_only_committed_pixels_are_read_during_a_stroke_or_a_floating_selectio
         (letters(editor, json!({"scale": 1})), answer(editor, "get_pixels", area), answer(editor, "get_project", json!({})))
     };
     let committed = all(&editor);
-    editor.begin(CelPosition::FIRST, Tool::Pencil, (1, 0), 1).expect("start a stroke");
+    editor.begin(0, CelPosition::FIRST, Tool::Pencil, (1, 0), 1).expect("start a stroke");
     editor.drag((1, 0)).expect("continue");
     assert_eq!(all(&editor), committed, "during a stroke");
     editor.cancel();
     let whole = Rect { x: 0, y: 0, width: 3, height: 1 };
     let block: Block = editor.project().image().copy(CelPosition::FIRST, whole).expect("copy");
-    editor.preview(CelPosition::FIRST, Region::Move(whole, (2, 0), &block)).expect("float");
+    editor.preview(0, CelPosition::FIRST, Region::Move(whole, (2, 0), &block)).expect("float");
     assert_eq!(all(&editor), committed, "during a floating selection");
     editor.commit();
     assert_eq!(letters(&editor, json!({"scale": 1})), ["DLR"], "after the commit");
