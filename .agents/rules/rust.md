@@ -21,7 +21,7 @@ Applies to the Rust in `crates/`. Formatting is left to rustfmt (`rustfmt.toml`)
 - Types and enum variants are `UpperCamelCase`; functions, variables, and modules are `snake_case`; constants are `SCREAMING_SNAKE_CASE` ([naming in the Rust API Guidelines](https://rust-lang.github.io/api-guidelines/naming.html))
 - Constants and fields for numbers with units put the unit in the name (`duration_ms`, `MAX_IMAGE_PX`). Coordinates default to pixels from the top-left with y pointing down, and colours to palette indices. Say so in the name only when it differs
 - Functions returning a boolean start with `is_` / `has_` / `can_`, or have a name that reads as a predicate (`is_locked`, `contains`)
-- Use the words of `docs/data-model.md` (`Project`, `Palette`, `Layer`, `Frame`, `Cel`, `Tileset`, `TileRef`, `revision`). Don't invent abbreviations
+- Use the words of `docs/data-model.md` (`Project`, `Image`, `Layer`, `Frame`, `Cel`, `Tileset`, `TileRef`, `revision`). Don't invent abbreviations
 - Test names state, as a sentence, what holds (`a_fill_stops_at_a_different_colour`)
 
 ## Types and state

@@ -4,7 +4,7 @@
 flowchart TD
  UI[React UI] --> Session[Browser session adapter]
  WM[WebMCP] --> Session
- Bridge[chiyogami-mcp bridge (WebSocket)] --> Session
+ Bridge["chiyogami-mcp bridge (WebSocket)"] --> Session
  Session --> WASM[editor-wasm]
  WASM --> Core[editor-core]
  CLI[editor-cli] --> Core

@@ -1,6 +1,6 @@
 # 開発資料インデックス
 
-プロジェクト名は chiyogami。P0の技術検証、P1のコア基盤、P2の基本Webエディタ、P3のAI連携が完了した。各フェーズの結果と残る課題は [roadmap](roadmap.md)、確定事項と未決事項は [decisions](decisions.md) にまとめる。作業の進め方は [AGENTS.md](../AGENTS.md) にある。
+プロジェクト名は chiyogami。P0の技術検証、P1のコア基盤、P2の基本Webエディタ、P3のAI連携が完了した。P4のゲーム素材機能は、アニメーション、シート、ページ分け、複数の画像まで実装し、マップと制約プロファイルが残っている。各フェーズの結果と残る課題は [roadmap](roadmap.md)、確定事項と未決事項は [decisions](decisions.md) にまとめる。作業の進め方は [AGENTS.md](../AGENTS.md) にある。
 
 | 資料 | 内容 |
 |---|---|
