@@ -24,6 +24,7 @@ afterEach(() => {
   editor.free();
   vi.useRealTimers();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
   vi.restoreAllMocks();
 });
 function edit() {
@@ -122,27 +123,29 @@ it('REQ-011 flushes hidden or pagehide edits, warns only while unsaved and retri
   expect(calls).toHaveBeenCalledTimes(3);
 });
 
-it('REQ-011 separates deployment paths and shares a directory with its index file', async () => {
+it('REQ-011 and REQ-026 keep one save per deployment path whatever page is open', async () => {
   const original = location.href;
   try {
-    history.replaceState(null, '', '/one');
+    vi.stubEnv('BASE_URL', '/one/');
     edit();
     vi.advanceTimersByTime(500);
     await vi.waitFor(() => expect(status.kind).toBe('saved'));
-    history.replaceState(null, '', '/two');
-    const other = await save.restore();
-    try {
-      expect(other).toBeUndefined();
-    } finally {
-      other?.free();
-    }
-    history.replaceState(null, '', '/one/index.html?tab=1');
+    history.replaceState(null, '', '/one/images/a?tab=1');
     const same = await save.restore();
     try {
       expect(same?.name()).toBe('Test');
     } finally {
       same?.free();
     }
+    vi.stubEnv('BASE_URL', '/');
+    const other = await save.restore();
+    try {
+      expect(other).toBeUndefined();
+    } finally {
+      other?.free();
+    }
+    const names = (await indexedDB.databases()).map(({ name }) => name);
+    expect(names.toSorted()).toEqual(['chiyogami:', 'chiyogami:/one']);
   } finally {
     history.replaceState(null, '', original);
   }

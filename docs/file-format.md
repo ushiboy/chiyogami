@@ -116,7 +116,7 @@ Webでは File.size を core のバイト数検査に渡し、超過時は内容
 
 ## P2の保存（REQ-011、027）
 
-IndexedDBに配信先の直近1作品のJSON v3をUTF-8の Uint8Array として保存する。データベース名は `chiyogami:` に配信先の pathname から末尾の `/` または `/index.html` を除いた文字列を連結する。`projects` ストアの `latest` キーを使う。履歴とrevisionは保存しない。初回の未編集の Untitled は書き込まず、New・Open JSON で置き換えた作品はすぐ保存を試みる。
+IndexedDBに配信先の直近1作品のJSON v3をUTF-8の Uint8Array として保存する。データベース名は `chiyogami:` に、[ビルド時に決めた配信先のパス](architecture.md#静的配信req-026)から末尾の `/` を除いた文字列を連結する。開いているページのURLには依存しない。`projects` ストアの `latest` キーを使う。履歴とrevisionは保存しない。初回の未編集の Untitled は書き込まず、New・Open JSON で置き換えた作品はすぐ保存を試みる。
 
 確定した変更が止まって0.5秒後、続く間も5秒ごと、visibilitychange で hidden になったときと pagehide では即座に保存を試みる。ドラッグや浮いた内容は確定まで含めない。同じタブの書込みは直列にし、完了したトランザクションだけを保存済みとする。別作品の古い完了通知で現在の表示を変えない。
 

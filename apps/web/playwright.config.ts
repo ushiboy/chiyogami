@@ -7,7 +7,7 @@ export default defineConfig({
   testMatch: '**/*.e2e.ts',
   use: { browserName: 'chromium', baseURL: server.href, viewport: { width: 1280, height: 800 } },
   webServer: {
-    command: `pnpm preview --host ${server.hostname} --strictPort --port ${server.port} --base ${server.pathname}`,
+    command: `node e2e/server.ts ${server.href}`,
     url: server.href,
   },
 });

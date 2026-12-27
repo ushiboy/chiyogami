@@ -177,7 +177,7 @@ export class Autosave {
 
 function transaction<T>(mode: IDBTransactionMode, start: (store: IDBObjectStore) => IDBRequest<T>) {
   return new Promise<T>((resolve, reject) => {
-    const request = indexedDB.open('chiyogami:' + location.pathname.replace(/\/(?:index\.html)?$/u, ''));
+    const request = indexedDB.open('chiyogami:' + import.meta.env.BASE_URL.replace(/\/$/u, ''));
     request.addEventListener('upgradeneeded', () => request.result.createObjectStore('projects'));
     request.addEventListener('error', () => reject(request.error));
     request.addEventListener('success', () => {

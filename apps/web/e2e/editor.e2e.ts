@@ -23,7 +23,10 @@ test('REQ-026 loads the editor and its assets from the deployment directory', as
   expect(requests.some((url) => url.endsWith('.wasm'))).toBe(true);
 });
 
-test('REQ-008 and REQ-011 restore a saved stroke on reload and at index.html', async ({ page }) => {
+test('REQ-008, REQ-011 and REQ-026 restore a saved stroke on reload, at index.html and at a deep URL', async ({
+  page,
+  baseURL,
+}) => {
   await page.goto('./');
   await page.getByLabel('Canvas').click({ position: { x: 16 * 2 + 8, y: 16 * 3 + 8 } });
   await expect(page.getByRole('status')).toHaveText('Saved · revision 1');
@@ -31,6 +34,15 @@ test('REQ-008 and REQ-011 restore a saved stroke on reload and at index.html', a
   expect(await pixel(page, 2, 3)).toEqual([24, 24, 24, 255]);
   await page.goto('index.html');
   expect(await pixel(page, 2, 3)).toEqual([24, 24, 24, 255]);
+  const deepUrl = new URL('images/a&b?x=1&y=2#z', baseURL).href;
+  const statuses: number[] = [];
+  page.on('response', (response) => {
+    if (response.request().isNavigationRequest()) statuses.push(response.status());
+  });
+  await page.goto(deepUrl);
+  await expect.poll(() => statuses).toEqual([404, 200]);
+  expect(await pixel(page, 2, 3)).toEqual([24, 24, 24, 255]);
+  expect(page.url()).toBe(deepUrl);
 });
 
 test('REQ-024 and REQ-007 export the imported PNG pixels at their original dimensions', async ({ page }) => {

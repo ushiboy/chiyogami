@@ -249,7 +249,7 @@ P3完了時点（b916079）と今の版の本番ビルドを、画面なしのGo
 ## CI
 実装済み（`.github/workflows/check.yml`）：rustfmt・oxfmtの整形確認、clippy（`wasm32-unknown-unknown`向けのcore・wasmを含む）・oxlint・tscの検査、Rustとwebのテスト、webのビルド。使用するActionsは `gh actions-lock` でSHAを固定し、`verify-lockfile.yml` で検証する。依存の更新はdependabot（7日のクールダウン）。
 
-Wasmビルドは `pnpm build:wasm` を `test:web`・`lint:web`・`build` が先に実行するため、CIでも同じ経路で行われる。`pnpm test:e2e` は `pnpm test` と分け、手元とCIで `pnpm build` 済みのファイルを Vite preview で `/some/path/` に配信する。配信時だけパスを指定し、再ビルドしない。PlaywrightのChromiumで描画→保存→再読み込み、PNG取込→書出し、サブパスからの起動、ズーム後の座標だけをE2Eで検証する。復元は `index.html` 付きでも確認する。書き出したPNGはブラウザで復号して寸法と画素を照合する。VRTは導入しない。
+Wasmビルドは `pnpm build:wasm` を `test:web`・`lint:web`・`build` が先に実行するため、CIでも同じ経路で行われる。`pnpm test:e2e` は `pnpm test` と分け、手元とCIで `pnpm build --base /some/path/` 済みのファイルを同じパスに配信する。Vite preview は知らないURLにも `index.html` を200で返すため使わず、ないファイルに `404.html` を404で返す小さなサーバー（`apps/web/e2e/server.ts`）を使う。転送で残すパスの深さの誤りが分かるよう、配信先は2段にする。PlaywrightのChromiumで描画→保存→再読み込み、PNG取込→書出し、サブパスからの起動、ズーム後の座標だけをE2Eで検証する。復元は `index.html` 付きと、ファイルのない深いURLでも確認する。深いURLでは、応答が404、200の順であることと、`?`・`&`・`#` を含むURLが元に戻ることも調べる。書き出したPNGはブラウザで復号して寸法と画素を照合する。VRTは導入しない。
 
 ## P2の検証計画
 

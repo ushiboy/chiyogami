@@ -35,7 +35,7 @@ pnpm install
 | Command         | What it does                                                                           |
 | --------------- | -------------------------------------------------------------------------------------- |
 | `pnpm dev`      | Build the wasm and start the web app's dev server                                      |
-| `pnpm build`    | Build the wasm and the web app into `apps/web/dist`                                    |
+| `pnpm build`    | Build the wasm and the web app into `apps/web/dist` (`--base` sets the path to serve)  |
 | `pnpm test`     | Run the Rust tests and the web app's tests (`test:rust`, `test:web`)                   |
 | `pnpm test:e2e` | Run the four Chromium tests against the existing static build                          |
 | `pnpm fmt`      | Format with rustfmt and oxfmt (`fmt:check` only checks)                                |
@@ -65,9 +65,15 @@ chiyogami export-sheet edited.chiyogami.json --columns 4 --output walk.png
 
 `validate` lists the frames and named frame ranges. Pass a frame ID to `export` with `--frame UUID` or to a pixel operation with `frame`; it is optional only while the project has one frame. `add_frame` adds an empty frame or a copy after another one, `delete_frame` deletes one, and `update_frame` moves one or changes how long it is shown. `set_range` names a run of frames or changes a named range, and `delete_range` deletes one. Project files use format version 3, and files from earlier versions cannot be opened.
 
-For end-to-end tests, install Chromium once with `pnpm --filter web exec playwright install --only-shell chromium`. Run `pnpm build` after source changes, then `pnpm test:e2e`. Playwright starts Vite preview on port 4173 and serves the existing build under `/some/path/`. The files in `apps/web/dist` can be served from a directory on a static host. No backend is required.
+For end-to-end tests, install Chromium once with `pnpm --filter web exec playwright install --only-shell chromium`. Run `pnpm build --base /some/path/` after source changes, then `pnpm test:e2e`. Playwright serves the existing build under that path on port 4173.
 
 CI (`.github/workflows/check.yml`) runs `fmt:check`, `lint`, `test:rust`, `test:web`, `build` and `test:e2e` on pushes to `main` and on pull requests. After changing a workflow, run `gh actions-lock` (the [gh-actions-lock](https://github.com/github/gh-actions-lock) extension) to update the pins in `.github/workflows/actions.lock`.
+
+## Hosting the web app
+
+Serve the files in `apps/web/dist` from a static host. No backend is required. The path they are served from is fixed at build time: `/` by default, or for example `pnpm build --base /chiyogami/`. It must start with `/`; a relative path or a full URL does not work, and a build served from another path does not load.
+
+To open the URL of a page directly, the host must return `404.html` for missing files, as GitHub Pages does. It sends the browser to `index.html`, which restores the URL. Use it only for paths inside the deployment path: where that path has no `index.html`, the redirect never ends. Both files contain an inline script, so a Content Security Policy must allow their hashes.
 
 ## License
 

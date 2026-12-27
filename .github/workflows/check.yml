@@ -41,7 +41,7 @@ jobs:
         run: pnpm test:web
 
       - name: Build the web app
-        run: pnpm build
+        run: pnpm build --base /some/path/
 
       - name: Install Chromium
         run: pnpm --filter web exec playwright install --with-deps --only-shell chromium
