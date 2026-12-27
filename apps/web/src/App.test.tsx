@@ -13,16 +13,16 @@ import * as bridge from './bridge/connectBridge';
 import * as core from './editor/core';
 
 const PROJECT_WITH_NUMBERED_IDS = JSON.stringify({
-  schema_version: 3,
+  schema_version: 4,
   id: 'project-1',
   name: 'Star',
-  palettes: [{ id: 'palette-1', colors: ['#00000000'] }],
   images: [
     {
       id: 'image-1',
+      name: 'Image 1',
       width: 1,
       height: 1,
-      palette_id: 'palette-1',
+      palette: ['#00000000'],
       layers: [{ id: 'layer-1', name: 'Layer 1', visible: true, locked: false }],
       frames: [{ id: 'frame-1', duration_ms: 100, cels: [{ layer_id: 'layer-1', pixels: '00' }] }],
       ranges: [],
@@ -30,9 +30,32 @@ const PROJECT_WITH_NUMBERED_IDS = JSON.stringify({
   ],
 });
 const PROJECT_WITH_UUIDS = PROJECT_WITH_NUMBERED_IDS.replaceAll(
-  /"(?:project|palette|image|layer|frame)-1"/gu,
+  /"(?:project|image|layer|frame)-1"/gu,
   '"e3a8447a-d4c1-4dbb-bd57-2d0acce10ac4"',
 );
+const V3_PROJECT = JSON.stringify({
+  schema_version: 3,
+  id: 'e3a8447a-d4c1-4dbb-bd57-2d0acce10ac4',
+  name: 'Old',
+  palettes: [{ id: 'ab7f0e7a-8cab-4bc0-8e64-9aa9cfd81fd1', colors: ['#00000000'] }],
+  images: [
+    {
+      id: '9de102c3-2d79-4e06-b13a-18b7d412f71c',
+      width: 1,
+      height: 1,
+      palette_id: 'ab7f0e7a-8cab-4bc0-8e64-9aa9cfd81fd1',
+      layers: [{ id: '84a3ed87-a6c9-4b91-991f-aa967e1946c8', name: 'Layer 1', visible: true, locked: false }],
+      frames: [
+        {
+          id: '8ae226ed-b6a8-4695-adfa-cba293d36485',
+          duration_ms: 100,
+          cels: [{ layer_id: '84a3ed87-a6c9-4b91-991f-aa967e1946c8', pixels: '00' }],
+        },
+      ],
+      ranges: [],
+    },
+  ],
+});
 const LONG_NAME_PROJECT = projectNamed('x'.repeat(301));
 
 const resizeObservers = new Set<() => void>();
@@ -1611,7 +1634,7 @@ it('REQ-011 restores the last completed edit without undo history and saves an u
 
 it.each([
   new Uint8Array([255]),
-  new TextEncoder().encode(projectNamed('Old').replace('"schema_version":3', '"schema_version":2')),
+  new TextEncoder().encode(V3_PROJECT),
   new Uint8Array(16 * 1024 * 1024 + 1),
   new TextEncoder().encode(LONG_NAME_PROJECT),
   new TextEncoder().encode(PROJECT_WITH_NUMBERED_IDS),

@@ -13,6 +13,7 @@ pub(crate) const LIMITS: Limits = Limits {
     sheet_side_px: 4096,
     pixels: (SIDE_PX * SIDE_PX) as usize,
     palette_entries: 256,
+    images: 64,
     layers: 16,
     frames: 256,
     ranges: 64,
@@ -37,11 +38,12 @@ pub struct Project {
 impl Project {
     pub fn new(name: &str, width: u32, height: u32, colors: &[[u8; 4]]) -> Result<Self, EditorError> {
         let pixels = pixel_count(width, height)?;
-        validate_project(name, colors)?;
-        let palette = Palette { id: PaletteId(Uuid::new_v4()), colors: colors.to_vec() };
+        check_name_size(name)?;
+        validate_palette(colors)?;
         let layers = vec![Layer::new(None, &[])];
         let frames = vec![Frame::blank(&layers, pixels)];
-        let image = Image { id: ImageId(Uuid::new_v4()), width, height, palette, layers, frames, ranges: Vec::new() };
+        let image =
+            Image { id: ImageId(Uuid::new_v4()), name: "Image 1".to_owned(), width, height, palette: colors.to_vec(), layers, frames, ranges: Vec::new() };
         Ok(Self { id: ProjectId(Uuid::new_v4()), name: name.to_owned(), images: vec![image] })
     }
 
@@ -135,6 +137,7 @@ pub(crate) struct Limits {
     pub(crate) sheet_side_px: u32,
     pub(crate) pixels: usize,
     pub(crate) palette_entries: usize,
+    images: usize,
     pub(crate) layers: usize,
     pub(crate) frames: usize,
     pub(crate) ranges: usize,
@@ -151,20 +154,13 @@ pub(crate) struct Limits {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Palette {
-    id: PaletteId,
-    #[serde(with = "json::colors")]
-    colors: Vec<[u8; 4]>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct Image {
     id: ImageId,
+    name: String,
     width: u32,
     height: u32,
-    #[serde(rename = "palette_id", with = "json::palette_id")]
-    palette: Palette,
+    #[serde(with = "json::colors")]
+    palette: Vec<[u8; 4]>,
     #[serde(deserialize_with = "json::entries::<{ LIMITS.layers }, _, _>")]
     layers: Vec<Layer>,
     #[serde(deserialize_with = "json::entries::<{ LIMITS.frames }, _, _>")]
@@ -187,7 +183,7 @@ impl Image {
     }
 
     pub fn colors(&self) -> &[[u8; 4]] {
-        &self.palette.colors
+        &self.palette
     }
 
     pub fn frame_ids(&self) -> impl ExactSizeIterator<Item = FrameId> {
@@ -376,8 +372,6 @@ pub(crate) struct Cel {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct ProjectId(Uuid);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-struct PaletteId(Uuid);
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct ImageId(Uuid);
 /// Layer ID from get_project, a UUID such as 7c9e6679-7425-40de-944b-e07fc1f90ae7
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -436,16 +430,7 @@ fn validate_palette(colors: &[[u8; 4]]) -> Result<(), EditorError> {
     if colors.len() > LIMITS.palette_entries {
         return Err(EditorError::ResourceLimit);
     }
-    if colors.is_empty() {
-        return Err(EditorError::InvalidPalette);
-    }
-    Ok(())
-}
-
-fn validate_project(name: &str, colors: &[[u8; 4]]) -> Result<(), EditorError> {
-    check_name_size(name)?;
-    validate_palette(colors)?;
-    if colors[0][3] != 0 {
+    if !matches!(colors, [[_, _, _, 0], ..]) {
         return Err(EditorError::InvalidPalette);
     }
     Ok(())
@@ -508,14 +493,14 @@ impl StructureChange {
     pub(crate) fn swap(&mut self, image: &mut Image) -> Option<Added> {
         match self {
             Self::Append(entry) => {
-                let colors = &mut image.palette.colors;
+                let colors = &mut image.palette;
                 if let Some(color) = entry.take() {
                     colors.push(color);
                     return Some(Added::ColorIndex(colors.len() - 1));
                 }
                 *entry = colors.pop();
             }
-            Self::Color(index, color) => std::mem::swap(color, &mut image.palette.colors[usize::from(*index)]),
+            Self::Color(index, color) => std::mem::swap(color, &mut image.palette[usize::from(*index)]),
             Self::Layer { index, change } => return change.swap(image, index),
             Self::Frame { index, change } => return change.swap(image, index),
             Self::Range { index, change } => change.swap(&mut image.ranges, *index),
@@ -645,8 +630,6 @@ mod tests {
         assert_eq!((project.image().width(), project.image().height()), (3, 2), "the requested dimensions");
         assert_eq!(project.image().colors(), COLORS, "all supplied RGBA values are preserved");
         assert_eq!(project.image().pixels(CelPosition::FIRST).expect("first layer"), [0; 6], "the entire image is transparent");
-        let saved: serde_json::Value = serde_json::from_str(&project.to_json().expect("save")).expect("JSON");
-        assert_eq!(saved["images"][0]["palette_id"], saved["palettes"][0]["id"], "the image refers to the project palette");
         assert_eq!(image.frames[0].cels[0].layer_id, image.layers[0].id, "the cel belongs to the image layer");
     }
 

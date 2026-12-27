@@ -3,11 +3,11 @@
 #[path = "common/ids.rs"]
 mod ids;
 
-use editor_core::{CelPosition, Command, Edit, Editor, EditorError, LayerEdit, Project};
+use editor_core::{CelPosition, Command, Edit, Editor, EditorError, FrameEdit, LayerEdit, Project, Rect};
 use ids::{known_ids, known_project};
 use serde_json::{Value, json};
 
-const IDS_BEFORE_UUIDS: [&str; 6] = ["project-1", "palette-1", "image-1", "frame-1", "frame-2", "layer-1"];
+const IDS_BEFORE_UUIDS: [&str; 5] = ["project-1", "image-1", "frame-1", "frame-2", "layer-1"];
 
 fn documented_example() -> &'static str {
     let block = include_str!("../../../docs/file-format.md").split("```json\n").nth(1).expect("the JSON example");
@@ -24,16 +24,52 @@ fn modified(path: &str, value: Value) -> String {
     document.to_string()
 }
 
+fn two_images() -> Value {
+    let mut document = parse(documented_example());
+    let second = json!({
+        "id": "image-2", "name": "Twinkle", "width": 1, "height": 4, "palette": ["#FFFFFF00", "#FF0000FF"],
+        "layers": [
+            {"id": "layer-2", "name": "Layer 1", "visible": true, "locked": false},
+            {"id": "layer-3", "name": "影", "visible": false, "locked": true},
+        ],
+        "frames": [{"id": "frame-3", "duration_ms": 250, "cels": [
+            {"layer_id": "layer-2", "pixels": "00010001"},
+            {"layer_id": "layer-3", "pixels": "01010101"},
+        ]}],
+        "ranges": [{"name": "twinkle", "from": "frame-3", "to": "frame-3"}],
+    });
+    document["images"].as_array_mut().expect("images").push(parse(&known_ids(&second.to_string())));
+    document
+}
+
+fn many_images(count: usize) -> String {
+    let mut document = parse(documented_example());
+    let mut image = document["images"][0].take();
+    image["frames"].as_array_mut().expect("frames").truncate(1);
+    image["ranges"] = json!([]);
+    let id = |kind: &str, number: usize| format!("00000000-0000-4000-{kind}-{number:012}");
+    let numbered = |number| {
+        let mut image = image.clone();
+        image["id"] = json!(id("8000", number));
+        image["layers"][0]["id"] = json!(id("9000", number));
+        image["frames"][0]["id"] = json!(id("a000", number));
+        image["frames"][0]["cels"][0]["layer_id"] = json!(id("9000", number));
+        image
+    };
+    document["images"] = (0..count).map(numbered).collect();
+    document.to_string()
+}
+
 #[test]
-fn req_006_the_documented_json_v3_example_round_trips_without_losing_data() {
+fn req_006_the_documented_json_v4_example_round_trips_without_losing_data() {
     let project = Project::from_json(documented_example()).expect("load the documented example");
     assert_eq!(project.image().pixels(CelPosition::FIRST).expect("first layer"), [2, 0, 1, 1, 2, 0], "the example's row-major indices");
     assert_eq!(project.image().colors(), [[0; 4], [51, 68, 85, 255], [170, 187, 204, 128]], "all RGBA bytes");
     let json = project.to_json().expect("save the example");
     let compact = known_ids(concat!(
-        r#"{"schema_version":3,"id":"project-1","name":"星","#,
-        r##""palettes":[{"id":"palette-1","colors":["#00000000","#334455FF","#AABBCC80"]}],"##,
-        r#""images":[{"id":"image-1","width":3,"height":2,"palette_id":"palette-1","layers":[{"id":"layer-1","name":"Layer 1","visible":true,"locked":false}],"#,
+        r#"{"schema_version":4,"id":"project-1","name":"星","#,
+        r##""images":[{"id":"image-1","name":"Twinkle","width":3,"height":2,"palette":["#00000000","#334455FF","#AABBCC80"],"##,
+        r#""layers":[{"id":"layer-1","name":"Layer 1","visible":true,"locked":false}],"#,
         "\"frames\":[\n",
         r#"{"id":"frame-1","duration_ms":120,"cels":[{"layer_id":"layer-1","pixels":"020001010200"}]},"#,
         "\n",
@@ -47,41 +83,42 @@ fn req_006_the_documented_json_v3_example_round_trips_without_losing_data() {
 }
 
 #[test]
-fn req_006_rejects_blank_layer_names() {
-    for name in ["", " \t　"] {
-        let json = modified("/images/0/layers/0/name", json!(name));
-        assert_eq!(Project::from_json(&json), Err(EditorError::InvalidJson), "a layer name needs non-whitespace text");
+fn req_006_rejects_blank_image_and_layer_names() {
+    for path in ["/images/0/name", "/images/0/layers/0/name"] {
+        for name in ["", " \t　"] {
+            assert_eq!(Project::from_json(modified(path, json!(name))), Err(EditorError::InvalidJson), "{path} needs non-whitespace text");
+        }
     }
 }
 
 #[test]
 fn json_colors_require_a_hash_and_exactly_eight_hex_digits() {
     for color in ["#123", "#012345678", "#+1234567", "12345678", "#112233GG", "#🌟1234"] {
-        let json = modified("/palettes/0/colors/1", json!(color));
+        let json = modified("/images/0/palette/1", json!(color));
         assert_eq!(Project::from_json(&json), Err(EditorError::InvalidJson), "{color} is not #RRGGBBAA");
     }
 }
 
 #[test]
-fn req_006_rejects_every_schema_version_but_three_and_names_the_one_it_reads() {
-    for version in [0, 1, 2, 4, 99_999_999_999_i128, i128::from(u64::MAX), -1] {
+fn req_006_rejects_every_schema_version_but_four_and_names_the_one_it_reads() {
+    for version in [0, 1, 2, 3, 5, 99_999_999_999_i128, i128::from(u64::MAX), -1] {
         let json = modified("/schema_version", json!(version));
         assert_eq!(Project::from_json(&json), Err(EditorError::UnsupportedFormat), "version {version} is unsupported");
     }
-    assert!(EditorError::UnsupportedFormat.to_string().contains("schema_version 3"), "the user learns why an older file is refused");
+    assert!(EditorError::UnsupportedFormat.to_string().contains("schema_version 4"), "the user learns why an older file is refused");
 }
 
 #[test]
 fn a_new_schema_version_takes_precedence_over_unknown_fields() {
     let mut document = parse(documented_example());
-    document["schema_version"] = json!(4);
+    document["schema_version"] = json!(5);
     document["new_field"] = json!(true);
     assert_eq!(Project::from_json(document.to_string()), Err(EditorError::UnsupportedFormat), "a later version need not conform to this one");
 }
 
 #[test]
 fn loading_json_rejects_unknown_fields_at_every_level() {
-    for path in ["", "/palettes/0", "/images/0", "/images/0/layers/0", "/images/0/frames/0", "/images/0/frames/0/cels/0", "/images/0/ranges/0"] {
+    for path in ["", "/images/0", "/images/0/layers/0", "/images/0/frames/0", "/images/0/frames/0/cels/0", "/images/0/ranges/0"] {
         let mut document = parse(documented_example());
         document.pointer_mut(path).expect("an object in the example")["unexpected"] = json!(0);
         assert_eq!(Project::from_json(document.to_string()), Err(EditorError::InvalidJson), "unexpected field at {path}");
@@ -91,10 +128,10 @@ fn loading_json_rejects_unknown_fields_at_every_level() {
 #[test]
 fn loading_json_rejects_palettes_outside_the_project_rules() {
     for colors in [json!(["#00000001", "#11223344", "#FFFFFFFF"]), json!([])] {
-        let json = modified("/palettes/0/colors", colors);
+        let json = modified("/images/0/palette", colors);
         assert_eq!(Project::from_json(&json), Err(EditorError::InvalidPalette), "the same palette rules apply on load and creation");
     }
-    let json = modified("/palettes/0/colors", json!(vec!["#00000000"; 257]));
+    let json = modified("/images/0/palette", json!(vec!["#00000000"; 257]));
     assert_eq!(Project::from_json(&json), Err(EditorError::ResourceLimit), "257 entries exceed the palette limit");
 }
 
@@ -138,10 +175,9 @@ fn req_006_loading_json_rejects_an_index_outside_the_image_palette() {
 }
 
 #[test]
-fn loading_json_rejects_dangling_palette_and_layer_references() {
-    for path in ["/images/0/palette_id", "/images/0/frames/0/cels/0/layer_id"] {
-        assert_eq!(Project::from_json(modified(path, json!(known_ids("layer-9")))), Err(EditorError::InvalidReference), "dangling {path}");
-    }
+fn loading_json_rejects_dangling_layer_references() {
+    let json = modified("/images/0/frames/0/cels/0/layer_id", json!(known_ids("layer-9")));
+    assert_eq!(Project::from_json(json), Err(EditorError::InvalidReference), "no layer has that ID");
 }
 
 #[test]
@@ -156,7 +192,7 @@ fn oversized_json_is_rejected_before_parsing() {
 #[test]
 fn json_objects_cannot_be_replaced_by_positional_arrays() {
     let document = parse(documented_example());
-    let array = json!([3, document["id"], "星", document["palettes"], document["images"]]);
+    let array = json!([4, document["id"], "星", document["images"]]);
     assert_eq!(Project::from_json(array.to_string()), Err(EditorError::InvalidJson), "project keys are mandatory");
     let layer = modified("/images/0/layers/0", json!([known_ids("layer-1"), "Layer 1", true, false]));
     assert_eq!(Project::from_json(&layer), Err(EditorError::InvalidJson), "nested objects also require keys");
@@ -165,7 +201,7 @@ fn json_objects_cannot_be_replaced_by_positional_arrays() {
 #[test]
 fn loading_json_rejects_duplicate_ids_and_missing_or_extra_objects() {
     let document = parse(documented_example());
-    for path in ["/palettes", "/images", "/images/0/layers", "/images/0/frames", "/images/0/frames/0/cels"] {
+    for path in ["/images", "/images/0/layers", "/images/0/frames", "/images/0/frames/0/cels"] {
         let entry = &document.pointer(path).expect("a collection")[0];
         for invalid in [json!([]), json!([entry, entry])] {
             assert_eq!(Project::from_json(modified(path, invalid)), Err(EditorError::InvalidJson), "{path} is refused empty and with a repeated entry");
@@ -183,7 +219,7 @@ fn req_027_a_failed_json_load_leaves_the_active_project_revision_and_history_int
     let revision = editor.revision();
 
     let oversized = " ".repeat(16 * 1024 * 1024 + 1);
-    let broken = modified("/images/0/palette_id", json!(known_ids("layer-9")));
+    let broken = modified("/images/0/frames/0/cels/0/layer_id", json!(known_ids("layer-9")));
     for (input, error) in [
         (oversized.as_str(), EditorError::ResourceLimit),
         ("{", EditorError::InvalidJson),
@@ -217,9 +253,7 @@ fn loading_json_keeps_the_ids_and_writes_them_in_one_spelling() {
 fn req_006_refuses_ids_that_are_not_uuids() {
     for path in [
         "/id",
-        "/palettes/0/id",
         "/images/0/id",
-        "/images/0/palette_id",
         "/images/0/layers/0/id",
         "/images/0/frames/0/id",
         "/images/0/frames/0/cels/0/layer_id",
@@ -235,10 +269,10 @@ fn req_006_refuses_ids_that_are_not_uuids() {
 }
 
 #[test]
-fn req_006_json_v3_requires_one_integer_schema_version() {
+fn req_006_json_v4_requires_one_integer_schema_version() {
     for text in [
-        documented_example().replace("\"schema_version\": 3,", ""),
-        documented_example().replace("\"schema_version\": 3,", "\"schema_version\": 3, \"schema_version\": 3,"),
+        documented_example().replace("\"schema_version\": 4,", ""),
+        documented_example().replace("\"schema_version\": 4,", "\"schema_version\": 4, \"schema_version\": 4,"),
         modified("/schema_version", json!("1")),
         modified("/schema_version", json!(1.0)),
     ] {
@@ -247,7 +281,7 @@ fn req_006_json_v3_requires_one_integer_schema_version() {
 }
 
 #[test]
-fn req_027_project_and_layer_names_hold_300_utf8_bytes_and_one_more_is_refused_everywhere() {
+fn req_027_project_image_and_layer_names_hold_300_utf8_bytes_and_one_more_is_refused_everywhere() {
     for longest in ["x".repeat(300), "星".repeat(100), "\0".repeat(300)] {
         let mut editor = Editor::new(Project::new(&longest, 1, 1, &[[0; 4]]).expect("the longest project name"));
         editor.apply(0, Edit::Layer(0, LayerEdit::Rename(&longest))).expect("the longest layer name");
@@ -259,7 +293,7 @@ fn req_027_project_and_layer_names_hold_300_utf8_bytes_and_one_more_is_refused_e
         let before = editor.change_set();
         assert_eq!(editor.apply(0, Edit::Layer(0, LayerEdit::Rename(&long))), Err(EditorError::NameTooLong), "renaming");
         assert_eq!(editor.change_set(), before, "a refused name is not an edit");
-        for path in ["/name", "/images/0/layers/0/name"] {
+        for path in ["/name", "/images/0/name", "/images/0/layers/0/name"] {
             assert_eq!(Project::from_json(modified(path, json!(long))), Err(EditorError::NameTooLong), "loading {path}");
         }
     }
@@ -332,7 +366,7 @@ fn req_010_pairs_each_layer_with_its_cel_by_id_instead_of_array_position() {
 fn req_006_json_bytes_are_checked_for_size_then_utf8_then_version() {
     let old = modified("/schema_version", json!(1));
     let broken = [old.as_bytes(), b"\xFF"].concat();
-    let unread = documented_example().replacen("\"schema_version\": 3,", "\"schema_version\": 1, \"note\": \"?\",", 1).into_bytes();
+    let unread = documented_example().replacen("\"schema_version\": 4,", "\"schema_version\": 1, \"note\": \"?\",", 1).into_bytes();
     let unread: Vec<u8> = unread.into_iter().map(|byte| if byte == b'?' { 0xFF } else { byte }).collect();
     let oversized = [broken.as_slice(), &vec![b' '; 16 * 1024 * 1024]].concat();
     for (bytes, error) in [
@@ -408,10 +442,143 @@ fn req_017_ranges_may_overlap_or_hold_one_frame_but_need_their_own_names_and_fra
 }
 
 #[test]
-fn req_006_a_v3_project_needs_the_durations_and_ranges() {
-    for (object, key) in [("/images/0/frames/0", "duration_ms"), ("/images/0", "ranges")] {
+fn req_006_a_v4_project_needs_the_names_palettes_durations_and_ranges() {
+    for (object, key) in [("/images/0/frames/0", "duration_ms"), ("/images/0", "ranges"), ("/images/0", "name"), ("/images/0", "palette")] {
         let mut document = parse(documented_example());
         document.pointer_mut(object).and_then(Value::as_object_mut).expect("an object").remove(key);
         assert_eq!(Project::from_json(document.to_string()), Err(EditorError::InvalidJson), "{key} is mandatory");
+    }
+}
+
+#[test]
+fn req_006_a_project_of_several_images_round_trips_in_order_with_every_field() {
+    let document = two_images();
+    let project = Project::from_json(document.to_string()).expect("two images");
+    let saved = project.to_json().expect("save");
+    assert_eq!(parse(&saved), document, "every field of both images and their order survive");
+    assert_eq!(Project::from_json(&saved), Ok(project), "the whole project survives");
+    let mut swapped = document;
+    swapped["images"].as_array_mut().expect("images").reverse();
+    let reopened = Project::from_json(swapped.to_string()).expect("the other order");
+    assert_eq!(parse(&reopened.to_json().expect("save")), swapped, "the order is the file's, not one of our own");
+}
+
+#[test]
+fn req_006_each_image_keeps_its_own_size_colors_and_pixels() {
+    let mut editor = Editor::new(Project::from_json(two_images().to_string()).expect("two images"));
+    let rows = |editor: &Editor, image, (width, height)| editor.rgba(image, 0, Rect { x: 0, y: 0, width, height }).expect("a composite");
+    let [clear, blue, pale] = [[0, 0, 0, 0], [51, 68, 85, 255], [170, 187, 204, 128]];
+    let first = [pale, clear, blue, blue, pale, clear].concat();
+    let [white, red] = [[255, 255, 255, 0], [255, 0, 0, 255]];
+    assert_eq!(rows(&editor, 0, (3, 2)), first, "the first image by its own palette");
+    assert_eq!(rows(&editor, 1, (1, 4)), [white, red, white, red].concat(), "the second image by its own palette");
+    editor.apply(1, Edit::Draw(CelPosition::FIRST, &[Command::point((0, 0), 1)])).expect("draw on the second image");
+    assert_eq!(rows(&editor, 0, (3, 2)), first, "drawing on one image leaves the other");
+    let mut expected = two_images();
+    expected["images"][1]["frames"][0]["cels"][0]["pixels"] = json!("01010001");
+    assert_eq!(parse(&editor.project().to_json().expect("save")), expected, "only the drawn pixel differs in the file");
+}
+
+#[test]
+fn req_006_ids_repeated_in_another_image_are_refused() {
+    for (path, id) in [("/images/1/id", "image-1"), ("/images/1/layers/1/id", "layer-1"), ("/images/1/frames/0/id", "frame-1")] {
+        let text = two_images().to_string();
+        let taken = two_images().pointer(path).and_then(Value::as_str).expect("an ID").to_owned();
+        assert!(Project::from_json(&text).is_ok(), "the IDs differ before the change");
+        assert_eq!(Project::from_json(text.replace(&taken, &known_ids(id))), Err(EditorError::InvalidJson), "{path} repeats {id}");
+    }
+    let shared = two_images().to_string().replace(&known_ids("layer-3"), &known_ids("image-1"));
+    assert!(Project::from_json(shared).is_ok(), "only IDs of the same kind are compared");
+}
+
+#[test]
+fn req_006_an_added_layer_or_frame_cannot_take_an_id_from_another_image() {
+    let mut editor = Editor::new(Project::from_json(two_images().to_string()).expect("two images"));
+    let before = editor.project().clone();
+    let layer = before.image().layers()[0].id;
+    let frame = before.image().frame_ids().next();
+    for edit in [Edit::Layer(0, LayerEdit::AddAbove(Some(layer))), Edit::Frame(0, FrameEdit::AddAfter { id: frame, duplicate: true })] {
+        assert_eq!(editor.apply(1, edit), Err(EditorError::InvalidReference), "the saved project could not be opened again");
+    }
+    assert_eq!(editor.project(), &before, "nothing was added");
+}
+
+#[test]
+fn req_006_a_cel_or_range_cannot_refer_to_another_image() {
+    for (path, id) in [("/images/1/frames/0/cels/0/layer_id", "layer-1"), ("/images/1/ranges/0/to", "frame-1")] {
+        let mut document = two_images();
+        *document.pointer_mut(path).expect("a reference") = json!(known_ids(id));
+        assert_eq!(Project::from_json(document.to_string()), Err(EditorError::InvalidReference), "{path} points at the first image");
+    }
+}
+
+#[test]
+fn req_027_every_image_is_checked_when_loading() {
+    for (path, value, error) in [
+        ("/images/1/width", json!(1025), EditorError::ResourceLimit),
+        ("/images/1/height", json!(3), EditorError::InvalidDimensions),
+        ("/images/1/name", json!(" "), EditorError::InvalidJson),
+        ("/images/1/name", json!("x".repeat(301)), EditorError::NameTooLong),
+        ("/images/1/palette", json!(["#FFFFFFFF", "#FF0000FF"]), EditorError::InvalidPalette),
+        ("/images/1/palette", json!(vec!["#FFFFFF00"; 257]), EditorError::ResourceLimit),
+        ("/images/1/layers/0/name", json!(""), EditorError::InvalidJson),
+        ("/images/1/frames/0/duration_ms", json!(0), EditorError::InvalidInput),
+        ("/images/1/frames/0/cels/0/pixels", json!("00010002"), EditorError::IndexOutsidePalette),
+        ("/images/1/frames", json!([]), EditorError::InvalidJson),
+    ] {
+        let mut document = two_images();
+        *document.pointer_mut(path).expect("an existing field") = value;
+        assert_eq!(Project::from_json(document.to_string()), Err(error), "{path}");
+    }
+}
+
+#[test]
+fn req_027_a_project_holds_one_to_64_images() {
+    let most = Project::from_json(many_images(64)).expect("64 images");
+    assert_eq!(parse(&most.to_json().expect("save")), parse(&many_images(64)), "every image is kept in order");
+    assert_eq!(Project::from_json(many_images(65)), Err(EditorError::ResourceLimit), "one image too many");
+    assert_eq!(Project::from_json(many_images(0)), Err(EditorError::InvalidJson), "no image");
+}
+
+#[test]
+fn req_027_the_json_budget_covers_all_images_together() {
+    let mut document = two_images();
+    let pixels = "00".repeat(1004 * 928);
+    for (number, (image, layers)) in document["images"].as_array_mut().expect("images").iter_mut().zip([4, 5]).enumerate() {
+        (image["width"], image["height"], image["ranges"]) = (json!(1004), json!(928), json!([]));
+        image["frames"].as_array_mut().expect("frames").truncate(1);
+        let ids: Vec<_> = (0..layers).map(|layer| format!("00000000-0000-4000-800{number}-{layer:012}")).collect();
+        image["layers"] = ids.iter().map(|id| json!({"id": id, "name": "Layer", "visible": true, "locked": false})).collect();
+        image["frames"][0]["cels"] = ids.iter().map(|id| json!({"layer_id": id, "pixels": pixels})).collect();
+    }
+    let project = Project::from_json(document.to_string()).expect("either image is about half the budget");
+    let mut room = 16 * 1024 * 1024 - project.to_json().expect("measure").len();
+    let mut editor = Editor::new(project);
+    let mut last = (0, String::new());
+    for layer in 0..4 {
+        let added = room.min(289 * r"\u0000".len());
+        let name = "\0".repeat(added / r"\u0000".len()) + &"x".repeat("Layer".len() + added % r"\u0000".len());
+        editor.apply(0, Edit::Layer(layer, LayerEdit::Rename(&name))).expect("up to 16 MiB in total is allowed");
+        room -= added;
+        if added > 0 {
+            last = (layer, name);
+        }
+    }
+    let filled = editor.project().to_json().expect("save");
+    assert_eq!((room, filled.len()), (0, 16 * 1024 * 1024), "the project fills the budget exactly");
+    assert_eq!(Project::from_json(&filled).as_ref(), Ok(editor.project()), "it reloads");
+    let before = editor.project().clone();
+    assert_eq!(editor.apply(1, Edit::Layer(0, LayerEdit::Rename("Layers"))), Err(EditorError::ResourceLimit), "one byte more in the other image");
+    assert_eq!(editor.project(), &before, "the refused edit changes nothing");
+    editor.apply(1, Edit::Layer(0, LayerEdit::Rename("Laye"))).expect("a shorter name leaves one byte");
+    editor.apply(0, Edit::Layer(last.0, LayerEdit::Rename(&(last.1 + "x")))).expect("the byte can be used in the other image");
+}
+
+#[test]
+fn req_006_a_new_project_and_an_imported_png_name_their_image() {
+    let project = Project::new("Star", 1, 1, &[[0; 4]]).expect("a project");
+    let png = project.image().to_png(0).expect("a PNG");
+    for project in [Project::from_png("Moon", &png).expect("an imported PNG").0, project] {
+        assert_eq!(parse(&project.to_json().expect("save"))["images"][0]["name"], "Image 1", "the first image");
     }
 }

@@ -63,7 +63,7 @@ chiyogami export-sheet edited.chiyogami.json --columns 4 --output walk.png
 
 `export-sheet` puts all frames in one PNG and writes their coordinates, durations and ranges beside it (`walk.json`), in the array form of Aseprite.
 
-`validate` lists the frames and named frame ranges. Pass a frame ID to `export` with `--frame UUID` or to a pixel operation with `frame`; it is optional only while the project has one frame. `add_frame` adds an empty frame or a copy after another one, `delete_frame` deletes one, and `update_frame` moves one or changes how long it is shown. `set_range` names a run of frames or changes a named range, and `delete_range` deletes one. Project files use format version 3, and files from earlier versions cannot be opened.
+`validate` lists the frames and named frame ranges. Pass a frame ID to `export` with `--frame UUID` or to a pixel operation with `frame`; it is optional only while the project has one frame. `add_frame` adds an empty frame or a copy after another one, `delete_frame` deletes one, and `update_frame` moves one or changes how long it is shown. `set_range` names a run of frames or changes a named range, and `delete_range` deletes one. Project files use format version 4, and files from earlier versions cannot be opened.
 
 For end-to-end tests, install Chromium once with `pnpm --filter web exec playwright install --only-shell chromium`. Run `pnpm build --base /some/path/` after source changes, then `pnpm test:e2e`. Playwright serves the existing build under that path on port 4173.
 

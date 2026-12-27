@@ -404,7 +404,7 @@ impl Editor {
         let layer = layers.get(index).ok_or(EditorError::InvalidReference)?;
         let (change, payload) = match op {
             LayerEdit::AddAbove(id) => {
-                if layers.iter().any(|other| Some(other.id) == id) {
+                if self.project.images.iter().flat_map(Image::layers).any(|other| Some(other.id) == id) {
                     return Err(EditorError::InvalidReference);
                 }
                 if layers.len() == LIMITS.layers {
@@ -451,7 +451,7 @@ impl Editor {
         let frame = image.frames.get(index).ok_or(EditorError::InvalidReference)?;
         let (index, change, payload, visits) = match op {
             FrameEdit::AddAfter { id, duplicate } => {
-                if image.frames.iter().any(|other| Some(other.id) == id) {
+                if self.project.images.iter().flat_map(Image::frame_ids).any(|other| Some(other) == id) {
                     return Err(EditorError::InvalidReference);
                 }
                 if image.frames.len() == LIMITS.frames {

@@ -98,7 +98,7 @@ fn req_018_a_name_that_is_no_png_or_would_become_a_project_is_refused_even_when_
 #[test]
 fn req_018_a_project_under_any_name_is_never_replaced() {
     let current = project().to_json().expect("save");
-    let older = br#"{"schema_version":2}"#;
+    let older = br#"{"schema_version":3}"#;
     for name in ["walk.json", "walk.png"] {
         for project in [current.as_bytes(), &older[..]] {
             let directory = files(&[(name, project)]);

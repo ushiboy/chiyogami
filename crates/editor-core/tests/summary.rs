@@ -28,13 +28,13 @@ fn req_006_every_new_project_gets_ids_of_its_own() {
     let ids = || {
         let json = Project::new("Star", 1, 1, &[[0; 4]]).expect("a project").to_json().expect("save");
         let document: Value = serde_json::from_str(&json).expect("JSON");
-        ["/id", "/palettes/0/id", "/images/0/id", "/images/0/layers/0/id", "/images/0/frames/0/id"]
+        ["/id", "/images/0/id", "/images/0/layers/0/id", "/images/0/frames/0/id"]
             .map(|path| document.pointer(path).and_then(Value::as_str).expect("an ID").to_owned())
     };
     let mut all = [ids(), ids()].concat();
     all.sort();
     all.dedup();
-    assert_eq!(all.len(), 10, "no two are equal");
+    assert_eq!(all.len(), 8, "no two are equal");
     assert!(all.iter().all(|id| id.len() == 36 && id.as_bytes()[14] == b'4'), "random UUIDs: {all:?}");
 }
 

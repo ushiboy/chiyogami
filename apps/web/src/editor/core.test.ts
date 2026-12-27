@@ -244,7 +244,7 @@ it('REQ-004 rejects the whole paste even when the undone palette entry would be 
   expect(e.rgba(0, 1, 0, 1, 1)).toEqual(new Uint8Array(4));
 });
 
-it('REQ-006 and REQ-027 reopen only valid UTF-8 JSON v3 without history and check size before reading', () => {
+it('REQ-006 and REQ-027 reopen only valid UTF-8 JSON v4 without history and check size before reading', () => {
   const e = releasing(new WasmEditor('空', 3, 1, PALETTE));
   e.begin(0, 0, 'pencil', 2, 0, 1);
   e.commit();
@@ -252,8 +252,8 @@ it('REQ-006 and REQ-027 reopen only valid UTF-8 JSON v3 without history and chec
   const reopened = releasing(WasmEditor.openJson(bytes));
   expect([reopened.name(), reopened.width(), reopened.height(), reopened.canUndo()]).toEqual(['空', 3, 1, false]);
   expect(reopened.json()).toEqual(bytes);
-  expect(() => WasmEditor.openJson(new TextEncoder().encode('{"schema_version":2}'))).toThrow(
-    expect.objectContaining({ name: 'UnsupportedFormat', message: expect.stringContaining('schema_version 3') }),
+  expect(() => WasmEditor.openJson(new TextEncoder().encode('{"schema_version":3}'))).toThrow(
+    expect.objectContaining({ name: 'UnsupportedFormat', message: expect.stringContaining('schema_version 4') }),
   );
   bytes[new TextDecoder().decode(bytes).indexOf('空')] = 255;
   expect(() => WasmEditor.openJson(bytes)).toThrow(expect.objectContaining({ name: 'InvalidJson' }));
