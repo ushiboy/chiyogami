@@ -354,7 +354,7 @@ main > .notice {
   color: white;
   background: #1d3557;
 }
-main {
+#root {
   --header-height: 61px;
   --tools-width: 232px;
   --layers-width: 168px;
@@ -364,6 +364,9 @@ main {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr);
+}
+main {
+  display: contents;
 }
 header,
 .bar {
@@ -393,7 +396,7 @@ kbd {
   font-size: 11px;
 }
 @media (max-width: 950px) {
-  main {
+  #root {
     --tools-width: 202px;
     --layers-width: 156px;
     --workspace-gap: 12px;
@@ -448,7 +451,7 @@ main > [role='status'] {
   overflow: auto;
   padding: 24px 32px;
 }
-main:has(> .images-page) {
+#root:has(.images-page) {
   grid-template-rows: auto auto minmax(0, 1fr);
 }
 .bar {
@@ -604,20 +607,23 @@ dialog.wide {
   width: 320px;
   max-width: 100%;
   height: auto;
-  max-height: none;
   margin: 0;
-  padding: 0;
+  padding: 16px;
   border: 0;
-  border-radius: 0;
+  color: inherit;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
-.drawer > nav {
-  box-sizing: border-box;
-  height: 100%;
+.drawer:popover-open {
   display: flex;
   flex-direction: column;
-  padding: 16px;
+}
+.drawer::backdrop {
+  top: var(--header-height);
+  background: #17243966;
 }
 .drawer h2 {
+  font-size: 18px;
   margin: 0;
   max-height: 3lh;
   flex: none;

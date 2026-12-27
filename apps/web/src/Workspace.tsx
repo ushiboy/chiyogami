@@ -252,7 +252,7 @@ export function Workspace({ onRevision, editor, image, onError }: Props) {
   const composing = useRef(false);
   function typing(target: EventTarget | null) {
     return (
-      !!document.querySelector('dialog[open]') ||
+      !!document.querySelector('dialog[open], [inert]') ||
       composing.current ||
       isInput(target) ||
       isInput(document.activeElement)

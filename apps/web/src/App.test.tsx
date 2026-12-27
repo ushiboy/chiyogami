@@ -70,6 +70,7 @@ beforeEach(() => {
   vi.stubGlobal('indexedDB', new IDBFactory());
   thumbnailObservers();
   dialogs();
+  document.addEventListener('click', pressPopoverButton);
   vi.stubGlobal(
     'ResizeObserver',
     class {
@@ -91,6 +92,8 @@ afterEach(() => {
   cleanup();
   Reflect.deleteProperty(HTMLDialogElement.prototype, 'showModal');
   Reflect.deleteProperty(HTMLDialogElement.prototype, 'close');
+  Reflect.deleteProperty(HTMLElement.prototype, 'hidePopover');
+  document.removeEventListener('click', pressPopoverButton);
   sessionStorage.clear();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -118,7 +121,7 @@ function manage() {
 }
 
 function projectLink() {
-  return within(screen.getByRole('banner')).getByRole('link');
+  return within(screen.getByRole('banner')).getByRole('link', { name: (_name, link) => !link.closest('nav') });
 }
 
 function openDrawer() {
@@ -1322,6 +1325,23 @@ function dialogs() {
       this.open = false;
     },
   });
+  HTMLElement.prototype.hidePopover = function () {
+    togglePopover(this, false);
+  };
+}
+function pressPopoverButton({ target }: Event) {
+  const id = target instanceof Element && target.closest('[popovertarget]')?.getAttribute('popovertarget');
+  const popover = id && document.getElementById(id);
+  if (popover) togglePopover(popover, !popover.style.display);
+}
+function togglePopover(popover: HTMLElement, isShown: boolean) {
+  const announce = (type: string) =>
+    fireEvent(popover, Object.assign(new Event(type), { newState: isShown ? 'open' : 'closed' }));
+  announce('beforetoggle');
+  if (!isShown && popover.contains(document.activeElement))
+    document.querySelector<HTMLElement>(`[popovertarget="${popover.id}"]`)?.focus();
+  popover.style.display = isShown ? 'flex' : '';
+  announce('toggle');
 }
 async function openProject(json: string) {
   fireEvent.click(button('Open project'));
@@ -3273,14 +3293,22 @@ describe('REQ-033 pages', () => {
   });
 });
 
+function drawer() {
+  return screen.getByRole('navigation', { name: 'Images' });
+}
+
+function shownDrawer() {
+  return screen.queryByRole('navigation', { name: 'Images' });
+}
+
 function drawerEntries() {
-  return openDialog()
+  return within(drawer())
     .getAllByRole('link', { name: / px · / })
     .map((link) => [link.textContent, link.getAttribute('aria-current')]);
 }
 
 function drawerPictures() {
-  return [...screen.getByRole('dialog').querySelectorAll('canvas')];
+  return [...drawer().querySelectorAll('canvas')];
 }
 
 describe('REQ-033 the list of images on the page of one', () => {
@@ -3289,13 +3317,12 @@ describe('REQ-033 the list of images on the page of one', () => {
     expect(screen.queryByRole('button', { name: 'Images' })).toBeNull();
     fireEvent.click(card('Hero').getByRole('link'));
     const canvas = await shownCanvas(2);
-    expect(button('Images').getAttribute('aria-expanded')).toBe('false');
+    expect(shownDrawer()).toBeNull();
     click(canvas, 1, 0);
     fireEvent.click(button('Add frame'));
     openDrawer();
-    expect(button('Images').getAttribute('aria-expanded')).toBe('true');
-    expect(openDialog().getByRole('heading').textContent).toBe('Town');
-    expect(openDialog().getByText('2 images')).toBeDefined();
+    expect(within(drawer()).getByRole('heading').textContent).toBe('Town');
+    expect(within(drawer()).getByText('2 images')).toBeDefined();
     expect(drawerEntries()).toEqual([
       ['Hero2 × 1 px · 2 frames', 'page'],
       ['Tree3 × 2 px · 2 frames', null],
@@ -3303,8 +3330,8 @@ describe('REQ-033 the list of images on the page of one', () => {
     expect(drawerPictures().map(({ dataset }) => dataset.picture)).toEqual([HERO, TREE]);
     const [hero] = drawerPictures();
     expect(painted(hero)).toEqual([0, 1]);
-    fireEvent.click(openDialog().getByRole('link', { name: /^Tree/ }));
-    expect([location.pathname, screen.queryByRole('dialog')]).toEqual([`/images/${TREE}`, null]);
+    fireEvent.click(within(drawer()).getByRole('link', { name: /^Tree/ }));
+    expect([location.pathname, shownDrawer()]).toEqual([`/images/${TREE}`, null]);
     await shownCanvas(3);
     expect(button('Undo')).toHaveProperty('disabled', true);
   });
@@ -3317,8 +3344,23 @@ describe('REQ-033 the list of images on the page of one', () => {
     visit(TREE);
     await shownCanvas(3);
     openDrawer();
-    fireEvent.click(openDialog().getByRole('link', { name: 'Manage images' }));
+    fireEvent.click(within(drawer()).getByRole('link', { name: 'Manage images' }));
     expect([location.pathname, cardNames()]).toEqual(['/', ['Hero', 'Tree']]);
+  });
+
+  it('gives the focus back to its button when it closes with the focus inside', async () => {
+    await openTree();
+    openDrawer();
+    within(drawer()).getByRole('link', { name: /^Hero/ }).focus();
+    drawer().hidePopover();
+    expect(document.activeElement).toBe(button('Images'));
+  });
+
+  it('leaves the images page usable when the name of the project is followed from under the open list', async () => {
+    await openTree();
+    openDrawer();
+    fireEvent.click(projectLink());
+    expect([cardNames(), screen.getByRole('main').closest('[inert]')]).toEqual([['Hero', 'Tree'], null]);
   });
 
   it('settles a floating selection and clears the history when it leads to another image', async () => {
@@ -3329,7 +3371,7 @@ describe('REQ-033 the list of images on the page of one', () => {
     fireEvent.pointerDown(canvas, at(1, 0));
     fireEvent.pointerMove(canvas, at(2, 1));
     openDrawer();
-    fireEvent.click(openDialog().getByRole('link', { name: /^Hero/ }));
+    fireEvent.click(within(drawer()).getByRole('link', { name: /^Hero/ }));
     await shownCanvas(2);
     expect(button('Undo')).toHaveProperty('disabled', true);
     manage();
@@ -3338,18 +3380,20 @@ describe('REQ-033 the list of images on the page of one', () => {
   });
 
   it.each([
-    ['Escape', () => fireEvent(screen.getByRole('dialog'), new Event('cancel', { cancelable: true }))],
-    ['a click outside', () => fireEvent.click(screen.getByRole('dialog'))],
-    ['the image shown', () => fireEvent.click(openDialog().getByRole('link', { name: /^Tree/ }))],
+    ['Escape or a click outside', () => drawer().hidePopover()],
+    ['its button', () => fireEvent.click(button('Images'))],
+    ['the image shown', () => fireEvent.click(within(drawer()).getByRole('link', { name: /^Tree/ }))],
   ])('closes by %s without leaving the image', async (_way, close) => {
     const { canvas } = await openTree();
     click(canvas, 0, 0);
     openDrawer();
-    fireEvent.click(openDialog().getByRole('heading'));
+    expect([canvas.closest('[inert]'), projectLink().closest('[inert]')]).toEqual([screen.getByRole('main'), null]);
+    fireEvent.click(within(drawer()).getByRole('heading'));
     fireEvent.keyDown(document, { key: 'e', shiftKey: true });
     expect(button('Eraser').getAttribute('aria-pressed')).toBe('false');
     close();
-    expect([screen.queryByRole('dialog'), location.pathname]).toEqual([null, `/images/${TREE}`]);
+    expect([shownDrawer(), location.pathname]).toEqual([null, `/images/${TREE}`]);
+    expect(canvas.closest('[inert]')).toBeNull();
     expect(button('Undo')).toHaveProperty('disabled', false);
     fireEvent.keyDown(document, { key: 'e', shiftKey: true });
     expect(button('Eraser').getAttribute('aria-pressed')).toBe('true');
@@ -3363,7 +3407,7 @@ describe('REQ-033 the list of images on the page of one', () => {
     const [, tree] = drawerPictures();
     scroll(tree, false);
     expect(painted(tree)).toBe('blank');
-    fireEvent.click(screen.getByRole('dialog'));
+    fireEvent.click(button('Images'));
     expect(observers.size).toBe(0);
   });
 });

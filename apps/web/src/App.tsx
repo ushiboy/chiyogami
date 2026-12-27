@@ -123,6 +123,7 @@ export function App() {
   useLayoutEffect(() => {
     if (title) document.title = title;
   }, [title]);
+  const [isListing, setListing] = useState(false);
   function openImage(id: string) {
     void navigate(imagePath(id));
   }
@@ -132,11 +133,11 @@ export function App() {
     if (opensImage) openImage(first);
   }
   return (
-    <main>
+    <>
       <header>
         {session && image ? (
           <>
-            <ImageDrawer editor={session.editor} onError={setProblem} />
+            <ImageDrawer isOpen={isListing} setOpen={setListing} editor={session.editor} onError={setProblem} />
             <Link className="project-name" to="/" title={projectName(session.editor)}>
               {projectName(session.editor)}
             </Link>
@@ -169,61 +170,63 @@ export function App() {
         )}
         {tools && <BridgeConnection tools={tools} />}
       </header>
-      {session && saveProblem && (
-        <div className="save-error">
-          <p role="alert" tabIndex={0}>
-            <strong>{SAVE_PROBLEMS[saveProblem.kind]}</strong> <span>{saveProblem.reason}</span>
+      <main inert={isListing}>
+        {session && saveProblem && (
+          <div className="save-error">
+            <p role="alert" tabIndex={0}>
+              <strong>{SAVE_PROBLEMS[saveProblem.kind]}</strong> <span>{saveProblem.reason}</span>
+            </p>
+            {saveProblem.kind !== 'recovery' ? (
+              <button onClick={() => void session.save.retry()}>Retry</button>
+            ) : (
+              <>
+                <button
+                  onClick={() => {
+                    try {
+                      downloadBlob(recoveryBlob(saveProblem.raw), 'autosave.chiyogami.json');
+                    } catch (error) {
+                      setProblem(messageOf(error));
+                    }
+                  }}
+                >
+                  Download saved data
+                </button>
+                <button onClick={() => void session.save.discard()}>
+                  {isDirty ? 'Delete saved data and keep current edits' : 'Delete saved data and start fresh'}
+                </button>
+              </>
+            )}
+          </div>
+        )}
+        {problem && (
+          <p role="alert" className={Object.values(NOT_OPENED).includes(problem) ? 'notice' : undefined}>
+            {problem}
           </p>
-          {saveProblem.kind !== 'recovery' ? (
-            <button onClick={() => void session.save.retry()}>Retry</button>
+        )}
+        {!session && !problem && <p role="status">Loading…</p>}
+        {session &&
+          (!imageId ? (
+            <ImagesPage
+              editor={session.editor}
+              save={session.save}
+              images={session.images}
+              onAdd={openImage}
+              replace={replace}
+              onError={setProblem}
+            />
+          ) : page?.image === imageId && page.kind === 'open' ? (
+            <Workspace
+              onRevision={session.save.changed}
+              key={imageId}
+              editor={session.editor}
+              image={imageId}
+              onError={setProblem}
+            />
           ) : (
-            <>
-              <button
-                onClick={() => {
-                  try {
-                    downloadBlob(recoveryBlob(saveProblem.raw), 'autosave.chiyogami.json');
-                  } catch (error) {
-                    setProblem(messageOf(error));
-                  }
-                }}
-              >
-                Download saved data
-              </button>
-              <button onClick={() => void session.save.discard()}>
-                {isDirty ? 'Delete saved data and keep current edits' : 'Delete saved data and start fresh'}
-              </button>
-            </>
-          )}
-        </div>
-      )}
-      {problem && (
-        <p role="alert" className={Object.values(NOT_OPENED).includes(problem) ? 'notice' : undefined}>
-          {problem}
-        </p>
-      )}
-      {!session && !problem && <p role="status">Loading…</p>}
-      {session &&
-        (!imageId ? (
-          <ImagesPage
-            editor={session.editor}
-            save={session.save}
-            images={session.images}
-            onAdd={openImage}
-            replace={replace}
-            onError={setProblem}
-          />
-        ) : page?.image === imageId && page.kind === 'open' ? (
-          <Workspace
-            onRevision={session.save.changed}
-            key={imageId}
-            editor={session.editor}
-            image={imageId}
-            onError={setProblem}
-          />
-        ) : (
-          <p role="status">{page?.image === imageId ? WAITING : 'Loading…'}</p>
-        ))}
-    </main>
+            <p role="status">{page?.image === imageId ? WAITING : 'Loading…'}</p>
+          ))}
+      </main>
+    </>
   );
 }
 
