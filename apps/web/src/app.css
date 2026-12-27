@@ -21,7 +21,7 @@ header > :is(form, p),
 header > strong,
 .layers button,
 .bar > h2,
-.cards :is(strong, small) {
+.cards a > :is(strong, small) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -458,16 +458,27 @@ main:has(> .images-page) {
   padding: 0;
   list-style: none;
 }
-.cards a {
-  display: grid;
-  gap: 2px;
-  padding-bottom: 12px;
+.cards > li {
   border: 1px solid #c9cbd1;
   border-radius: 8px;
   background: white;
 }
-.cards :is(strong, small) {
+.cards a {
+  display: grid;
+  gap: 2px;
+  border-radius: 8px;
+}
+.cards a > :is(strong, small) {
   margin: 0 12px;
+}
+.cards [role='group'] {
+  display: flex;
+  gap: 6px;
+  padding: 10px 12px 12px;
+}
+.cards [role='group'] > button {
+  padding: 4px 8px;
+  font-size: 13px;
 }
 .thumbnail {
   display: grid;
@@ -598,6 +609,9 @@ dialog.wide {
 }
 .dialog-actions > :last-child {
   margin: 0;
+}
+.dialog-actions > :last-child,
+.bar > button:last-of-type {
   background: #1d3557;
   color: white;
 }
@@ -610,6 +624,13 @@ dialog.wide {
 }
 dialog.wide:has(.sheet-preview) {
   width: 490px;
+}
+dialog.wide:has(textarea, .facts) {
+  width: 410px;
+}
+.facts {
+  margin: 12px 0;
+  text-align: center;
 }
 .sheet-preview {
   display: grid;

@@ -1,8 +1,8 @@
 use std::str::FromStr;
 
 use editor_core::{
-    Block, CelPosition, Direction, Edit, Editor, EditorError, FrameProperty, Image, ImageId, LayerEdit, Operation, PngPalette, Project, READ_TOOLS, Reading,
-    Rect, Refusal, Region, Rejection, Sheet, SheetLayout, Tool, Transform, parse_call,
+    Block, CelPosition, Direction, Edit, Editor, EditorError, FrameProperty, Image, ImageId, LayerEdit, NewImage, Operation, PngPalette, Project, READ_TOOLS,
+    Reading, Rect, Refusal, Region, Rejection, Sheet, SheetLayout, Tool, Transform, parse_call,
 };
 use js_sys::Error;
 use wasm_bindgen::prelude::*;
@@ -50,12 +50,7 @@ pub struct WasmEditor {
 impl WasmEditor {
     #[wasm_bindgen(constructor)]
     pub fn new(name: &str, width: f64, height: f64, palette: &js_sys::Uint8Array) -> Result<Self, Error> {
-        if !palette.is_instance_of::<js_sys::Uint8Array>() {
-            return Err(error(EditorError::InvalidPalette));
-        }
-        let palette = palette.to_vec();
-        let (colors, []) = palette.as_chunks() else { return Err(error(EditorError::InvalidPalette)) };
-        Project::new(name, integer(width)?, integer(height)?, colors).map(Self::from).map_err(error)
+        Project::new(name, integer(width)?, integer(height)?, &colors(palette)?).map(Self::from).map_err(error)
     }
 
     /// Answers a call to one of [`read_tools`] from the committed project, without what is being drawn or floats.
@@ -80,6 +75,29 @@ impl WasmEditor {
     /// The IDs of the images, in the order they are saved.
     pub fn images(&self) -> Vec<String> {
         self.editor.project().images().iter().map(|image| image.id().to_string()).collect()
+    }
+    /// Adds an image as the last of [`WasmEditor::images`]. This and the changes to the list below cannot be undone, and clear the history.
+    #[wasm_bindgen(js_name=addImage)]
+    pub fn add_image(&mut self, name: &str, width: f64, height: f64, palette: &js_sys::Uint8Array) -> Result<(), Error> {
+        let (width, height, colors) = (integer(width)?, integer(height)?, &colors(palette)?);
+        self.editor.add_image(NewImage { name, width, height, colors, id: None, layer: None, frame: None }).map(|_| ()).map_err(error)
+    }
+    #[wasm_bindgen(js_name=renameImage)]
+    pub fn rename_image(&mut self, image: &str, name: &str) -> Result<(), Error> {
+        self.editor.rename_image(self.image_index(image)?, name).map(|_| ()).map_err(error)
+    }
+    /// Throws the reason [`WasmEditor::delete_image`] would refuse for.
+    #[wasm_bindgen(js_name=checkImageDeletion)]
+    pub fn check_image_deletion(&self, image: &str) -> Result<(), Error> {
+        self.editor.check_image_deletion(self.image_index(image)?).map_err(error)
+    }
+    #[wasm_bindgen(js_name=deleteImage)]
+    pub fn delete_image(&mut self, image: &str) -> Result<(), Error> {
+        self.editor.delete_image(self.image_index(image)?).map(|_| ()).map_err(error)
+    }
+    #[wasm_bindgen(js_name=imageName)]
+    pub fn image_name(&self, image: &str) -> Result<String, Error> {
+        Ok(self.image(image)?.name().to_owned())
     }
     pub fn width(&self, image: &str) -> Result<u32, Error> {
         self.image(image).map(Image::width)
@@ -438,6 +456,15 @@ fn error(reason: impl Into<Rejection>) -> Error {
 
 fn rgba(r: f64, g: f64, b: f64, a: f64) -> Result<[u8; 4], Error> {
     Ok([integer(r)?, integer(g)?, integer(b)?, integer(a)?])
+}
+
+fn colors(palette: &js_sys::Uint8Array) -> Result<Vec<[u8; 4]>, Error> {
+    if !palette.is_instance_of::<js_sys::Uint8Array>() {
+        return Err(error(EditorError::InvalidPalette));
+    }
+    let bytes = palette.to_vec();
+    let (colors, []) = bytes.as_chunks() else { return Err(error(EditorError::InvalidPalette)) };
+    Ok(colors.to_vec())
 }
 
 fn parse_id<T: FromStr>(id: &str) -> Result<T, Error> {

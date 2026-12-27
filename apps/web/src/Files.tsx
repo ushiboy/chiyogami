@@ -1,6 +1,6 @@
-import { useRef, useState, useLayoutEffect, type FormEvent } from 'react';
+import { useEffect, useRef, useState, useLayoutEffect, type FormEvent, type ReactNode } from 'react';
 
-import { WasmEditor } from './editor/core';
+import { listImages, WasmEditor } from './editor/core';
 import { messageOf } from './messageOf';
 import { PictureCanvas } from './PictureCanvas';
 
@@ -23,6 +23,7 @@ const COLORS = [
   '92400eff',
 ];
 export const DEFAULTS = { name: 'Untitled', width: 32, height: 32, colors: COLORS };
+const LONGEST_STEM = 60;
 const FORMATS = {
   JSON: { label: 'Open project', accept: '.json,application/json', check: WasmEditor.checkJsonSize },
   PNG: { label: 'Import PNG', accept: '.png,image/png', check: WasmEditor.checkPngSize },
@@ -39,7 +40,6 @@ export interface Props {
 }
 export function Files({ actions, editor, onError, replace }: Props) {
   const request = useRef(0);
-  const nameInput = useRef<HTMLInputElement>(null);
   const cancel = useRef<HTMLButtonElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   const opener = useRef<HTMLButtonElement | null>(null);
@@ -47,8 +47,7 @@ export function Files({ actions, editor, onError, replace }: Props) {
   const [mode, setMode] = useState<'new' | Replacement | 'Reading JSON' | 'Reading PNG'>();
   const [issue, setIssue] = useState('');
   useLayoutEffect(() => {
-    if (mode === 'new') nameInput.current?.focus();
-    else if (mode) cancel.current?.focus();
+    if (mode !== 'new') cancel.current?.focus();
   }, [mode]);
   useLayoutEffect(
     () => () => {
@@ -102,15 +101,8 @@ export function Files({ actions, editor, onError, replace }: Props) {
   }
   function create(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const data = new FormData(event.currentTarget);
     try {
-      const colors = Uint8Array.fromHex(String(data.get('palette')).replaceAll(/\s/g, ''));
-      candidate.current = new WasmEditor(
-        String(data.get('name')),
-        Number(data.get('width')),
-        Number(data.get('height')),
-        colors,
-      );
+      candidate.current = new WasmEditor(...imageFields(new FormData(event.currentTarget)));
       setIssue('');
       setMode({ name: projectName(candidate.current), opensImage: true });
     } catch (error) {
@@ -151,28 +143,18 @@ export function Files({ actions, editor, onError, replace }: Props) {
         {mode === 'new' && (
           <form onSubmit={create}>
             <h2>New project</h2>
-            <label>
-              Name
-              <input ref={nameInput} name="name" defaultValue={DEFAULTS.name} />
-            </label>
-            <label>
-              Width
-              <input name="width" type="number" step="any" defaultValue={DEFAULTS.width} />
-            </label>
-            <label>
-              Height
-              <input name="height" type="number" step="any" defaultValue={DEFAULTS.height} />
-            </label>
-            <label>
-              Palette (RRGGBBAA)
-              <textarea name="palette" defaultValue={COLORS.join(' ')} />
-            </label>
+            <ImageFields name={DEFAULTS.name} colors={DEFAULTS.colors} />
             <button type="submit">Create</button>
           </form>
         )}
         {typeof mode === 'object' && (
-          <>
-            <h2>Replace current project?</h2>
+          <Confirmation
+            question="Replace current project?"
+            action="Replace"
+            editor={editor}
+            onConfirm={() => close(mode)}
+            onCancel={() => close()}
+          >
             <dl>
               <dt>Current project</dt>
               <dd dir="auto">{projectName(editor)}</dd>
@@ -184,15 +166,80 @@ export function Files({ actions, editor, onError, replace }: Props) {
               Replacing the current project can’t be undone. Save project downloads the current project without
               replacing it.
             </p>
-            <SaveProject editor={editor} onError={setIssue} />
-            <button onClick={() => close(mode)}>Replace</button>
-          </>
+          </Confirmation>
         )}
         {issue && <p role="alert">{issue}</p>}
-        <button ref={cancel} onClick={() => close()}>
-          Cancel
-        </button>
+        {typeof mode === 'string' && (
+          <button ref={cancel} onClick={() => close()}>
+            Cancel
+          </button>
+        )}
       </dialog>
+    </>
+  );
+}
+
+export function ImageFields({ name, colors }: { name: string; colors: string[] }) {
+  return (
+    <>
+      <label>
+        Name
+        <input autoFocus name="name" defaultValue={name} />
+      </label>
+      <label>
+        Width
+        <input name="width" type="number" step="any" defaultValue={DEFAULTS.width} />
+      </label>
+      <label>
+        Height
+        <input name="height" type="number" step="any" defaultValue={DEFAULTS.height} />
+      </label>
+      <label>
+        Palette (RRGGBBAA)
+        <textarea name="palette" defaultValue={colors.join(' ')} />
+      </label>
+    </>
+  );
+}
+
+export function imageFields(form: FormData): ConstructorParameters<typeof WasmEditor> {
+  return [
+    String(form.get('name')),
+    Number(form.get('width')),
+    Number(form.get('height')),
+    Uint8Array.fromHex(String(form.get('palette')).replaceAll(/\s/g, '')),
+  ];
+}
+
+interface ConfirmationProps {
+  question: string;
+  action: string;
+  editor: WasmEditor;
+  onConfirm: () => void;
+  onCancel: () => void;
+  children: ReactNode;
+}
+export function Confirmation({ question, action, editor, onConfirm, onCancel, children }: ConfirmationProps) {
+  const [issue, setIssue] = useState('');
+  const cancel = useRef<HTMLButtonElement>(null);
+  useEffect(() => cancel.current?.focus(), []);
+  function confirm() {
+    try {
+      onConfirm();
+    } catch (error) {
+      setIssue(messageOf(error));
+    }
+  }
+  return (
+    <>
+      <h2>{question}</h2>
+      {children}
+      <SaveProject editor={editor} onError={setIssue} />
+      <button onClick={confirm}>{action}</button>
+      <button ref={cancel} onClick={onCancel}>
+        Cancel
+      </button>
+      {issue && <p role="alert">{issue}</p>}
     </>
   );
 }
@@ -245,17 +292,15 @@ function FileButton({ format, onStart, onFile }: FileButtonProps) {
 }
 
 function PngPreview({ editor, change, removed, onError }: Preview & Pick<Props, 'onError'>) {
-  const [image] = editor.images(),
-    width = editor.width(image),
-    height = editor.height(image),
-    colors = editor.colors(image).length / 4;
+  const [{ id, width, height }] = listImages(editor);
+  const colors = editor.colors(id).length / 4;
   return (
     <>
       <PictureCanvas
         label="PNG preview"
         width={width}
         height={height}
-        pixels={() => editor.frameRgba(image, 0)}
+        pixels={() => editor.frameRgba(id, 0)}
         onError={onError}
       />
       <p>
@@ -277,10 +322,16 @@ export function projectName(editor: WasmEditor) {
   return editor.name() || '(unnamed)';
 }
 
-export function fileStem(name: string) {
+export function exportStem(editor: WasmEditor, image: string) {
+  if (editor.images().length === 1) return fileStem(editor.name());
+  const name = fileStem(editor.imageName(image), LONGEST_STEM / 2);
+  return `${fileStem(editor.name(), LONGEST_STEM - 1 - name.length)}-${name}`;
+}
+
+function fileStem(name: string, longest = LONGEST_STEM) {
   const stem =
-    Array.from(name.slice(0, 122))
-      .slice(0, 60)
+    Array.from(name.slice(0, 2 * LONGEST_STEM))
+      .slice(0, longest)
       .join('')
       .replace(/[\\/:*?"<>|\p{Cc}]/gu, '_')
       .trim()

@@ -47,16 +47,22 @@ impl Editor {
     }
 
     pub fn delete_image(&mut self, image_index: usize) -> Result<ChangeSet, Rejection> {
+        self.check_image_deletion(image_index)?;
+        self.project.images.remove(image_index);
+        Ok(self.commit_images())
+    }
+
+    /// Whether [`Editor::delete_image`] would delete the image, and the reason when it would not.
+    pub fn check_image_deletion(&self, image_index: usize) -> Result<(), Rejection> {
         self.require_idle()?;
-        let images = &mut self.project.images;
+        let images = self.project.images();
         if images.len() == 1 {
             return Err(EditorError::LastImage.into());
         }
         if images[image_index].locked_layers().next().is_some() {
             return Err(Rejection::new(EditorError::LayerLocked, while_locked("an image", &images[image_index])));
         }
-        images.remove(image_index);
-        Ok(self.commit_images())
+        Ok(())
     }
 
     fn commit_images(&mut self) -> ChangeSet {

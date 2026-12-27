@@ -1,4 +1,4 @@
-import { useRef, useLayoutEffect, useEffectEvent, useState, type PointerEvent } from 'react';
+import { useCallback, useRef, useLayoutEffect, useEffectEvent, useState, type PointerEvent } from 'react';
 import { flushSync } from 'react-dom';
 
 import { bandRows, rangeBands } from './editor/bands';
@@ -12,10 +12,11 @@ import {
   resizeView,
   zoomAt,
 } from './editor/viewport';
-import { downloadBlob, fileStem } from './Files';
+import { downloadBlob, exportStem } from './Files';
 import { messageOf } from './messageOf';
 import { RangeDialog } from './RangeDialog';
 import { SheetDialog } from './SheetDialog';
+import { useVisiblePictures } from './useVisiblePictures';
 
 const TOOLS = [
   ['pencil', 'Pencil', 'N'],
@@ -95,32 +96,11 @@ export function Workspace({ onRevision, editor, image, onError }: Props) {
   const layerList = useRef<HTMLDivElement>(null);
   const frameList = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => reveal(frameList.current, frame), [frame]);
-  useLayoutEffect(() => {
-    const list = frameList.current;
-    if (!list) return;
-    const observer = new IntersectionObserver(
-      (entries) => {
-        for (const { target, isIntersecting } of entries) {
-          if (!(target instanceof HTMLCanvasElement) || !target.isConnected) continue;
-          if (!isIntersecting) {
-            target.width = 0;
-            continue;
-          }
-          target.width = size.width;
-          target.height = size.height;
-          try {
-            const position = state.frames.indexOf(target.dataset.frame ?? '');
-            paint(target, editor.frameRgba(image, position), 0, 0, size.width);
-          } catch (error) {
-            onError(messageOf(error));
-          }
-        }
-      },
-      { root: list },
-    );
-    for (const thumbnail of list.querySelectorAll('canvas')) observer.observe(thumbnail);
-    return () => observer.disconnect();
-  }, [editor, image, state, size, onError]);
+  const pictureOfFrame = useCallback(
+    (id: string) => ({ ...size, pixels: editor.frameRgba(image, state.frames.indexOf(id)) }),
+    [editor, image, state, size],
+  );
+  useVisiblePictures(frameList, pictureOfFrame, onError);
   useLayoutEffect(() => reveal(palette.current, color), [color]);
   useLayoutEffect(() => reveal(layerList.current, layers.length - 1 - layer), [layer, layers.length]);
   const nameInput = useRef<HTMLInputElement>(null);
@@ -469,7 +449,7 @@ export function Workspace({ onRevision, editor, image, onError }: Props) {
   function exportPng() {
     prepareAction(() => {
       const blob = new Blob([new Uint8Array(editor.png(image, frame))], { type: 'image/png' });
-      downloadBlob(blob, fileStem(editor.name()) + '.png');
+      downloadBlob(blob, exportStem(editor, image) + '.png');
       onError('');
     });
   }
@@ -899,7 +879,7 @@ export function Workspace({ onRevision, editor, image, onError }: Props) {
                   disabled={isLocked}
                   onClick={() => chooseFrame(index)}
                 >
-                  <canvas aria-hidden="true" data-frame={id} width={0} height={0} />
+                  <canvas aria-hidden="true" data-picture={id} width={0} height={0} />
                   {`${index + 1} · ${durationsMs[index]} ms`}
                 </button>
               ))}

@@ -3,7 +3,7 @@ import { useEffect, useEffectEvent, useState } from 'react';
 
 import { DialogButton, type Props as DialogProps } from './DialogButton';
 import type { WasmEditor } from './editor/core';
-import { downloadBlob, fileStem } from './Files';
+import { downloadBlob, exportStem } from './Files';
 import { messageOf } from './messageOf';
 import { PictureCanvas } from './PictureCanvas';
 
@@ -30,7 +30,7 @@ function SheetForm({ editor, image, frameCount, close }: Omit<Props, keyof Dialo
   const columns = text.trim() ? Number(text) : undefined;
   const arrangement = arrange(editor, image, columns);
   const issue = failure || arrangement.issue;
-  const archive = fileStem(editor.name()) + '.zip';
+  const archive = exportStem(editor, image) + '.zip';
   const exportZip = useEffectEvent(() => {
     try {
       const [png, json] = editor.sheetFiles(image, columns, PNG_NAME);

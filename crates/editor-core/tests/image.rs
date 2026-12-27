@@ -164,6 +164,25 @@ fn req_001_deleting_an_image_keeps_the_others_but_not_the_last_or_a_locked_one()
 }
 
 #[test]
+fn req_032_whether_an_image_can_be_deleted_is_told_with_the_reason_of_the_deletion_and_changes_nothing() {
+    let mut editor = three_images();
+    editor.apply(1, Edit::Layer(0, LayerEdit::Locked(true))).expect("lock");
+    leave_an_undo_and_a_redo(&mut editor, 2);
+    let before = (editor.project().clone(), editor.change_set());
+    let answers = [0, 1, 2].map(|index| editor.check_image_deletion(index));
+    assert_eq!((editor.project().clone(), editor.change_set()), before, "asking edits nothing and keeps the history");
+    assert_eq!(answers.each_ref().map(Result::is_ok), [true, false, true]);
+    assert_eq!(answers[1].clone().err(), editor.delete_image(1).err());
+
+    let mut only = Editor::new(Project::new("One", 1, 1, &[[0; 4]]).expect("one image"));
+    let last = only.check_image_deletion(0).expect_err("the last image stays");
+    assert_eq!((last.error, Some(last)), (EditorError::LastImage, only.delete_image(0).err()));
+
+    editor.begin(0, CelPosition::FIRST, Tool::Pencil, (0, 0), 1).expect("start a stroke");
+    assert_eq!(editor.check_image_deletion(2).expect_err("a stroke is open").error, EditorError::PreviewActive);
+}
+
+#[test]
 fn req_005_only_a_successful_change_to_another_image_or_the_list_clears_the_history() {
     let saved = |editor: &Editor| editor.project().to_json().expect("save");
     for change in [

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { expect, it } from 'vitest';
 
-import { initialView, imageCoordinate, moveView, pasteOrigin, resizeView, zoomAt } from './viewport';
+import { fittedSize, initialView, imageCoordinate, moveView, pasteOrigin, resizeView, zoomAt } from './viewport';
 
 it('REQ-009 preserves the last pixel of a 1024 square at both zoom limits', () => {
   const frame = new DOMRect(0.25, 24.5, 640, 480);
@@ -72,4 +72,18 @@ it('REQ-009 lowers a tiny picture enlarged by choice only as far as it has to', 
   const size = { width: 8, height: 8 };
   expect(resizeView(frameOfHeight(576), frameOfHeight(520), size, { zoom: 64, x: 0, y: 0 }).zoom).toBe(64);
   expect(resizeView(frameOfHeight(576), frameOfHeight(435), size, { zoom: 64, x: 0, y: 0 }).zoom).toBe(48);
+});
+
+it('REQ-033 enlarges a small picture by a whole number and shrinks a large one to its box', () => {
+  const box = { width: 168, height: 128 };
+  expect(fittedSize({ width: 32, height: 32 }, box)).toEqual({ width: 128, height: 128 });
+  expect(fittedSize({ width: 50, height: 10 }, box)).toEqual({ width: 150, height: 30 });
+  expect(fittedSize({ width: 100, height: 100 }, box)).toEqual({ width: 100, height: 100 });
+  expect(fittedSize({ width: 256, height: 512 }, box)).toEqual({ width: 64, height: 128 });
+});
+
+it('REQ-033 keeps a very long picture at least one pixel thick', () => {
+  const box = { width: 168, height: 128 };
+  expect(fittedSize({ width: 1024, height: 1 }, box)).toEqual({ width: 168, height: 1 });
+  expect(fittedSize({ width: 1, height: 1024 }, box)).toEqual({ width: 1, height: 128 });
 });

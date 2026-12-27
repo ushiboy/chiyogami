@@ -1,49 +1,74 @@
+import { useCallback, useRef } from 'react';
 import { generatePath, Link } from 'react-router';
 
+import type { ImageSummary } from './editor/core';
+import { fittedSize } from './editor/viewport';
 import { Files, projectName, type Props as FilesProps } from './Files';
-import { PictureCanvas } from './PictureCanvas';
+import { AddImage, CARD_PICTURE, counted, DeleteImage, factsOf, RenameImage } from './ImageDialogs';
+import { useVisiblePictures } from './useVisiblePictures';
 
 export const IMAGE_ROUTE = '/images/:id';
-const LARGEST_WIDTH_PX = 168;
-const LARGEST_HEIGHT_PX = 128;
 
 interface Props extends Omit<FilesProps, 'actions'> {
-  sessionId: number;
+  images: ImageSummary[];
+  onChange: () => void;
+  onAdd: (id: string) => void;
 }
-export function ImagesPage({ sessionId, ...files }: Props) {
+export function ImagesPage({ images, onChange, onAdd, ...files }: Props) {
   const { editor, onError } = files;
   const name = projectName(editor);
-  const [image] = editor.images();
-  const width = editor.width(image);
-  const height = editor.height(image);
-  const frameCount = editor.frames(image).length;
-  const fit = Math.min(LARGEST_WIDTH_PX / width, LARGEST_HEIGHT_PX / height);
+  const cards = useRef<HTMLUListElement>(null);
+  const pictureOf = useCallback(
+    (id: string) => ({
+      width: 0,
+      height: 0,
+      ...images.find((image) => image.id === id),
+      pixels: editor.frameRgba(id, 0),
+    }),
+    [editor, images],
+  );
+  useVisiblePictures(cards, pictureOf, onError);
   return (
     <div className="images-page">
       <div className="bar">
         <h2 title={name}>{name}</h2>
-        <span>1 image</span>
+        <span>{counted(images.length, 'image')}</span>
         <Files actions={['PNG']} {...files} />
+        <AddImage
+          editor={editor}
+          images={images}
+          onError={onError}
+          onAdd={(id) => {
+            onChange();
+            onAdd(id);
+          }}
+        />
       </div>
-      <ul className="cards">
-        <li>
-          <Link to={imagePath(image)}>
-            <span className="thumbnail">
-              <PictureCanvas
-                key={sessionId}
-                width={width}
-                height={height}
-                scale={fit > 1 ? Math.floor(fit) : fit}
-                pixels={() => editor.frameRgba(image, 0)}
-                onError={onError}
-              />
-            </span>
-            <strong title={name}>{name}</strong>
-            <small>
-              {width} × {height} px · {frameCount} {frameCount === 1 ? 'frame' : 'frames'}
-            </small>
-          </Link>
-        </li>
+      <ul ref={cards} className="cards">
+        {images.map((image) => {
+          const dialog = { editor, image, onError, onChange };
+          return (
+            <li key={image.id}>
+              <Link to={imagePath(image.id)}>
+                <span className="thumbnail">
+                  <canvas
+                    aria-hidden="true"
+                    data-picture={image.id}
+                    style={fittedSize(image, CARD_PICTURE)}
+                    width={0}
+                    height={0}
+                  />
+                </span>
+                <strong title={image.name}>{image.name}</strong>
+                <small>{factsOf(image)}</small>
+              </Link>
+              <div role="group" aria-label={image.name}>
+                <RenameImage {...dialog} />
+                <DeleteImage {...dialog} />
+              </div>
+            </li>
+          );
+        })}
       </ul>
     </div>
   );

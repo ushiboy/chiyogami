@@ -1,9 +1,9 @@
-import { useCallback, useMemo, useRef, useLayoutEffect, useState } from 'react';
+import { useCallback, useRef, useLayoutEffect, useState } from 'react';
 import { Link, useLocation, useMatch, useNavigate } from 'react-router';
 
 import { BridgeConnection } from './bridge/BridgeConnection';
 import { Autosave, type SaveProblem } from './editor/autosave';
-import { loadCore, WasmEditor } from './editor/core';
+import { type ImageSummary, listImages, loadCore, WasmEditor } from './editor/core';
 import { downloadBlob, Files, DEFAULTS, projectName, SaveProject } from './Files';
 import { IMAGE_ROUTE, imagePath, ImagesPage } from './ImagesPage';
 import { messageOf } from './messageOf';
@@ -17,29 +17,40 @@ const SAVE_PROBLEMS = {
   recovery: "Can't open saved data",
 };
 
+interface Session {
+  editor: WasmEditor;
+  save: Autosave;
+  images: ImageSummary[];
+  timesRead: number;
+}
+
 export function App() {
   const [saveProblem, setSaveProblem] = useState<SaveProblem>();
-  const [session, setSession] = useState<{ editor: WasmEditor; id: number; save: Autosave }>();
-  const editor = session?.editor;
+  const [session, setSession] = useState<Session>();
+  const { editor, save: openSave } = session ?? {};
   const pending = useRef<WasmEditor | null>(null);
   const install = useCallback((next: WasmEditor, save: Autosave, initial: Parameters<Autosave['attach']>[1]) => {
     save.attach(next, initial);
     pending.current = next;
-    setSession((previous) => ({ editor: next, save, id: (previous?.id ?? 0) + 1 }));
+    setSession({ editor: next, save, images: listImages(next), timesRead: 0 });
   }, []);
+  const readAgain = useCallback(() => {
+    if (!editor || !openSave) return;
+    openSave.changed(editor.revision());
+    const images = listImages(editor);
+    setSession((current) => current && { ...current, images, timesRead: current.timesRead + 1 });
+  }, [editor, openSave]);
   const [problem, setProblem] = useState('');
   const imageAddress = useMatch(IMAGE_ROUTE);
-  const image = session?.editor.images().find((id) => id === imageAddress?.params.id);
-  const editing = useMemo(() => (session && image ? { ...session, image } : undefined), [session, image]);
-  const [timesLeft, setTimesLeft] = useState(0);
+  const image = session?.images.find(({ id }) => id === imageAddress?.params.id);
+  const imageId = image?.id;
   useLayoutEffect(
     () => () => {
-      if (!editing) return;
-      editing.editor.leaveImage();
-      editing.save.changed(editing.editor.revision());
-      setTimesLeft((times) => times + 1);
+      if (!imageId) return;
+      editor?.leaveImage();
+      readAgain();
     },
-    [editing],
+    [editor, imageId, readAgain],
   );
   const open = useRef<WasmEditor | null>(null);
   useLayoutEffect(() => {
@@ -93,19 +104,22 @@ export function App() {
   const navigate = useNavigate();
   const location = useLocation();
   useLayoutEffect(() => {
-    if (!session) return;
-    const isMisplaced = !editing && location.pathname !== '/';
+    if (!editor) return;
+    const isMisplaced = !imageId && location.pathname !== '/';
     if (isMisplaced) void navigate('/', { replace: true });
     return () => setProblem(isMisplaced && imageAddress ? MISSING_IMAGE : '');
-  }, [editing, imageAddress, location, navigate, session]);
-  const name = session && projectName(session.editor);
+  }, [editor, imageAddress, imageId, location, navigate]);
+  const title = editor && [image?.name, projectName(editor), 'chiyogami'].filter(Boolean).join(' – ');
   useLayoutEffect(() => {
-    if (name) document.title = `${name} – chiyogami`;
-  }, [name]);
+    if (title) document.title = title;
+  }, [title]);
+  function openImage(id: string) {
+    void navigate(imagePath(id));
+  }
   function replace(next: WasmEditor, opensImage: boolean) {
     if (!session) return;
     install(next, session.save, 'replace');
-    if (opensImage) void navigate(imagePath(next.images()[0]));
+    if (opensImage) openImage(next.images()[0]);
   }
   return (
     <main>
@@ -114,14 +128,14 @@ export function App() {
           <Link to="/">chiyogami</Link>
         </h1>
         {session &&
-          (editing ? (
+          (image ? (
             <>
               <Link className="button" to="/">
                 ← Images
               </Link>
-              <strong title={name}>{name}</strong>
+              <strong title={image.name}>{image.name}</strong>
               <small>
-                {editing.editor.width(editing.image)} × {editing.editor.height(editing.image)} px
+                {image.width} × {image.height} px
               </small>
             </>
           ) : (
@@ -165,18 +179,25 @@ export function App() {
         </p>
       )}
       {!session && !problem && <p role="status">Loading…</p>}
-      {editing && (
-        <Workspace
-          onRevision={editing.save.changed}
-          key={`${editing.image} ${timesLeft}`}
-          editor={editing.editor}
-          image={editing.image}
-          onError={setProblem}
-        />
-      )}
-      {session && !editing && (
-        <ImagesPage sessionId={session.id} editor={session.editor} replace={replace} onError={setProblem} />
-      )}
+      {session &&
+        (image ? (
+          <Workspace
+            onRevision={session.save.changed}
+            key={`${image.id} ${session.timesRead}`}
+            editor={session.editor}
+            image={image.id}
+            onError={setProblem}
+          />
+        ) : (
+          <ImagesPage
+            editor={session.editor}
+            images={session.images}
+            onChange={readAgain}
+            onAdd={openImage}
+            replace={replace}
+            onError={setProblem}
+          />
+        ))}
     </main>
   );
 }

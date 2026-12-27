@@ -1,6 +1,6 @@
 import { expect, it, onTestFinished } from 'vitest';
 
-import { WasmEditor, snapshot, loadCore } from './core';
+import { listImages, loadCore, snapshot, WasmEditor } from './core';
 import { HERO, TOWN, TOWN_PROJECT, TREE, TREE_FRAME, TREE_LAST_FRAME } from './townForTests';
 
 const PALETTE = new Uint8Array([0, 0, 0, 0, 0x33, 0x44, 0x55, 0xff]);
@@ -701,6 +701,10 @@ it.each(['00000000-0000-4000-8000-000000000009', 'image-1', ''])(
       () => editor.appendColor(absent, 1, 2, 3, 4),
       () => editor.deleteRange(absent, 'same'),
       () => editor.takeDirty(absent),
+      () => editor.imageName(absent),
+      () => editor.renameImage(absent, 'Sky'),
+      () => editor.checkImageDeletion(absent),
+      () => editor.deleteImage(absent),
     ])
       expect(use).toThrow(refusal);
     expect([savedImages(editor), editor.revision()]).toEqual([TOWN, 0n]);
@@ -763,4 +767,53 @@ it.each([
   editor.layer(image, 0, 'lock');
   editor.leaveImage();
   expect([editor.canUndo(), editor.revision()]).toEqual([false, drawn + raised + 1n]);
+});
+
+it('REQ-032 lists the images in order and adds, renames and deletes one, each as one revision without undo', () => {
+  const editor = town();
+  const listed = () =>
+    listImages(editor).map(({ name, width, height, frameCount }) => [name, width, height, frameCount]);
+  const changed = (change: () => void) => {
+    editor.setColor(HERO, 1, 1, 2, 3, 255);
+    const before = editor.revision();
+    change();
+    return [editor.revision() - before, editor.canUndo()];
+  };
+  const [hero, tree] = [
+    ['Hero', 2, 1, 1],
+    ['Tree', 3, 2, 2],
+  ];
+  expect(listed()).toEqual([hero, tree]);
+  expect(listImages(editor).map(({ id }) => id)).toEqual([HERO, TREE]);
+  expect(changed(() => editor.addImage('House', 4, 5, PALETTE))).toEqual([1n, false]);
+  expect(listed()).toEqual([hero, tree, ['House', 4, 5, 1]]);
+  expect(editor.colors(editor.images()[2])).toEqual(PALETTE);
+  editor.setColor(HERO, 1, 0, 0, 0, 255);
+  expect(changed(() => editor.renameImage(TREE, 'Oak'))).toEqual([1n, false]);
+  editor.setColor(HERO, 1, 0, 0, 0, 255);
+  expect(changed(() => editor.deleteImage(TREE))).toEqual([1n, false]);
+  expect(listed()).toEqual([hero, ['House', 4, 5, 1]]);
+});
+
+function refused(change: () => void, name: string, message: RegExp) {
+  expect(change).toThrow(expect.objectContaining({ name, message: expect.stringMatching(message) }));
+}
+
+it('REQ-032 refuses a bad image, name or deletion with the reason of the core and changes nothing', () => {
+  const editor = town();
+  refused(() => editor.addImage(' ', 1, 1, PALETTE), 'InvalidLayerName', /image name/);
+  refused(() => editor.addImage('A', 1.5, 1, PALETTE), 'InvalidNumber', /integer/);
+  refused(() => editor.addImage('A', 1, 1, new Uint8Array(3)), 'InvalidPalette', /palette/);
+  refused(() => editor.renameImage(TREE, ''), 'InvalidLayerName', /image name/);
+  editor.checkImageDeletion(TREE);
+  expect([savedImages(editor), editor.revision()]).toEqual([TOWN, 0n]);
+  editor.layer(TREE, 1, 'lock');
+  const locked = [editor.revision(), editor.canUndo()];
+  for (const ask of [() => editor.checkImageDeletion(TREE), () => editor.deleteImage(TREE)])
+    refused(ask, 'LayerLocked', /locked \("?Leaves/);
+  expect([editor.revision(), editor.canUndo()]).toEqual(locked);
+  editor.deleteImage(HERO);
+  editor.layer(TREE, 1, 'lock');
+  for (const ask of [() => editor.checkImageDeletion(TREE), () => editor.deleteImage(TREE)])
+    refused(ask, 'LastImage', /add another image first/);
 });

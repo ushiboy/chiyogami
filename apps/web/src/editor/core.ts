@@ -21,10 +21,24 @@ export function readToolDefinitions() {
   return parseList<ToolDefinition>('tool', readTools(), { name: 'string', description: 'string' });
 }
 
+export type ImageSummary = ReturnType<typeof listImages>[number];
+export function listImages(editor: WasmEditor) {
+  return editor.images().map((id) => ({
+    id,
+    name: editor.imageName(id),
+    width: editor.width(id),
+    height: editor.height(id),
+    frameCount: editor.durations(id).length,
+  }));
+}
+
+export function hexColors(editor: WasmEditor, image: string): string[] {
+  return editor.colors(image).toHex().match(/.{8}/g) ?? [];
+}
+
 export function snapshot(editor: WasmEditor, image: string) {
-  const colors = editor.colors(image).toHex().match(/.{8}/g) ?? [];
   return {
-    colors,
+    colors: hexColors(editor, image),
     frames: editor.frames(image),
     durationsMs: editor.durations(image),
     revision: editor.revision(),
