@@ -27,7 +27,7 @@ h1 {
 .workspace {
   display: grid;
   grid-template-columns: var(--tools-width) minmax(0, 1fr) var(--layers-width);
-  grid-template-rows: minmax(0, 1fr) auto;
+  grid-template-rows: minmax(0, 1fr) auto auto;
   gap: var(--workspace-gap);
   padding: var(--workspace-gap);
 }
@@ -51,7 +51,8 @@ button {
 button:disabled {
   cursor: default;
 }
-button[aria-pressed='true'] {
+button[aria-pressed='true'],
+.playing .play {
   background: #1d3557;
   color: white;
 }
@@ -97,6 +98,9 @@ fieldset {
 legend {
   padding: 6px 0;
   font-weight: 600;
+}
+legend small {
+  font-weight: normal;
 }
 aside label {
   display: flex;
@@ -172,6 +176,161 @@ canvas {
   background-image:
     linear-gradient(to right, #26324730 1px, transparent 1px),
     linear-gradient(to bottom, #26324730 1px, transparent 1px);
+}
+.workspace > aside {
+  grid-row: 1 / -1;
+}
+.workspace > aside:last-of-type {
+  grid-column: 3;
+}
+.frames {
+  grid-column: 2;
+  flex-wrap: wrap;
+  border-top: 1px solid #babdc3;
+  padding-top: 10px;
+  font-size: 13px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.frame-list {
+  flex-basis: 100%;
+  min-width: 0;
+  max-height: 180px;
+  display: grid;
+  grid-auto-columns: max-content;
+  gap: 4px;
+  overflow: auto;
+  padding: 6px;
+}
+.frame-list > .band {
+  contain: inline-size;
+  overflow: clip;
+  padding: 3px 0;
+  border: 0;
+  background: #bfded7;
+  color: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.frame-list > .band:nth-child(4n + 2 of .band) {
+  background: #f4d3ae;
+}
+.frame-list > .band:nth-child(4n + 3 of .band) {
+  background: #cbd8f5;
+}
+.frame-list > .band:nth-child(4n of .band) {
+  background: #dfcdea;
+}
+.frame-list > .band[aria-pressed='true'] {
+  box-shadow: inset 0 0 0 2px #1d3557;
+}
+.frame-list > .band:focus-visible {
+  outline-offset: -3px;
+}
+.band span {
+  position: sticky;
+  left: 6px;
+  right: 6px;
+  padding: 0 4px;
+}
+.frames > fieldset {
+  flex-direction: row;
+  margin-left: auto;
+}
+.frame-list ~ fieldset {
+  flex: auto;
+}
+.frame-list ~ .count {
+  order: 1;
+}
+.count {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.playback {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.frames button:not(dialog button) {
+  padding: 5px 8px;
+}
+.play {
+  min-width: 62px;
+}
+.playing > aside {
+  opacity: 0.53;
+}
+.playing > .frames > :is(button, form) {
+  visibility: hidden;
+}
+.playing .playback > button:not(.play) {
+  visibility: hidden;
+  order: 1;
+}
+.playback > span {
+  width: 0;
+  margin-right: -8px;
+  color: #9b3700;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.frames > form {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+.frames .editing {
+  position: absolute;
+  right: 0;
+  visibility: visible;
+  white-space: nowrap;
+}
+.frames > form input {
+  width: 60px;
+  font: inherit;
+}
+.frames select {
+  min-width: 0;
+  max-width: 9rem;
+  font: inherit;
+  padding: 6px;
+}
+.frame-list > :not(.band) {
+  position: sticky;
+  z-index: 1;
+  bottom: 0;
+  margin-top: 2px;
+  box-shadow: 0 2px 0 4px #e8e8e4;
+  min-width: 58px;
+  padding: 4px 1px;
+  font-size: 10px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.frame-list [data-playing] {
+  box-shadow:
+    inset 0 0 0 3px #b94700,
+    0 2px 0 4px #e8e8e4;
+  -webkit-text-stroke: 0.4px;
+}
+.frame-list [data-playing]:not([aria-pressed='true']) {
+  color: #9b3700;
+}
+.frame-list canvas {
+  width: 48px;
+  height: 48px;
+  object-fit: contain;
+  cursor: inherit;
+  display: block;
+  margin: 0 auto 4px;
+  background-size: 12px 12px;
 }
 footer {
   grid-column: 2;
@@ -357,7 +516,49 @@ dialog button {
 dialog form {
   display: contents;
 }
+dialog.wide {
+  box-sizing: border-box;
+  width: 440px;
+  font-size: 14px;
+}
+.range-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 90px 90px;
+  gap: 8px;
+}
+.range-fields input {
+  box-sizing: border-box;
+  width: 100%;
+}
+.dialog-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+}
+.dialog-actions > button {
+  flex: none;
+}
+.dialog-actions > :first-child:not(:nth-last-child(2)) {
+  margin-right: auto;
+}
+.dialog-actions > :last-child {
+  margin: 0;
+  background: #1d3557;
+  color: white;
+}
+.dialog-actions > :disabled {
+  opacity: 0.5;
+}
 dialog [role='alert'] {
   position: static;
   transform: none;
+}
+dialog.wide:has(.sheet-preview) {
+  width: 490px;
+}
+.sheet-preview {
+  display: grid;
+  grid-template-rows: 160px 1lh;
+  place-items: center start;
+  gap: 16px;
 }

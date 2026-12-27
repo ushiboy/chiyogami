@@ -1,7 +1,9 @@
 import { Fragment, useRef, useState, useLayoutEffect, type RefObject, type FormEvent } from 'react';
 
-import { paint, WasmEditor } from './editor/core';
+import { WasmEditor } from './editor/core';
 import { messageOf } from './messageOf';
+import { PictureCanvas } from './PictureCanvas';
+import type { Prepare } from './Workspace';
 
 const COLORS = [
   '00000000',
@@ -26,7 +28,7 @@ type Preview = { editor: WasmEditor; change: string; removed: string | undefined
 interface Props {
   replace: (next: WasmEditor) => void;
   editor: WasmEditor;
-  prepare: RefObject<((action: () => void) => void) | null>;
+  prepare: RefObject<Prepare | null>;
   onError: (message: string) => void;
 }
 export function Files({ editor, prepare, onError, replace }: Props) {
@@ -123,15 +125,11 @@ export function Files({ editor, prepare, onError, replace }: Props) {
     }
   }
   function download(format: 'json' | 'png') {
-    prepare.current?.(() => {
-      try {
-        const bytes = editor[format]();
-        const blob = new Blob([new Uint8Array(bytes)], { type: format === 'json' ? 'application/json' : 'image/png' });
-        downloadBlob(blob, fileStem(name) + (format === 'json' ? '.chiyogami.json' : '.png'));
-        onError('');
-      } catch (error) {
-        onError(messageOf(error));
-      }
+    prepare.current?.((frame) => {
+      const bytes = format === 'json' ? editor.json() : editor.png(frame);
+      const blob = new Blob([new Uint8Array(bytes)], { type: format === 'json' ? 'application/json' : 'image/png' });
+      downloadBlob(blob, fileStem(name) + (format === 'json' ? '.chiyogami.json' : '.png'));
+      onError('');
     });
   }
   function start(button: HTMLButtonElement, action: () => void) {
@@ -212,7 +210,7 @@ export function Files({ editor, prepare, onError, replace }: Props) {
               <dt>New project</dt>
               <dd dir="auto">{mode.name || '(unnamed)'}</dd>
             </dl>
-            {mode.png && <PngPreview {...mode.png} />}
+            {mode.png && <PngPreview {...mode.png} onError={setIssue} />}
             <p>
               Replacing the current project can’t be undone. Download JSON saves the current project without replacing
               it.
@@ -233,26 +231,18 @@ export function Files({ editor, prepare, onError, replace }: Props) {
   );
 }
 
-function PngPreview({ editor, change, removed }: Preview) {
+function PngPreview({ editor, change, removed, onError }: Preview & Pick<Props, 'onError'>) {
   const width = editor.width(),
     height = editor.height(),
     colors = editor.colors().length / 4;
-  const scale = Math.min(320 / width, 160 / height);
-  const canvas = useRef<HTMLCanvasElement>(null);
-  useLayoutEffect(() => {
-    paint(canvas.current, editor, 0, 0, width, height);
-  }, [editor, width, height]);
   return (
     <>
-      <canvas
-        ref={canvas}
-        aria-label="PNG preview"
-        style={{
-          width: Math.max(1, width * scale),
-          height: Math.max(1, height * scale),
-        }}
+      <PictureCanvas
+        label="PNG preview"
         width={width}
         height={height}
+        pixels={() => editor.frameRgba(0)}
+        onError={onError}
       />
       <p>
         {width} × {height} · {colors} {colors === 1 ? 'color' : 'colors'}
@@ -268,7 +258,7 @@ function PngPreview({ editor, change, removed }: Preview) {
     </>
   );
 }
-function fileStem(name: string) {
+export function fileStem(name: string) {
   const stem =
     Array.from(name.slice(0, 122))
       .slice(0, 60)

@@ -15,13 +15,18 @@ P3で、CLI、MCPの独立編集、ページの読み取り、接続中の拒否
 | ツール | 引数（`?` は省略可） | readOnly | destructive |
 |---|---|---|---|
 | `get_project` | なし | true | – |
-| `get_pixels` | layer, x, y, width, height | true | – |
-| `preview_image` | x?, y?, width?, height?, scale? | true | – |
-| `set_pixels` | layer, x, y, rows | false | false |
-| `draw_line` | layer, from, to, color | false | false |
-| `draw_rectangle` | layer, from, to, color, filled? | false | false |
-| `flood_fill` | layer, at, color | false | false |
-| `copy_region` | layer, x, y, width, height, to, transform?, erase_source? | false | false |
+| `get_pixels` | frame?, layer, x, y, width, height | true | – |
+| `preview_image` | frame?, x?, y?, width?, height?, scale? | true | – |
+| `set_pixels` | frame?, layer, x, y, rows | false | false |
+| `draw_line` | frame?, layer, from, to, color | false | false |
+| `draw_rectangle` | frame?, layer, from, to, color, filled? | false | false |
+| `flood_fill` | frame?, layer, at, color | false | false |
+| `copy_region` | frame?, layer, x, y, width, height, to, transform?, erase_source? | false | false |
+| `add_frame` | after, duplicate?, id? | false | false |
+| `delete_frame` | frame | false | false |
+| `update_frame` | frame, change | false | false |
+| `set_range` | name, from, to, previous_name? | false | false |
+| `delete_range` | name | false | false |
 | `add_layer` | above, id? | false | false |
 | `delete_layer` | layer | false | false |
 | `update_layer` | layer, change | false | false |
@@ -31,27 +36,32 @@ P3で、CLI、MCPの独立編集、ページの読み取り、接続中の拒否
 | `create_project` | name, width, height, palette, discard_changes? | false | true |
 | `open_project` | path, discard_changes? | false | true |
 | `save_project` | path?, overwrite? | false | true |
+| `export_sheet` | path, columns?, overwrite? | false | true |
 | `connect_browser` | なし | false | false |
 
-- `set_pixels` から `redo` までと `save_project` は、ほかに `expected_revision` を必須とする。
+- `set_pixels` から `redo` までと、`save_project`、`export_sheet` は、ほかに `expected_revision` を必須とする。
 - openWorldHintはすべてfalse。編集のdestructiveがfalseなのは、[履歴の上限](requirements.md#非機能要件)まではUndoで戻せるため。
 - 知らない引数は無視せず拒否する。引数の誤りは、作品を開いていなくても先に `InvalidInput` を返す。ただし、ページの接続中の拒否（`PageConnected`）は引数より先に決める。ページは、作品を開いていない切替中だけ、引数の誤りより先に `NoProject` を返す。
-- マップやフレームのツールはP4で決める。
+- マップのツールは未決。
 
 ### 引数の形
 
+- `frame` は `get_project` の `frames` にあるコマのUUID。1コマなら省略できる。複数あるときの省略は `InvalidInput`、存在しないIDは `InvalidReference` とし、正しいIDの調べ方を返す。画面の選択には依存しない。層と色の編集は全コマに効く。`preview_image` だけは、`"all"`（小文字だけ）で[全コマ](#全コマの一覧)を指定できる。
 - 層はID（`7c9e6679-7425-40de-944b-e07fc1f90ae7` のようなUUID）で指定する。順序が変わっても対象がずれない。
 - 点は `[x, y]` で、左上の画素を `[0, 0]` とし、xは右、yは下へ増える。色は[ファイル](file-format.md)と同じ `#RRGGBBAA`、描画色はパレット番号とする。
 - `rows` は1行を1つの文字列とし、1画素を16進2桁の番号で表す。`00` は消去、`..` はその画素を変えない。行の長さはすべて同じにする。`get_pixels` も同じ形で返す（`..` は使わない）。
 - `rows` の誤りは、行と画素を0から数えた位置（`rows[2]` など）と、行の長さの違いなら実際の長さと `rows[0]` の長さを `message` に書く。
 - `draw_rectangle` は外周だけを描き、`filled: true` で中も塗る。0番なら消去になる。
-- `copy_region` は同じ層の中で複製し、0番だけが配置先を残す（0番以外は完全透明の色でも複製する）。`transform` は `flip_x`、`flip_y`、`rotate_right` のどれか。`erase_source: true` で移動になり、`to` を元の左上にするとその場で反転・回転する。
+- `copy_region` は同じコマの同じ層の中で複製し、0番だけが配置先を残す（0番以外は完全透明の色でも複製する）。`transform` は `flip_x`、`flip_y`、`rotate_right` のどれか。`erase_source: true` で移動になり、`to` を元の左上にするとその場で反転・回転する。
 - `change` は `{"name":…}`、`{"visible":…}`、`{"locked":…}`、`{"position":…}` のどれか1つ。`position` は最下層を0とする移動後の位置。
 - `add_layer` は、指定した層のすぐ上に空の層を足す。
+- `add_frame` は、`after` のコマの直後に空のコマを足し、`duplicate: true` ならそのコマを複製する。`id` を省くと自動で付く。`delete_frame` は `frame` を必ず指定する。拒否する場合は[コマの追加と削除](editor-core.md#コマの追加と削除req-017)にある。
+- `update_frame` は `frame` を必ず指定し、`change` に `position`（先頭を0とする移動後の位置）か `duration_ms` のちょうど一方を渡す。名前付き範囲の扱いと拒否する場合は[コマの並べ替えと表示時間](editor-core.md#コマの並べ替えと表示時間req-017)にある。
+- `set_range` は、両端のコマのID `from`、`to` を含む範囲に `name` を付ける。既存の範囲を直すときは `previous_name` に変更前の名前を渡し、名前と両端を一度に変える。`previous_name` を省くと追加になり、同じ名前があれば拒否する。拒否する場合は[名前付き範囲の編集](editor-core.md#名前付き範囲の編集req-017)にある。
 
 ### 操作の定義は1つ
 
-`set_pixels` から `add_color` までの10種類は、coreの1つの型 [`Operation`](editor-core.md#jsonの操作req-012015)（実装済み）で定義する。MCPのツールの名前・説明・引数の定義は、この型と型に付けた英語の説明から起動時に生成し、共通の `expected_revision` と、1回の呼び出しが最大で1回のUndoになることの説明だけを足す。最も大きい定義は `copy_region` の2,031バイトで、Codex CLIが削る5,000バイトに届かない（2026-12-26）。CLIのパッチも同じ型を読む。
+`set_pixels` から `add_color` までの15種類は、coreの1つの型 [`Operation`](editor-core.md#jsonの操作req-012015)（実装済み）で定義する。MCPのツールの名前・説明・引数の定義は、この型と型に付けた英語の説明から起動時に生成し、共通の `expected_revision` と、1回の呼び出しが最大で1回のUndoになることの説明だけを足す。`tools/list` のツール配列は空白なしのJSONで26,905バイト。最も大きい定義は `copy_region` の2,173バイトで（`preview_image` は1,630、`export_sheet` は1,471）、Codex CLIが削る5,000バイトに届かない（2026-12-26）。CLIのパッチも同じ型を読む。
 
 読み取り3つの名前・説明・引数の定義は、coreの1つのJSON（`crates/editor-core/src/read_tools.json`、実装済み）とする。MCPはそのまま使い、ページはWasmの `readTools()` から受け取るため、TypeScriptに同じ定義を書かない。引数を解釈する型 [`Read`](editor-core.md#作品の読み取りreq-016) とJSONが一致することはcoreのテストで確かめる。
 
@@ -69,11 +79,12 @@ revisionは `7f3a91c2-12` のような1つの文字列とし、作品を作成�
 
 | ツール | 成功の結果 |
 |---|---|
-| `get_project`、`create_project`、`open_project` | revision、保存先 `path`（`--dir` からの相対パス。まだなければnull）、未保存の有無 `unsaved_changes`、名前、寸法、パレット、下から順の層、Undo・Redoの可否 |
+| `get_project`、`create_project`、`open_project` | revision、保存先 `path`（`--dir` からの相対パス。まだなければnull）、未保存の有無 `unsaved_changes`、名前、寸法、パレット、下から順の層、コマ順の `frames`（各コマの `id` と `duration_ms`）、[名前付き範囲](data-model.md#コマと範囲req-017)の `ranges`（`name` と両端のコマのID `from`・`to`）、Undo・Redoの可否 |
 | `get_pixels` | revisionと `rows` |
-| `preview_image` | PNG画像と、revision・範囲・倍率 |
-| 編集、`undo`、`redo` | revisionとUndo・Redoの可否。`add_layer` は新しい層のID `layer_id`、`add_color` は新しい番号 `color_index` も返す |
+| `preview_image` | PNG画像と、revision・範囲・倍率。`"all"` なら[全コマの位置](#全コマの一覧)の `frames` も返す |
+| 編集、`undo`、`redo` | revisionとUndo・Redoの可否。[coreの適用結果](editor-core.md#p1の編集単位req-001003005027)に追加があれば、`add_layer` は新しい層のID `layer_id`、`add_frame` は新しいコマのID `frame_id`、`add_color` は新しい番号 `color_index` も返す |
 | `save_project` | revision（保存では変わらない）と保存先 `path` |
+| `export_sheet` | revision（変わらない）、PNGとJSONのパス `path`・`json_path`、寸法 `width`・`height`、`columns`、`rows`、コマ数 `frame_count` |
 
 保存先と未保存の有無は、ファイルを扱うMCPが足す。ページにはファイルがないため足さない。残りはcoreが返す。
 
@@ -92,7 +103,7 @@ revisionは `7f3a91c2-12` のような1つの文字列とし、作品を作成�
 | `NoProject` | 作品を開いていない |
 | `UnsavedChanges` | 未保存の作品があるのに作成・開くを求めた |
 | `PageConnected` | ページの接続中に、読み取りと `connect_browser` 以外を求めた |
-| `FileAccess` | 許可されていない場所・名前、ディレクトリなど通常のファイルでない保存先、または読み書きの失敗 |
+| `FileAccess` | 許可されていない場所・名前、ディレクトリなど通常のファイルでない保存先、シートで置き換えられない作品やリンク、または読み書きの失敗 |
 | `FileExists`、`FileChanged` | 指定なしの上書き、開いた後に外で変わったファイルへの保存 |
 
 ブリッジそのものの失敗（待ち受けられない、ページが[待ち時間](requirements.md#p3の受入条件と上限)の内に答えない、途中で切れた、答えの形が違う）は、合う種別がないため、文だけのエラーで返す。種別は、P5で接続の扱いを決めるときに見直す。
@@ -107,6 +118,15 @@ MCPは `isError: true` で返し、知らないツール名だけをJSON-RPCの�
 
 開く・保存する場所は、`chiyogami-mcp --dir <ディレクトリ>` で1つだけ許可する。起動時に、ないディレクトリ、ディレクトリでないもの、2回以上の指定は、理由を標準エラーに出して起動しない。指定がなければ開く・保存を拒否し、作成・編集・プレビューだけを使える。保存の規則は[ファイル形式](file-format.md#mcpとcliの保存)に置く。
 
+### シートの書き出し（REQ-018・028）
+
+独立MCPの `export_sheet` は、全コマを1枚のPNGに並べ、座標のJSONを隣に書く。確定済みの作品を読むだけなので、成否によらず作品、履歴、revision、保存先、未保存の状態は変わらない。同じ列数なら、2つのファイルはCLIの `export-sheet` と1バイトも違わない。
+
+- 検査は、revision、`--dir` の指定、書き出し先の場所、列数、名前と既存のファイルの順に行う。
+- 書き出し先は `--dir` の中だけ。[場所の検査](file-format.md#mcpの保存)は作品の保存と共用する。ただし、ファイル自体がリンクならたどらず、行き先によらず拒否する。[名前の検査と保存](file-format.md#cliとmcpのシート保存)はCLIと共通。
+- どちらか片方でも既にあれば、その呼び出しの `overwrite: true` がない限り両方とも書かない。`save_project` に渡した許可は引き継がない。
+- 書き出しはパッチに含めない。ページにも渡さない。
+
 ### プレビュー
 
 `preview_image` は確定済みの可視層を合成し、範囲を整数倍に拡大する。ドラッグ中の線や浮いた内容は含めない。範囲を省くと画像全体、倍率を省くと[上限](requirements.md#p3の受入条件と上限)に収まる最大の整数倍とする。一部だけ省いたときは、`x`・`y` は0、`width`・`height` は画像の端までとする。上限を超える倍率の指定は `ResourceLimit` で拒否する。
@@ -120,6 +140,14 @@ MCPは `isError: true` で返し、知らないツール名だけをJSON-RPCの�
 | 1倍 | 半分にできないため、画素ごとに2色を交互に置く |
 
 左上のマスは濃い方の灰色とし、画像の座標を基準にするため、範囲を変えても模様はずれない。2倍以上では、絵に市松と同じ灰色を使っていても、1画素の中が1色かどうかで透明と区別できる。1倍では区別できず、低い倍率では見誤りうる。ツールの説明に、範囲を絞って拡大するか、`get_pixels` で番号（透明は `00`）を確かめるよう書く。
+
+#### 全コマの一覧
+
+`"frame":"all"` は、全コマの同じ範囲を[シートと同じ計算](file-format.md#シートの配置と座標json)で行優先にすき間なく並べ、1枚の画像で返す。1コマの作品でも使える。倍率を省くと、全コマが[上限](requirements.md#p3の受入条件と上限)に収まる最大の整数倍をcoreが選び、列数はその倍率で横に入る最大とする。市松模様はどのコマでも単独のプレビューと同じ位置になる。最後の行の余りは、透明な絵と見分けられるよう、市松模様を敷かず完全な透明にする。
+
+結果の `frames` に、コマ順で `{"id":…,"position":6,"at":[0,160],"duration_ms":100}` を並べる。`position` は `update_frame` と同じ0からの位置、`at` は返した画像の中での左上の画素。1つのコマを指定した結果に `frames` は付かない。
+
+1倍でも入らなければ `ResourceLimit` で拒否し、範囲を狭めるか1つのコマを選ぶよう促す。大き過ぎる倍率を指定したときは、使える最大の倍率も示す。256コマでは文が約24 KBになる（[計測](testing.md#aiからの書き出しと一覧)）。
 
 ## ページとの接続
 
@@ -161,18 +189,21 @@ WebMCPが使えなくても、画面の編集と独立編集は動く。
 ```text
 chiyogami validate <PROJECT>
 chiyogami apply    <PROJECT> --patch <FILE|-> --output <FILE> [--force]
-chiyogami export   <PROJECT> --output <FILE.png> [--force]
+chiyogami export   <PROJECT> [--frame UUID] --output <FILE.png> [--force]
+chiyogami export-sheet <PROJECT> [--columns N] --output <FILE.png> [--force]
 ```
 
 - `--version`（`-V`）は `chiyogami 0.0.1` の形で版を、`--help` は使い方を標準出力に出す。この2つだけはJSONにしない。
 - 終了コードは0が成功、1が処理の失敗、2が使い方の誤り。
-- 標準出力は成功でも失敗でも1行のJSON 1件。`apply` と `export` の成功は、書いたファイルを `{"output":"hero.png"}` で返す。失敗は[共通のエラー](#結果とエラー)で、`revision` は付かない。
+- 標準出力は成功でも失敗でも1行のJSON 1件。`apply` と `export` の成功は、書いたファイルを `{"output":"hero.png"}` で、`export-sheet` の成功は `{"output":"walk.png","json":"walk.json"}` で返す。失敗は[共通のエラー](#結果とエラー)で、`revision` は付かない。
 - 人向けの文は標準エラーに出し、成功なら何も出さない。使い方の誤りはclapの表示に従い、標準出力は空になる。
-- 標準出力に書けなければ（パイプの相手が先に閉じた場合など）、理由を標準エラーに出して1で終わる。呼び出し側に結果が届いていないため。`apply` と `export` の出力ファイルは、このとき既に書かれている。
+- 標準出力に書けなければ（パイプの相手が先に閉じた場合など）、理由を標準エラーに出して1で終わる。呼び出し側に結果が届いていないため。出力ファイルは、このとき既に書かれている。
 - 作品名やパスに含まれる制御文字（C0、DEL、C1）は、標準出力でも標準エラーでも `\u001b` の形で書く。端末でそのまま表示しても、文字の消去やタイトルの変更などの命令として働かないようにするため。JSONとしての値は変わらない。
 - 既存の出力先は `--force` がなければ拒否する。入力と同じファイルでも同じ。書き方は[保存の規則](file-format.md#mcpとcliの保存)に従う。
-- `validate` は作品の名前、寸法、パレット、下から順の層を返す。`get_project` と同じcoreの型 [`ProjectSummary`](editor-core.md#作品の要約req-015) を使う。
-- 触れる場所は呼び出した人の権限に従い、`--dir` は設けない。PNGの書き出しはCLIだけに設ける。
+- `validate` は作品の名前、寸法、パレット、下から順の層、コマ順の `frames`、`ranges` を返す。`get_project` と同じcoreの型 [`ProjectSummary`](editor-core.md#作品の要約req-015) を使う。
+- `export` の `--frame` には `validate` が返したコマのIDを指定する。省略の規則は[ツール](#引数の形)と同じ。
+- `export-sheet` は全コマを1枚のPNGに並べ、座標のJSONを隣に書く。1コマの作品でも使える。`--columns` を省くと[自動で配置](file-format.md#シートの配置と座標json)する。[出力先の検査と保存](file-format.md#cliとmcpのシート保存)では、どちらか片方でも既にあれば `--force` がない限り両方とも書かない。
+- 触れる場所は呼び出した人の権限に従い、`--dir` は設けない。1コマのPNGを書き出せるのは画面とCLIだけで、独立MCPはシートだけを書き出す。
 
 `--patch -` は標準入力から読む。上限を超えても、入力が閉じるか次の塊が届くまでは拒否を返さずに待つ（既知の制限）。パッチは[1つの定義](#操作の定義は1つ)の操作を並べ、`op` にツールと同じ名前を書く。
 
@@ -180,9 +211,15 @@ chiyogami export   <PROJECT> --output <FILE.png> [--force]
 {"operations":[{"op":"add_layer","above":"e3a8447a-d4c1-4dbb-bd57-2d0acce10ac4","id":"84a3ed87-a6c9-4b91-991f-aa967e1946c8"},{"op":"flood_fill","layer":"84a3ed87-a6c9-4b91-991f-aa967e1946c8","at":[0,0],"color":1}]}
 ```
 
-操作は順に適用し、後の操作は前の結果を使える。足した層に続けて描くときは、パッチを書く側がUUIDを決めて `id` に渡し、後の操作で使う。`id` を省くと自動で付く。1つでも失敗したら出力ファイルを書かず、エラーに0から数えた番号 `operation` を加える。途中までの変更は、履歴で戻すのではなく、使い捨ての `Editor` ごと捨てる。
+操作は順に適用し、後の操作は前の結果を使える。足した層やコマに続けて描くときは、パッチを書く側がUUIDを決めて `id` に渡し、後の操作で使う。`id` を省くと自動で付く。1つでも失敗したら出力ファイルを書かず、エラーに0から数えた番号 `operation` を加える。途中までの変更は、履歴で戻すのではなく、使い捨ての `Editor` ごと捨てる。
 
-読み取りと適用は[core](editor-core.md#パッチreq-015)が行う。[パッチ全体の上限](requirements.md#p3の受入条件と上限)は、適用しながら訪問数を足して検査する。線・矩形・塗りつぶしは[描画の推定訪問数](editor-core.md#描画)、`set_pixels` は画素数、塗った矩形は面積、`copy_region` は元と先の面積の和とする。層とパレットの操作は件数だけを数える。
+読み取りと適用は[core](editor-core.md#パッチreq-015)が行う。[パッチ全体の上限](requirements.md#p3の受入条件と上限)は、適用しながら訪問数を足して検査する。線・矩形・塗りつぶしは[描画の推定訪問数](editor-core.md#描画)、`set_pixels` は画素数、塗った矩形は面積、`copy_region` は元と先の面積の和、`add_frame` は作った全層の画素数とする。コマの削除・移動・表示時間、層とパレットの操作は件数だけを数える。
+
+## 複数画像（未実装）
+
+作品の要約では、画像が複数になったときに初めて画像ごとの情報を `images` にまとめる。
+
+`delete_range`、`set_color`、`add_color`、`export_sheet` と、`preview_image` の `"all"` は、層やコマのIDを受け取らず、対象の画像を引数から決められない。画像が複数のときの指定方法は未決。
 
 ## 共同編集（P5）
 

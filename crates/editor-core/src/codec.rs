@@ -1,5 +1,5 @@
 use crate::model::{LIMITS, pixel_count, validate_pixels};
-use crate::{EditorError, Project, Rect};
+use crate::{EditorError, Project};
 use png::Transformations;
 use std::{collections::HashMap, io::Cursor};
 
@@ -60,7 +60,7 @@ impl Project {
         };
         validate_pixels(width, height, &pixels)?;
         let mut project = Self::new(name, width, height, &colors)?;
-        project.pixels_mut(0).copy_from_slice(&pixels);
+        project.image.pixels_mut(crate::CelPosition::FIRST).copy_from_slice(&pixels);
         Ok((project, change))
     }
 }
@@ -123,12 +123,8 @@ fn indexed_palette(info: &png::Info<'_>, pixels: &mut [u8]) -> Result<(Vec<[u8; 
 }
 
 impl Project {
-    pub fn to_png(&self) -> Result<Vec<u8>, EditorError> {
-        encode_png(self.width(), self.height(), &self.composite_rgba()?)
-    }
-
-    pub(crate) fn preview_png(&self, rect: Rect, scale: u32) -> Result<Vec<u8>, EditorError> {
-        encode_png(rect.width * scale, rect.height * scale, &self.enlarge_over_checkerboard(rect, scale)?)
+    pub fn to_png(&self, frame: usize) -> Result<Vec<u8>, EditorError> {
+        encode_png(self.width(), self.height(), &self.rgba(frame)?)
     }
 }
 
@@ -138,7 +134,7 @@ impl From<png::EncodingError> for EditorError {
     }
 }
 
-fn encode_png(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>, EditorError> {
+pub(crate) fn encode_png(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>, EditorError> {
     let mut png = Vec::new();
     let mut encoder = png::Encoder::new(&mut png, width, height);
     encoder.set_color(png::ColorType::Rgba);

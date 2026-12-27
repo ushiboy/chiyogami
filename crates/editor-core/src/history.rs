@@ -1,7 +1,7 @@
 use std::collections::VecDeque;
 
 use crate::{
-    EditorError,
+    CelPosition, EditorError,
     model::{LIMITS, LayerChange, StructureChange},
 };
 
@@ -28,7 +28,7 @@ impl History {
 
     pub(crate) fn record(&mut self, changes: Record) {
         if self.cursor == self.entries.len()
-            && let Record::Structure(StructureChange::Layer { change, .. }) = &changes
+            && let Record::Structure { change: StructureChange::Layer { change, .. }, .. } = &changes
             && matches!(change.as_ref(), LayerChange::Visibility | LayerChange::Lock)
             && self.entries.back() == Some(&changes)
         {
@@ -62,7 +62,7 @@ impl History {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Direction {
+pub enum Direction {
     Undo,
     Redo,
 }
@@ -76,16 +76,15 @@ pub(crate) struct PixelChange {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Record {
-    Pixels(usize, Box<[PixelChange]>),
-    Structure(StructureChange),
+    Pixels(CelPosition, Box<[PixelChange]>),
+    Structure { change: StructureChange, bytes: usize },
 }
 impl Record {
     fn bytes(&self) -> usize {
         LIMITS.history_batch_overhead_bytes
             + match self {
                 Self::Pixels(_, changes) => size_of_val(changes.as_ref()),
-                Self::Structure(StructureChange::Layer { payload, .. }) => size_of::<LayerChange>() + payload,
-                Self::Structure(StructureChange::Color(..) | StructureChange::Append(_)) => size_of::<[u8; 4]>(),
+                Self::Structure { bytes, .. } => *bytes,
             }
     }
 }

@@ -9,6 +9,8 @@ import { editorTools, registerEditorTools } from './tools';
 const NAMES = ['get_project', 'get_pixels', 'preview_image'];
 const PNG_FROM_THE_SERVER =
   'iVBORw0KGgoAAAANSUhEUgAAAAgAAAAECAYAAACzzX7wAAAANklEQVR4nIXMOw0AMBACUNKcI0TVQi1UAqLQ1M/QpMMl9xYWICQtHCRvoI+JX0Mh3tJ2WigfNgNHB9hM0gMeAAAAAElFTkSuQmCC';
+const EVERY_FRAME_FROM_THE_SERVER =
+  'iVBORw0KGgoAAAANSUhEUgAAABAAAAAECAYAAACHtL/sAAAARElEQVR4nKWOywkAIAxDg3SjruAKrqAruIIjdKjO5Ocg1IKnvksIgSQkIhMbZj6C1gcstWTYXFUfnxCEfLPnt3x9+MEC7BEScDEy6X4AAAAASUVORK5CYII=';
 const PALETTE = new Uint8Array([0, 0, 0, 0, 0x33, 0x44, 0x55, 0xff]);
 
 const ABSENT_LAYER = '45ec890c-788e-4a34-bfa7-7bd9ac8cd36b';
@@ -51,7 +53,7 @@ describe('editorTools', () => {
 
   beforeEach(() => {
     const editor = new WasmEditor('Test', 2, 1, PALETTE);
-    editor.begin(0, 'pencil', 1, 0, 1);
+    editor.begin(0, 0, 'pencil', 1, 0, 1);
     editor.commit();
     open = editor;
     return () => editor.free();
@@ -89,6 +91,29 @@ describe('editorTools', () => {
     expect(JSON.parse(pixels.content[0].text).rows).toEqual(['0001']);
   });
 
+  it('REQ-016 shows every frame in one picture as the server does and lists where each is', async () => {
+    open?.frame(open.frames()[0], 'addFrame');
+    open?.setDuration(open.frames()[1], 250);
+    const preview = await call('preview_image', { frame: 'all', scale: 4 });
+    expect(preview.content[0].data).toBe(EVERY_FRAME_FROM_THE_SERVER);
+    const [first, second] = open?.frames() ?? [];
+    expect(JSON.parse(preview.content[1].text)).toEqual({
+      revision: expect.stringMatching(/-3$/),
+      x: 0,
+      y: 0,
+      width: 2,
+      height: 1,
+      scale: 4,
+      frames: [
+        { id: first, position: 0, at: [0, 0], duration_ms: 100 },
+        { id: second, position: 1, at: [8, 0], duration_ms: 250 },
+      ],
+    });
+    expect(
+      (await call('get_pixels', { layer: bottomLayer(), x: 0, y: 0, width: 1, height: 1, frame: 'all' })).isError,
+    ).toBe(true);
+  });
+
   it('REQ-013 answers calls through WebMCP and through the bridge alike', async () => {
     const tools = editorTools(() => open);
     for (const [name, input] of [
@@ -96,6 +121,7 @@ describe('editorTools', () => {
       ['get_pixels', { layer: bottomLayer(), x: 1, y: 0, width: 1, height: 1 }],
       ['get_pixels', { layer: ABSENT_LAYER, x: 1, y: 0, width: 1, height: 1 }],
       ['preview_image', { scale: 3 }],
+      ['preview_image', { frame: 'all' }],
     ] as const) {
       const bridged = tools
         .find((tool) => tool.name === name)
@@ -108,6 +134,7 @@ describe('editorTools', () => {
   it.each([
     ['get_project', { extra: 1 }, 'InvalidInput', /extra/],
     ['get_project', { op: 'get_pixels' }, 'InvalidInput', /op/],
+    ['preview_image', { frame: 'ALL' }, 'InvalidInput', /"all".*get_project/],
     ['preview_image', { zoom: 2 }, 'InvalidInput', /zoom/],
     ['preview_image', { scale: '2' }, 'InvalidInput', /string/],
     ['preview_image', { scale: [2] }, 'InvalidInput', /sequence/],

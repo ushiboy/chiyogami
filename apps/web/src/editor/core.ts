@@ -11,49 +11,51 @@ interface Layer {
   locked: boolean;
 }
 
-export function readToolDefinitions(): ToolDefinition[] {
-  const tools: unknown = JSON.parse(readTools());
-  if (
-    !Array.isArray(tools) ||
-    !tools.every(
-      (tool): tool is ToolDefinition => typeof tool?.name === 'string' && typeof tool.description === 'string',
-    )
-  )
-    throw new Error('Invalid tool data');
-  return tools;
+export interface FrameRange {
+  name: string;
+  from: string;
+  to: string;
+}
+
+export function readToolDefinitions() {
+  return parseList<ToolDefinition>('tool', readTools(), { name: 'string', description: 'string' });
 }
 
 export function snapshot(editor: WasmEditor) {
-  const layers: unknown = JSON.parse(editor.layers());
-  if (
-    !Array.isArray(layers) ||
-    !layers.every(
-      (layer): layer is Layer =>
-        typeof layer?.id === 'string' &&
-        typeof layer.name === 'string' &&
-        typeof layer.visible === 'boolean' &&
-        typeof layer.locked === 'boolean',
-    )
-  )
-    throw new Error('Invalid layer data');
   const colors = editor.colors().toHex().match(/.{8}/g) ?? [];
-  return { colors, revision: editor.revision(), canUndo: editor.canUndo(), canRedo: editor.canRedo(), layers };
+  return {
+    colors,
+    frames: editor.frames(),
+    durationsMs: editor.durations(),
+    revision: editor.revision(),
+    canUndo: editor.canUndo(),
+    canRedo: editor.canRedo(),
+    layers: parseList<Layer>('layer', editor.layers(), {
+      id: 'string',
+      name: 'string',
+      visible: 'boolean',
+      locked: 'boolean',
+    }),
+    ranges: parseList<FrameRange>('range', editor.ranges(), { name: 'string', from: 'string', to: 'string' }),
+  };
 }
 
-export function paint(
-  canvas: HTMLCanvasElement | null,
-  editor: WasmEditor,
-  x: number,
-  y: number,
-  width: number,
-  height: number,
-) {
+export function paint(canvas: HTMLCanvasElement | null, pixels: Uint8Array, x: number, y: number, width: number) {
   const context = canvas?.getContext('2d');
   if (!context) throw new Error('Canvas rendering is unavailable');
-  const pixels = editor.rgba(x, y, width, height);
   const data =
     pixels.buffer instanceof ArrayBuffer
       ? new Uint8ClampedArray(pixels.buffer, pixels.byteOffset, pixels.length)
       : new Uint8ClampedArray(pixels);
   context.putImageData(new ImageData(data, width), x, y);
+}
+
+function parseList<T>(kind: string, json: string, types: { [Key in keyof T]?: 'string' | 'boolean' }): T[] {
+  const list: unknown = JSON.parse(json);
+  if (
+    !Array.isArray(list) ||
+    !list.every((entry): entry is T => Object.entries(types).every(([key, type]) => typeof entry?.[key] === type))
+  )
+    throw new Error(`Invalid ${kind} data`);
+  return list;
 }

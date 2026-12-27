@@ -2,9 +2,9 @@
 
 A 2D graphics editor for retro-style game assets (sprites, tilesets, animations, backgrounds and tilemaps), designed for people and external AI agents.
 
-The [Rust core (P1)](docs/roadmap.md#p1-コア基盤), the [web editor (P2)](docs/roadmap.md#p2-基本webエディタ) and the [AI integration (P3)](docs/roadmap.md#p3-ai連携) are complete. In the browser you can draw with a shared palette, edit layers and selections, undo and redo, import and export PNGs, and save projects as JSON. The latest project is autosaved in the browser. The [UI design](docs/ui-design.md) (Japanese) describes the screen, shortcuts and file actions.
+The [Rust core (P1)](docs/roadmap.md#p1-コア基盤), the [web editor (P2)](docs/roadmap.md#p2-基本webエディタ) and the [AI integration (P3)](docs/roadmap.md#p3-ai連携) are complete. In the browser you can draw with a shared palette, edit layers and selections, add and play animation frames, undo and redo, import and export PNGs, export sprite sheets as a ZIP, and save projects as JSON. The latest project is autosaved in the browser. The [UI design](docs/ui-design.md) (Japanese) describes the screen, shortcuts and file actions.
 
-The MCP server (stdio) creates, opens, edits, previews and saves projects. The page lets agents read and preview the open project through WebMCP or the server. The command-line tool checks projects, applies patches and exports PNGs.
+The MCP server (stdio) creates, opens, edits, previews and saves projects, and exports sprite sheets. The page lets agents read and preview the open project through WebMCP or the server. The command-line tool checks projects, applies patches, and exports PNGs and sprite sheets.
 
 The requirements and the design are in [docs/](docs/README.md) (Japanese). [AGENTS.md](AGENTS.md) is how to work on the code, for people and agents alike.
 
@@ -14,7 +14,7 @@ The requirements and the design are in [docs/](docs/README.md) (Japanese). [AGEN
 crates/editor-core   editing model and rules, independent of any environment
 crates/editor-wasm   WebAssembly bindings for the browser
 crates/editor-mcp    MCP server (the chiyogami-mcp command)
-crates/editor-files  reading and safe saving of project files
+crates/editor-files  reading and safe saving of project files, and saving of sprite sheets
 crates/editor-cli    command-line tool (the chiyogami command)
 apps/web             React web app
 docs/                requirements and design
@@ -43,14 +43,14 @@ pnpm install
 
 `pnpm build:wasm` builds `crates/editor-wasm` with wasm-pack into the generated directory `apps/web/src/wasm`. The `dev`, `build`, `test:web` and `lint:web` scripts run it first.
 
-`cargo run -p editor-mcp` starts the MCP server on stdio. To use it with an MCP client, run `cargo build -p editor-mcp` and configure the client to launch `target/debug/chiyogami-mcp --dir <directory>`. It opens and saves only `.chiyogami.json` files inside that directory; without `--dir`, projects stay in memory. For example, with Claude Code and Codex CLI:
+`cargo run -p editor-mcp` starts the MCP server on stdio. To use it with an MCP client, run `cargo build -p editor-mcp` and configure the client to launch `target/debug/chiyogami-mcp --dir <directory>`. It opens and saves only `.chiyogami.json` files, and exports sprite sheets (`export_sheet`), inside that directory; without `--dir`, projects stay in memory. For example, with Claude Code and Codex CLI:
 
 ```bash
 claude mcp add chiyogami -- /path/to/chiyogami-mcp --dir /path/to/projects
 codex mcp add chiyogami -- /path/to/chiyogami-mcp --dir /path/to/projects
 ```
 
-To let the agent read the project open in the page, ask it to call `connect_browser`, paste the code it returns into the page's Connection code field and press Connect. The agent can then read and preview that project but not edit it, and the server refuses every edit until you press Disconnect. A page that is not served from localhost needs `--allow-origin <origin>` in the server's command. See [AI integration](docs/ai-integration.md) for the tools and the details.
+To let the agent read the project open in the page, ask it to call `connect_browser`, paste the code it returns into the page's Connection code field and press Connect. The agent can then read and preview that project but not edit it, and the server refuses every edit and export until you press Disconnect. A page that is not served from localhost needs `--allow-origin <origin>` in the server's command. See [AI integration](docs/ai-integration.md) for the tools and the details.
 
 `cargo build -p editor-cli` builds the command-line tool as `target/debug/chiyogami`. It prints one line of JSON and refuses to replace a file without `--force`. See [the CLI contract](docs/ai-integration.md#clireq-015) for the patch format and exit codes.
 
@@ -58,7 +58,12 @@ To let the agent read the project open in the page, ask it to call `connect_brow
 chiyogami validate hero.chiyogami.json
 chiyogami apply hero.chiyogami.json --patch patch.json --output edited.chiyogami.json
 chiyogami export edited.chiyogami.json --output hero.png
+chiyogami export-sheet edited.chiyogami.json --columns 4 --output walk.png
 ```
+
+`export-sheet` puts all frames in one PNG and writes their coordinates, durations and ranges beside it (`walk.json`), in the array form of Aseprite.
+
+`validate` lists the frames and named frame ranges. Pass a frame ID to `export` with `--frame UUID` or to a pixel operation with `frame`; it is optional only while the project has one frame. `add_frame` adds an empty frame or a copy after another one, `delete_frame` deletes one, and `update_frame` moves one or changes how long it is shown. `set_range` names a run of frames or changes a named range, and `delete_range` deletes one. Project files use format version 3, and files from earlier versions cannot be opened.
 
 For end-to-end tests, install Chromium once with `pnpm --filter web exec playwright install --only-shell chromium`. Run `pnpm build` after source changes, then `pnpm test:e2e`. Playwright starts Vite preview on port 4173 and serves the existing build under `/some/path/`. The files in `apps/web/dist` can be served from a directory on a static host. No backend is required.
 

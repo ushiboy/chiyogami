@@ -15,6 +15,8 @@ fn req_015_a_summary_lists_the_project_and_its_layers() {
         serde_json::to_value(editor.summary()).expect("a summary as JSON"),
         json!({
             "name": "星", "width": 3, "height": 2, "palette": ["#00000000", "#11AB00FF"],
+            "frames": [{"id": known_ids("frame-1"), "duration_ms": 100}],
+            "ranges": [],
             "layers": [{"id": known_ids("layer-1"), "name": "Layer 1", "visible": false, "locked": false}]
         }),
         "nothing else is told"
@@ -34,4 +36,20 @@ fn req_006_every_new_project_gets_ids_of_its_own() {
     all.dedup();
     assert_eq!(all.len(), 10, "no two are equal");
     assert!(all.iter().all(|id| id.len() == 36 && id.as_bytes()[14] == b'4'), "random UUIDs: {all:?}");
+}
+
+#[test]
+fn req_017_a_summary_lists_every_frame_with_its_duration_and_the_named_ranges() {
+    let [first, second] = ["frame-1", "frame-2"].map(known_ids);
+    let project = known_project(&Project::new("Walk", 1, 1, &[[0; 4]]).expect("a project"));
+    let mut document: Value = serde_json::from_str(&project.to_json().expect("save")).expect("JSON");
+    let image = &mut document["images"][0];
+    let mut frame = image["frames"][0].clone();
+    (frame["id"], frame["duration_ms"]) = (json!(second), json!(80));
+    image["frames"].as_array_mut().expect("frames").push(frame);
+    image["ranges"] = json!([{"name": "walk", "from": first, "to": second}]);
+    let editor = Editor::new(Project::from_json(document.to_string()).expect("two frames"));
+    let summary = serde_json::to_value(editor.summary()).expect("a summary as JSON");
+    assert_eq!(summary["frames"], json!([{"id": first, "duration_ms": 100}, {"id": second, "duration_ms": 80}]), "in playing order");
+    assert_eq!(summary["ranges"], json!([{"name": "walk", "from": first, "to": second}]), "both ends by ID");
 }

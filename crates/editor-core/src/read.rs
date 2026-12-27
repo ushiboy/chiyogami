@@ -3,7 +3,8 @@ use std::num::NonZeroU32;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Editor, EditorError, EditorState, LayerId, ProjectSummary, Rect, Rejection,
+    Editor, EditorError, EditorState, FrameId, LayerId, ProjectSummary, Rect, Rejection,
+    grid::{Grid, Size},
     model::{LIMITS, json::pixels::hex},
 };
 
@@ -17,8 +18,41 @@ pub const READ_TOOLS: &str = include_str!("read_tools.json");
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Read {
     GetProject {},
-    GetPixels { layer: LayerId, x: u32, y: u32, width: NonZeroU32, height: NonZeroU32 },
-    PreviewImage { x: Option<u32>, y: Option<u32>, width: Option<NonZeroU32>, height: Option<NonZeroU32>, scale: Option<NonZeroU32> },
+    GetPixels {
+        frame: Option<FrameId>,
+        layer: LayerId,
+        x: u32,
+        y: u32,
+        width: NonZeroU32,
+        height: NonZeroU32,
+    },
+    PreviewImage {
+        #[cfg_attr(feature = "schemars", schemars(with = "Option<String>"))]
+        frame: Option<FrameChoice>,
+        x: Option<u32>,
+        y: Option<u32>,
+        width: Option<NonZeroU32>,
+        height: Option<NonZeroU32>,
+        scale: Option<NonZeroU32>,
+    },
+}
+
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(try_from = "String")]
+pub enum FrameChoice {
+    All,
+    One(FrameId),
+}
+
+impl TryFrom<String> for FrameChoice {
+    type Error = String;
+
+    fn try_from(text: String) -> Result<Self, Self::Error> {
+        if text == "all" {
+            return Ok(Self::All);
+        }
+        text.parse().map(Self::One).map_err(|error| format!("frame must be \"all\" or a frame ID from get_project, a UUID: {error}"))
+    }
 }
 
 /// Serializes to the JSON answer. The PNG travels beside it and is left out.
@@ -44,7 +78,19 @@ pub enum Reading {
         width: u32,
         height: u32,
         scale: u32,
+        /// Present when every frame was asked for.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        frames: Option<Vec<ShownFrame>>,
     },
+}
+
+/// `position` counts from 0 in playing order, and `at` is the top-left corner of the frame in the PNG.
+#[derive(Debug, Serialize)]
+pub struct ShownFrame {
+    id: FrameId,
+    position: usize,
+    at: [u32; 2],
+    duration_ms: u32,
 }
 
 impl Editor {
@@ -53,8 +99,8 @@ impl Editor {
         let revision = self.revision_token();
         match read {
             Read::GetProject {} => Ok(Reading::Project { state: self.state(), summary: self.summary() }),
-            Read::GetPixels { layer, x, y, width, height } => {
-                let layer = project.pixels(project.layer_position(layer)?).ok_or(EditorError::InvalidReference)?;
+            Read::GetPixels { frame, layer, x, y, width, height } => {
+                let layer = project.pixels(project.cel_position(frame, layer)?).ok_or(EditorError::InvalidReference)?;
                 let rect = Rect { x, y, width: width.get(), height: height.get() };
                 match rect.area(project) {
                     Ok(pixels) if pixels <= LIMITS.batch_commands => {}
@@ -71,26 +117,40 @@ impl Editor {
                 let rows = layer.chunks(project.width() as usize).skip(y as usize).take(rect.height as usize);
                 Ok(Reading::Pixels { revision, rows: rows.map(|row| hex(&row[columns.clone()])).collect() })
             }
-            Read::PreviewImage { x, y, width, height, scale } => {
+            Read::PreviewImage { frame, x, y, width, height, scale } => {
+                let one = |id| project.frame_position(id).map(|position| (position, 1, "preview a smaller area"));
+                let (first, count, ways_out) = match frame {
+                    Some(FrameChoice::All) => (0, project.frame_ids().len() as u32, "preview a smaller area, or one frame by its ID"),
+                    Some(FrameChoice::One(id)) => one(Some(id))?,
+                    None => one(None)?,
+                };
+                let side = LIMITS.preview_side_px;
                 let (x, width) = span(x, width, project.width());
                 let (y, height) = span(y, height, project.height());
                 let rect = Rect { x, y, width, height };
                 rect.area(project).map_err(|error| match error {
-                    EditorError::ResourceLimit => {
-                        Rejection::new(error, format!("a preview is at most {} pixels on each side; preview a smaller area", LIMITS.preview_side_px))
-                    }
+                    EditorError::ResourceLimit => Rejection::new(error, format!("a preview is at most {side} pixels on each side; {ways_out}")),
                     _ => error.into(),
                 })?;
-                let largest = LIMITS.preview_side_px / width.max(height);
+                let grid = |scale: u32| Grid::widest(count, Size { w: width * scale, h: height * scale }, side);
+                let largest = (1..=side / width.max(height)).rev().find(|&scale| grid(scale).fits(side)).ok_or_else(|| {
+                    let message = format!("{count} frames of this area do not fit in a preview, which is at most {side} pixels on each side; {ways_out}");
+                    Rejection::new(EditorError::ResourceLimit, message)
+                })?;
                 let scale = scale.map_or(largest, NonZeroU32::get);
                 if scale > largest {
-                    let message = format!(
-                        "a preview is at most {} pixels on each side, so this area allows a scale up to {largest}; lower the scale or preview a smaller area",
-                        LIMITS.preview_side_px
-                    );
+                    let message =
+                        format!("a preview is at most {side} pixels on each side, so this area allows a scale up to {largest}; lower the scale or {ways_out}");
                     return Err(Rejection::new(EditorError::ResourceLimit, message));
                 }
-                Ok(Reading::Image { png: project.preview_png(rect, scale)?, revision, x, y, width, height, scale })
+                let grid = grid(scale);
+                let png = grid.to_png(|index| project.enlarge_over_checkerboard(first + index, rect, scale))?;
+                let listed = || {
+                    let frames = project.frame_ids().zip(project.durations_ms()).zip(grid.corners()).enumerate();
+                    frames.map(|(position, ((id, duration_ms), corner))| ShownFrame { id, position, at: [corner.x, corner.y], duration_ms }).collect()
+                };
+                let frames = matches!(frame, Some(FrameChoice::All)).then(listed);
+                Ok(Reading::Image { png, revision, x, y, width, height, scale, frames })
             }
         }
     }

@@ -90,6 +90,8 @@ fn req_015_validate_prints_the_project_as_json() {
         success(&output),
         json!({
             "name": "Hero", "width": 2, "height": 1, "palette": ["#00000000", "#1D2B53FF"],
+            "frames": [{"id": known_ids("frame-1"), "duration_ms": 100}],
+            "ranges": [],
             "layers": [{"id": known_ids("layer-1"), "name": "Layer 1", "visible": true, "locked": false}]
         }),
         "the summary"
@@ -114,9 +116,20 @@ fn req_015_validate_refuses_missing_broken_and_oversized_projects() {
 #[test]
 fn req_015_apply_writes_the_patched_project_from_a_file_or_standard_input() {
     let directory = workspace();
-    let operations = patch(&[r#"{"op":"add_layer","above":"layer-1","id":"layer-2"}"#, r#"{"op":"flood_fill","layer":"layer-2","at":[0,0],"color":1}"#]);
+    let operations = patch(&[
+        r#"{"op":"add_layer","above":"layer-1","id":"layer-2"}"#,
+        r#"{"op":"add_frame","after":"frame-1","id":"frame-2"}"#,
+        r#"{"op":"flood_fill","frame":"frame-2","layer":"layer-2","at":[0,0],"color":1}"#,
+        r#"{"op":"update_frame","frame":"frame-2","change":{"duration_ms":80}}"#,
+        r#"{"op":"update_frame","frame":"frame-2","change":{"position":0}}"#,
+        r#"{"op":"set_range","name":"walk","from":"frame-2","to":"frame-1"}"#,
+        r#"{"op":"set_range","name":"stand","from":"frame-1","to":"frame-1"}"#,
+        r#"{"op":"set_range","previous_name":"walk","name":"run","from":"frame-2","to":"frame-2"}"#,
+        r#"{"op":"delete_range","name":"stand"}"#,
+    ]);
     fs::write(directory.path().join("patch.json"), &operations).expect("write");
     let expected = project(2, 1).apply_patch(&operations).expect("a valid patch").to_json().expect("save");
+    assert!(expected.contains(r#""ranges":[{"name":"run","#), "the ranges of the last operations: {expected}");
     let from_file = run(directory.path(), &["apply", PROJECT, "--patch", "patch.json", "--output", "file"]);
     let from_input = run_with_input(directory.path(), &["apply", PROJECT, "--patch", "-", "--output", "input"], &operations);
     for (output, name) in [(from_file, "file"), (from_input, "input")] {
@@ -152,11 +165,11 @@ fn req_015_an_existing_output_needs_force_even_when_it_is_the_input() {
     let before = fs::read(&path).expect("read");
     let arguments = ["apply", PROJECT, "--patch", "-", "--output", PROJECT];
     let refused = failure(&run_with_input(directory.path(), &arguments, &patch(&[FILL])));
-    assert_eq!(refused, json!({"error": "FileExists", "message": format!("{PROJECT} already exists; pass --force to replace it")}), "the way out");
+    assert_eq!(refused, json!({"error": "FileExists", "message": format!("{PROJECT} already exists; pass --force to overwrite")}), "the way out");
     assert_eq!(fs::read(&path).expect("read"), before, "the input is kept");
     success(&run_with_input(directory.path(), &[&arguments[..], &["--force"]].concat(), &patch(&[FILL])));
     let written = Project::from_json(fs::read(&path).expect("read")).expect("a project");
-    assert_eq!(written.pixels(0), Some(&[1, 1][..]), "the input is replaced in place");
+    assert_eq!(written.pixels(editor_core::CelPosition::FIRST), Some(&[1, 1][..]), "the input is replaced in place");
 }
 
 #[test]
@@ -176,14 +189,103 @@ fn req_027_a_patch_from_standard_input_stops_at_the_byte_limit() {
 fn req_007_export_writes_the_png_of_the_visible_layers() {
     let directory = workspace();
     assert_eq!(success(&run(directory.path(), &["export", PROJECT, "--output", "hero.png"])), json!({"output": "hero.png"}), "the written file");
-    assert_eq!(fs::read(directory.path().join("hero.png")).expect("read"), project(2, 1).to_png().expect("encode"), "the core's PNG");
+    assert_eq!(fs::read(directory.path().join("hero.png")).expect("read"), project(2, 1).to_png(0).expect("encode"), "the core's PNG");
     assert_eq!(failure(&run(directory.path(), &["export", PROJECT, "--output", "hero.png"]))["error"], "FileExists", "the same rule as for projects");
+}
+
+#[test]
+fn req_017_export_writes_the_listed_frame_and_refuses_an_unknown_or_missing_id_before_writing() {
+    let (directory, project) = sheet_workspace();
+    let export = |frame: &[&str]| run(directory.path(), &[&["export", PROJECT, "--force", "--output", "hero.png"], frame].concat());
+    let unknown = known_ids("layer-1");
+    for (frame, code, reason) in [(&["--frame", &unknown][..], "InvalidReference", unknown.as_str()), (&[], "InvalidInput", "frame ID")] {
+        let error = failure(&export(frame));
+        assert_eq!(error["error"], code);
+        assert!(error["message"].as_str().expect("message").contains(reason));
+        assert_eq!(names(&directory), [PROJECT]);
+    }
+    for (index, id) in ["frame-1", "frame-2"].into_iter().enumerate() {
+        success(&export(&["--frame", &known_ids(id)]));
+        assert_eq!(fs::read(directory.path().join("hero.png")).expect("read"), project.to_png(index).expect("encode"), "{id}");
+    }
+}
+
+fn sheet_workspace() -> (TempDir, Project) {
+    let project = project(2, 1)
+        .apply_patch(patch(&[
+            FILL,
+            r#"{"op":"add_frame","after":"frame-1","id":"frame-2"}"#,
+            r#"{"op":"set_range","name":"歩く \"1\"","from":"frame-1","to":"frame-2"}"#,
+        ]))
+        .expect("a valid patch");
+    let directory = tempfile::tempdir().expect("a temporary directory");
+    fs::write(directory.path().join(PROJECT), project.to_json().expect("save")).expect("write");
+    (directory, project)
+}
+
+#[test]
+fn req_018_export_sheet_writes_the_png_and_its_coordinates_with_or_without_columns() {
+    let (directory, project) = sheet_workspace();
+    for (columns, arguments) in [(None, &[][..]), (Some(1), &["--columns", "1"]), (Some(2), &["--columns", "2"])] {
+        let output = run(directory.path(), &[&["export-sheet", PROJECT, "--output", "walk.png", "--force"], arguments].concat());
+        assert_eq!(success(&output), json!({"output": "walk.png", "json": "walk.json"}), "the written files");
+        let sheet = project.sheet(columns).expect("a sheet");
+        assert_eq!(fs::read(directory.path().join("walk.png")).expect("read"), sheet.to_png().expect("PNG"), "{columns:?}");
+        assert_eq!(fs::read_to_string(directory.path().join("walk.json")).expect("read"), sheet.to_json("walk.png").expect("JSON"), "{columns:?}");
+    }
+    assert_eq!(names(&directory), [PROJECT, "walk.json", "walk.png"]);
+}
+
+#[test]
+fn req_018_export_sheet_accepts_a_project_of_one_frame() {
+    let directory = workspace();
+    success(&run(directory.path(), &["export-sheet", PROJECT, "--output", "hero.png"]));
+    assert_eq!(names(&directory), [PROJECT, "hero.json", "hero.png"]);
+}
+
+#[test]
+fn req_018_export_sheet_refuses_columns_out_of_range_before_writing() {
+    let (directory, _) = sheet_workspace();
+    for (columns, code) in [("0", 1), ("3", 1), ("-1", 2), ("1.5", 2), ("4294967296", 2)] {
+        let output = run(directory.path(), &["export-sheet", PROJECT, &format!("--columns={columns}"), "--output", "walk.png"]);
+        assert_eq!(output.status.code(), Some(code), "{columns}");
+        if code == 1 {
+            assert_eq!(failure(&output)["error"], "InvalidInput");
+        }
+    }
+    assert_eq!(names(&directory), [PROJECT], "nothing is written");
+}
+
+#[test]
+fn req_018_export_sheet_needs_force_for_either_file_and_never_replaces_a_project() {
+    let (directory, _) = sheet_workspace();
+    for (taken, message) in [("walk.json", "walk.json already exists"), ("walk.png", "walk.png and walk.json already exist")] {
+        fs::write(directory.path().join(taken), "old").expect("write");
+        let before = names(&directory);
+        let refused = failure(&run(directory.path(), &["export-sheet", PROJECT, "--output", "walk.png"]));
+        assert_eq!(refused, json!({"error": "FileExists", "message": format!("{message}; pass --force to overwrite")}), "the way out");
+        assert_eq!(names(&directory), before, "no PNG without its coordinates");
+    }
+    success(&run(directory.path(), &["export-sheet", PROJECT, "--output", "walk.png", "--force"]));
+
+    let project = fs::read(directory.path().join(PROJECT)).expect("read");
+    fs::write(directory.path().join("run.json"), &project).expect("write");
+    for (input, output) in [(PROJECT, "hero.chiyogami.png"), ("run.json", "run.png"), (PROJECT, "run.png"), ("run.json", "run.json")] {
+        let refused = failure(&run(directory.path(), &["export-sheet", input, "--output", output, "--force"]));
+        assert_eq!(refused["error"], "FileAccess", "{input} to {output}: {refused}");
+        assert_eq!(names(&directory), [PROJECT, "run.json", "walk.json", "walk.png"], "{input} to {output}");
+        for name in [PROJECT, "run.json"] {
+            assert_eq!(fs::read(directory.path().join(name)).expect("read"), project, "{name} is kept");
+        }
+    }
 }
 
 #[test]
 fn req_015_a_usage_error_exits_with_two_and_leaves_standard_output_empty() {
     let directory = workspace();
-    for arguments in [&[][..], &["paint"], &["apply", PROJECT, "--output", "out"], &["export", PROJECT], &["validate", PROJECT, "--force"]] {
+    for arguments in
+        [&[][..], &["paint"], &["apply", PROJECT, "--output", "out"], &["export", PROJECT], &["export-sheet", PROJECT], &["validate", PROJECT, "--force"]]
+    {
         let output = run(directory.path(), arguments);
         assert_eq!((output.status.code(), output.stdout.is_empty(), output.stderr.is_empty()), (Some(2), true, false), "{arguments:?}");
     }
@@ -244,5 +346,27 @@ fn req_015_a_write_that_fails_halfway_keeps_the_old_file_and_no_temporary_file()
         assert_eq!(failure(&run)["error"], "FileAccess", "the file system refuses the rest");
         assert_eq!(names(&directory), names_after, "nothing is left behind");
         assert_eq!(fs::read_to_string(directory.path().join(PROJECT)).expect("read"), old, "the old file is complete");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn req_018_coordinates_that_cannot_be_completed_keep_the_old_sheet() {
+    let (directory, project) = sheet_workspace();
+    let frames = [3, 4, 5, 6].map(|number| format!(r#"{{"op":"add_frame","after":"frame-1","id":"00000000-0000-4000-8000-00000000000{number}"}}"#));
+    let project = project.apply_patch(patch(&frames.each_ref().map(String::as_str))).expect("a valid patch");
+    fs::write(directory.path().join(PROJECT), project.to_json().expect("save")).expect("write");
+    let old = [("walk.json", "old coordinates"), ("walk.png", "old picture")];
+    for before in [&[][..], &old] {
+        for (name, contents) in before {
+            fs::write(directory.path().join(name), contents).expect("write");
+        }
+        let limited = format!(r#"trap '' XFSZ; ulimit -f 1; exec "$0" export-sheet {PROJECT} --output walk.png --force"#);
+        let run = Command::new("sh").args(["-c", &limited, env!("CARGO_BIN_EXE_chiyogami")]).current_dir(directory.path()).output().expect("run");
+        assert!(failure(&run)["message"].as_str().expect("a message").starts_with("walk.json: "), "the PNG alone was small enough");
+        assert_eq!(names(&directory), [&[PROJECT][..], &before.iter().map(|(name, _)| *name).collect::<Vec<_>>()].concat(), "no temporary file");
+        for (name, contents) in before {
+            assert_eq!(fs::read_to_string(directory.path().join(name)).expect("read"), *contents, "{name}");
+        }
     }
 }

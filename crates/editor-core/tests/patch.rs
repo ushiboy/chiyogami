@@ -3,7 +3,7 @@
 #[path = "common/ids.rs"]
 mod ids;
 
-use editor_core::{Command, Edit, Editor, EditorError, Project, Rejection};
+use editor_core::{CelPosition, Command, Edit, Editor, EditorError, Project, Rejection};
 use ids::{known_ids, known_project};
 
 const FILL: &str = r#"{"op":"flood_fill","layer":"layer-1","at":[0,0],"color":0}"#;
@@ -33,14 +33,18 @@ fn req_015_each_operation_of_a_patch_sees_the_results_of_those_before_it() {
             r#"{"op":"update_layer","layer":"layer-1","change":{"position":1}}"#,
         ]))
         .expect("a valid patch");
-    assert_eq!([0, 1].map(|position| patched.pixels(position)), [Some(&[2, 2, 0][..]), Some(&[0, 0, 0][..])], "the new layer is painted and moved down");
+    assert_eq!(
+        [0, 1].map(|position| patched.pixels(CelPosition { frame: 0, layer: position })),
+        [Some(&[2, 2, 0][..]), Some(&[0, 0, 0][..])],
+        "the new layer is painted and moved down"
+    );
     assert_eq!(patched.colors(), [[0; 4], [255; 4], [0x11, 0x22, 0x33, 0x44]], "the new color");
 }
 
 #[test]
 fn req_015_a_patch_without_operations_keeps_the_project() {
     let mut editor = Editor::new(blank(2, 1));
-    editor.apply(Edit::Draw(0, &[Command::point((1, 0), 1)])).expect("a point");
+    editor.apply(Edit::Draw(CelPosition::FIRST, &[Command::point((1, 0), 1)])).expect("a point");
     let project = editor.project().clone();
     assert_eq!(project.clone().apply_patch(patch(&[])), Ok(project), "nothing changes");
 }
@@ -52,6 +56,10 @@ fn req_015_a_failing_third_operation_reports_its_number_and_returns_no_project()
         (r#"{"op":"delete_layer","layer":"layer-1"}"#, EditorError::LastLayer, "last layer"),
         (r#"{"op":"delete_layer","layer":"layer-9"}"#, EditorError::InvalidReference, r#"no layer has the ID "layer-9""#),
         (r#"{"op":"add_layer","above":"layer-1","id":"layer-1"}"#, EditorError::InvalidReference, r#"a layer already has the ID "layer-1""#),
+        (r#"{"op":"delete_frame","frame":"frame-1"}"#, EditorError::LastFrame, "only frame"),
+        (r#"{"op":"update_frame","frame":"frame-1","change":{"position":0,"duration_ms":80}}"#, EditorError::InvalidInput, "exactly one property"),
+        (r#"{"op":"update_frame","frame":"frame-1","change":{}}"#, EditorError::InvalidInput, "exactly one property"),
+        (r#"{"op":"update_frame","change":{"duration_ms":80}}"#, EditorError::InvalidInput, "missing field `frame`"),
         (r#"{"op":"add_layer","above":"layer-1","id":"sky"}"#, EditorError::InvalidInput, "UUID"),
         (r#"{"op":"draw_line","layer":"layer-1","colour":1}"#, EditorError::InvalidInput, "unknown field `colour`"),
         (r#"{"op":"draw_line","layer":"layer-1","from":[0,0],"to":[1,0],"color":1,"color":1}"#, EditorError::InvalidInput, "duplicate field `color`"),
@@ -89,6 +97,40 @@ fn req_028_a_patch_adds_up_the_pixel_visits_of_its_operations() {
         operations.push(POINT);
         assert_eq!(refusal(blank(1024, 1024).apply_patch(patch(&operations))), (Some(next), EditorError::ResourceLimit), "one more visit is refused");
     }
+}
+
+#[test]
+fn req_017_a_patch_draws_on_the_frame_it_added() {
+    let patched = blank(2, 1)
+        .apply_patch(patch(&[
+            r#"{"op":"draw_line","layer":"layer-1","from":[0,0],"to":[0,0],"color":1}"#,
+            r#"{"op":"add_frame","after":"frame-1","duplicate":true,"id":"frame-2"}"#,
+            r#"{"op":"draw_line","frame":"frame-2","layer":"layer-1","from":[1,0],"to":[1,0],"color":1}"#,
+        ]))
+        .expect("a valid patch");
+    assert_eq!([0, 1].map(|frame| patched.pixels(CelPosition { frame, layer: 0 })), [Some(&[1, 0][..]), Some(&[1, 1][..])]);
+}
+
+#[test]
+fn req_028_an_added_frame_counts_the_pixels_of_all_its_layers_toward_a_patch() {
+    let delete = r#"{"op":"delete_frame","frame":"frame-2"}"#;
+    for add in [r#"{"op":"add_frame","after":"frame-1","id":"frame-2"}"#, r#"{"op":"add_frame","after":"frame-1","id":"frame-2","duplicate":true}"#] {
+        let mut operations = [vec![r#"{"op":"add_layer","above":"layer-1"}"#], [add, delete].repeat(4)].concat();
+        assert!(blank(1024, 1024).apply_patch(patch(&operations)).is_ok(), "exactly 8,388,608 visits, none of them for the deletions");
+        operations.push(POINT);
+        assert_eq!(refusal(blank(1024, 1024).apply_patch(patch(&operations))), (Some(9), EditorError::ResourceLimit), "one more visit is refused");
+    }
+}
+
+#[test]
+fn req_015_a_patch_at_the_visit_limit_reports_the_next_edits_error_before_counting_it() {
+    let mut operations = vec![FILL; 8];
+    operations.push(r#"{"op":"flood_fill","layer":"layer-1","at":[0,0],"color":2}"#);
+    assert_eq!(
+        refusal(blank(1024, 1024).apply_patch(patch(&operations))),
+        (Some(8), EditorError::IndexOutsidePalette),
+        "the ninth fill has an invalid color and would also exceed the visit limit"
+    );
 }
 
 #[test]
