@@ -8,15 +8,12 @@ import { downloadBlob, Files, DEFAULTS, projectName, SaveProject } from './Files
 import { ImageDrawer } from './ImageDrawer';
 import { ImagesPage } from './ImagesPage';
 import { pathOf } from './ItemList';
+import { MapWorkspace } from './MapWorkspace';
 import { messageOf } from './messageOf';
 import { editorTools, registerEditorTools } from './webmcp/tools';
 import { Workspace } from './Workspace';
 
-const WAITING = 'This image is open in another tab. It will open here when you leave it there.';
-const NOT_OPENED = {
-  missing: 'This project has no image at that address.',
-  behind: 'The latest saved project could not be brought here. Use Retry before opening this image.',
-};
+const NOTICES = { image: noticesOf('image'), map: noticesOf('map') };
 const SAVE_PROBLEMS = {
   failed: 'Save failed',
   unavailable: 'Storage unavailable',
@@ -91,17 +88,19 @@ export function App() {
   const navigate = useNavigate();
   const location = useLocation();
   const imageId = useMatch('/images/:id')?.params.id;
-  const image = session?.items.find(({ kind, id }) => kind === 'image' && id === imageId);
-  const [page, setPage] = useState<{ image: string; kind: 'waiting' | 'open' }>();
+  const mapId = useMatch('/maps/:id')?.params.id;
+  const [kind, itemId] = mapId ? (['map', mapId] as const) : (['image', imageId] as const);
+  const item = session?.items.find(({ id }) => id === itemId);
+  const [page, setPage] = useState<{ item: string; kind: 'waiting' | 'open' }>();
   const arrivalNotice = useRef('');
   useLayoutEffect(() => {
-    if (!openSave || !imageId) return;
+    if (!openSave || !itemId) return;
     void openSave
-      .open(imageId, () => setPage({ image: imageId, kind: 'waiting' }))
+      .open(itemId, () => setPage({ item: itemId, kind: 'waiting' }))
       .then((outcome) => {
-        if (outcome === 'open') setPage({ image: imageId, kind: 'open' });
+        if (outcome === 'open') setPage({ item: itemId, kind: 'open' });
         else if (outcome) {
-          arrivalNotice.current = NOT_OPENED[outcome];
+          arrivalNotice.current = NOTICES[kind][outcome];
           void navigate('/', { replace: true });
         }
       });
@@ -109,45 +108,43 @@ export function App() {
       openSave.leave();
       setPage(undefined);
     };
-  }, [openSave, imageId, navigate]);
+  }, [openSave, kind, itemId, navigate]);
   const isReady = editor !== undefined;
   useLayoutEffect(() => {
     if (!isReady) return;
-    if (!imageId && location.pathname !== '/') void navigate('/', { replace: true });
+    if (!itemId && location.pathname !== '/') void navigate('/', { replace: true });
     return () => {
       setProblem(arrivalNotice.current);
       arrivalNotice.current = '';
     };
-  }, [isReady, imageId, location, navigate]);
-  const title = editor && [image?.name, projectName(editor), 'chiyogami'].filter(Boolean).join(' – ');
+  }, [isReady, itemId, location, navigate]);
+  const title = editor && [item?.name, projectName(editor), 'chiyogami'].filter(Boolean).join(' – ');
   useLayoutEffect(() => {
     if (title) document.title = title;
   }, [title]);
   const [isListing, setListing] = useState(false);
-  function openImage(id: string) {
-    void navigate(pathOf({ kind: 'image', id }));
+  function openItem(next: Pick<Item, 'kind' | 'id'>) {
+    void navigate(pathOf(next));
   }
   async function replace(next: WasmEditor, opensImage: boolean) {
-    const [first] = next.images();
+    const [id] = next.images();
     await openSave?.replace(next);
-    if (opensImage) openImage(first);
+    if (opensImage) openItem({ kind: 'image', id });
   }
   return (
     <>
       <header>
-        {session && image ? (
+        {session && item ? (
           <>
             <ImageDrawer isOpen={isListing} setOpen={setListing} editor={session.editor} onError={setProblem} />
             <Link className="project-name" to="/" title={projectName(session.editor)}>
               {projectName(session.editor)}
             </Link>
             <span aria-hidden="true">/</span>
-            <h1 className="image-name" title={image.name}>
-              {image.name}
+            <h1 className="image-name" title={item.name}>
+              {item.name}
             </h1>
-            <small>
-              {image.width} × {image.height} px
-            </small>
+            <small>{item.size}</small>
           </>
         ) : (
           <>
@@ -199,35 +196,55 @@ export function App() {
           </div>
         )}
         {problem && (
-          <p role="alert" className={Object.values(NOT_OPENED).includes(problem) ? 'notice' : undefined}>
+          <p role="alert" className={isNotice(problem) ? 'notice' : undefined}>
             {problem}
           </p>
         )}
         {!session && !problem && <p role="status">Loading…</p>}
         {session &&
-          (!imageId ? (
+          (!itemId ? (
             <ImagesPage
               editor={session.editor}
               save={session.save}
               items={session.items}
-              onAdd={openImage}
+              onAdd={openItem}
               replace={replace}
               onError={setProblem}
             />
-          ) : page?.image === imageId && page.kind === 'open' ? (
-            <Workspace
+          ) : page?.item !== itemId || page.kind === 'waiting' ? (
+            <p role="status">{page?.item === itemId ? NOTICES[kind].waiting : 'Loading…'}</p>
+          ) : item?.kind === 'map' ? (
+            <MapWorkspace
               onRevision={session.save.changed}
-              key={imageId}
+              key={itemId}
               editor={session.editor}
-              image={imageId}
+              map={itemId}
               onError={setProblem}
             />
           ) : (
-            <p role="status">{page?.image === imageId ? WAITING : 'Loading…'}</p>
+            <Workspace
+              onRevision={session.save.changed}
+              key={itemId}
+              editor={session.editor}
+              image={itemId}
+              onError={setProblem}
+            />
           ))}
       </main>
     </>
   );
+}
+
+function noticesOf(kind: Item['kind']) {
+  return {
+    waiting: `This ${kind} is open in another tab. It will open here when you leave it there.`,
+    missing: `This project has no ${kind} at that address.`,
+    behind: `The latest saved project could not be brought here. Use Retry before opening this ${kind}.`,
+  };
+}
+
+function isNotice(problem: string) {
+  return Object.values(NOTICES).some((notices) => Object.values(notices).includes(problem));
 }
 
 function recoveryBlob(raw: unknown) {

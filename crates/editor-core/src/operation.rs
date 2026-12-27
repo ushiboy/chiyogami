@@ -486,10 +486,7 @@ fn operations<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<&'de Raw
 
 fn edit_layer(editor: &mut Editor, layer: LayerId, edit: LayerEdit<'_>) -> Result<(ChangeSet, usize), Rejection> {
     let (target, index) = editor.project().layer_position(layer)?;
-    let change = match target {
-        Target::Image(image_index) => editor.apply(image_index, Edit::Layer(index, edit)),
-        Target::Map(map_index) => editor.apply_to_map(map_index, MapEdit::Layer(index, edit)),
-    };
+    let change = editor.edit_layer(target, index, edit);
     change.map(|change| (change, 0)).map_err(|error| Rejection::new(error, layer_reason(edit, error, target.layers(editor.project()).len())))
 }
 

@@ -19,18 +19,20 @@ export interface Props {
   save: Autosave;
   onError: (message: string) => void;
 }
-type AddProps = Omit<Props, 'item'>;
-export function AddImage({ editor, save, onError, onAdd }: AddProps & { onAdd: (id: string) => void }) {
+interface AddProps extends Omit<Props, 'item'> {
+  onAdd: (item: Pick<Item, 'kind' | 'id'>) => void;
+}
+export function AddImage({ editor, save, onError, onAdd }: AddProps) {
   const images = listImages(editor);
   const [first] = images;
   async function add(form: FormData) {
     const fields = imageFields(form);
-    let added = '';
+    let id = '';
     await save.change((project) => {
       project.addImage(...fields);
-      [added] = project.images().slice(-1);
+      [id] = project.images().slice(-1);
     });
-    onAdd(added);
+    onAdd({ kind: 'image', id });
   }
   return (
     <DialogButton title="Add image" onOpen={clearing(onError)}>
@@ -44,7 +46,7 @@ export function AddImage({ editor, save, onError, onAdd }: AddProps & { onAdd: (
   );
 }
 
-export function AddMap({ editor, save, onError }: AddProps) {
+export function AddMap({ editor, save, onError, onAdd }: AddProps) {
   const sizes = new Map(
     editor
       .images()
@@ -60,7 +62,12 @@ export function AddMap({ editor, save, onError }: AddProps) {
     const size = sizes.get(String(form.get('tile')));
     if (!size) return;
     const [columns, rows] = [Number(form.get('width')), Number(form.get('height'))];
-    await save.change((project) => project.addMap(String(form.get('name')), columns, rows, ...size));
+    let id = '';
+    await save.change((project) => {
+      project.addMap(String(form.get('name')), columns, rows, ...size);
+      [id] = project.maps().slice(-1);
+    });
+    onAdd({ kind: 'map', id });
   }
   return (
     <DialogButton title="Add map" onOpen={openWithTiles}>

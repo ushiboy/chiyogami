@@ -5,7 +5,7 @@ mod room;
 
 use editor_core::{
     CelPosition, ChangeSet, Command, Direction, Edit, Editor, EditorError, FrameEdit, Image, ImageId, LayerEdit, LayerId, NewImage, Project, RangeEdit, Rect,
-    Rejection, TargetId, Tool,
+    Rejection, Target, TargetId, Tool,
 };
 use room::{LARGEST_JSON, editor_with_json_room};
 use serde::de::DeserializeOwned;
@@ -342,7 +342,7 @@ fn req_011_an_image_edited_here_goes_into_the_saved_project_without_taking_back_
     here.apply(1, Edit::Frame(0, FrameEdit::AddAfter { id: None, duplicate: true })).expect("a frame");
     let mine = here.project().clone();
     let theirs = saved.clone();
-    saved.take_contents(&mine, 1).expect("the image is still there");
+    saved.take_contents(&mine, Target::Image(1)).expect("the image is still there");
 
     let [oak, others @ ..] = saved.images() else { panic!("three images") };
     assert_eq!((others, oak.name()), (&theirs.images()[1..], "Oak"), "what the others saved, and the name they gave");
@@ -355,7 +355,7 @@ fn req_011_an_image_does_not_go_into_another_project_a_full_one_or_one_that_lack
     let here = three_images();
     let refused = |mut saved: Project, own: &Project, error, reason| {
         let before = saved.clone();
-        let rejection = saved.take_contents(own, 1).expect_err(reason);
+        let rejection = saved.take_contents(own, Target::Image(1)).expect_err(reason);
         assert_eq!((rejection.error, rejection.message.contains(reason), &saved), (error, true, &before), "{}", rejection.message);
     };
     refused(three_images().project().clone(), here.project(), EditorError::InvalidReference, "another project");

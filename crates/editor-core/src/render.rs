@@ -54,8 +54,8 @@ impl Project {
                 let picture: &Vec<u8> = match pictures.entry(tile) {
                     Entry::Occupied(drawn) => drawn.into_mut(),
                     Entry::Vacant(undrawn) => {
-                        let (image, area) = self.tile(tile)?;
-                        undrawn.insert(image.composite_rect(0, area, None)?)
+                        let (image_index, area) = self.tile(tile)?;
+                        undrawn.insert(self.images[image_index].composite_rect(0, area, None)?)
                     }
                 };
                 let corner = (cell / rect.width * tile_height * width + cell % rect.width * tile_width) as usize;

@@ -1,6 +1,6 @@
 import { expect, it, onTestFinished } from 'vitest';
 
-import { listImages, listMaps, loadCore, snapshot, WasmEditor } from './core';
+import { itemSnapshot, listImages, listMaps, loadCore, snapshot, WasmEditor } from './core';
 import { HERO, TOWN, TOWN_PROJECT, TOWN_WITH_MAP, TREE, TREE_FRAME, TREE_LAST_FRAME } from './townForTests';
 
 const PALETTE = new Uint8Array([0, 0, 0, 0, 0x33, 0x44, 0x55, 0xff]);
@@ -701,6 +701,8 @@ it.each(['00000000-0000-4000-8000-000000000009', 'image-1', ''])(
       () => editor.appendColor(absent, 1, 2, 3, 4),
       () => editor.deleteRange(absent, 'same'),
       () => editor.takeDirty(absent),
+      () => editor.beginOnMap(absent, 0, 'pencil', [0, 0], TREE, [0, 0, 1, 1]),
+      () => editor.pickTile(absent, 0, 0),
       () => editor.itemName(absent),
       () => editor.renameItem(absent, 'Sky'),
       () => editor.checkDeletion(absent),
@@ -715,7 +717,7 @@ it('REQ-032 and REQ-033 settle a floating selection of the second image when it 
   const editor = town();
   editor.selection(TREE, 1, 0, 'float', [2, 1, 1, 1]);
   editor.moveTo(0, 0);
-  editor.leaveImage();
+  editor.leave();
   const [hero, tree] = savedImages(editor);
   expect(hero).toEqual(TOWN[0]);
   expect(tree.frames[1].cels[0].pixels).toBe('020000000000');
@@ -726,7 +728,7 @@ it('REQ-033 forgets what was copied when the image is left', () => {
   const editor = releasing(new WasmEditor('Test', 2, 1, PALETTE));
   const [image] = editor.images();
   editor.selection(image, 0, 0, 'copy', [0, 0, 1, 1]);
-  editor.leaveImage();
+  editor.leave();
   expect(() => editor.paste(image, 0, 0, 1, 0)).toThrow(expect.objectContaining({ name: 'InvalidReference' }));
 });
 
@@ -757,7 +759,7 @@ it.each([
   editor.undo();
   const drawn = editor.revision();
   start(editor, image);
-  editor.leaveImage();
+  editor.leave();
   const alphas = [...editor.frameRgba(image, 0)]
     .filter((_, index) => index % 4 === 3)
     .map((alpha) => Number(alpha > 0));
@@ -765,7 +767,7 @@ it.each([
   expect(editor.revision() - drawn).toBe(raised);
   expect([editor.canUndo(), editor.canRedo()]).toEqual([false, false]);
   editor.layer(image, 0, 'lock');
-  editor.leaveImage();
+  editor.leave();
   expect([editor.canUndo(), editor.revision()]).toEqual([false, drawn + raised + 1n]);
 });
 
@@ -893,4 +895,65 @@ it('REQ-020 draws the cells asked for of a map', () => {
   const [map] = editor.maps();
   expect(alphasOf(editor.mapRgba(map, 0, 0, 3, 2))).toEqual([0, 0, 0, 0, 0, 255]);
   expect(alphasOf(editor.mapRgba(map, 2, 1, 1, 1))).toEqual([255]);
+});
+
+function village() {
+  const editor = releasing(WasmEditor.openJson(new TextEncoder().encode(TOWN_WITH_MAP)));
+  const [map] = editor.maps();
+  const rows = () => JSON.parse(new TextDecoder().decode(editor.json())).maps[0].cells[0].rows;
+  return { editor, map, rows };
+}
+
+it('REQ-020 places an area of tiles of an image on a map, redraws only that, and undoes it at once', () => {
+  const { editor, map, rows } = village();
+  editor.beginOnMap(map, 0, 'pencil', [1, 0], TREE, [1, 0, 2, 2]);
+  expect([...editor.takeDirty(map)]).toEqual([1, 0, 2, 2]);
+  expect(alphasOf(editor.mapRgba(map, 1, 0, 2, 2))).toEqual([255, 0, 0, 0]);
+  editor.commit();
+  expect(rows()).toEqual([
+    [8, 2, 3],
+    [0, 5, 6],
+  ]);
+  expect([...editor.takeDirty(TREE)]).toEqual([]);
+  expect([editor.undo(), editor.canUndo(), editor.canRedo()]).toEqual([undefined, false, true]);
+  expect(rows()).toEqual([
+    [8, 1, 0],
+    [0, 6, 7],
+  ]);
+  editor.redo();
+  editor.leave();
+  expect([editor.canUndo(), editor.canRedo()]).toEqual([false, false]);
+});
+
+it('REQ-020 tells the image and the place of the tile seen on a cell, or that there is none', () => {
+  const { editor, map } = village();
+  expect([...editor.pickTile(map, 1, 1)]).toEqual([1, 2, 1]);
+  expect([...editor.pickTile(map, 0, 0)]).toEqual([0, 1, 0]);
+  expect([...editor.pickTile(map, 2, 0)]).toEqual([]);
+});
+
+it('REQ-020 edits the layers of a map as those of an image', () => {
+  const { editor, map } = village();
+  editor.layer(map, 0, 'add');
+  editor.rename(map, 1, 'Roofs');
+  editor.layer(map, 1, 'down');
+  editor.layer(map, 1, 'visibility');
+  const { layers, canUndo } = itemSnapshot(editor, map);
+  expect(layers.map(({ name, visible }) => [name, visible])).toEqual([
+    ['Roofs', true],
+    ['Ground', false],
+  ]);
+  expect(canUndo).toBe(true);
+  expect(alphasOf(editor.mapRgba(map, 0, 0, 3, 2))).toEqual([0, 0, 0, 0, 0, 0]);
+});
+
+it('REQ-020 refuses tiles and cells that are not there with the reason of the core', () => {
+  const { editor, map, rows } = village();
+  const before = rows();
+  const place = (at: number[], area: number[], image = TREE) => editor.beginOnMap(map, 0, 'pencil', at, image, area);
+  refused(() => place([3, 0], [0, 0, 1, 1]), 'OutsideImage', /./);
+  refused(() => place([0, 0], [2, 0, 2, 1]), 'OutsideImage', /./);
+  refused(() => place([0, 0], [0.5, 0, 1, 1]), 'InvalidNumber', /integer/);
+  refused(() => editor.beginOnMap(TREE, 0, 'pencil', [0, 0], TREE, [0, 0, 1, 1]), 'InvalidReference', /./);
+  expect([rows(), editor.revision()]).toEqual([before, 0n]);
 });

@@ -3,7 +3,7 @@ use super::{
     image::{check_room, check_unlocked, refused_name},
 };
 use crate::{
-    Added, EditorError, NewMap, Project, Rejection, Tilemap, Tileset,
+    Added, EditorError, NewMap, Project, Rect, Rejection, Tilemap, Tileset,
     history::Record,
     model::{LIMITS, TileUse, numbers_in_order},
 };
@@ -30,12 +30,7 @@ impl Editor {
         self.require_idle()?;
         let map = Tilemap::new(map).map_err(refused)?;
         let added = Added::Map { map_id: map.id(), layer_id: map.layers()[0].id };
-        check_room("maps", self.project.maps.len(), LIMITS.maps)?;
-        self.project.check_ids(map.id().0, map.layers())?;
-        self.project.maps.push(map);
-        self.project.keep_if_it_fits("another map", |project| {
-            project.maps.pop();
-        })?;
+        self.project.insert_map(self.project.maps.len(), map, "another map")?;
         Ok(ChangeSet { added: Some(added), ..self.commit_project() })
     }
 
@@ -81,6 +76,52 @@ pub enum MapEdit<'a> {
 }
 
 impl Project {
+    /// The position of the image whose tile is seen at a cell of a map, on top of the others, with the column and the row of the tile in that image. `None`
+    /// for a cell that is empty on every visible layer.
+    pub fn pick_tile(&self, map_index: usize, at: (u32, u32)) -> Result<Option<(usize, u32, u32)>, EditorError> {
+        let map = &self.maps[map_index];
+        if !map.rect().contains(at) {
+            return Err(EditorError::OutsideImage);
+        }
+        let position = map.rect().position(at) as usize;
+        let visible = map.layers().iter().enumerate().rev().filter(|(_, layer)| layer.visible);
+        let Some(tile) = visible.filter_map(|(index, _)| Some(map.cells(index)?[position])).find(|&tile| tile != 0) else { return Ok(None) };
+        let (image_index, Rect { x, y, width, height }) = self.tile(tile)?;
+        Ok(Some((image_index, x / width, y / height)))
+    }
+
+    /// The numbers of the tiles in an area of an image, whose sides are in tiles.
+    pub fn tiles_in(&self, image_index: usize, area: Rect) -> Result<Block<u32>, EditorError> {
+        let image = &self.images[image_index];
+        let Tileset { first, width, height } = image.tiles.ok_or(EditorError::InvalidReference)?;
+        let (columns, rows) = image.tile_grid((width, height))?;
+        let whole = Rect::whole(columns, rows);
+        area.area(whole)?;
+        Block::new(area.width, area.positions(whole).map(|position| first + position).collect())
+    }
+
+    pub(super) fn insert_map(&mut self, position: usize, map: Tilemap, growth: &str) -> Result<(), Rejection> {
+        check_room("maps", self.maps.len(), LIMITS.maps)?;
+        self.check_ids(map.id().0, map.layers())?;
+        self.maps.insert(position, map);
+        self.keep_if_it_fits(growth, |project| {
+            project.maps.remove(position);
+        })
+    }
+
+    pub(super) fn has_tiles_of(&self, map: &Tilemap, other: &Self) -> Result<bool, EditorError> {
+        for image in &other.images {
+            let is_here = || self.images.iter().any(|here| here.id() == image.id() && here.tiles == image.tiles);
+            if let Some(numbers) = image.tile_numbers()?
+                && map.uses(&numbers).next().is_some()
+                && !is_here()
+            {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
     pub(super) fn check_unused(&self, image_index: usize) -> Result<(), Rejection> {
         let image = &self.images[image_index];
         let Some(numbers) = image.tile_numbers()? else { return Ok(()) };

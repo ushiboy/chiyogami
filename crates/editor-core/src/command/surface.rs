@@ -26,7 +26,7 @@ pub enum Target {
 }
 
 impl Target {
-    pub(crate) fn id(self, project: &Project) -> TargetId {
+    pub fn id(self, project: &Project) -> TargetId {
         match self {
             Self::Image(index) => TargetId::Image(project.images[index].id()),
             Self::Map(index) => TargetId::Map(project.maps[index].id()),
@@ -40,7 +40,8 @@ impl Target {
         }
     }
 
-    pub(crate) fn layers(self, project: &Project) -> &[Layer] {
+    /// From the bottom up.
+    pub fn layers(self, project: &Project) -> &[Layer] {
         match self {
             Self::Image(index) => project.images[index].layers(),
             Self::Map(index) => project.maps[index].layers(),

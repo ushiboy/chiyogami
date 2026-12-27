@@ -4,7 +4,7 @@ import { DialogButton } from './DialogButton';
 import { counted, type WasmEditor } from './editor/core';
 import { clearing, ItemForm, type Props } from './ItemDialogs';
 import { messageOf } from './messageOf';
-import { PictureCanvas } from './PictureCanvas';
+import { TilePicture } from './TilePicture';
 
 const PICTURE = { width: 416, height: 192 };
 const TILE_PX = 16;
@@ -63,25 +63,16 @@ function TilesForm({ editor, item, save, onError, close }: Props & { close: () =
       </div>
       <div className="tiles-preview">
         <div>
-          <PictureCanvas
+          <TilePicture
             label="Tiles preview"
             width={width}
             height={height}
             box={PICTURE}
             pixels={pixels}
+            tile={{ width: size[0], height: size[1] }}
+            grid={grid}
             onError={setFailure}
           />
-          {grid && (
-            <div
-              aria-hidden="true"
-              className="grid"
-              style={{
-                width: `${(100 * grid.columns * size[0]) / width}%`,
-                height: `${(100 * grid.rows * size[1]) / height}%`,
-                backgroundSize: `${100 / grid.columns}% ${100 / grid.rows}%`,
-              }}
-            />
-          )}
         </div>
       </div>
       {issue && <p role="alert">{issue}</p>}
@@ -89,12 +80,12 @@ function TilesForm({ editor, item, save, onError, close }: Props & { close: () =
         <>
           <p>
             <strong>
-              {counted(grid.columns, 'column')} × {counted(grid.rows, 'row')} ·{' '}
-              {counted(grid.columns * grid.rows, 'tile')}
+              {counted(grid.width, 'column')} × {counted(grid.height, 'row')} ·{' '}
+              {counted(grid.width * grid.height, 'tile')}
             </strong>
           </p>
           <p>
-            {(grid.columns * size[0] < width || grid.rows * size[1] < height) &&
+            {(grid.width * size[0] < width || grid.height * size[1] < height) &&
               'Pixels left over at the right and bottom are not used. '}
             These tiles can be placed on maps made of {size[0]} × {size[1]} px tiles.
           </p>
@@ -107,7 +98,7 @@ function TilesForm({ editor, item, save, onError, close }: Props & { close: () =
 function cut(editor: WasmEditor, image: string, width: number, height: number) {
   try {
     const [columns, rows] = editor.tileGrid(image, width, height);
-    return { grid: { columns, rows } };
+    return { grid: { width: columns, height: rows } };
   } catch (error) {
     return { issue: messageOf(error) };
   }

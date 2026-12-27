@@ -224,13 +224,13 @@ impl Project {
         &self.maps
     }
 
-    pub(crate) fn tile(&self, number: u32) -> Result<(&Image, Rect), EditorError> {
-        for image in &self.images {
+    pub(crate) fn tile(&self, number: u32) -> Result<(usize, Rect), EditorError> {
+        for (image_index, image) in self.images.iter().enumerate() {
             if let Some(Tileset { first, width, height }) = image.tiles
                 && image.tile_numbers()?.is_some_and(|numbers| numbers.contains(&number))
             {
                 let (index, columns) = (number - first, image.width / width);
-                return Ok((image, Rect { x: index % columns * width, y: index / columns * height, width, height }));
+                return Ok((image_index, Rect { x: index % columns * width, y: index / columns * height, width, height }));
             }
         }
         Err(EditorError::InvalidReference)

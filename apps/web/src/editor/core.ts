@@ -26,9 +26,14 @@ export function listItems(editor: WasmEditor) {
   return [...listImages(editor), ...listMaps(editor)];
 }
 
+export function itemIds(editor: WasmEditor) {
+  return [...editor.images(), ...editor.maps()];
+}
+
 export function listImages(editor: WasmEditor) {
   return editor.images().map((id) => {
     const [width, height, frameCount] = [editor.width(id), editor.height(id), editor.durations(id).length];
+    const size = `${width} × ${height} px`;
     return {
       kind: 'image' as const,
       id,
@@ -36,7 +41,8 @@ export function listImages(editor: WasmEditor) {
       width,
       height,
       frameCount,
-      facts: `${width} × ${height} px · ${counted(frameCount, 'frame')}`,
+      size,
+      facts: `${size} · ${counted(frameCount, 'frame')}`,
       pixels: () => editor.frameRgba(id, 0),
     };
   });
@@ -46,13 +52,15 @@ export function listMaps(editor: WasmEditor) {
   return editor.maps().map((id) => {
     const [columns, rows, tileWidth, tileHeight] = editor.mapSize(id);
     const [width, height] = [columns * tileWidth, rows * tileHeight];
+    const size = `${columns} × ${rows} tiles · ${width} × ${height} px`;
     return {
       kind: 'map' as const,
       id,
       name: editor.itemName(id),
       width,
       height,
-      facts: `${columns} × ${rows} tiles · ${width} × ${height} px`,
+      size,
+      facts: size,
       pixels: () => editor.mapRgba(id, 0, 0, columns, rows),
     };
   });
@@ -66,20 +74,26 @@ export function hexColors(editor: WasmEditor, image: string): string[] {
   return editor.colors(image).toHex().match(/.{8}/g) ?? [];
 }
 
-export function snapshot(editor: WasmEditor, image: string) {
+export function itemSnapshot(editor: WasmEditor, item: string) {
   return {
-    colors: hexColors(editor, image),
-    frames: editor.frames(image),
-    durationsMs: editor.durations(image),
     revision: editor.revision(),
     canUndo: editor.canUndo(),
     canRedo: editor.canRedo(),
-    layers: parseList<Layer>('layer', editor.layers(image), {
+    layers: parseList<Layer>('layer', editor.layers(item), {
       id: 'string',
       name: 'string',
       visible: 'boolean',
       locked: 'boolean',
     }),
+  };
+}
+
+export function snapshot(editor: WasmEditor, image: string) {
+  return {
+    ...itemSnapshot(editor, image),
+    colors: hexColors(editor, image),
+    frames: editor.frames(image),
+    durationsMs: editor.durations(image),
     ranges: parseList<FrameRange>('range', editor.ranges(image), { name: 'string', from: 'string', to: 'string' }),
   };
 }

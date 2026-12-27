@@ -44,6 +44,7 @@ export const TOWN = [
 ];
 
 export const [HERO, TREE] = TOWN.map(({ id }) => id);
+export const VILLAGE = '00000000-0000-4000-8000-000000000003';
 export const [TREE_FRAME, TREE_LAST_FRAME] = TOWN[1].frames.map(({ id }) => id);
 
 const PROJECT = {
@@ -63,7 +64,7 @@ export const TOWN_WITH_MAP = JSON.stringify({
   ],
   maps: [
     {
-      id: '00000000-0000-4000-8000-000000000003',
+      id: VILLAGE,
       name: 'Village',
       width: 3,
       height: 2,

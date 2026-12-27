@@ -1,17 +1,29 @@
 import {
+  type ComponentProps,
+  type MouseEvent,
+  type PointerEvent,
+  type ReactNode,
   useEffectEvent,
   useLayoutEffect,
   useRef,
   useState,
-  type MouseEvent,
-  type PointerEvent,
-  type ReactNode,
 } from 'react';
 import { flushSync } from 'react-dom';
 
-import { imageCoordinate, INITIAL_VIEW, initialView, moveView, resizeView, type Size, zoomAt } from './editor/viewport';
+import {
+  imageCoordinate,
+  INITIAL_VIEW,
+  initialView,
+  moveView,
+  type Point,
+  resizeView,
+  type Size,
+  zoomAt,
+} from './editor/viewport';
 
-export type Point = { x: number; y: number };
+const PIXEL = { width: 1, height: 1 };
+const GRID_FROM_PX = 8;
+
 interface Stroke<Kind> extends Point {
   kind: Kind | 'pan';
   pointer: number;
@@ -19,11 +31,16 @@ interface Stroke<Kind> extends Point {
 }
 
 interface Page {
+  /** The pixels that one step of a point covers. */
+  cell?: Size;
   onPointer: (event: PointerEvent<HTMLElement>, point: Point) => void;
+  onHover?: (point: Point | undefined) => void;
   onInterrupt: () => void;
   onKeyDown: (event: KeyboardEvent) => void;
 }
-export function useViewport<Kind extends string>(size: Size, { onPointer, onInterrupt, onKeyDown }: Page) {
+export function useViewport<Kind extends string>(size: Size, page: Page) {
+  const { cell = PIXEL, onPointer, onHover, onInterrupt, onKeyDown } = page;
+  const [columns, rows] = [size.width / cell.width, size.height / cell.height];
   const [view, setView] = useState(INITIAL_VIEW);
   const pixel = useRef<HTMLSpanElement>(null);
   const viewport = useRef<HTMLElement>(null);
@@ -38,11 +55,13 @@ export function useViewport<Kind extends string>(size: Size, { onPointer, onInte
     const point = cursor.current;
     point.clientX = clientX;
     point.clientY = clientY;
-    point.x = Math.floor(imageCoordinate(clientX, box.left, box.width, size.width));
-    point.y = Math.floor(imageCoordinate(clientY, box.top, box.height, size.height));
+    point.x = Math.floor(imageCoordinate(clientX, box.left, box.width, columns));
+    point.y = Math.floor(imageCoordinate(clientY, box.top, box.height, rows));
     const { x, y } = point;
-    const label = x >= 0 && x < size.width && y >= 0 && y < size.height ? `${x}, ${y}` : '';
-    if (pixel.current.textContent !== label) pixel.current.textContent = label;
+    const label = x >= 0 && x < columns && y >= 0 && y < rows ? `${x}, ${y}` : '';
+    if (pixel.current.textContent === label) return;
+    pixel.current.textContent = label;
+    onHover?.(label ? { x, y } : undefined);
   }
   useLayoutEffect(() => {
     const target = viewport.current;
@@ -185,6 +204,7 @@ export function useViewport<Kind extends string>(size: Size, { onPointer, onInte
   }
   return {
     size,
+    cell,
     zoom: view.zoom,
     placement: { width: size.width * view.zoom, height: size.height * view.zoom, left: view.x, top: view.y },
     viewport,
@@ -212,11 +232,12 @@ export function useViewport<Kind extends string>(size: Size, { onPointer, onInte
 
 interface Props extends Pick<
   ReturnType<typeof useViewport>,
-  'size' | 'zoom' | 'placement' | 'viewport' | 'canvas' | 'handlers'
+  'size' | 'cell' | 'zoom' | 'placement' | 'viewport' | 'canvas' | 'handlers'
 > {
   children: ReactNode;
 }
-export function Viewport({ size, zoom, placement, viewport, canvas, handlers, children }: Props) {
+export function Viewport({ size, cell, zoom, placement, viewport, canvas, handlers, children }: Props) {
+  const [width, height] = [cell.width * zoom, cell.height * zoom];
   return (
     <section
       ref={viewport}
@@ -229,11 +250,30 @@ export function Viewport({ size, zoom, placement, viewport, canvas, handlers, ch
       }}
     >
       <canvas ref={canvas} aria-label="Canvas" width={size.width} height={size.height} style={placement} />
-      {zoom >= 8 && (
-        <div aria-hidden="true" className="grid" style={{ ...placement, backgroundSize: `${zoom}px ${zoom}px` }} />
+      {Math.min(width, height) >= GRID_FROM_PX && (
+        <div aria-hidden="true" className="grid" style={{ ...placement, backgroundSize: `${width}px ${height}px` }} />
       )}
       {children}
     </section>
+  );
+}
+
+interface SelectProps extends Omit<ComponentProps<'select'>, 'onChange'> {
+  onChoose: (value: string) => void;
+  focusViewport: () => void;
+}
+export function ViewportSelect({ onChoose, focusViewport, ...select }: SelectProps) {
+  const isPointed = useRef(false);
+  return (
+    <select
+      {...select}
+      onKeyDown={() => (isPointed.current = false)}
+      onPointerDown={() => (isPointed.current = true)}
+      onChange={(event) => {
+        onChoose(event.target.value);
+        if (isPointed.current) focusViewport();
+      }}
+    />
   );
 }
 

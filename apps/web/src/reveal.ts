@@ -1,5 +1,4 @@
-export function reveal(list: HTMLElement | null, index: number) {
-  const item = list?.children.item(index);
+export function reveal(list: HTMLElement | null, item: Element | null | undefined) {
   if (!item || !list) return;
   const bounds = list.getBoundingClientRect();
   const { top, bottom, left, right } = item.getBoundingClientRect();

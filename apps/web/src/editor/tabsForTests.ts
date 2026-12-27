@@ -3,6 +3,7 @@ import { expect, vi } from 'vitest';
 
 import { Autosave, type SaveState } from './autosave';
 import { listImages, WasmEditor } from './core';
+import { TREE } from './townForTests';
 
 const PALETTE = new Uint8Array([0, 0, 0, 0]);
 
@@ -43,6 +44,11 @@ export async function openTab() {
       tab.editor.begin(image, 0, 0, 'pencil', [x, 0], color);
       tab.editor.commit();
       save.changed(tab.editor.revision(), image);
+    },
+    place(map: string, x: number) {
+      tab.editor.beginOnMap(map, 0, 'pencil', [x, 0], TREE, [0, 0, 1, 1]);
+      tab.editor.commit();
+      save.changed(tab.editor.revision(), map);
     },
     async flushed() {
       window.dispatchEvent(new Event('pagehide'));

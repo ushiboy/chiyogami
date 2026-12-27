@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, type ReactNode } from 'react';
 
-import type { Layer } from './editor/core';
+import type { Layer, WasmEditor } from './editor/core';
 import { reveal } from './reveal';
 
 export type LayerAction = 'add' | 'delete' | 'up' | 'down' | 'visibility' | 'lock' | 'rename';
@@ -8,7 +8,7 @@ export type LayerAction = 'add' | 'delete' | 'up' | 'down' | 'visibility' | 'loc
 interface Props {
   layers: Layer[];
   layer: number;
-  note: ReactNode;
+  note?: ReactNode;
   disabled: boolean;
   onSelect: (index: number) => void;
   onChange: (action: LayerAction, index?: number, name?: string) => void;
@@ -16,7 +16,10 @@ interface Props {
 export function Layers({ layers, layer, note, disabled, onSelect, onChange }: Props) {
   const selected = layers[layer];
   const list = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => reveal(list.current, layers.length - 1 - layer), [layer, layers.length]);
+  useLayoutEffect(
+    () => reveal(list.current, list.current?.children[layers.length - 1 - layer]),
+    [layer, layers.length],
+  );
   const nameInput = useRef<HTMLInputElement>(null);
   useLayoutEffect(() => {
     if (nameInput.current) nameInput.current.value = selected.name;
@@ -85,4 +88,15 @@ export function Layers({ layers, layer, note, disabled, onSelect, onChange }: Pr
       <button onClick={() => onChange('delete')}>Delete layer</button>
     </fieldset>
   );
+}
+
+export function changeLayer(editor: WasmEditor, item: string, action: LayerAction, index: number, name: string) {
+  if (action === 'rename') editor.rename(item, index, name);
+  else editor.layer(item, index, action);
+}
+
+export function layerAfter(action: string, layer: number, layers: Layer[], next: Layer[]) {
+  if (action === 'add') return layer + 1;
+  const retained = next.findIndex(({ id }) => id === layers[layer].id);
+  return retained < 0 ? Math.max(0, layer - 1) : retained;
 }

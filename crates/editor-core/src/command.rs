@@ -171,13 +171,25 @@ impl Editor {
         self.apply_with_visits(image_index, edit).map(|(change, _)| change)
     }
 
+    pub fn edit_layer(&mut self, target: Target, index: usize, edit: LayerEdit<'_>) -> Result<ChangeSet, EditorError> {
+        match target {
+            Target::Image(image_index) => self.apply(image_index, Edit::Layer(index, edit)),
+            Target::Map(map_index) => self.apply_to_map(map_index, MapEdit::Layer(index, edit)),
+        }
+    }
+
     pub(crate) fn apply_with_visits(&mut self, image_index: usize, edit: Edit<'_>) -> Result<(ChangeSet, usize), EditorError> {
         self.require_idle()?;
         let change = match edit {
             Edit::Draw(cel, commands) => return self.draw(ImageCel { image_index, cel }, Drawing::Draw(commands)),
             Edit::Region(cel, region) => return self.draw(ImageCel { image_index, cel }, Drawing::Region(region)),
             Edit::Frame(index, op) => return self.edit_frame(image_index, index, op),
-            Edit::Layer(index, op) => self.edit_layer(image_index, index, op),
+            Edit::Layer(index, op) => {
+                let Some((index, change, bytes)) = self.layer_change(&self.project.images[image_index], index, op)? else {
+                    return Ok((self.change_set(), 0));
+                };
+                self.commit_structure(image_index, StructureChange::Layer { index, change }, bytes)
+            }
             Edit::Range(index, op) => self.edit_range(image_index, index, op),
             Edit::AppendColor(color) => {
                 if self.project.images[image_index].colors().len() == LIMITS.palette_entries {
@@ -362,11 +374,6 @@ impl Editor {
         let change = self.advance_revision();
         self.least_json_room = room;
         Ok(change)
-    }
-
-    fn edit_layer(&mut self, image_index: usize, index: usize, op: LayerEdit<'_>) -> Result<ChangeSet, EditorError> {
-        let Some((index, change, bytes)) = self.layer_change(&self.project.images[image_index], index, op)? else { return Ok(self.change_set()) };
-        self.commit_structure(image_index, StructureChange::Layer { index, change }, bytes)
     }
 
     fn layer_change<L: LayerStack>(&self, stack: &L, index: usize, op: LayerEdit<'_>) -> Result<Option<LayerChangeAt<L::Contents>>, EditorError> {

@@ -8,7 +8,7 @@ import { TilesDialog } from './TilesDialog';
 
 interface Props extends Omit<FilesProps, 'actions'> {
   items: Item[];
-  onAdd: (id: string) => void;
+  onAdd: (item: Pick<Item, 'kind' | 'id'>) => void;
 }
 export function ImagesPage({ items, onAdd, ...files }: Props) {
   const { editor, save, onError } = files;
@@ -36,7 +36,7 @@ export function ImagesPage({ items, onAdd, ...files }: Props) {
         <h2 title={name}>{name}</h2>
         <span>{summaryOf(items)}</span>
         <Files actions={['PNG']} {...files} />
-        <AddMap editor={editor} save={save} onError={onError} />
+        <AddMap editor={editor} save={save} onError={onError} onAdd={onAdd} />
         <AddImage editor={editor} save={save} onError={onError} onAdd={onAdd} />
       </div>
       <ItemList className="cards" items={items} picture={CARD_PICTURE} onError={onError}>

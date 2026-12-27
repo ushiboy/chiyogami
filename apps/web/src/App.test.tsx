@@ -3120,6 +3120,7 @@ describe('REQ-033 pages', () => {
   it.each([
     ['/images/00000000-0000-4000-8000-000000000000', 'This project has no image at that address.'],
     ['/%69mages/00000000-0000-4000-8000-000000000000', 'This project has no image at that address.'],
+    ['/maps/00000000-0000-4000-8000-000000000000', 'This project has no map at that address.'],
     ['/index.html', undefined],
     ['/maps', undefined],
   ])('shows the images instead of %s', async (address, notice) => {
@@ -3306,7 +3307,7 @@ function shownDrawer() {
 
 function drawerEntries() {
   return within(drawer())
-    .getAllByRole('link', { name: / px · / })
+    .getAllByRole('link', { name: / px/ })
     .map((link) => [link.textContent, link.getAttribute('aria-current')]);
 }
 
@@ -3483,7 +3484,7 @@ describe('REQ-033 leaving the image', () => {
   )('settles $state by $way, saves it and forgets the history', async ({ start, leave, row, raised }) => {
     const { create } = downloads();
     const { call, everything } = agent();
-    const leaveImage = vi.spyOn(core.WasmEditor.prototype, 'leaveImage');
+    const leaveImage = vi.spyOn(core.WasmEditor.prototype, 'leave');
     canvasApi();
     const app = render(
       <StrictMode>
@@ -4022,6 +4023,9 @@ describe('REQ-032 and REQ-033 managing the images', () => {
       target: { value: openDialog().getByRole<HTMLOptionElement>('option', { name: '2 × 1 px' }).value },
     });
     await confirm('Add map');
+    await shownCanvas(6);
+    expect(location.pathname).toMatch(/^\/maps\/[0-9a-f-]{36}$/);
+    manage();
     expect(card('Town').getByRole('link').textContent).toBe('Town3 × 2 tiles · 6 × 2 px');
     const [map] = await savedMaps(create);
     expect(map).toMatchObject({ name: 'Town', width: 3, height: 2, tile_width: 2, tile_height: 1 });
@@ -4070,6 +4074,241 @@ it.each([
   editor.renameItem(first, images[0]);
   for (const name of images.slice(1)) editor.addImage(name, 1, 1, new Uint8Array(4));
   expect(exportStem(editor, first)).toBe(stem);
+});
+
+async function openVillage(json = TOWN_WITH_MAP) {
+  const { painted } = await openTown(json);
+  fireEvent.click(card('Village').getByRole('link'));
+  return { painted, canvas: await shownCanvas(3) };
+}
+
+async function placedRows(create: ReturnType<typeof downloads>['create']) {
+  manage();
+  const [{ cells }] = await savedMaps(create);
+  return cells.map(({ rows }: { rows: number[][] }) => rows);
+}
+
+function tileSheet(name = 'Tree') {
+  const found = screen.getByRole('application', { name: `Tiles of ${name}` });
+  acceptPointers(found);
+  return found;
+}
+
+function chooseImage(name: string) {
+  const select = screen.getByRole<HTMLSelectElement>('combobox', { name: 'Tiles' });
+  const option = within(select).getByRole<HTMLOptionElement>('option', { name });
+  fireEvent.change(select, { target: { value: option.value } });
+}
+
+function chooseTiles(from: [number, number], to = from) {
+  fireEvent.pointerDown(tileSheet(), at(...from));
+  fireEvent.pointerMove(tileSheet(), at(...to));
+  fireEvent.pointerUp(tileSheet(), at(...to));
+}
+
+function chosen() {
+  const link = within(screen.getByRole('group', { name: 'Tiles to place' })).getByRole('link');
+  return [link.textContent, link.getAttribute('href'), screen.getByRole('status').textContent];
+}
+
+function layerNames() {
+  return [...document.querySelectorAll('.layers > div > button:first-child')].map(({ textContent }) => textContent);
+}
+
+function toolStates() {
+  return ['Pencil', 'Eraser', 'Line', 'Rectangle', 'Fill', 'Tile picker']
+    .map((name) => button(name))
+    .filter((entry) => !entry.matches(':disabled'))
+    .map(
+      (entry) =>
+        entry.textContent?.replace(/(Shift\+)?[A-Z]$/, '') + (entry.getAttribute('aria-pressed') === 'true' ? '*' : ''),
+    );
+}
+
+function cellsToChange() {
+  const found = screen.queryByLabelText('Cells to change');
+  return found && [found.style.left, found.style.width].map((length) => parseFloat(length) / 16);
+}
+
+describe('REQ-020 the page of a map', () => {
+  it('shows the map and the images cut to tiles of its size', async () => {
+    const town = JSON.parse(TOWN_WITH_MAP);
+    town.images[0].tiles.width = 2;
+    town.maps[0].cells[0].rows = [
+      [1, 0, 0],
+      [0, 0, 2],
+    ];
+    const { painted } = await openVillage(JSON.stringify(town));
+    expect(location.pathname).toBe(`/maps/${VILLAGE.id}`);
+    expect(screen.getByRole('banner').textContent).toMatch(/^☰Town\/Village3 × 2 tiles · 3 × 2 px/);
+    expect(document.title).toBe('Village – Town – chiyogami');
+    expect(painted(screen.getByLabelText<HTMLCanvasElement>('Canvas'))).toEqual([5]);
+    expect(screen.getAllByRole('option').map(({ textContent }) => textContent)).toEqual(['Tree']);
+    expect(chosen()).toEqual(['Tree', `/images/${TREE}`, '1 tile, column 1, row 1']);
+    expect(toolStates()).toEqual(['Pencil*', 'Eraser', 'Line', 'Rectangle', 'Fill', 'Tile picker']);
+    expect(layerNames()).toEqual(['Ground']);
+  });
+
+  it('places a tile by a press, erases it, and undoes and redoes each by its button or key', async () => {
+    const { create } = downloads();
+    const { canvas } = await openVillage();
+    click(canvas, 2, 0);
+    fireEvent.click(button('Eraser'));
+    fireEvent.pointerDown(canvas, at(0, 0));
+    fireEvent.pointerMove(canvas, at(2, 0));
+    fireEvent.pointerUp(canvas, at(2, 0));
+    fireEvent.click(button('Undo'));
+    fireEvent.keyDown(document, { key: 'z', ctrlKey: true });
+    expect([button('Undo'), button('Redo')].map((entry) => entry.matches(':disabled'))).toEqual([true, false]);
+    fireEvent.keyDown(document, { key: 'y', ctrlKey: true });
+    expect(await placedRows(create)).toEqual([
+      [
+        [8, 1, 7],
+        [0, 6, 7],
+      ],
+    ]);
+    await saved();
+  });
+
+  it('draws again only the cells that a stroke changed', async () => {
+    const { canvas } = await openVillage();
+    const draw = canvasApi();
+    fireEvent.pointerDown(canvas, at(2, 0));
+    expect(draw.mock.calls).toEqual([[expect.objectContaining({ width: 1 }), 2, 0]]);
+    fireEvent.pointerUp(canvas, at(2, 0));
+  });
+
+  it('places the tiles chosen by a drag in one step, with the pencil only', async () => {
+    const { create } = downloads();
+    const { canvas } = await openVillage();
+    fireEvent.click(button('Eraser'));
+    chooseImage('Tree');
+    expect(chosen()).toEqual(['Tree', `/images/${TREE}`, '1 tile, column 1, row 1']);
+    chooseTiles([2, 1], [1, 0]);
+    expect(chosen()[2]).toBe('2 × 2 tiles, column 2, row 1');
+    expect(toolStates()).toEqual(['Pencil*', 'Eraser', 'Tile picker']);
+    expect(button('Line').title).toBe('Choose one tile to use this');
+    fireEvent.keyDown(document, { key: 'l' });
+    expect(toolStates()[0]).toBe('Pencil*');
+    click(canvas, 1, 0);
+    click(canvas, 0, 0);
+    fireEvent.click(button('Undo'));
+    chooseTiles([0, 0]);
+    expect(toolStates()).toEqual(['Pencil*', 'Eraser', 'Line', 'Rectangle', 'Fill', 'Tile picker']);
+    expect(await placedRows(create)).toEqual([
+      [
+        [8, 2, 3],
+        [0, 5, 6],
+      ],
+    ]);
+  });
+
+  it('REQ-033 picks a tile of the map, and leads to its image', async () => {
+    const { canvas } = await openVillage();
+    expect(chosen()[0]).toBe('Hero');
+    fireEvent.keyDown(document, { key: 'o' });
+    click(canvas, 1, 1);
+    expect(chosen()).toEqual(['Tree', `/images/${TREE}`, '1 tile, column 3, row 2']);
+    expect(tileSheet()).toBeDefined();
+    click(canvas, 2, 0);
+    expect([chosen()[2], screen.queryByRole('alert')]).toEqual(['1 tile, column 3, row 2', null]);
+    expect(button('Undo')).toHaveProperty('disabled', true);
+    fireEvent.click(screen.getByRole('link', { name: 'Tree' }));
+    expect(location.pathname).toBe(`/images/${TREE}`);
+    await screen.findByRole('group', { name: /^Palette/ });
+  });
+
+  it('chooses tiles with the arrow keys, and more of them with Shift', async () => {
+    await openVillage();
+    chooseImage('Tree');
+    expect(tileSheet().tabIndex).toBe(0);
+    const press = (key: string, shiftKey = false) => {
+      fireEvent.keyDown(tileSheet(), { key, shiftKey });
+      return chosen()[2];
+    };
+    expect(press('ArrowRight')).toBe('1 tile, column 2, row 1');
+    expect(press('ArrowUp')).toBe('1 tile, column 2, row 1');
+    expect(press('ArrowDown', true)).toBe('1 × 2 tiles, column 2, row 1');
+    expect(press('ArrowLeft', true)).toBe('2 × 2 tiles, column 1, row 1');
+    expect(press('ArrowLeft', true)).toBe('2 × 2 tiles, column 1, row 1');
+    expect(press('ArrowRight')).toBe('1 tile, column 2, row 2');
+  });
+
+  it('frames the cells under the pointer that the tool would change', async () => {
+    const { canvas } = await openVillage();
+    expect(cellsToChange()).toBeNull();
+    chooseImage('Tree');
+    chooseTiles([0, 0], [1, 0]);
+    fireEvent.pointerMove(canvas, at(1, 1));
+    expect([cellsToChange(), screen.getByLabelText('Cell').textContent]).toEqual([[1, 2], '1, 1']);
+    fireEvent.click(button('Eraser'));
+    expect(cellsToChange()).toEqual([1, 1]);
+    fireEvent.pointerLeave(canvas);
+    expect(cellsToChange()).toBeNull();
+  });
+
+  it('edits the layers of the map, and draws on the chosen one', async () => {
+    const { create } = downloads();
+    const { canvas } = await openVillage();
+    fireEvent.click(button('Add layer'));
+    expect(layerNames()).toEqual(['Layer 2', 'Ground']);
+    expect(button('Layer 2').getAttribute('aria-pressed')).toBe('true');
+    click(canvas, 0, 1);
+    fireEvent.click(button('Visible — Layer 2'));
+    click(canvas, 0, 1);
+    expect(screen.getByRole('alert').textContent).toMatch(/hidden/);
+    fireEvent.click(button('Undo'));
+    fireEvent.click(button('Ground'));
+    click(canvas, 0, 1);
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(await placedRows(create)).toEqual([
+      [
+        [8, 1, 0],
+        [7, 6, 7],
+      ],
+      [
+        [0, 0, 0],
+        [7, 0, 0],
+      ],
+    ]);
+  });
+
+  it.each([
+    ['Escape', () => fireEvent.keyDown(document, { key: 'Escape' })],
+    ['Undo', () => fireEvent.click(button('Undo'))],
+    ['the loss of the pointer', (canvas: HTMLElement) => fireEvent.pointerCancel(canvas, at(2, 0))],
+    ['leaving the page', manage],
+  ])('drops a stroke by %s', async (_way, drop) => {
+    const { create } = downloads();
+    const { canvas } = await openVillage();
+    fireEvent.pointerDown(canvas, at(2, 0));
+    drop(canvas);
+    if (location.pathname !== '/') manage();
+    expect(await savedMaps(create)).toEqual([VILLAGE]);
+  });
+
+  it('REQ-033 forgets the history once it is left', async () => {
+    const { canvas } = await openVillage();
+    click(canvas, 2, 0);
+    manage();
+    fireEvent.click(card('Village').getByRole('link'));
+    await shownCanvas(3);
+    expect(button('Undo')).toHaveProperty('disabled', true);
+    openDrawer();
+    expect(drawerEntries()[2]).toEqual(['Village3 × 2 tiles · 3 × 2 px', 'page']);
+  });
+
+  it('REQ-019 says that no image has tiles of its size', async () => {
+    const town = JSON.parse(TOWN_WITH_MAP);
+    town.maps[0].cells[0].rows = [
+      [0, 0, 0],
+      [0, 0, 0],
+    ];
+    for (const image of town.images) image.tiles = null;
+    await openVillage(JSON.stringify(town));
+    expect(screen.getByText('No image is cut into 1 × 1 px tiles.')).toBeDefined();
+    expect([toolStates(), screen.queryByRole('group', { name: 'Tiles to place' })]).toEqual([[], null]);
+  });
 });
 
 describe('REQ-032 editing the second image', () => {
@@ -4323,8 +4562,8 @@ function released() {
   return vi.waitFor(async () => expect((await locks.query()).held).toEqual([]));
 }
 
-async function townInTwoTabs() {
-  await openTown();
+async function townInTwoTabs(json = TOWN_PROJECT) {
+  await openTown(json);
   await saved();
   return openTab();
 }
@@ -4357,6 +4596,19 @@ describe('REQ-011 another tab', () => {
     manage();
     const [hero] = await savedImages(create);
     expect(hero.frames[0].cels[0].pixels).toBe('0001');
+  });
+
+  it('waits for the map that the other edits, and opens it with what was placed there', async () => {
+    const other = await townInTwoTabs(TOWN_WITH_MAP);
+    await other.open(VILLAGE.id);
+    fireEvent.click(card('Village').getByRole('link'));
+    await screen.findByText('This map is open in another tab. It will open here when you leave it there.');
+    other.place(VILLAGE.id, 2);
+    other.save.leave();
+    const canvas = await shownCanvas(3);
+    fireEvent.keyDown(document, { key: 'o' });
+    click(canvas, 2, 0);
+    expect(chosen()[0]).toBe('Tree');
   });
 
   it('stops waiting when the page is left, and shows on the images page what the other saved', async () => {

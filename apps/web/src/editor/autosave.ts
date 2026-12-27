@@ -1,7 +1,7 @@
 import { deploymentKey } from '../deploymentKey';
 import { messageOf } from '../messageOf';
-import { WasmEditor } from './core';
-import { lockImage } from './imageLock';
+import { itemIds, WasmEditor } from './core';
+import { lockItem } from './itemLock';
 
 const IDLE_MS = 500;
 const MAX_WAIT_MS = 5000;
@@ -26,14 +26,14 @@ interface Step {
 
 interface Events {
   onState: (state: SaveState) => void;
-  /** The open project is `editor` from now on, or its images changed. */
+  /** The open project is `editor` from now on, or its images or maps changed. */
   onProject: (editor: WasmEditor) => void;
 }
 
 /**
  * Keeps the open project and the one saved in this browser together, while other tabs do the same with theirs. The saved project has a serial number that
- * every save raises, so a different number means that another tab saved. The images drawn on here are then put into the project as it was saved last, in one
- * transaction, and the open project takes in the rest only while no image is being edited.
+ * every save raises, so a different number means that another tab saved. The images and maps drawn on here are then put into the project as it was saved last, in
+ * one transaction, and the open project takes in the rest only while none of them is being edited. An `item` is the ID of an image or a map.
  */
 export class Autosave {
   private readonly events: Events;
@@ -49,7 +49,7 @@ export class Autosave {
   private isReplaced = false;
   private problem?: SaveProblem;
   private turn?: Promise<void>;
-  private page?: { image: string; opening: AbortController; isEditing: boolean };
+  private page?: { item: string; opening: AbortController; isEditing: boolean };
   private idle?: number;
   private deadline?: number;
 
@@ -91,49 +91,49 @@ export class Autosave {
   }
 
   /**
-   * Takes the image for this tab and brings its latest saved state. `onWait` is called when another tab has it. Answers `missing` when the project has no such
-   * image, `behind` when its latest state cannot be brought, and nothing once {@link leave} is called.
+   * Takes the item for this tab and brings its latest saved state. `onWait` is called when another tab has it. Answers `missing` when the project has no such
+   * item, `behind` when its latest state cannot be brought, and nothing once {@link leave} is called.
    */
-  async open(image: string, onWait: () => void) {
-    const page = { image, opening: new AbortController(), isEditing: false };
+  async open(item: string, onWait: () => void) {
+    const page = { item, opening: new AbortController(), isEditing: false };
     this.page = page;
-    if (!this.held.has(image)) {
-      const release = await lockImage(image, page.opening.signal, onWait);
+    if (!this.held.has(item)) {
+      const release = await lockItem(item, page.opening.signal, onWait);
       if (this.page !== page) return release?.();
-      if (release) this.held.set(image, release);
+      if (release) this.held.set(item, release);
     }
     return this.inTurn(async () => {
       const isLatest = await this.sync();
       if (this.page !== page) return;
       if (!isLatest) return 'behind';
-      if (!this.editor?.images().includes(image)) return 'missing';
+      if (!this.editor || !itemIds(this.editor).includes(item)) return 'missing';
       page.isEditing = true;
       return 'open';
     });
   }
 
-  /** Ends what {@link open} began, and gives the image back once it is saved. */
+  /** Ends what {@link open} began, and gives the item back once it is saved. */
   leave() {
     const { page, editor } = this;
     page?.opening.abort();
     if (page?.isEditing && editor) {
-      editor.leaveImage();
-      this.changed(editor.revision(), page.image);
+      editor.leave();
+      this.changed(editor.revision(), page.item);
       this.events.onProject(editor);
     }
     this.page = undefined;
     this.flush();
   }
 
-  changed = (revision: bigint, image: string) => {
+  changed = (revision: bigint, item: string) => {
     if (this.revision === revision) return;
     this.revision = revision;
-    this.drawn.set(image, ++this.strokes);
+    this.drawn.set(item, ++this.strokes);
     this.publish();
     if (!this.turn) this.schedule();
   };
 
-  /** Changes the list of images in its latest saved state, and saves it. Resolves once that is done, also when only the save failed. */
+  /** Changes the list of images and maps in its latest saved state, and saves it. Resolves once that is done, also when only the save failed. */
   change(edit: Edit) {
     return this.inTurn(async () => void (await this.sync(edit)));
   }
@@ -201,9 +201,9 @@ export class Autosave {
   }
 
   private releaseHeld() {
-    for (const [image, release] of this.held) {
-      if (image === this.page?.image || this.drawn.has(image)) continue;
-      this.held.delete(image);
+    for (const [item, release] of this.held) {
+      if (item === this.page?.item || this.drawn.has(item)) continue;
+      this.held.delete(item);
       release();
     }
   }
@@ -221,7 +221,7 @@ export class Autosave {
       const serial = await transact('readwrite', (store) => this.write(store, step, edit));
       if (serial !== undefined) {
         if (!step.merged) this.seen = serial;
-        for (const [image, stroke] of this.drawn) if (stroke <= step.strokes) this.drawn.delete(image);
+        for (const [item, stroke] of this.drawn) if (stroke <= step.strokes) this.drawn.delete(item);
         this.isListChanged = this.isReplaced = false;
         this.channel?.postMessage(serial);
       }
@@ -243,7 +243,7 @@ export class Autosave {
       if (this.page?.isEditing && !this.isDirty()) return;
       await pause(store);
       step.strokes = this.strokes;
-      const opened = this.current().openWithImages(checked(bytes), [...this.drawn.keys()]);
+      const opened = this.current().openWith(checked(bytes), [...this.drawn.keys()]);
       if (this.page?.isEditing) step.merged = opened;
       else {
         this.seen = serial;
@@ -271,10 +271,10 @@ export class Autosave {
 
   private apply(edit: Edit) {
     const editor = this.current();
-    const before = new Set(editor.images());
+    const before = new Set(itemIds(editor));
     edit(editor);
     if (editor.revision() === this.revision) return;
-    const left = new Set(editor.images());
+    const left = new Set(itemIds(editor));
     for (const added of left.difference(before)) this.drawn.set(added, ++this.strokes);
     for (const deleted of before.difference(left)) this.drawn.delete(deleted);
     this.isListChanged = true;

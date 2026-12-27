@@ -7,7 +7,7 @@ use std::collections::HashMap;
 
 use editor_core::{
     Added, Block, CelPosition, ChangeSet, Command, Direction, Edit, Editor, EditorError, Image, ImageId, LayerEdit, LayerId, MapEdit, NewImage, NewMap,
-    Project, Rejection, Target, TilemapId, Tileset, Tool,
+    Project, Rect, Rejection, Target, TilemapId, Tileset, Tool,
 };
 use room::{LARGEST_JSON, editor_with_json_room};
 use serde::de::DeserializeOwned;
@@ -263,10 +263,79 @@ fn req_011_an_image_saved_from_another_tab_keeps_the_saved_tiles_and_the_maps_th
     elsewhere.add_map(NewMap { name: "River", tile_size: (2, 1), ..FOREST }).expect("a map of that size");
     let saved = edited(&elsewhere, |document| document["maps"][1]["cells"][0]["rows"][0][0] = json!(13)).project().clone();
     let mut merged = saved.clone();
-    merged.take_contents(mine.project(), 1).expect("the image is still there");
+    merged.take_contents(mine.project(), Target::Image(1)).expect("the image is still there");
     assert_eq!((merged.images()[1].tiles(), merged.maps()), (tiles(13, 2, 1), saved.maps()));
     assert_eq!(merged.images()[1].pixels(CelPosition::FIRST), mine.project().images()[1].pixels(CelPosition::FIRST), "the drawing of this tab");
     Project::from_json(merged.to_json().expect("save")).expect("every cell still has its tile");
+}
+
+#[test]
+fn req_011_a_map_edited_here_goes_into_the_saved_project_without_taking_back_what_others_saved() {
+    let here = placed(&town(), json!([[1, 5, 0], [0, 0, 0]]));
+    let mut elsewhere = Editor::new(here.project().clone());
+    elsewhere.rename_map(0, "Wood").expect("rename the map that is edited here");
+    elsewhere.add_map(NewMap { name: "River", ..FOREST }).expect("another map");
+    elsewhere.apply(0, Edit::Draw(CelPosition::FIRST, &[Command::point((3, 3), 1)])).expect("draw");
+    elsewhere.set_tile_size(2, Some((1, 1))).expect("a size of tiles that this map does not use");
+    let mut mine = Editor::new(here.project().clone());
+    mine.apply_to_map(0, MapEdit::Draw(0, &[Command::point((2, 1), 6)])).expect("place a tile");
+    mine.apply_to_map(0, MapEdit::Layer(0, LayerEdit::AddAbove(None))).expect("a layer");
+
+    let mut saved = elsewhere.project().clone();
+    saved.take_contents(mine.project(), Target::Map(0)).expect("the map and its tiles are still there");
+    mine.rename_map(0, "Wood").expect("compare the contents");
+    assert_eq!(saved.maps(), [mine.project().maps()[0].clone(), elsewhere.project().maps()[1].clone()]);
+    assert_eq!(saved.images(), elsewhere.project().images(), "what the others saved");
+    Project::from_json(saved.to_json().expect("save")).expect("every cell still has its tile");
+}
+
+#[test]
+fn req_011_a_map_does_not_go_where_its_tiles_were_changed_or_where_it_is_gone() {
+    let here = town();
+    let mine = placed(&here, json!([[5, 0, 0], [0, 0, 0]]));
+    let refused = |elsewhere: &dyn Fn(&mut Editor), reason: &str| {
+        let mut other = Editor::new(here.project().clone());
+        elsewhere(&mut other);
+        let mut saved = other.project().clone();
+        let rejection = saved.take_contents(mine.project(), Target::Map(0)).expect_err(reason);
+        assert_eq!((rejection.error, rejection.message.as_str()), (EditorError::InvalidReference, reason));
+        assert_eq!(&saved, other.project(), "nothing changes");
+    };
+    let changed = "This map uses tiles that were changed or deleted in another tab";
+    refused(
+        &|other| {
+            other.delete_image(1).expect("an unused image");
+            other.add_image(image("House")).expect("an image in its place");
+            other.set_tile_size(2, Some((2, 2))).expect("the same numbers");
+            assert_eq!(numbers(other)[2], tiles(5, 2, 2), "the numbers alone do not tell the difference");
+        },
+        changed,
+    );
+    refused(&|other| assert!(other.set_tile_size(1, Some((1, 1))).expect("another size").revision > 0), changed);
+    refused(&|other| assert!(other.set_tile_size(1, None).expect("no tiles").revision > 0), changed);
+    refused(&|other| assert!(other.delete_map(0).expect("delete it").revision > 0), "the saved project no longer has this map");
+}
+
+#[test]
+fn req_020_a_tile_is_picked_from_the_top_visible_layer_and_placed_from_an_area_of_its_image() {
+    let mut editor = placed(&town(), json!([[1, 6, 0], [0, 0, 0]]));
+    editor.edit_layer(Target::Map(0), 0, LayerEdit::AddAbove(None)).expect("a layer above");
+    editor.apply_to_map(0, MapEdit::Draw(1, &[Command::point((0, 0), 11)])).expect("cover a tile");
+    let pick = |editor: &Editor, at| editor.project().pick_tile(0, at);
+    assert_eq!(pick(&editor, (0, 0)), Ok(Some((2, 0, 1))), "the third tile of the third image");
+    assert_eq!(pick(&editor, (1, 0)), Ok(Some((1, 1, 0))), "seen through an empty cell");
+    assert_eq!(pick(&editor, (2, 0)), Ok(None));
+    assert_eq!(pick(&editor, (3, 0)), Err(EditorError::OutsideImage));
+    editor.edit_layer(Target::Map(0), 1, LayerEdit::Visible(false)).expect("hide it");
+    assert_eq!(pick(&editor, (0, 0)), Ok(Some((0, 0, 0))));
+
+    let area = |x, y, width, height| editor.project().tiles_in(1, Rect { x, y, width, height });
+    assert_eq!(area(0, 0, 2, 2), Block::new(2, vec![5, 6, 7, 8]));
+    assert_eq!(area(1, 0, 1, 2), Block::new(1, vec![6, 8]));
+    assert_eq!(area(1, 0, 2, 1), Err(EditorError::OutsideImage));
+    let mut plain = Editor::new(editor.project().clone());
+    plain.add_image(image("Plain")).expect("an image without tiles");
+    assert_eq!(plain.project().tiles_in(3, Rect { x: 0, y: 0, width: 1, height: 1 }), Err(EditorError::InvalidReference));
 }
 
 type Placed = HashMap<(String, usize), (ImageId, u32)>;
@@ -322,12 +391,28 @@ fn req_019_after_any_mix_of_edits_every_cell_has_the_tile_put_there_and_a_refuse
             9 => editor.step(Direction::Undo).map(|(change, ..)| change).map_err(Into::into),
             10 => editor.step(Direction::Redo).map(|(change, ..)| change).map_err(Into::into),
             11 => {
+                let target = if maps > 0 && random(2) == 0 { Target::Map(map_index) } else { Target::Image(image_index) };
                 let mut elsewhere = Editor::new(before.0.clone());
-                let _ = elsewhere.set_tile_size(image_index, size);
+                if random(2) == 0 {
+                    for map in 0..maps {
+                        let erase: Vec<_> = (0..6).map(|at| Command::point((at % 3, at / 3), 0)).collect();
+                        for layer in 0..before.0.maps()[map].layers().len() {
+                            elsewhere.apply_to_map(map, MapEdit::Draw(layer, &erase)).expect("erase the map");
+                        }
+                    }
+                }
+                let _ = elsewhere.set_tile_size(random(images), size);
+                expected = placed_tiles(elsewhere.project());
+                if let Target::Map(map) = target {
+                    let own: Vec<_> = before.0.maps()[map].layers().iter().map(|layer| format!("{:?}", layer.id)).collect();
+                    expected.retain(|(layer, _), _| !own.contains(layer));
+                    expected.extend(placed_tiles(&before.0).into_iter().filter(|((layer, _), _)| own.contains(layer)));
+                }
                 let mut saved = elsewhere.project().clone();
-                saved.take_contents(editor.project(), image_index).expect("the same project");
-                editor = Editor::new(saved);
-                Ok(editor.change_set())
+                saved.take_contents(editor.project(), target).map(|()| {
+                    editor = Editor::new(saved);
+                    editor.change_set()
+                })
             }
             12 | 13 if maps > 0 => {
                 let map = &before.0.maps()[map_index];
@@ -380,7 +465,7 @@ fn req_019_after_any_mix_of_edits_every_cell_has_the_tile_put_there_and_a_refuse
         pictures.insert(saved, now);
     }
     assert!(outcomes.iter().all(|[done, _]| *done > 0), "every kind of edit was done: {outcomes:?}");
-    assert!([0, 2, 12, 13].iter().all(|&kind| outcomes[kind][1] > 0), "edits were refused: {outcomes:?}");
+    assert!([0, 2, 11, 12, 13].iter().all(|&kind| outcomes[kind][1] > 0), "edits were refused: {outcomes:?}");
 }
 
 #[test]

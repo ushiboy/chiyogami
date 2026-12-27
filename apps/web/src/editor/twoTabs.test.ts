@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Autosave } from './autosave';
 import { WasmEditor } from './core';
 import { closeTabs, failWrites, openTab } from './tabsForTests';
-import { HERO, TOWN_PROJECT, TOWN_WITH_MAP, TREE } from './townForTests';
+import { HERO, TOWN_PROJECT, TOWN_WITH_MAP, TREE, VILLAGE } from './townForTests';
 
 const PALETTE = new Uint8Array([0, 0, 0, 0]);
 
@@ -44,6 +44,10 @@ async function record() {
 
 async function row(image: number) {
   return (await record()).images[image].frames[0].cels[0].pixels;
+}
+
+async function rowsOf(map = 0) {
+  return (await record()).maps[map].cells[0].rows;
 }
 
 function tilesOf({ tiles }: { tiles: unknown }) {
@@ -259,6 +263,82 @@ describe('REQ-011 two tabs', () => {
   });
 });
 
+describe('REQ-011 and REQ-020 a map in two tabs', () => {
+  it('keeps what one placed on the map and the other drew on an image, in whatever order they save', async () => {
+    const [one, two] = [await savedTown(TOWN_WITH_MAP), await openTab()];
+    expect(await one.open(VILLAGE)).toBe('open');
+    await two.open(TREE);
+    for (const x of [0, 2]) {
+      one.place(VILLAGE, x);
+      two.draw(TREE, x, 2);
+      await Promise.all([one.flushed(), two.flushed()]);
+    }
+    expect([await rowsOf(), await row(1)]).toEqual([
+      [
+        [1, 1, 1],
+        [0, 6, 7],
+      ],
+      '020202000000',
+    ]);
+    one.save.leave();
+    two.save.leave();
+    await vi.waitFor(() => expect(one.editor.json()).toEqual(two.editor.json()));
+  });
+
+  it('is edited in one of them at a time: the second waits, then opens it with what the first saved', async () => {
+    const [one, two] = [await savedTown(TOWN_WITH_MAP), await openTab()];
+    await one.open(VILLAGE);
+    const onWait = vi.fn();
+    const opening = two.open(VILLAGE, onWait);
+    await vi.waitFor(() => expect(onWait).toHaveBeenCalledOnce());
+    one.place(VILLAGE, 2);
+    one.save.leave();
+    expect(await opening).toBe('open');
+    expect([...two.editor.pickTile(VILLAGE, 2, 0)]).toEqual([1, 0, 0]);
+  });
+
+  it('is not saved where the other deleted it', async () => {
+    const [one, two] = [await savedTown(TOWN_WITH_MAP), await openTab()];
+    await one.open(VILLAGE);
+    await two.save.change((editor) => editor.deleteItem(VILLAGE));
+    one.place(VILLAGE, 2);
+    window.dispatchEvent(new Event('pagehide'));
+    await one.settled('failed');
+    expect(one.state.reason).toBe('the saved project no longer has this map');
+  });
+
+  it('is not saved over tiles that the other changed, and stays here with the reason', async () => {
+    const [one, two] = [await savedTown(TOWN_WITH_MAP), await openTab()];
+    await one.open(VILLAGE);
+    await two.save.change((editor) => {
+      for (const y of [0, 1]) {
+        editor.beginOnMap(VILLAGE, 0, 'eraser', [0, y], TREE, [0, 0, 1, 1]);
+        editor.drag(2, 0);
+        editor.commit();
+      }
+      editor.setTileSize(TREE, 3, 1);
+    });
+    const before = await record();
+    expect(before.images[1].tiles.width).toBe(3);
+    one.place(VILLAGE, 2);
+    window.dispatchEvent(new Event('pagehide'));
+    await one.settled('failed');
+    expect(one.state.reason).toBe('This map uses tiles that were changed or deleted in another tab');
+    expect([await record(), [...one.editor.pickTile(VILLAGE, 2, 0)]]).toEqual([before, [1, 0, 0]]);
+  });
+
+  it('tells that an added map could not be saved instead of losing it', async () => {
+    const [one, two] = [await savedTown(TOWN_WITH_MAP), await openTab()];
+    const writes = failWrites();
+    await one.save.change((editor) => editor.addMap('Forest', 2, 2, 1, 1));
+    await one.settled('failed');
+    writes.mockRestore();
+    await two.save.change(rename(TREE, 'Oak'));
+    await one.save.retry();
+    expect([one.state.reason, one.editor.maps().length]).toEqual(['the saved project no longer has this map', 2]);
+  });
+});
+
 describe('REQ-011 any mix of edits, page moves and failed saves in two tabs', () => {
   it.each([1, 2, 3, 4, 5, 6])(
     'ends with what was drawn last on each image and every image added once (seed %i)',
@@ -453,9 +533,9 @@ describe('REQ-011 a save that does not fit or fails', () => {
 describe('REQ-011 a merging save takes several tasks', () => {
   it('saves what is drawn in between with the next save', async () => {
     const { one } = await editTheTownInTwoTabs();
-    const { openWithImages } = WasmEditor.prototype;
-    vi.spyOn(WasmEditor.prototype, 'openWithImages').mockImplementationOnce(function (this: WasmEditor, ...args) {
-      const opened = openWithImages.apply(this, args);
+    const { openWith } = WasmEditor.prototype;
+    vi.spyOn(WasmEditor.prototype, 'openWith').mockImplementationOnce(function (this: WasmEditor, ...args) {
+      const opened = openWith.apply(this, args);
       queueMicrotask(() => one.draw(HERO, 0, 0));
       return opened;
     });
@@ -473,11 +553,11 @@ describe('REQ-011 a merging save takes several tasks', () => {
         warnings.push(warned());
         throw new Error('Out of memory');
       };
-      if (step === 'open') vi.spyOn(WasmEditor.prototype, 'openWithImages').mockImplementationOnce(stop);
+      if (step === 'open') vi.spyOn(WasmEditor.prototype, 'openWith').mockImplementationOnce(stop);
       if (step === 'write') {
-        const { openWithImages } = WasmEditor.prototype;
-        vi.spyOn(WasmEditor.prototype, 'openWithImages').mockImplementationOnce(function (this: WasmEditor, ...args) {
-          return Object.assign(openWithImages.apply(this, args), { json: stop });
+        const { openWith } = WasmEditor.prototype;
+        vi.spyOn(WasmEditor.prototype, 'openWith').mockImplementationOnce(function (this: WasmEditor, ...args) {
+          return Object.assign(openWith.apply(this, args), { json: stop });
         });
       }
       if (step === 'put') {

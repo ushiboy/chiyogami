@@ -1,6 +1,6 @@
 use uuid::Uuid;
 
-use super::{ChangeSet, Editor};
+use super::{ChangeSet, Editor, Target};
 use crate::{
     Added, EditorError, Image, Layer, NewImage, Project, Rejection,
     model::LIMITS,
@@ -60,24 +60,36 @@ impl Editor {
 }
 
 impl Project {
-    /// Replaces the contents of an image (layers, frames, ranges and palette) with those in `edited`, another state of this project. The image keeps the
-    /// name, the tiles and the position it has here, and the other images and the maps stay.
-    pub fn take_contents(&mut self, edited: &Self, image_index: usize) -> Result<(), Rejection> {
-        let lost = |message| Rejection::new(EditorError::InvalidReference, message);
+    /// Replaces the contents of an image (layers, frames, ranges and palette) or of a map (layers and cells) with those in `edited`, another state of this
+    /// project where `target` is its position. It keeps the name, the tiles and the position it has here, and everything else stays. Refuses a map that uses
+    /// a tile whose number does not stand for the same tile here.
+    pub fn take_contents(&mut self, edited: &Self, target: Target) -> Result<(), Rejection> {
+        const GROWTH: &str = "the changes of other tabs";
+        let lost = |message: String| Rejection::new(EditorError::InvalidReference, message);
         if self.id != edited.id {
-            return Err(lost("another project was saved in the place of this one"));
+            return Err(lost("another project was saved in the place of this one".into()));
         }
-        let mut image = edited.images[image_index].clone();
-        let position = self.images.iter().position(|other| other.id() == image.id());
-        let position = position.ok_or_else(|| lost("the saved project no longer has this image"))?;
-        let previous = self.images.remove(position);
-        image.name.clone_from(&previous.name);
-        image.tiles = previous.tiles;
-        let inserted = self.insert_image(position, image, "the changes of other tabs");
-        if inserted.is_err() {
-            self.images.insert(position, previous);
+        let gone = || lost(format!("the saved project no longer has this {}", target.kind_and_unit().0));
+        match target {
+            Target::Image(index) => {
+                let mut image = edited.images[index].clone();
+                let position = self.images.iter().position(|other| other.id() == image.id()).ok_or_else(gone)?;
+                let previous = self.images.remove(position);
+                image.name.clone_from(&previous.name);
+                image.tiles = previous.tiles;
+                self.insert_image(position, image, GROWTH).inspect_err(|_| self.images.insert(position, previous))
+            }
+            Target::Map(index) => {
+                let mut map = edited.maps[index].clone();
+                let position = self.map_position(map.id()).map_err(|_| gone())?;
+                if !self.has_tiles_of(&map, edited)? {
+                    return Err(lost("This map uses tiles that were changed or deleted in another tab".into()));
+                }
+                let previous = self.maps.remove(position);
+                map.name.clone_from(&previous.name);
+                self.insert_map(position, map, GROWTH).inspect_err(|_| self.maps.insert(position, previous))
+            }
         }
-        inserted
     }
 
     fn insert_image(&mut self, position: usize, image: Image, growth: &str) -> Result<(), Rejection> {
