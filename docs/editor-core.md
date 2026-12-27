@@ -4,7 +4,7 @@ P1では `Project::new` による画像とパレットの作成・入力検査�
 
 ## P1の編集単位（REQ-001〜003、005、027）
 
-`Editor` が[プロジェクト](data-model.md)、revision、Undo/Redo履歴をまとめて所有する。描画は `apply(Edit::Draw(CelPosition, &[Command]))` で行い、単独のコマンドも1件のバッチとして渡す。`apply`、`undo`、`redo` は `Result<ChangeSet, EditorError>` を返す。`ChangeSet` には操作後の `revision` と、次にUndo・Redoできるかを示す `can_undo`・`can_redo` が入る。UndoまたはRedoの対象がない場合は状態を変えず `HistoryEmpty` を返す。
+`Editor` が[プロジェクト](data-model.md)、revision、Undo/Redo履歴をまとめて所有する。描画は `apply(Edit::Draw(CelPosition, &[Command]))` で行い、単独のコマンドも1件のバッチとして渡す。`apply`、`undo`、`redo` は `Result<ChangeSet, EditorError>` を返す。`ChangeSet` には操作後の `revision` と、次にUndo・Redoできるかを示す `can_undo`・`can_redo` が入る。UndoまたはRedoの対象がない場合は状態を変えず `HistoryEmpty` を返す。`clear_history` はUndoとRedoの全履歴を消し、予算を空に戻す。プロジェクト、revision、進行中の仮表示は変えない。画面が[編集ページを離れるとき](ui-design.md#管理ページと編集ページreq-033)に使う。
 
 層や色を追加すると、挿入時に決まった層のIDか色の番号が、その操作の `ChangeSet` の `added` に入る。ほかの編集、Undo・Redo、現在の状態を読む `change_set()` では `None` とし、`Editor` に直前の追加結果を残さない。
 
@@ -184,7 +184,7 @@ CLIの `apply` が使う。MCPは操作を1件ずつ `Operation::apply` に渡�
 
 `Editor::with_session(Project, u32)` は、呼び出し側が作品を作成・開くたびに作る乱数をセッション識別子として受け取る。`revision_token()` は識別子の16進小文字8桁と番号を `-` でつないだ文字列を返す。`expect_revision(&str)` は、渡された文字列が今の文字列と完全に一致しなければ `RevisionConflict` を返す。解釈はしないため、古い番号、別のセッション、桁や大文字小文字の違い、前後の余分な文字はすべて不一致になる。呼び出し側は編集・Undo・Redo・保存の直前に照合する。
 
-`Editor::new(Project)` は照合をしない用途のもので、識別子はいつも0になる。CLIのパッチの適用が使う。ページの `WasmEditor` は、新規・JSON・PNG・復元のどれも `Project` からの1つの変換を通り、そこで乱数を渡す。画面は数値の `revision()` で変更と保存状態を判断する。
+`Editor::new(Project)` は照合をしない用途のもので、識別子はいつも0になる。CLIのパッチの適用が使う。ページの `WasmEditor` は、新規・JSON・PNG・復元のどれも `Project` からの1つの変換を通り、そこで乱数を渡す。自動保存は数値の `revision()` で変更の有無を判断する。
 
 ## コマの指定（REQ-017）
 

@@ -516,3 +516,44 @@ it('REQ-018 arranges every frame by the core and refuses columns with its reason
   }
   expect(editor.revision()).toBe(revision);
 });
+
+it('REQ-033 names the image by the ID it is saved with', () => {
+  const editor = releasing(new WasmEditor('Test', 1, 1, PALETTE));
+  const [image] = JSON.parse(new TextDecoder().decode(editor.json())).images;
+  expect(editor.imageId()).toBe(image.id);
+  const reopened = releasing(WasmEditor.openJson(new Uint8Array(editor.json())));
+  expect(reopened.imageId()).toBe(image.id);
+});
+
+it.each([
+  ['nothing unfinished', () => {}, [1, 0, 0, 0], 0n],
+  ['an unfinished stroke', (editor: WasmEditor) => editor.begin(0, 0, 'pencil', 2, 0, 1), [1, 0, 0, 0], 0n],
+  [
+    'a floating selection',
+    (editor: WasmEditor) => {
+      editor.selection(0, 0, 'float', [0, 0, 1, 1]);
+      editor.moveTo(3, 0);
+    },
+    [0, 0, 0, 1],
+    1n,
+  ],
+] as const)('REQ-033 leaves the image with %s settled, without history', (_what, start, expected, raised) => {
+  const editor = releasing(new WasmEditor('Test', 4, 1, PALETTE));
+  for (const x of [0, 1]) {
+    editor.begin(0, 0, 'pencil', x, 0, 1);
+    editor.commit();
+  }
+  editor.undo();
+  editor.redo();
+  editor.undo();
+  const drawn = editor.revision();
+  start(editor);
+  editor.leaveImage();
+  const alphas = [...editor.frameRgba(0)].filter((_, index) => index % 4 === 3).map((alpha) => Number(alpha > 0));
+  expect(alphas).toEqual(expected);
+  expect(editor.revision() - drawn).toBe(raised);
+  expect([editor.canUndo(), editor.canRedo()]).toEqual([false, false]);
+  editor.layer(0, 'lock');
+  editor.leaveImage();
+  expect([editor.canUndo(), editor.revision()]).toEqual([false, drawn + raised + 1n]);
+});

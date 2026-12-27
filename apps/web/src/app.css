@@ -17,12 +17,16 @@ header {
   padding: 12px 24px;
   border-bottom: 1px solid #bfc1c7;
 }
-header > :last-child {
+h1 ~ :last-child {
   margin-left: auto;
 }
 h1 {
   font-size: 20px;
   margin: 0;
+}
+a {
+  color: inherit;
+  text-decoration: none;
 }
 .workspace {
   display: grid;
@@ -40,7 +44,8 @@ fieldset,
   overflow: auto;
   padding: 6px;
 }
-button {
+button,
+.button {
   font: inherit;
   border: 1px solid #babdc3;
   background: white;
@@ -56,6 +61,7 @@ button[aria-pressed='true'],
   background: #1d3557;
   color: white;
 }
+a:focus-visible,
 button:focus-visible,
 aside input:focus-visible {
   outline: 3px solid #b94700;
@@ -343,6 +349,10 @@ main > [role='alert'] {
   max-height: 25dvh;
   overflow: auto;
 }
+main > .notice {
+  color: white;
+  background: #1d3557;
+}
 main {
   --tools-width: 232px;
   --layers-width: 168px;
@@ -418,15 +428,78 @@ kbd {
   grid-column: 1/-1;
 }
 
-header > [role='status'] {
-  flex: 0 0 10rem;
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-}
-header > [role='status'],
 header > strong {
+  min-width: 0;
+  font-size: 16px;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+header > small,
+.images-page :is(.bar span, small) {
+  font-size: 13px;
+  color: #555a66;
+}
+main > [role='status'] {
+  padding: 0 24px;
+}
+.images-page {
+  grid-row: 3;
+  overflow: auto;
+  padding: 24px 32px;
+}
+main:has(> .images-page) {
+  grid-template-rows: auto auto minmax(0, 1fr);
+}
+.bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 20px;
+  white-space: nowrap;
+}
+.bar > h2 {
+  margin: 0;
+  font-size: 22px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.bar > span {
+  margin-right: auto;
+}
+.cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(216px, 1fr));
+  gap: 20px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.cards a {
+  display: grid;
+  gap: 2px;
+  padding-bottom: 12px;
+  border: 1px solid #c9cbd1;
+  border-radius: 8px;
+  background: white;
+}
+.cards :is(strong, small) {
+  margin: 0 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.thumbnail {
+  display: grid;
+  place-items: center;
+  height: 152px;
+  margin-bottom: 8px;
+  border-bottom: 1px solid #e0e0dc;
+  border-radius: 8px 8px 0 0;
+  background: #f1f1ee;
+}
+.thumbnail canvas {
+  cursor: inherit;
+  background-size: 16px 16px;
 }
 .save-error {
   position: absolute;
@@ -445,19 +518,23 @@ header > strong {
   background: #fff0eb;
   color: #832011;
 }
-.save-error span {
+.save-error:has(~ .images-page) {
+  position: static;
+  max-height: 25dvh;
+  padding: 8px 32px;
+}
+.save-error p {
   flex: 1 1 12rem;
   min-width: 0;
+  max-width: none;
   max-height: 4.5em;
+  margin: 0;
+  padding: 0;
   overflow: auto;
-  overflow-wrap: anywhere;
+  pointer-events: auto;
 }
 .save-error button {
   max-width: 100%;
-}
-header > strong {
-  min-width: 0;
-  flex: 1;
 }
 dialog {
   white-space: normal;
@@ -549,7 +626,7 @@ dialog.wide {
 .dialog-actions > :disabled {
   opacity: 0.5;
 }
-dialog [role='alert'] {
+:is(dialog, .save-error) [role='alert'] {
   position: static;
   transform: none;
 }

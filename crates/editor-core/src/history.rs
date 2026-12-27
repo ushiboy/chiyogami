@@ -18,6 +18,10 @@ impl History {
         Self { entries: VecDeque::new(), cursor: 0, budget_bytes, used_bytes: 0 }
     }
 
+    pub(crate) fn clear(&mut self) {
+        *self = Self::new(self.budget_bytes);
+    }
+
     pub(crate) const fn can_undo(&self) -> bool {
         self.cursor > 0
     }

@@ -60,6 +60,10 @@ impl Project {
         &self.name
     }
 
+    pub fn image_id(&self) -> impl std::fmt::Display + use<> {
+        self.image.id.0
+    }
+
     pub const fn width(&self) -> u32 {
         self.image.width
     }

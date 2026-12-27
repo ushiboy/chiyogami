@@ -52,7 +52,7 @@ it('REQ-011 waits for 500 ms idle or 5 seconds of continuous commits and ignores
   expect(json).toHaveBeenCalledOnce();
   vi.advanceTimersByTime(1);
   expect(json).toHaveBeenCalledTimes(2);
-  await vi.waitFor(() => expect(status).toEqual({ kind: 'saved', revision: 14n }));
+  await vi.waitFor(() => expect([status, editor.revision()]).toEqual([{ kind: 'saved' }, 14n]));
 });
 
 it('REQ-011 serializes the next edit after transaction completion and ignores a replaced project’s late abort', async () => {
@@ -82,7 +82,7 @@ it('REQ-011 serializes the next edit after transaction completion and ignores a 
   edit();
   vi.advanceTimersByTime(500);
   await vi.waitFor(() => expect(events).toEqual(['put', 'dirty', 'complete', 'put', 'abort', 'put', 'complete']));
-  expect(status).toEqual({ kind: 'saved', revision: 0n });
+  expect([status, editor.revision()]).toEqual([{ kind: 'saved' }, 0n]);
 });
 
 function warned() {
@@ -175,7 +175,7 @@ it('REQ-011 rate limits further edits after quota failure and reopens after a da
   });
   edit();
   vi.advanceTimersByTime(500);
-  await vi.waitFor(() => expect(status).toEqual({ kind: 'saved', revision: 3n }));
+  await vi.waitFor(() => expect([status, editor.revision()]).toEqual([{ kind: 'saved' }, 3n]));
   expect(calls).toHaveBeenCalledTimes(3);
 });
 
@@ -192,7 +192,7 @@ it('REQ-011 saves a second replacement made while the first is being written', a
     return request;
   });
   save.attach(editor, 'replace');
-  await vi.waitFor(() => expect(status).toEqual({ kind: 'saved', revision: 0n }));
+  await vi.waitFor(() => expect([status, editor.revision()]).toEqual([{ kind: 'saved' }, 0n]));
   const restored = await save.restore();
   try {
     expect(restored?.name()).toBe('Later');
@@ -217,7 +217,7 @@ it('REQ-011 does not retry immediately when an edit overlaps a failing transacti
   vi.advanceTimersByTime(4500);
   expect(status.kind).toBe('failed');
   vi.advanceTimersByTime(500);
-  await vi.waitFor(() => expect(status).toEqual({ kind: 'saved', revision: 2n }));
+  await vi.waitFor(() => expect([status, editor.revision()]).toEqual([{ kind: 'saved' }, 2n]));
 });
 
 it.each(['edit', 'replacement'])(
@@ -236,6 +236,6 @@ it.each(['edit', 'replacement'])(
     else save.attach(editor, 'replace');
     expect(warned()).toBe(true);
     await save.retry();
-    expect(status).toEqual({ kind: 'saved', revision: editor.revision() });
+    expect(status).toEqual({ kind: 'saved' });
   },
 );

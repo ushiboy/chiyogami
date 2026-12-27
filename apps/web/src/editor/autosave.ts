@@ -4,8 +4,7 @@ import { WasmEditor } from './core';
 const IDLE_MS = 500;
 const MAX_WAIT_MS = 5000;
 export type SaveState =
-  | { kind: 'empty' | 'dirty' | 'saving' }
-  | { kind: 'saved'; revision: bigint }
+  | { kind: 'empty' | 'dirty' | 'saving' | 'saved' }
   | { kind: 'failed'; reason: string }
   | { kind: 'unavailable'; reason: string; dirty: boolean }
   | { kind: 'recovery'; reason: string; raw: unknown; dirty: boolean };
@@ -118,8 +117,7 @@ export class Autosave {
     if (initial === 'replace') {
       this.publish({ kind: 'dirty' });
       void this.flush();
-    } else if (initial === 'saved') this.publish({ kind: 'saved', revision: this.revision });
-    else this.publish({ kind: 'empty' });
+    } else this.publish({ kind: initial });
   }
 
   changed = (revision: bigint) => {
@@ -161,7 +159,7 @@ export class Autosave {
     try {
       const json = editor.json();
       await transaction('readwrite', (store) => store.put(json, 'latest'));
-      if (editor === this.editor && revision === this.revision) this.publish({ kind: 'saved', revision });
+      if (editor === this.editor && revision === this.revision) this.publish({ kind: 'saved' });
     } catch (error) {
       if (editor === this.editor) {
         this.publish({ kind: 'failed', reason: messageOf(error) });
