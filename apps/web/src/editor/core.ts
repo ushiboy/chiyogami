@@ -4,7 +4,7 @@ export { init as loadCore, WasmEditor };
 
 type ToolDefinition = Omit<WebMCP.ModelContextTool, 'execute'>;
 
-interface Layer {
+export interface Layer {
   id: string;
   name: string;
   visible: boolean;

@@ -1,22 +1,17 @@
-import { useCallback, useRef, useLayoutEffect, useEffectEvent, useState, type PointerEvent } from 'react';
+import { useCallback, useRef, useLayoutEffect, useState, type PointerEvent } from 'react';
 import { flushSync } from 'react-dom';
 
 import { bandRows, rangeBands } from './editor/bands';
 import { paint, snapshot, type WasmEditor } from './editor/core';
-import {
-  imageCoordinate,
-  INITIAL_VIEW,
-  initialView,
-  moveView,
-  pasteOrigin,
-  resizeView,
-  zoomAt,
-} from './editor/viewport';
+import { pasteOrigin } from './editor/viewport';
 import { downloadBlob, exportStem } from './Files';
+import { type LayerAction, Layers } from './Layers';
 import { messageOf } from './messageOf';
 import { RangeDialog } from './RangeDialog';
+import { reveal } from './reveal';
 import { SheetDialog } from './SheetDialog';
 import { useVisiblePictures } from './useVisiblePictures';
+import { type Point, useViewport, Viewport } from './Viewport';
 
 const TOOLS = [
   ['pencil', 'Pencil', 'N'],
@@ -49,9 +44,8 @@ type Tool = (typeof TOOLS)[number][0];
 
 type Area = { x: number; y: number; width: number; height: number; floating?: true };
 
-type LayerAction = 'add' | 'delete' | 'up' | 'down' | 'visibility' | 'lock';
 type FrameAction = (typeof FRAME_ACTIONS)[number];
-type Change = 'undo' | 'redo' | LayerAction | FrameAction | 'duration' | 'set' | 'append' | 'rename';
+type Change = 'undo' | 'redo' | LayerAction | FrameAction | 'duration' | 'set' | 'append';
 
 interface Props {
   onRevision: (revision: bigint, image: string) => void;
@@ -93,7 +87,6 @@ export function Workspace({ onRevision, editor, image, onError }: Props) {
   }
   const selected = layers[layer];
   const palette = useRef<HTMLDivElement>(null);
-  const layerList = useRef<HTMLDivElement>(null);
   const frameList = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => reveal(frameList.current, frame), [frame]);
   const pictureOfFrame = useCallback(
@@ -102,58 +95,17 @@ export function Workspace({ onRevision, editor, image, onError }: Props) {
   );
   useVisiblePictures(frameList, pictureOfFrame, onError);
   useLayoutEffect(() => reveal(palette.current, color), [color]);
-  useLayoutEffect(() => reveal(layerList.current, layers.length - 1 - layer), [layer, layers.length]);
-  const nameInput = useRef<HTMLInputElement>(null);
-  useLayoutEffect(() => {
-    if (nameInput.current) nameInput.current.value = selected.name;
-  }, [selected.name]);
   const durationInput = useRef<HTMLInputElement>(null);
   const durationMs = durationsMs[frame];
   useLayoutEffect(() => {
     if (durationInput.current) durationInput.current.valueAsNumber = durationMs;
   }, [durationMs]);
-  const [view, setView] = useState(INITIAL_VIEW);
-  const pixel = useRef<HTMLSpanElement>(null);
-  const viewport = useRef<HTMLElement>(null);
-  const active = useRef<{
-    kind: 'draw' | 'pan' | 'select' | 'move';
-    pointer: number;
-    x: number;
-    y: number;
-    target: HTMLElement;
-  } | null>(null);
-  const canvas = useRef<HTMLCanvasElement>(null);
-  const cursor = useRef({ clientX: NaN, clientY: NaN, x: 0, y: 0 });
-  function locate(clientX: number, clientY: number) {
-    const box = canvas.current?.getBoundingClientRect();
-    if (!box || !pixel.current) return;
-    const point = cursor.current;
-    point.clientX = clientX;
-    point.clientY = clientY;
-    point.x = Math.floor(imageCoordinate(clientX, box.left, box.width, size.width));
-    point.y = Math.floor(imageCoordinate(clientY, box.top, box.height, size.height));
-    const { x, y } = point;
-    const label = x >= 0 && x < size.width && y >= 0 && y < size.height ? `${x}, ${y}` : '';
-    if (pixel.current.textContent !== label) pixel.current.textContent = label;
-  }
-  useLayoutEffect(() => {
-    const target = viewport.current;
-    if (!target) return;
-    let before = target.getBoundingClientRect();
-    setView(initialView(before, size));
-    const observer = new ResizeObserver(() => {
-      const after = target.getBoundingClientRect();
-      flushSync(() => setView((current) => resizeView(before, after, size, current)));
-      before = after;
-    });
-    observer.observe(target);
-    return () => observer.disconnect();
-  }, [size]);
-
-  const updatePixel = useEffectEvent(() => locate(cursor.current.clientX, cursor.current.clientY));
-  useLayoutEffect(() => {
-    updatePixel();
+  const surface = useViewport<'draw' | 'select' | 'move'>(size, {
+    onPointer: pointer,
+    onInterrupt: cancel,
+    onKeyDown: keyDown,
   });
+  const { zoom, placement, viewport, canvas, active, composing } = surface;
 
   const shownFrame = playingFrame ?? frame;
   useLayoutEffect(() => {
@@ -162,7 +114,7 @@ export function Workspace({ onRevision, editor, image, onError }: Props) {
     } catch (error) {
       onError(messageOf(error));
     }
-  }, [editor, image, shownFrame, size, onError]);
+  }, [editor, image, shownFrame, size, canvas, onError]);
   useLayoutEffect(() => {
     if (!isPlaying) return;
     const controller = new AbortController();
@@ -193,7 +145,7 @@ export function Workspace({ onRevision, editor, image, onError }: Props) {
     setPlayingFrame(undefined);
   }
   function cancel() {
-    const stroke = active.current;
+    const stroke = surface.letGo();
     if (!stroke) {
       if (area?.floating) {
         editor.cancel();
@@ -202,10 +154,8 @@ export function Workspace({ onRevision, editor, image, onError }: Props) {
       setArea(undefined);
       return;
     }
-    active.current = null;
+    if (stroke.kind === 'pan') return;
     try {
-      if (stroke.target.hasPointerCapture(stroke.pointer)) stroke.target.releasePointerCapture(stroke.pointer);
-      if (stroke.kind === 'pan') return;
       if (stroke.kind === 'select' || stroke.kind === 'move') setArea(undefined);
       editor.cancel();
       setDrawing(false);
@@ -236,51 +186,14 @@ export function Workspace({ onRevision, editor, image, onError }: Props) {
     editor.takeDirty(image);
     onError('');
   }
-  function zoom(step: number, x?: number, y?: number) {
-    if (active.current || !viewport.current || !canvas.current) return;
-    const next = zoomAt(
-      viewport.current.getBoundingClientRect(),
-      canvas.current.getBoundingClientRect(),
-      size,
-      view.zoom,
-      step,
-      x,
-      y,
-    );
-    if (next) setView(next);
-  }
-  const composing = useRef(false);
-  function typing(target: EventTarget | null) {
-    return (
-      !!document.querySelector('dialog[open], [inert]') ||
-      composing.current ||
-      isInput(target) ||
-      isInput(document.activeElement)
-    );
-  }
-  const wheel = useEffectEvent((event: WheelEvent) => {
-    if (!event.ctrlKey && !event.metaKey) return;
-    event.preventDefault();
-    if (typing(event.target) || !event.deltaY) return;
-    locate(event.clientX, event.clientY);
-    zoom(-Math.sign(event.deltaY), event.clientX, event.clientY);
-  });
   const hasFrameList = frames.length > 1;
-  const space = useRef(false);
   function selectTool(name: Tool) {
     if (active.current) return;
     settle();
     setTool(name);
     if (name !== 'select') setArea(undefined);
   }
-  const keyDown = useEffectEvent((event: KeyboardEvent) => {
-    if (event.altKey || event.isComposing || typing(event.target)) return;
-    if (
-      (event.key === 'Enter' || event.key === ' ') &&
-      (event.target instanceof HTMLButtonElement || document.activeElement instanceof HTMLButtonElement)
-    )
-      return;
-    if (event.key === 'Enter' && document.activeElement instanceof HTMLAnchorElement) return;
+  function keyDown(event: KeyboardEvent) {
     const modifier = event.ctrlKey || event.metaKey;
     const shortcut = (event.shiftKey ? 'Shift+' : '') + event.key.toUpperCase();
     if (!modifier) {
@@ -291,17 +204,6 @@ export function Workspace({ onRevision, editor, image, onError }: Props) {
       if (hasFrameList && shortcut === 'P') {
         event.preventDefault();
         if (!event.repeat) (isPlaying ? stop : play)();
-        return;
-      }
-      if (event.key === ' ') {
-        event.preventDefault();
-        if (!active.current) space.current = true;
-        return;
-      }
-      const step = event.key === '+' ? 1 : event.key === '-' ? -1 : event.key === '1' ? 0 : undefined;
-      if (step !== undefined) {
-        event.preventDefault();
-        zoom(step);
         return;
       }
     }
@@ -349,31 +251,6 @@ export function Workspace({ onRevision, editor, image, onError }: Props) {
       event.preventDefault();
       selectTool(entry[0]);
     }
-  });
-  useLayoutEffect(() => {
-    const controller = new AbortController();
-    const { signal } = controller;
-    function resetInput(event: Event) {
-      composing.current = event.type === 'compositionstart';
-      space.current = false;
-    }
-    document.addEventListener('compositionstart', resetInput, { signal });
-    document.addEventListener('compositionend', resetInput, { signal });
-    viewport.current?.addEventListener('wheel', wheel, { passive: false, signal });
-    document.addEventListener('keydown', keyDown, { signal });
-    document.addEventListener(
-      'keyup',
-      (event) => {
-        if (event.key === ' ') space.current = false;
-      },
-      { signal },
-    );
-    window.addEventListener('blur', resetInput, { signal });
-    window.addEventListener('scroll', updatePixel, { capture: true, signal });
-    return () => controller.abort();
-  }, []);
-  function interrupt(event: PointerEvent<HTMLElement>) {
-    if (active.current?.pointer === event.pointerId) cancel();
   }
 
   function refresh() {
@@ -464,11 +341,11 @@ export function Workspace({ onRevision, editor, image, onError }: Props) {
     onError('');
   }
   function release() {
-    active.current = null;
+    surface.finish();
     setDrawing(false);
   }
 
-  function change(action: Change, targetLayer = layer) {
+  function change(action: Change, targetLayer = layer, layerName = '') {
     if (action === 'undo' && area?.floating) return cancel();
     if (active.current) {
       if (action === 'undo' || action === 'redo') cancel();
@@ -479,8 +356,8 @@ export function Workspace({ onRevision, editor, image, onError }: Props) {
       let shown: number | undefined;
       if (action === 'set' || action === 'append') applyColor(action);
       else if (action === 'rename') {
-        if (composing.current || !nameInput.current) return;
-        editor.rename(image, layer, nameInput.current.value);
+        if (composing.current) return;
+        editor.rename(image, targetLayer, layerName);
       } else if (action === 'duration') {
         if (composing.current || !durationInput.current) return;
         editor.setDuration(frameId, durationInput.current.valueAsNumber);
@@ -525,49 +402,21 @@ export function Workspace({ onRevision, editor, image, onError }: Props) {
     }
   }
 
-  function pointer(event: PointerEvent<HTMLElement>) {
-    const surface = canvas.current;
-    if (!surface) return;
-    locate(event.clientX, event.clientY);
-    const id = event.pointerId;
-    const stroke = active.current;
-    const down = event.type === 'pointerdown';
-    if (stroke ? stroke.pointer !== id || down : !down) return;
-    const target = event.target === surface ? surface : event.currentTarget;
-    if (down && (event.button === 1 || (event.button === 0 && space.current))) {
-      event.preventDefault();
-      if (typing(event.target)) return;
-      target.setPointerCapture(id);
-      active.current = { kind: 'pan', pointer: id, target, x: event.clientX - view.x, y: event.clientY - view.y };
-      return;
-    }
-    if (stroke?.kind === 'pan') {
-      setView(
-        moveView(
-          event.currentTarget.getBoundingClientRect(),
-          size,
-          view.zoom,
-          event.clientX - stroke.x,
-          event.clientY - stroke.y,
-        ),
-      );
-      if (event.type === 'pointerup') active.current = null;
-      return;
-    }
+  function pointer(event: PointerEvent<HTMLElement>, point: Point) {
     if (isPlaying) return;
-    if (down && ((!area?.floating && target !== surface) || event.button !== 0)) return;
-    const isCanvasPress = down && target === surface;
-    const x = isCanvasPress ? clamp(cursor.current.x, size.width) : cursor.current.x;
-    const y = isCanvasPress ? clamp(cursor.current.y, size.height) : cursor.current.y;
+    const stroke = active.current;
+    const isOnCanvas = event.target === canvas.current;
+    if (!stroke && ((!area?.floating && !isOnCanvas) || event.button !== 0)) return;
+    const isCanvasPress = !stroke && isOnCanvas;
+    const x = isCanvasPress ? clamp(point.x, size.width) : point.x;
+    const y = isCanvasPress ? clamp(point.y, size.height) : point.y;
     try {
       if (tool === 'select') {
         if (!stroke) {
           const inside = area && x >= area.x && x < area.x + area.width && y >= area.y && y < area.y + area.height;
           if (area?.floating && !inside) return commit();
-          target.setPointerCapture(id);
-          active.current = inside
-            ? { kind: 'move', target, pointer: id, x: cursor.current.x - area.x, y: cursor.current.y - area.y }
-            : { kind: 'select', target, pointer: id, x, y };
+          if (inside) surface.grab(event, 'move', point.x - area.x, point.y - area.y);
+          else surface.grab(event, 'select', x, y);
           setDrawing(true);
           if (inside) return;
         }
@@ -593,8 +442,7 @@ export function Workspace({ onRevision, editor, image, onError }: Props) {
         return;
       }
       if (!stroke) {
-        target.setPointerCapture(id);
-        active.current = { kind: 'draw', target, pointer: id, x, y };
+        surface.grab(event, 'draw', x, y);
         editor.begin(image, frame, layer, tool, [x, y], color);
         setDrawing(true);
       } else {
@@ -621,16 +469,8 @@ export function Workspace({ onRevision, editor, image, onError }: Props) {
       <small>· all frames</small>
     </>
   );
-  const placement = { width: size.width * view.zoom, height: size.height * view.zoom, left: view.x, top: view.y };
   return (
-    <div
-      className={isPlaying ? 'workspace playing' : 'workspace'}
-      onClickCapture={(event) => {
-        if (event.detail > 0 && event.target instanceof Element && event.target.closest('button')) {
-          viewport.current?.focus({ preventScroll: true });
-        }
-      }}
-    >
+    <div className={isPlaying ? 'workspace playing' : 'workspace'} onClickCapture={surface.focusAfterClick}>
       <aside>
         <div className="history">
           <button disabled={!canUndo} onClick={() => change('undo')}>
@@ -692,110 +532,33 @@ export function Workspace({ onRevision, editor, image, onError }: Props) {
           <button onClick={() => change('append')}>Add color</button>
         </fieldset>
       </aside>
-      <section
-        ref={viewport}
-        tabIndex={-1}
-        aria-label="Viewport"
-        className="viewport"
-        onPointerLeave={() => locate(NaN, NaN)}
-        onPointerDown={pointer}
-        onPointerMove={pointer}
-        onPointerUp={pointer}
-        onPointerCancel={interrupt}
-        onLostPointerCapture={interrupt}
-        onMouseDown={(event) => {
-          if (event.button === 1) event.preventDefault();
-        }}
-      >
-        <canvas ref={canvas} aria-label="Canvas" width={size.width} height={size.height} style={placement} />
-        {view.zoom >= 8 && (
-          <div
-            aria-hidden="true"
-            className="grid"
-            style={{ ...placement, backgroundSize: `${view.zoom}px ${view.zoom}px` }}
-          />
-        )}
+      <Viewport {...surface}>
         {area && (
           <div className="selection-plane" style={placement}>
             <div
               aria-label="Selection"
               style={{
-                left: area.x * view.zoom,
-                top: area.y * view.zoom,
-                width: area.width * view.zoom,
-                height: area.height * view.zoom,
+                left: area.x * zoom,
+                top: area.y * zoom,
+                width: area.width * zoom,
+                height: area.height * zoom,
               }}
             />
           </div>
         )}
-      </section>
+      </Viewport>
       <aside>
-        <fieldset disabled={isLocked}>
-          <legend>
-            Layers
-            {sharedNote}
-          </legend>
-          <div className="layers" ref={layerList}>
-            {layers
-              .map((entry, index) => (
-                <div key={entry.id}>
-                  <button
-                    aria-pressed={layer === index}
-                    onClick={() => {
-                      settle();
-                      setLayer(index);
-                    }}
-                    title={entry.name}
-                  >
-                    {entry.name}
-                  </button>
-                  <button
-                    aria-label={`Visible — ${entry.name}`}
-                    title={entry.visible ? 'Hide' : 'Show'}
-                    aria-pressed={entry.visible}
-                    onClick={() => change('visibility', index)}
-                  >
-                    <svg aria-hidden="true" viewBox="0 0 24 24">
-                      <path d="M2 12Q12 -3 22 12Q12 27 2 12Z" />
-                      {entry.visible ? <circle cx="12" cy="12" r="3" /> : <path d="M3 3L21 21" />}
-                    </svg>
-                  </button>
-                  <button
-                    aria-label={`Locked — ${entry.name}`}
-                    title={entry.locked ? 'Unlock' : 'Lock'}
-                    aria-pressed={entry.locked}
-                    onClick={() => change('lock', index)}
-                  >
-                    <svg aria-hidden="true" viewBox="0 0 24 24">
-                      <rect x="5" y="10" width="14" height="11" rx="2" />
-                      <path d={entry.locked ? 'M8 10V7a4 4 0 0 1 8 0V10' : 'M8 10V7a4 4 0 0 1 8 0'} />
-                    </svg>
-                  </button>
-                </div>
-              ))
-              .toReversed()}
-          </div>
-          <label>
-            Layer name
-            <input
-              key={selected.id}
-              defaultValue={selected.name}
-              ref={nameInput}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter' && !event.nativeEvent.isComposing && event.keyCode !== 229) change('rename');
-              }}
-            />
-          </label>
-          <button onClick={() => change('rename')}>Rename</button>
-          <button disabled={layer === layers.length - 1} onClick={() => change('up')}>
-            Move up
-          </button>
-          <button disabled={layer === 0} onClick={() => change('down')}>
-            Move down
-          </button>
-          <button onClick={() => change('add')}>Add layer</button>
-          <button onClick={() => change('delete')}>Delete layer</button>
-        </fieldset>
+        <Layers
+          layers={layers}
+          layer={layer}
+          note={sharedNote}
+          disabled={isLocked}
+          onSelect={(index) => {
+            settle();
+            setLayer(index);
+          }}
+          onChange={change}
+        />
       </aside>
       <section className="frames" aria-label="Frames">
         <strong>Frames</strong>
@@ -833,7 +596,7 @@ export function Workspace({ onRevision, editor, image, onError }: Props) {
                 onPointerDown={() => (isRangeListPointed.current = true)}
                 onChange={(event) => {
                   chooseRange(event.target.value);
-                  if (isRangeListPointed.current) viewport.current?.focus({ preventScroll: true });
+                  if (isRangeListPointed.current) surface.focus();
                 }}
               >
                 <option value="">All frames</option>
@@ -934,8 +697,8 @@ export function Workspace({ onRevision, editor, image, onError }: Props) {
       </section>
       <footer>
         {area?.floating && <span>Enter to apply · Esc to cancel</span>}
-        <span ref={pixel} aria-label="Pixel" />
-        <span aria-label="Zoom">{view.zoom}×</span>
+        <span ref={surface.pixel} aria-label="Pixel" />
+        <span aria-label="Zoom">{zoom}×</span>
       </footer>
     </div>
   );
@@ -955,19 +718,4 @@ function isTransform(action: RegionAction) {
 
 function clamp(position: number, length: number) {
   return Math.max(0, Math.min(length - 1, position));
-}
-
-function reveal(list: HTMLElement | null, index: number) {
-  const item = list?.children.item(index);
-  if (!item || !list) return;
-  const bounds = list.getBoundingClientRect();
-  const { top, bottom, left, right } = item.getBoundingClientRect();
-  if (left < bounds.left) list.scrollLeft += left - bounds.left;
-  else if (right > bounds.right) list.scrollLeft += right - bounds.right;
-  if (top < bounds.top) list.scrollTop += top - bounds.top;
-  else if (bottom > bounds.bottom) list.scrollTop += bottom - bounds.bottom;
-}
-
-function isInput(target: EventTarget | null) {
-  return target instanceof HTMLElement && (target.isContentEditable || target.matches('input, textarea, select'));
 }
