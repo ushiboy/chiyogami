@@ -159,8 +159,17 @@ impl WasmEditor {
 
     #[wasm_bindgen(js_name=openJson)]
     pub fn open_json(bytes: &js_sys::Uint8Array) -> Result<Self, Error> {
-        Project::check_json_size_bytes(bytes.length() as usize).map_err(error)?;
-        Project::from_json(bytes.to_vec()).map(Self::from).map_err(error)
+        project(bytes).map(Self::from)
+    }
+
+    /// Opens another saved state of this project, with the contents of these images as they are committed here and everything else as it was saved.
+    #[wasm_bindgen(js_name=openWithImages)]
+    pub fn open_with_images(&self, saved: &js_sys::Uint8Array, images: Vec<String>) -> Result<Self, Error> {
+        let mut opened = project(saved)?;
+        for image in images {
+            opened.take_contents(self.editor.project(), self.image_index(&image)?).map_err(error)?;
+        }
+        Ok(Self::from(opened))
     }
 
     pub fn selection(&mut self, image: &str, frame: f64, layer: f64, action: &str, bounds: &[f64]) -> Result<(), Error> {
@@ -457,6 +466,11 @@ fn error(reason: impl Into<Rejection>) -> Error {
     let error = Error::new(&message);
     error.set_name(&format!("{kind:?}"));
     error
+}
+
+fn project(json: &js_sys::Uint8Array) -> Result<Project, Error> {
+    Project::check_json_size_bytes(json.length() as usize).map_err(error)?;
+    Project::from_json(json.to_vec()).map_err(error)
 }
 
 fn rgba(r: f64, g: f64, b: f64, a: f64) -> Result<[u8; 4], Error> {

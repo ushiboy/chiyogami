@@ -1,6 +1,6 @@
 use super::{ChangeSet, Editor};
 use crate::{
-    Added, EditorError, Image, Layer, NewImage, Rejection,
+    Added, EditorError, Image, Layer, NewImage, Project, Rejection,
     model::LIMITS,
     operation::{over_file_size, taken_id, while_locked},
 };
@@ -19,14 +19,7 @@ impl Editor {
             let message = format!("a project holds at most {} images; delete one first", LIMITS.images);
             return Err(Rejection::new(EditorError::ResourceLimit, message));
         }
-        let taken = [
-            project.images.iter().find(|other| other.id() == image.id()).map(|other| taken_id("an image", "id", &other.id())),
-            image.layers().iter().find(|layer| project.has_layer(layer.id)).map(|layer| taken_id("a layer", "layer_id", &layer.id.0)),
-            image.frame_ids().find(|&id| project.has_frame(id)).map(|id| taken_id("a frame", "frame_id", &id)),
-        ];
-        if let Some(message) = taken.into_iter().flatten().next() {
-            return Err(Rejection::new(EditorError::InvalidReference, message));
-        }
+        check_ids(project, &image)?;
         let added = Added::Image { image_id: image.id(), layer_id: image.layers()[0].id, frame_id: image.frames[0].id };
         project.images.push(image);
         if let Err(error) = project.check_json_size() {
@@ -73,6 +66,41 @@ impl Editor {
         self.clear_history();
         self.advance_revision()
     }
+}
+
+impl Project {
+    /// Replaces the contents of an image (layers, frames, ranges and palette) with those in `edited`, another state of this project. The image keeps the
+    /// name and the position it has here, and the others stay.
+    pub fn take_contents(&mut self, edited: &Self, image_index: usize) -> Result<(), Rejection> {
+        let mut image = edited.images[image_index].clone();
+        let missing = |reason| Rejection::new(EditorError::InvalidReference, reason);
+        if self.id != edited.id {
+            return Err(missing("another project was saved in the place of this one"));
+        }
+        let position = self.images.iter().position(|other| other.id() == image.id()).ok_or_else(|| missing("the saved project no longer has this image"))?;
+        let previous = self.images.remove(position);
+        image.rename(previous.name().to_owned());
+        let checked = check_ids(self, &image).and_then(|()| {
+            self.images.insert(position, image);
+            self.check_json_size().map_err(|error| {
+                self.images.remove(position);
+                Rejection::new(error, over_file_size("the changes of other tabs"))
+            })
+        });
+        if checked.is_err() {
+            self.images.insert(position, previous);
+        }
+        checked
+    }
+}
+
+fn check_ids(project: &Project, image: &Image) -> Result<(), Rejection> {
+    let taken = [
+        project.images.iter().find(|other| other.id() == image.id()).map(|other| taken_id("an image", "id", &other.id())),
+        image.layers().iter().find(|layer| project.has_layer(layer.id)).map(|layer| taken_id("a layer", "layer_id", &layer.id.0)),
+        image.frame_ids().find(|&id| project.has_frame(id)).map(|id| taken_id("a frame", "frame_id", &id)),
+    ];
+    taken.into_iter().flatten().next().map_or(Ok(()), |message| Err(Rejection::new(EditorError::InvalidReference, message)))
 }
 
 fn refused(error: EditorError) -> Rejection {

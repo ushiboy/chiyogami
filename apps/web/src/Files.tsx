@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState, useLayoutEffect, type FormEvent, type ReactNode } from 'react';
 
+import type { Autosave } from './editor/autosave';
 import { listImages, WasmEditor } from './editor/core';
 import { messageOf } from './messageOf';
 import { PictureCanvas } from './PictureCanvas';
+import { useAttempt } from './useAttempt';
 
 const COLORS = [
   '00000000',
@@ -36,12 +38,12 @@ type Replacement = { kind: 'replace'; name: string; opensImage: boolean };
 type SaveProps = Pick<Props, 'editor' | 'onError'>;
 export interface Props {
   actions: readonly ('new' | Format)[];
-  replace: (next: WasmEditor, opensImage: boolean) => void;
+  replace: (next: WasmEditor, opensImage: boolean) => Promise<void>;
   editor: WasmEditor;
-  onChange: () => void;
+  save: Autosave;
   onError: (message: string) => void;
 }
-export function Files({ actions, editor, onChange, onError, replace }: Props) {
+export function Files({ actions, editor, save, onError, replace }: Props) {
   const request = useRef(0);
   const cancel = useRef<HTMLButtonElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
@@ -49,6 +51,7 @@ export function Files({ actions, editor, onChange, onError, replace }: Props) {
   const candidate = useRef<WasmEditor | null>(null);
   const [mode, setMode] = useState<'new' | 'Reading JSON' | 'Reading PNG' | Imported | Replacement>();
   const [issue, setIssue] = useState('');
+  const { attempt, isBusy } = useAttempt(onError);
   useLayoutEffect(() => {
     if (mode !== 'new') cancel.current?.focus();
   }, [mode]);
@@ -60,18 +63,17 @@ export function Files({ actions, editor, onChange, onError, replace }: Props) {
     },
     [],
   );
-  function close(accepted?: Replacement) {
+  function close() {
     request.current++;
-    const next = candidate.current;
+    candidate.current?.free();
     candidate.current = null;
-    if (next) {
-      if (accepted) replace(next, accepted.opensImage);
-      else next.free();
-    }
     dialog.current?.close();
     setMode(undefined);
     setIssue('');
     opener.current?.focus();
+  }
+  function cancelUnlessBusy() {
+    if (!isBusy.current) close();
   }
   async function open(file: File, format: Format) {
     const id = ++request.current;
@@ -109,19 +111,28 @@ export function Files({ actions, editor, onChange, onError, replace }: Props) {
     setIssue('');
     setMode({ kind: 'replace', name: projectName(next), opensImage });
   }
-  function add(png: WasmEditor) {
+  async function add(png: WasmEditor) {
+    await save.change((project) => project.addFirstImageOf(png));
+    close();
+  }
+  async function replaceCurrent(opensImage: boolean) {
+    const id = request.current;
+    const next = candidate.current;
+    if (!next) return;
+    candidate.current = null;
     try {
-      editor.addFirstImageOf(png);
+      await replace(next, opensImage);
     } catch (error) {
-      setIssue(messageOf(error));
-      return;
+      if (id === request.current) candidate.current = next;
+      else next.free();
+      throw error;
     }
     close();
-    onChange();
   }
-  function start(button: HTMLButtonElement) {
+  async function startReplacing(button: HTMLButtonElement, proceed: () => void) {
     opener.current = button;
-    onError('');
+    await save.checkReplaceable();
+    proceed();
   }
   return (
     <>
@@ -129,16 +140,32 @@ export function Files({ actions, editor, onChange, onError, replace }: Props) {
         action === 'new' ? (
           <button
             key={action}
-            onClick={(event) => {
-              start(event.currentTarget);
-              setMode('new');
-              dialog.current?.showModal();
-            }}
+            onClick={({ currentTarget }) =>
+              void attempt(
+                () =>
+                  startReplacing(currentTarget, () => {
+                    setMode('new');
+                    dialog.current?.showModal();
+                  }),
+                onError,
+              )
+            }
           >
             New project
           </button>
         ) : (
-          <FileButton key={action} format={action} onStart={start} onFile={(file) => void open(file, action)} />
+          <FileButton
+            key={action}
+            format={action}
+            onStart={(button, choose) =>
+              void attempt(() => {
+                if (action === 'JSON') return startReplacing(button, choose);
+                opener.current = button;
+                choose();
+              }, onError)
+            }
+            onFile={(file) => void open(file, action)}
+          />
         ),
       )}
       <dialog
@@ -146,7 +173,7 @@ export function Files({ actions, editor, onChange, onError, replace }: Props) {
         aria-label={typeof mode === 'object' ? TITLES[mode.kind] : mode === 'new' ? 'New project' : mode}
         onCancel={(event) => {
           event.preventDefault();
-          close();
+          cancelUnlessBusy();
         }}
       >
         {typeof mode === 'string' && mode !== 'new' && <p>{mode}…</p>}
@@ -163,9 +190,18 @@ export function Files({ actions, editor, onChange, onError, replace }: Props) {
             <PngPreview {...mode} onError={setIssue} />
             <p>Adding it keeps the other images as they are. It has its own palette.</p>
             <div className="dialog-actions">
-              <button onClick={() => confirmReplacing(mode.png, false)}>Open as new project…</button>
-              <button onClick={() => close()}>Cancel</button>
-              <button autoFocus onClick={() => add(mode.png)}>
+              <button
+                onClick={() =>
+                  void attempt(async () => {
+                    await save.checkReplaceable();
+                    confirmReplacing(mode.png, false);
+                  }, setIssue)
+                }
+              >
+                Open as new project…
+              </button>
+              <button onClick={cancelUnlessBusy}>Cancel</button>
+              <button autoFocus onClick={() => void attempt(() => add(mode.png), setIssue)}>
                 Add to this project
               </button>
             </div>
@@ -176,8 +212,8 @@ export function Files({ actions, editor, onChange, onError, replace }: Props) {
             question="Replace current project?"
             action="Replace"
             editor={editor}
-            onConfirm={() => close(mode)}
-            onCancel={() => close()}
+            onConfirm={() => void attempt(() => replaceCurrent(mode.opensImage), setIssue)}
+            onCancel={cancelUnlessBusy}
           >
             <dl>
               <dt>Current project</dt>
@@ -193,7 +229,7 @@ export function Files({ actions, editor, onChange, onError, replace }: Props) {
         )}
         {issue && <p role="alert">{issue}</p>}
         {typeof mode === 'string' && (
-          <button ref={cancel} onClick={() => close()}>
+          <button ref={cancel} onClick={cancelUnlessBusy}>
             Cancel
           </button>
         )}
@@ -246,19 +282,12 @@ export function Confirmation({ question, action, editor, onConfirm, onCancel, ch
   const [issue, setIssue] = useState('');
   const cancel = useRef<HTMLButtonElement>(null);
   useEffect(() => cancel.current?.focus(), []);
-  function confirm() {
-    try {
-      onConfirm();
-    } catch (error) {
-      setIssue(messageOf(error));
-    }
-  }
   return (
     <>
       <h2>{question}</h2>
       {children}
       <SaveProject editor={editor} onError={setIssue} />
-      <button onClick={confirm}>{action}</button>
+      <button onClick={onConfirm}>{action}</button>
       <button ref={cancel} onClick={onCancel}>
         Cancel
       </button>
@@ -282,7 +311,7 @@ export function SaveProject({ editor, onError }: SaveProps) {
 
 interface FileButtonProps {
   format: Format;
-  onStart: (button: HTMLButtonElement) => void;
+  onStart: (button: HTMLButtonElement, choose: () => void) => void;
   onFile: (file: File) => void;
 }
 function FileButton({ format, onStart, onFile }: FileButtonProps) {
@@ -290,14 +319,7 @@ function FileButton({ format, onStart, onFile }: FileButtonProps) {
   const { label, accept } = FORMATS[format];
   return (
     <>
-      <button
-        onClick={(event) => {
-          onStart(event.currentTarget);
-          input.current?.click();
-        }}
-      >
-        {label}
-      </button>
+      <button onClick={(event) => onStart(event.currentTarget, () => input.current?.click())}>{label}</button>
       <input
         hidden
         type="file"

@@ -30,7 +30,7 @@ pub(crate) const LIMITS: Limits = Limits {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Project {
-    id: ProjectId,
+    pub(crate) id: ProjectId,
     name: String,
     pub(crate) images: Vec<Image>,
 }
@@ -405,7 +405,7 @@ pub(crate) struct Cel {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-struct ProjectId(Uuid);
+pub(crate) struct ProjectId(Uuid);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[cfg_attr(feature = "schemars", schemars(description = "Image ID from get_project. Required for multiple images."))]

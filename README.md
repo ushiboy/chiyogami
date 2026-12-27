@@ -37,7 +37,7 @@ pnpm install
 | `pnpm dev`      | Build the wasm and start the web app's dev server                                      |
 | `pnpm build`    | Build the wasm and the web app into `apps/web/dist` (`--base` sets the path to serve)  |
 | `pnpm test`     | Run the Rust tests and the web app's tests (`test:rust`, `test:web`)                   |
-| `pnpm test:e2e` | Run the four Chromium tests against the existing static build                          |
+| `pnpm test:e2e` | Run the five Chromium tests against the existing static build                          |
 | `pnpm fmt`      | Format with rustfmt and oxfmt (`fmt:check` only checks)                                |
 | `pnpm lint`     | clippy (also for `wasm32-unknown-unknown`), oxlint and `tsc` (`lint:rust`, `lint:web`) |
 

@@ -96,7 +96,7 @@ REQ-031では `Edit::SetColor(番号, RGBA)` で既存色を変更し、`Edit::A
 
 ### 複数の画像と履歴
 
-`Editor::add_image(NewImage)` は末尾に画像を足す。名前、寸法、色のほか、画像・層・コマのIDを指定でき、省けば乱数で決める。`add_drawn_image(Image)` は、描いてある画像をIDも含めてそのまま足す。`add_image` は空の画像を作ってこれを呼ぶので、件数・IDの重複・保存容量の検査と、履歴を消してrevisionを進める処理は1か所にある。`rename_image(画像の位置, 名前)` は改名し、`delete_image(画像の位置)` は層・コマ・範囲・色ごと消す。消せるかは `check_image_deletion(画像の位置)` が決め、`delete_image` も同じ判定を使う。`add_drawn_image` を使うのは画面のPNGの追加だけで、`Operation` には入れない。MCPとCLIのパッチは `Operation` の `add_image`・`rename_image`・`delete_image` から、画面は[Wasmの境界](architecture.md#p2の実装方針編集セッション描画レイヤーパレットファイル操作は実装済み)から呼ぶ。
+`Editor::add_image(NewImage)` は末尾に画像を足す。名前、寸法、色のほか、画像・層・コマのIDを指定でき、省けば乱数で決める。`add_drawn_image(Image)` は、描いてある画像をIDも含めてそのまま足す。`add_image` は空の画像を作ってこれを呼ぶので、件数・IDの重複・保存容量の検査と、履歴を消してrevisionを進める処理は1か所にある。`Project::take_contents(手元の作品, 画像の位置)` は、保存されている作品の同じIDの画像を、名前と並びを残して手元の中身に差し替える。別の作品、ない画像、IDの重複、保存容量の超過は断り、何も変えない。[自動保存](file-format.md#複数のタブ)だけが使い、履歴のある作品には使わない。`rename_image(画像の位置, 名前)` は改名し、`delete_image(画像の位置)` は層・コマ・範囲・色ごと消す。消せるかは `check_image_deletion(画像の位置)` が決め、`delete_image` も同じ判定を使う。`add_drawn_image` を使うのは画面のPNGの追加だけで、`Operation` には入れない。MCPとCLIのパッチは `Operation` の `add_image`・`rename_image`・`delete_image` から、画面は[Wasmの境界](architecture.md#p2の実装方針編集セッション描画レイヤーパレットファイル操作は実装済み)から呼ぶ。
 
 - 1件しかなければ `LastImage`、ロックした層があれば `LayerLocked` で削除を拒否する。件数か保存容量の超過、IDの重複、名前・寸法・色の誤りは、ほかの追加・改名と同じ種別で拒否する。`message` には、使われているIDとその引数の名前、使える範囲、ロックを外す層の名前など、直し方を書く。
 - 成功すると、revisionを1進めて履歴を消す。履歴には入れないので、Undoできない。同じ名前への改名は変更ではなく、revisionも履歴も変えない。

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { locks } from 'node:worker_threads';
 import { crc32, deflateSync } from 'node:zlib';
 
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
@@ -6,10 +7,11 @@ import { IDBFactory, IDBObjectStore } from 'fake-indexeddb';
 import { unzipSync } from 'fflate';
 import { StrictMode } from 'react';
 import { BrowserRouter } from 'react-router';
-import { beforeEach, afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { beforeEach, afterEach, describe, expect, it, type MockInstance, onTestFinished, vi } from 'vitest';
 
 import { App } from './App';
 import * as bridge from './bridge/connectBridge';
+import { Autosave } from './editor/autosave';
 import * as core from './editor/core';
 import { HERO, TOWN, TOWN_PROJECT, TREE } from './editor/townForTests';
 import { exportStem } from './Files';
@@ -107,7 +109,7 @@ function Page() {
 
 async function openImage() {
   fireEvent.click(await screen.findByRole('link', { name: / px · / }));
-  return screen.getByLabelText<HTMLCanvasElement>('Canvas');
+  return screen.findByLabelText<HTMLCanvasElement>('Canvas');
 }
 
 function manage() {
@@ -116,6 +118,10 @@ function manage() {
 
 function shownProject() {
   return screen.getAllByRole('heading', { level: 2 }).find((heading) => !heading.closest('dialog'))?.textContent;
+}
+
+function savesOf(put: MockInstance<IDBObjectStore['put']>) {
+  return put.mock.calls.filter(([, key]) => key === 'latest').length;
 }
 
 function warnsOnClose() {
@@ -420,14 +426,15 @@ it('REQ-013 reads the project opened last through the tools registered once, and
   const registered = [...tools.values()];
   const replies = [call('get_project')];
   const replaced = async () => {
-    fireEvent.click(await screen.findByRole('button', { name: 'Replace' }));
+    await screen.findByRole('button', { name: 'Replace' });
+    await confirm('Replace');
     replies.push(call('get_project'));
   };
   const source = new core.WasmEditor('From JSON', 3, 1, new Uint8Array(4));
   const [json, png] = [new Uint8Array(source.json()), new Uint8Array(source.png(source.images()[0], 0))];
   source.free();
 
-  fireEvent.click(button('New project'));
+  await startProject();
   fillField('Name', 'New one');
   fireEvent.click(button('Create'));
   await replaced();
@@ -501,12 +508,12 @@ it('REQ-013 answers NoProject while one project takes the place of another and a
     during.push(call('get_project'));
     free.call(this);
   });
-  fireEvent.click(button('New project'));
+  await startProject();
   fillField('Name', 'Next');
   fireEvent.click(button('Create'));
   expect(call('get_project').answer.name).toBe('Untitled');
   confirmed = true;
-  fireEvent.click(button('Replace'));
+  await confirm('Replace');
   const refused = { isError: true, answer: { error: 'NoProject', message: expect.any(String) } };
   expect(during).toEqual([refused, refused, refused, refused]);
   expect(call('get_project').answer.name).toBe('Next');
@@ -1316,7 +1323,18 @@ function dialogs() {
 async function openProject(json: string) {
   fireEvent.click(button('Open project'));
   fireEvent.change(screen.getByLabelText('Project JSON'), { target: { files: [new File([json], 'opened.json')] } });
-  fireEvent.click(await screen.findByRole('button', { name: 'Replace' }));
+  await screen.findByRole('button', { name: 'Replace' });
+  await confirm('Replace');
+}
+
+async function startProject() {
+  fireEvent.click(button('New project'));
+  await screen.findByLabelText('Name');
+}
+
+async function confirm(action: string) {
+  fireEvent.click(button(action));
+  await vi.waitFor(() => expect(screen.queryByRole('button', { name: action })).toBeNull());
 }
 
 function importPng(name: string) {
@@ -1333,7 +1351,7 @@ it('REQ-001 and REQ-009 create a rectangular image with the supplied palette aft
   dialogs();
   const { draw } = await workspace();
   manage();
-  fireEvent.click(button('New project'));
+  await startProject();
   fillField('Name', '背景');
   fillField('Width', '3');
   fillField('Height', '1');
@@ -1341,7 +1359,7 @@ it('REQ-001 and REQ-009 create a rectangular image with the supplied palette aft
   fireEvent.click(button('Create'));
   expect(shownProject()).toBe('Untitled');
   fireEvent.click(button('Replace'));
-  const image = screen.getByLabelText('Canvas');
+  const image = await screen.findByLabelText('Canvas');
   expect(image).toHaveProperty('width', 3);
   expect(image).toHaveProperty('height', 1);
   expect(document.title).toContain('背景');
@@ -1392,7 +1410,8 @@ it('REQ-006 and REQ-027 refuse oversized files before reading, retry invalid JSO
   const file = new File([new Uint8Array(source.json())], 'import.json');
   source.free();
   choose(file);
-  fireEvent.click(await screen.findByRole('button', { name: 'Replace' }));
+  await screen.findByRole('button', { name: 'Replace' });
+  await confirm('Replace');
   expect(shownProject()).toBe('Imported');
   expect(document.activeElement).toBe(open);
   await openImage();
@@ -1411,10 +1430,11 @@ it.each([
   const { names } = downloads();
   await workspace();
   manage();
-  fireEvent.click(button('New project'));
+  await startProject();
   fillField('Name', name);
   fireEvent.click(button('Create'));
-  fireEvent.click(button('Replace'));
+  await confirm('Replace');
+  await screen.findByLabelText('Canvas');
   fireEvent.click(button('Export PNG'));
   manage();
   fireEvent.click(button('Save project'));
@@ -1451,12 +1471,12 @@ it('REQ-005 and REQ-006 release only the candidate on cancel and the old editor 
   expect(screen.getByLabelText('Zoom').textContent).toBe('1×');
   manage();
   const before = [cards(), everything()];
-  const create = (name: string) => {
-    fireEvent.click(button('New project'));
+  const create = async (name: string) => {
+    await startProject();
     fillField('Name', name);
     fireEvent.click(button('Create'));
   };
-  create('Discard');
+  await create('Discard');
   fireEvent.keyDown(document, { key: 'z', ctrlKey: true });
   fireEvent.click(
     screen.getAllByRole('button', { name: 'Save project' }).find((b) => b.closest('dialog')) ?? button('Cancel'),
@@ -1469,15 +1489,16 @@ it('REQ-005 and REQ-006 release only the candidate on cancel and the old editor 
   await openImage();
   expect(button('Layer 2')).toBeDefined();
   manage();
-  create('Current');
-  fireEvent.click(button('Replace'));
+  await create('Current');
+  await confirm('Replace');
+  await screen.findByLabelText('Canvas');
   expect(freed).toEqual(['Discard', 'Untitled']);
   expect(button('Undo')).toHaveProperty('disabled', true);
   expect(button('Paste')).toHaveProperty('disabled', true);
   expect(screen.queryByLabelText('Selection')).toBeNull();
   expect(screen.getByLabelText('Zoom').textContent).toBe('16×');
   manage();
-  create('Pending');
+  await create('Pending');
   app.unmount();
   expect(freed.toSorted()).toEqual(['Current', 'Discard', 'Pending', 'Untitled']);
 });
@@ -1519,11 +1540,12 @@ it('REQ-006 ignores a file read or refused after cancellation or unmount', async
     const file = new File([], 'late.json');
     vi.spyOn(file, 'arrayBuffer').mockReturnValue(deferred.promise);
     fireEvent.click(opener);
+    await act(async () => {});
     fireEvent.change(screen.getByLabelText('Project JSON'), { target: { files: [file] } });
     if (ending === 'unmount') app.unmount();
     else {
       fireEvent.click(button('Cancel'));
-      fireEvent.click(button('New project'));
+      await startProject();
     }
     if (ending === 'refused') deferred.reject(new Error('The file is gone'));
     else deferred.resolve(new ArrayBuffer(0));
@@ -1540,7 +1562,7 @@ it('REQ-001 keeps invalid new projects in the form and focuses safe actions for 
   dialogs();
   await workspace();
   manage();
-  fireEvent.click(button('New project'));
+  await startProject();
   expect(document.activeElement).toBe(screen.getByLabelText('Name'));
   fillField('Width', '0');
   fireEvent.click(button('Create'));
@@ -1603,11 +1625,12 @@ it('REQ-009 fits each newly mounted project once and preserves manual zoom on re
   resizeViewport();
   expect(canvas.style.width).toBe('256px');
   manage();
-  fireEvent.click(button('New project'));
+  await startProject();
   fillField('Width', '256');
   fillField('Height', '240');
   fireEvent.click(button('Create'));
   fireEvent.click(button('Replace'));
+  await screen.findByLabelText('Canvas');
   expect(screen.getByLabelText('Zoom').textContent).toBe('2×');
   expect(screen.getByLabelText('Canvas').style.height).toBe('480px');
 });
@@ -1634,11 +1657,10 @@ it('REQ-011 restores the last completed edit without undo history and saves an u
   expect(button('Layer 2')).toBeDefined();
   expect(button('Undo')).toHaveProperty('disabled', true);
   manage();
-  fireEvent.click(button('New project'));
+  await startProject();
   fillField('Name', 'New scene');
   fireEvent.click(button('Create'));
-  fireEvent.click(button('Replace'));
-  expect(warnsOnClose()).toBe(true);
+  await confirm('Replace');
   await saved();
   restored.unmount();
   render(<Page />);
@@ -1655,6 +1677,8 @@ it.each([
 ])('REQ-011 and REQ-027 preserve rejected autosaves for download until explicit deletion %#', async (bytes) => {
   canvasApi();
   const { create } = downloads();
+  const app = render(<Page />);
+  await openImage();
   const put = IDBObjectStore.prototype.put;
   const calls = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementationOnce(function (
     this: IDBObjectStore,
@@ -1663,8 +1687,6 @@ it.each([
   ) {
     return put.call(this, bytes, key);
   });
-  const app = render(<Page />);
-  await openImage();
   fireEvent.click(button('Add layer'));
   fireEvent(window, new Event('pagehide'));
   await saved();
@@ -1676,7 +1698,7 @@ it.each([
   expect(file.size).toBe(bytes.length);
   expect(new Uint8Array(await file.arrayBuffer()).every((value, index) => value === bytes[index])).toBe(true);
   fireEvent(window, new Event('pagehide'));
-  expect(calls).toHaveBeenCalledOnce();
+  expect(savesOf(calls)).toBe(1);
   recovery.unmount();
   const retry = render(<Page />);
   const erase = await screen.findByRole('button', { name: 'Delete saved data and start fresh' });
@@ -1687,14 +1709,14 @@ it.each([
   await openImage();
   expect(screen.queryByRole('button', { name: 'Download saved data' })).toBeNull();
   expect(warnsOnClose()).toBe(false);
-  expect(calls).toHaveBeenCalledOnce();
+  expect(savesOf(calls), 'the fresh project is saved as it opens').toBe(2);
 });
 
 it('REQ-011 keeps editing after a read failure and never overwrites unknown data on retry', async () => {
   canvasApi();
-  const put = vi.spyOn(IDBObjectStore.prototype, 'put');
   const first = render(<Page />);
   await openImage();
+  const put = vi.spyOn(IDBObjectStore.prototype, 'put');
   fireEvent.click(button('Add layer'));
   fireEvent(window, new Event('pagehide'));
   await saved();
@@ -1708,14 +1730,14 @@ it('REQ-011 keeps editing after a read failure and never overwrites unknown data
   await openImage();
   fireEvent.click(button('Add layer'));
   fireEvent(window, new Event('pagehide'));
-  expect(put).toHaveBeenCalledOnce();
+  expect(savesOf(put)).toBe(1);
   fireEvent.click(button('Retry'));
   await screen.findByRole('button', { name: 'Download saved data' });
-  expect(put).toHaveBeenCalledOnce();
+  expect(savesOf(put)).toBe(1);
   expect(button('Undo')).toHaveProperty('disabled', false);
   fireEvent.click(button('Delete saved data and keep current edits'));
   await saved();
-  expect(put).toHaveBeenCalledTimes(2);
+  expect(savesOf(put)).toBe(2);
 });
 it('REQ-024 and REQ-027 preserve edits on refused or cancelled PNGs and autosave only the confirmed conversion', async () => {
   dialogs();
@@ -1757,6 +1779,7 @@ it('REQ-024 and REQ-027 preserve edits on refused or cancelled PNGs and autosave
   expect(everything()).toEqual(before);
   choose(file);
   fireEvent.click(await screen.findByRole('button', { name: 'Open as new project…' }));
+  await screen.findByRole('button', { name: 'Replace' });
   const confirmation = within(screen.getByRole('dialog'));
   expect(confirmation.getByRole('heading').textContent).toBe('Replace current project?');
   expect(confirmation.getAllByRole('definition').map(({ textContent }) => textContent)).toEqual(['Untitled', '花']);
@@ -1766,7 +1789,7 @@ it('REQ-024 and REQ-027 preserve edits on refused or cancelled PNGs and autosave
   ]);
   expect(document.activeElement).toBe(confirmation.getByRole('button', { name: 'Cancel' }));
   expect(everything()).toEqual(before);
-  fireEvent.click(confirmation.getByRole('button', { name: 'Replace' }));
+  await confirm('Replace');
   await saved();
   expect([cardNames(), location.pathname]).toEqual([['花'], '/']);
   expect(await openImage()).toHaveProperty('width', 2);
@@ -3121,11 +3144,11 @@ describe('REQ-033 pages', () => {
     dialogs();
     await workspace();
     manage();
-    fireEvent.click(button('New project'));
+    await startProject();
     fillField('Name', '');
     fireEvent.click(button('Create'));
     fireEvent.click(button('Replace'));
-    expect(screen.getByLabelText('Canvas')).toBeDefined();
+    expect(await screen.findByLabelText('Canvas')).toBeDefined();
     expect(document.title).toBe('Image 1 – (unnamed) – chiyogami');
     manage();
     expect(shownProject()).toBe('(unnamed)');
@@ -3167,6 +3190,7 @@ describe('REQ-033 pages', () => {
       await screen.findByRole('alert');
       fireEvent.click(button(name));
       expect(screen.queryByRole('alert')).toBeNull();
+      await act(async () => {});
     },
   );
 
@@ -3208,7 +3232,7 @@ describe('REQ-033 pages', () => {
       dialogs();
       await workspace();
       manage();
-      fireEvent.click(button('New project'));
+      await startProject();
       fireEvent.click(button('Create'));
       const dialog = within(screen.getByRole('dialog'));
       vi.spyOn(core.WasmEditor.prototype, 'json').mockImplementationOnce(() => {
@@ -3218,6 +3242,7 @@ describe('REQ-033 pages', () => {
       expect(screen.getAllByRole('alert')).toEqual([dialog.getByRole('alert')]);
       expect([dialog.getByRole('alert').textContent, names]).toEqual(['Out of memory', []]);
       if (next === 'Escape') fireEvent(screen.getByRole('dialog'), new Event('cancel', { cancelable: true }));
+      else if (next === 'Replace') await confirm(next);
       else fireEvent.click(dialog.getByRole('button', { name: next }));
       expect(screen.queryByText('Out of memory')).toBeNull();
       expect(names).toEqual(next === 'Save project' ? ['Untitled.chiyogami.json'] : []);
@@ -3235,16 +3260,18 @@ describe('REQ-033 pages', () => {
     await screen.findByRole('button', { name: 'Add to this project' });
     expect(openDialog().getByRole('alert').textContent).toBe('No picture');
     fireEvent.click(openDialog().getByRole('button', { name: 'Open as new project…' }));
+    await screen.findByRole('button', { name: 'Replace' });
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
   it('REQ-032 keeps telling why the image to delete could not be drawn after the project is saved there', async () => {
     downloads();
     await openTown();
+    await saved();
     vi.spyOn(core.WasmEditor.prototype, 'frameRgba').mockImplementationOnce(() => {
       throw new Error('No picture');
     });
-    fireEvent.click(card('Tree').getByRole('button', { name: 'Delete…' }));
+    await askToDelete('Tree');
     expect(openDialog().getByRole('alert').textContent).toBe('No picture');
     fireEvent.click(openDialog().getByRole('button', { name: 'Save project' }));
     expect(openDialog().getByRole('alert').textContent).toBe('No picture');
@@ -3335,7 +3362,6 @@ describe('REQ-033 leaving the image', () => {
       can_undo: false,
       can_redo: false,
     });
-    expect(warnsOnClose()).toBe(raised === 1);
     fireEvent.click(button('Save project'));
     expect(screen.queryByRole('alert')).toBeNull();
     const file = JSON.parse((await create.mock.lastCall?.[0].text()) ?? '');
@@ -3378,7 +3404,7 @@ async function openTown(json = TOWN_PROJECT) {
 async function openTree() {
   const { painted } = await openTown();
   visit(TREE);
-  return { painted, canvas: treeCanvas() };
+  return { painted, canvas: await shownCanvas(3) };
 }
 
 function visit(image: string) {
@@ -3386,8 +3412,9 @@ function visit(image: string) {
   fireEvent.popState(window);
 }
 
-function treeCanvas() {
-  const canvas = screen.getByLabelText<HTMLCanvasElement>('Canvas');
+async function shownCanvas(width: number) {
+  const canvas = await screen.findByLabelText<HTMLCanvasElement>('Canvas');
+  await vi.waitFor(() => expect(canvas.width).toBe(width));
   acceptPointers(canvas);
   return canvas;
 }
@@ -3422,6 +3449,11 @@ function cardNames() {
   return cards().map(([text]) => text?.replace(/\d+ × .*/, ''));
 }
 
+async function askToDelete(name: string) {
+  fireEvent.click(card(name).getByRole('button', { name: 'Delete…' }));
+  await screen.findByRole('dialog');
+}
+
 function openDialog() {
   return within(screen.getByRole('dialog'));
 }
@@ -3452,6 +3484,7 @@ describe('REQ-032 and REQ-033 managing the images', () => {
     expect(pictures()).toEqual([[0], [1]]);
     visit(HERO);
     expect(observers.size).toBe(0);
+    await shownCanvas(2);
   });
 
   it('adds an image with the colors of the first one, opens it, and saves it', async () => {
@@ -3470,9 +3503,8 @@ describe('REQ-032 and REQ-033 managing the images', () => {
     fillField('Name', 'House');
     fillField('Width', '4');
     fireEvent.click(openDialog().getByRole('button', { name: 'Add image' }));
-    expect(screen.getByLabelText('Canvas')).toMatchObject({ width: 4, height: 32 });
+    expect(await screen.findByLabelText('Canvas')).toMatchObject({ width: 4, height: 32 });
     expect(document.title).toBe('House – Town – chiyogami');
-    expect(warnsOnClose()).toBe(true);
     await saved();
     manage();
     expect([cardNames(), screen.getByText('3 images').tagName]).toEqual([['Hero', 'Tree', 'House'], 'SPAN']);
@@ -3488,9 +3520,8 @@ describe('REQ-032 and REQ-033 managing the images', () => {
     fireEvent.click(card('Tree').getByRole('button', { name: 'Rename…' }));
     expect(openDialog().getByLabelText('Name')).toHaveProperty('value', 'Tree');
     fillField('Name', 'Oak');
-    fireEvent.click(openDialog().getByRole('button', { name: 'Rename' }));
-    expect(screen.queryByRole('dialog')).toBeNull();
-    expect([cardNames(), warnsOnClose()]).toEqual([['Hero', 'Oak'], true]);
+    await confirm('Rename');
+    expect([cardNames(), warnsOnClose()]).toEqual([['Hero', 'Oak'], false]);
     expect(await savedImages(create)).toEqual([TOWN[0], { ...TOWN[1], name: 'Oak' }]);
   });
 
@@ -3506,7 +3537,7 @@ describe('REQ-032 and REQ-033 managing the images', () => {
       fireEvent.click(where().getByRole('button', { name: opener }));
       fillField('Name', ' ');
       fireEvent.click(openDialog().getByRole('button', { name: action }));
-      expect(openDialog().getByRole('alert').textContent).toBe('an image name needs non-whitespace text');
+      expect((await openDialog().findByRole('alert')).textContent).toBe('an image name needs non-whitespace text');
       fireEvent.click(openDialog().getByRole('button', { name: 'Cancel' }));
       expect([screen.queryByRole('dialog'), screen.queryByRole('alert')]).toEqual([null, null]);
       expect(call('get_project').answer).toEqual(before);
@@ -3518,9 +3549,10 @@ describe('REQ-032 and REQ-033 managing the images', () => {
     const { painted } = await openTown();
     await saved();
     visit(TREE);
+    await shownCanvas(3);
     act(() => history.back());
     await leavesTheEditor();
-    fireEvent.click(card('Tree').getByRole('button', { name: 'Delete…' }));
+    await askToDelete('Tree');
     const dialog = openDialog();
     expect(dialog.getByRole('heading').textContent).toBe('Delete image?');
     expect(painted(dialog.getByLabelText<HTMLCanvasElement>('Image preview'))).toEqual([1]);
@@ -3539,10 +3571,10 @@ describe('REQ-032 and REQ-033 managing the images', () => {
     fireEvent.click(dialog.getByRole('button', { name: 'Cancel' }));
     expect([screen.queryByRole('dialog'), cardNames(), warnsOnClose()]).toEqual([null, ['Hero', 'Tree'], false]);
 
-    fireEvent.click(card('Tree').getByRole('button', { name: 'Delete…' }));
-    fireEvent.click(openDialog().getByRole('button', { name: 'Delete' }));
+    await askToDelete('Tree');
+    await confirm('Delete');
     expect([screen.queryByRole('dialog'), cardNames(), location.pathname]).toEqual([null, ['Hero'], '/']);
-    expect([screen.getByText('1 image').tagName, warnsOnClose()]).toEqual(['SPAN', true]);
+    expect(screen.getByText('1 image').tagName).toBe('SPAN');
     await saved();
     act(() => history.forward());
     await vi.waitFor(() =>
@@ -3562,8 +3594,8 @@ describe('REQ-032 and REQ-033 managing the images', () => {
     await openTown();
     const opener = card(deleted).getByRole('button', { name: 'Delete…' });
     opener.focus();
-    fireEvent.click(opener);
-    fireEvent.click(openDialog().getByRole('button', { name: 'Delete' }));
+    await askToDelete(deleted);
+    await confirm('Delete');
     expect(cardNames()).toEqual([neighbor]);
     expect(document.activeElement).toBe(card(neighbor).getByRole('link'));
   });
@@ -3584,12 +3616,11 @@ describe('REQ-032 and REQ-033 managing the images', () => {
     ).toEqual(['Open as new project…', 'Cancel', 'Add to this project']);
     expect(document.activeElement).toBe(button('Add to this project'));
     expect([cardNames(), warnsOnClose()]).toEqual([['Hero', 'Tree'], false]);
-    fireEvent.click(button('Add to this project'));
+    await confirm('Add to this project');
     expect([screen.queryByRole('dialog'), location.pathname]).toEqual([null, '/']);
     expect([cardNames(), screen.getByText('3 images').tagName]).toEqual([['Hero', 'Tree', 'village'], 'SPAN']);
     expect(document.activeElement).toBe(button('Import PNG'));
-    expect([warnsOnClose(), read.mock.calls.length]).toEqual([true, 1]);
-    await saved();
+    expect([warnsOnClose(), read.mock.calls.length]).toEqual([false, 1]);
     const images = await savedImages(create);
     expect([images.slice(0, 2), images[2].name]).toEqual([TOWN, 'village']);
     cleanup();
@@ -3611,12 +3642,15 @@ describe('REQ-032 and REQ-033 managing the images', () => {
     const before = everything();
     importPng('village.png');
     fireEvent.click(await screen.findByRole('button', { name: 'Add to this project' }));
-    expect(openDialog().getByRole('alert').textContent).toBe('a project holds at most 64 images; delete one first');
+    expect((await openDialog().findByRole('alert')).textContent).toBe(
+      'a project holds at most 64 images; delete one first',
+    );
     expect(openDialog().getByLabelText('PNG preview')).toBeDefined();
     expect([everything(), warnsOnClose()]).toEqual([before, false]);
     fireEvent.click(button('Open as new project…'));
+    await screen.findByRole('button', { name: 'Replace' });
     expect(openDialog().queryByRole('alert')).toBeNull();
-    fireEvent.click(button('Replace'));
+    await confirm('Replace');
     expect([cardNames(), read.mock.calls.length]).toEqual([['village'], 1]);
   });
 
@@ -3634,7 +3668,8 @@ describe('REQ-032 and REQ-033 managing the images', () => {
       expect([screen.queryByRole('dialog'), cards().length]).toEqual([null, 1]);
       return;
     }
-    fireEvent.click(await screen.findByRole('button', { name: 'Add to this project' }));
+    await screen.findByRole('button', { name: 'Add to this project' });
+    await confirm('Add to this project');
     expect(card('Untitled').getByRole('link').textContent).toBe('Untitled1 × 1 px · 1 frame');
     expect(cards()).toHaveLength(2);
   });
@@ -3644,14 +3679,16 @@ describe('REQ-032 and REQ-033 managing the images', () => {
     locked.images[1].layers[1].locked = true;
     await openTown(JSON.stringify(locked));
     fireEvent.click(card('Tree').getByRole('button', { name: 'Delete…' }));
+    expect((await screen.findByRole('alert')).textContent).toMatch(/while a layer is locked .*Leaves/);
     expect([screen.queryByRole('dialog'), cardNames()]).toEqual([null, ['Hero', 'Tree']]);
-    expect(screen.getByRole('alert').textContent).toMatch(/while a layer is locked .*Leaves/);
-    fireEvent.click(card('Hero').getByRole('button', { name: 'Delete…' }));
+    await askToDelete('Hero');
     expect(screen.queryByRole('alert')).toBeNull();
-    fireEvent.click(openDialog().getByRole('button', { name: 'Delete' }));
+    await confirm('Delete');
     fireEvent.click(card('Tree').getByRole('button', { name: 'Delete…' }));
+    expect((await screen.findByRole('alert')).textContent).toBe(
+      'the only image cannot be deleted; add another image first',
+    );
     expect(screen.queryByRole('dialog')).toBeNull();
-    expect(screen.getByRole('alert').textContent).toBe('the only image cannot be deleted; add another image first');
   });
 });
 
@@ -3782,6 +3819,7 @@ describe('REQ-032 editing the second image', () => {
     ]);
     await saved();
     visit(TREE);
+    await shownCanvas(3);
     expect([button('Undo'), button('Redo'), button('Paste')].map((entry) => entry.matches(':disabled'))).toEqual([
       true,
       true,
@@ -3807,7 +3845,7 @@ describe('REQ-032 editing the second image', () => {
     fireEvent.click(button('Flip horizontal'));
     fireEvent.keyDown(document, { key: 'ArrowRight' });
     visit(HERO);
-    const shown = treeCanvas();
+    const shown = await shownCanvas(2);
     expect([shown.width, shown.height, painted(shown)]).toEqual([2, 1, [0]]);
     expect(screen.queryByLabelText('Selection')).toBeNull();
     expect([button('Undo'), button('Redo'), button('Paste')].map((entry) => entry.matches(':disabled'))).toEqual([
@@ -3816,8 +3854,8 @@ describe('REQ-032 editing the second image', () => {
       true,
     ]);
     act(() => history.back());
-    await vi.waitFor(() => expect(screen.getByLabelText<HTMLCanvasElement>('Canvas').width).toBe(3));
-    expect(painted(treeCanvas())).toEqual([2, 5]);
+    await vi.waitFor(() => expect(screen.queryByLabelText<HTMLCanvasElement>('Canvas')?.width).toBe(3));
+    expect(painted(await shownCanvas(3))).toEqual([2, 5]);
     await saved();
     manage();
     const images = await savedImages(create);
@@ -3841,7 +3879,7 @@ describe('REQ-011 save notices', () => {
     fireEvent(window, new Event('pagehide'));
     expect([warnsOnClose(), said()]).toEqual([true, nothing]);
     await saved();
-    expect([put.mock.calls.length, said()]).toEqual([1, nothing]);
+    expect([savesOf(put), said()]).toEqual([1, nothing]);
     manage();
     expect(said()).toEqual(nothing);
     await openImage();
@@ -3851,7 +3889,7 @@ describe('REQ-011 save notices', () => {
     fireEvent(window, new Event('pagehide'));
     expect([warnsOnClose(), said()]).toEqual([true, nothing]);
     await saved();
-    expect([put.mock.calls.length, said()]).toEqual([2, nothing]);
+    expect([savesOf(put), said()]).toEqual([2, nothing]);
   });
 
   it('says that it is loading until the project opens or the core fails to start', async () => {
@@ -3880,7 +3918,7 @@ describe('REQ-011 save notices', () => {
       fireEvent(window, new Event('pagehide'));
       await vi.waitFor(() => expect(saveProblem()).toBe('Save failed QuotaExceededError: Full storage'));
       fireEvent.click(button('Retry'));
-      await vi.waitFor(() => expect(put).toHaveBeenCalledTimes(2));
+      await vi.waitFor(() => expect(savesOf(put)).toBe(2));
       await vi.waitFor(() => expect(saveProblem()).toBe('Save failed QuotaExceededError: Full storage'));
       expect(warnsOnClose()).toBe(true);
       put.mockRestore();
@@ -3917,4 +3955,172 @@ describe('REQ-011 save notices', () => {
       await vi.waitFor(() => expect(saveProblem()).toBeUndefined());
     },
   );
+});
+
+function released() {
+  return vi.waitFor(async () => expect((await locks.query()).held).toEqual([]));
+}
+
+describe('REQ-011 another tab', () => {
+  const tabs: (() => void)[] = [];
+  beforeEach(() => {
+    Object.defineProperty(navigator, 'locks', { value: locks, configurable: true });
+  });
+  afterEach(async () => {
+    cleanup();
+    for (const close of tabs.splice(0)) close();
+    await released();
+    Reflect.deleteProperty(navigator, 'locks');
+  });
+
+  async function townInTwoTabs() {
+    await openTown();
+    await saved();
+    let editor: core.WasmEditor | undefined;
+    const editors = new Set<core.WasmEditor>();
+    const show = (next: core.WasmEditor) => editors.add((editor = next));
+    const save = new Autosave({ onState: () => {}, onProject: show, onNotice: () => {} });
+    const restored = await save.restore();
+    if (!restored) throw new Error('Nothing was saved');
+    show(restored);
+    save.attach(restored);
+    tabs.push(() => {
+      save.dispose();
+      for (const each of editors) each.free();
+    });
+    const open = (image: string) => save.open(image, () => {});
+    const draw = (image: string) => {
+      editor?.begin(image, 0, 0, 'pencil', [1, 0], 1);
+      editor?.commit();
+      if (editor) save.changed(editor.revision(), image);
+    };
+    return { save, open, draw };
+  }
+
+  it('waits for the image that the other edits, and opens it with what was drawn there', async () => {
+    const other = await townInTwoTabs();
+    await other.open(HERO);
+    fireEvent.click(card('Hero').getByRole('link'));
+    await screen.findByText('This image is open in another tab. It will open here when you leave it there.', {
+      selector: '[role="status"]',
+    });
+    expect(screen.queryByLabelText('Canvas')).toBeNull();
+    other.draw(HERO);
+    other.save.leave();
+    const canvas = await shownCanvas(2);
+    fireEvent.click(button('Color 0'));
+    click(canvas, 0, 0);
+    const { create } = downloads();
+    manage();
+    const [hero] = await savedImages(create);
+    expect(hero.frames[0].cels[0].pixels).toBe('0001');
+  });
+
+  it('stops waiting when the page is left, and shows on the images page what the other saved', async () => {
+    const other = await townInTwoTabs();
+    await other.open(HERO);
+    fireEvent.click(card('Hero').getByRole('link'));
+    await screen.findByText(/^This image is open in another tab/);
+    manage();
+    await screen.findByText('2 images');
+    await other.save.change((editor) => editor.addImage('House', 1, 1, new Uint8Array(4)));
+    await vi.waitFor(() => expect(cardNames()).toEqual(['Hero', 'Tree', 'House']));
+    fireEvent.click(card('Tree').getByRole('link'));
+    await shownCanvas(3);
+  });
+
+  it('refuses to delete the image and to replace the project that the other edits, and says why', async () => {
+    const { save, open } = await townInTwoTabs();
+    const picks = vi.spyOn(HTMLInputElement.prototype, 'click');
+    await open(TREE);
+    fireEvent.click(card('Tree').getByRole('button', { name: 'Delete…' }));
+    await screen.findByText('This image is open in another tab. Leave it there first.');
+    for (const name of ['New project', 'Open project']) {
+      fireEvent.click(button(name));
+      await screen.findByText('An image of this project is open in another tab. Leave it there first.');
+      expect(screen.queryByRole('dialog')).toBeNull();
+    }
+    expect(picks).not.toHaveBeenCalled();
+    save.leave();
+    await released();
+    await askToDelete('Tree');
+    await open(TREE);
+    fireEvent.click(openDialog().getByRole('button', { name: 'Delete' }));
+    await openDialog().findByText('This image is open in another tab. Leave it there first.');
+    fireEvent.click(openDialog().getByRole('button', { name: 'Cancel' }));
+    expect(cardNames()).toEqual(['Hero', 'Tree']);
+  });
+
+  it('refuses at Replace when the other began to edit since, and replaces once it left', async () => {
+    const { save, open } = await townInTwoTabs();
+    await startProject();
+    fillField('Name', 'Next');
+    fireEvent.click(button('Create'));
+    await open(TREE);
+    fireEvent.click(button('Replace'));
+    await openDialog().findByText('An image of this project is open in another tab. Leave it there first.');
+    expect(shownProject()).toBe('Town');
+    save.leave();
+    await released();
+    await confirm('Replace');
+    await screen.findByLabelText('Canvas');
+    expect(document.title).toBe('Image 1 – Next – chiyogami');
+  });
+
+  it.each(['Rename', 'Delete'])(
+    'says at %s that the other deleted the image, and shows the images left',
+    async (action) => {
+      vi.stubGlobal('BroadcastChannel', undefined);
+      const { save } = await townInTwoTabs();
+      fireEvent.click(card('Tree').getByRole('button', { name: `${action}…` }));
+      await screen.findByRole('dialog');
+      await save.deleteImage(TREE);
+      expect(cardNames()).toEqual(['Hero', 'Tree']);
+      fireEvent.click(openDialog().getByRole('button', { name: action }));
+      expect((await screen.findByRole('alert')).textContent).toMatch(/image/);
+      expect([cardNames(), screen.queryByRole('dialog')]).toEqual([['Hero'], null]);
+    },
+  );
+
+  it('says why it does not open an image that the other changed while changes here are not saved', async () => {
+    const { open, draw, save } = await townInTwoTabs();
+    fireEvent.click(card('Hero').getByRole('link'));
+    click(await shownCanvas(2), 1, 0);
+    const put = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(() => {
+      throw new DOMException('Full storage', 'QuotaExceededError');
+    });
+    manage();
+    await vi.waitFor(() => expect(saveProblem()).toMatch(/^Save failed/));
+    put.mockRestore();
+    await open(TREE);
+    draw(TREE);
+    save.leave();
+    await vi.waitFor(async () => expect((await locks.query()).held).toHaveLength(2));
+    fireEvent.click(card('Tree').getByRole('link'));
+    await screen.findByText(
+      'Another tab changed this project. Save your changes here with Retry before opening this image.',
+    );
+    expect(location.pathname).toBe('/');
+    fireEvent.click(button('Retry'));
+    await saved();
+    fireEvent.click(card('Tree').getByRole('link'));
+    await shownCanvas(3);
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('asks to make a change to the list again when the other saved before it', async () => {
+    const { save } = await townInTwoTabs();
+    const put = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(() => {
+      throw new DOMException('Full storage', 'QuotaExceededError');
+    });
+    fireEvent.click(card('Tree').getByRole('button', { name: 'Rename…' }));
+    fillField('Name', 'Oak');
+    await confirm('Rename');
+    expect([cardNames(), saveProblem()]).toEqual([['Hero', 'Oak'], expect.stringMatching(/^Save failed/)]);
+    put.mockRestore();
+    await save.change((editor) => editor.addImage('House', 1, 1, new Uint8Array(4)));
+    fireEvent.click(button('Retry'));
+    await screen.findByText('Another tab saved this project first, so your last change was not saved. Make it again.');
+    expect([cardNames(), saveProblem()]).toEqual([['Hero', 'Tree', 'House'], undefined]);
+  });
 });

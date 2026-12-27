@@ -338,3 +338,57 @@ fn req_009_the_area_to_repaint_names_its_image() {
     editor.preview(1, CelPosition::FIRST, editor_core::Region::Paste((1, 0), &block)).expect("another image instead");
     assert_eq!(editor.take_dirty(), Some((editor.project().images()[1].id(), at(1))), "the preview now shown");
 }
+
+#[test]
+fn req_011_an_image_edited_here_goes_into_the_saved_project_without_taking_back_what_others_saved() {
+    let mut here = three_images();
+    let mut elsewhere = Editor::new(here.project().clone());
+    draw(&mut elsewhere, 2, 1);
+    elsewhere.rename_image(1, "Oak").expect("rename the image that is edited here");
+    elsewhere.delete_image(0).expect("delete another");
+    elsewhere.add_drawn_image(moon()).expect("add another");
+    let mut saved = Project::from_json(elsewhere.project().to_json().expect("save")).expect("open");
+
+    draw(&mut here, 1, 0);
+    here.apply(1, Edit::AppendColor([7; 4])).expect("a color");
+    here.apply(1, Edit::Layer(0, LayerEdit::AddAbove(None))).expect("a layer");
+    here.apply(1, Edit::Frame(0, FrameEdit::AddAfter { id: None, duplicate: true })).expect("a frame");
+    let mine = here.project().clone();
+    let theirs = saved.clone();
+    saved.take_contents(&mine, 1).expect("the image is still there");
+
+    let [oak, others @ ..] = saved.images() else { panic!("three images") };
+    assert_eq!((others, oak.name()), (&theirs.images()[1..], "Oak"), "what the others saved, and the name they gave");
+    here.rename_image(1, "Oak").expect("compare the contents");
+    assert_eq!(oak, &here.project().images()[1], "its layers, frames, palette and pixels are those edited here");
+}
+
+#[test]
+fn req_011_an_image_does_not_go_into_another_project_a_full_one_or_one_that_lacks_it_or_uses_its_ids() {
+    let here = three_images();
+    let refused = |mut saved: Project, own: &Project, error, reason| {
+        let before = saved.clone();
+        let rejection = saved.take_contents(own, 1).expect_err(reason);
+        assert_eq!((rejection.error, rejection.message.contains(reason), &saved), (error, true, &before), "{}", rejection.message);
+    };
+    refused(three_images().project().clone(), here.project(), EditorError::InvalidReference, "another project");
+    let mut without = Editor::new(here.project().clone());
+    without.delete_image(1).expect("delete it");
+    refused(without.project().clone(), here.project(), EditorError::InvalidReference, "no longer has this image");
+
+    let mut taken = Editor::new(here.project().clone());
+    taken.apply(2, Edit::Layer(0, LayerEdit::AddAbove(Some(id(7))))).expect("use the ID in another image");
+    let mut own = Editor::new(here.project().clone());
+    own.apply(1, Edit::Layer(0, LayerEdit::AddAbove(Some(id(7))))).expect("use the same ID here");
+    refused(taken.project().clone(), own.project(), EditorError::InvalidReference, "already has the ID");
+
+    let mut small = three_images();
+    let before = small.project().to_json().expect("save").len();
+    small.add_image(image("Tree")).expect("measure");
+    let mut full = editor_with_json_room(small.project().to_json().expect("save").len() - before + 100);
+    full.add_image(image("Tree")).expect("100 bytes are left");
+    let mut own = Editor::new(full.project().clone());
+    full.rename_image(0, &"y".repeat(67)).expect("60 bytes more fit alone");
+    own.apply(1, Edit::Layer(0, LayerEdit::Rename(&"z".repeat(67)))).expect("60 bytes more fit alone here too");
+    refused(full.project().clone(), own.project(), EditorError::ResourceLimit, "other tabs");
+}

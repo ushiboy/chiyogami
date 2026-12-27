@@ -54,7 +54,7 @@ type FrameAction = (typeof FRAME_ACTIONS)[number];
 type Change = 'undo' | 'redo' | LayerAction | FrameAction | 'duration' | 'set' | 'append' | 'rename';
 
 interface Props {
-  onRevision: (revision: bigint) => void;
+  onRevision: (revision: bigint, image: string) => void;
   editor: WasmEditor;
   image: string;
   onError: (message: string) => void;
@@ -66,7 +66,7 @@ export function Workspace({ onRevision, editor, image, onError }: Props) {
   const [copySize, setCopySize] = useState<Pick<Area, 'width' | 'height'>>();
   const [isDrawing, setDrawing] = useState(false);
   const [state, setState] = useState(() => snapshot(editor, image));
-  useLayoutEffect(() => onRevision(state.revision), [onRevision, state.revision]);
+  useLayoutEffect(() => onRevision(state.revision, image), [onRevision, state.revision, image]);
   const [layer, setLayer] = useState(0);
   const [playingFrame, setPlayingFrame] = useState<number>();
   const isPlaying = playingFrame !== undefined;

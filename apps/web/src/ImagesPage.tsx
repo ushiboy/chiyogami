@@ -1,5 +1,4 @@
-import { useCallback, useRef } from 'react';
-import { flushSync } from 'react-dom';
+import { useCallback, useLayoutEffect, useRef } from 'react';
 import { generatePath, Link } from 'react-router';
 
 import type { ImageSummary } from './editor/core';
@@ -15,7 +14,7 @@ interface Props extends Omit<FilesProps, 'actions'> {
   onAdd: (id: string) => void;
 }
 export function ImagesPage({ images, onAdd, ...files }: Props) {
-  const { editor, onChange, onError } = files;
+  const { editor, save, onError } = files;
   const name = projectName(editor);
   const cards = useRef<HTMLUListElement>(null);
   const pictureOf = useCallback(
@@ -28,10 +27,21 @@ export function ImagesPage({ images, onAdd, ...files }: Props) {
     [editor, images],
   );
   useVisiblePictures(cards, pictureOf, onError);
-  function afterDeletion(index: number) {
-    flushSync(onChange);
+  const deleted = useRef<{ id: string; index: number } | undefined>(undefined);
+  useLayoutEffect(() => {
+    if (!deleted.current || images.some(({ id }) => id === deleted.current?.id)) return;
     const links = cards.current?.querySelectorAll('a');
-    links?.item(Math.min(index, links.length - 1)).focus();
+    links?.item(Math.min(deleted.current.index, links.length - 1)).focus();
+    deleted.current = undefined;
+  }, [images]);
+  async function deleteImage(id: string, index: number) {
+    deleted.current = { id, index };
+    try {
+      await save.deleteImage(id);
+    } catch (error) {
+      deleted.current = undefined;
+      throw error;
+    }
   }
   return (
     <div className="images-page">
@@ -39,19 +49,11 @@ export function ImagesPage({ images, onAdd, ...files }: Props) {
         <h2 title={name}>{name}</h2>
         <span>{counted(images.length, 'image')}</span>
         <Files actions={['PNG']} {...files} />
-        <AddImage
-          editor={editor}
-          images={images}
-          onError={onError}
-          onAdd={(id) => {
-            onChange();
-            onAdd(id);
-          }}
-        />
+        <AddImage editor={editor} images={images} save={save} onError={onError} onAdd={onAdd} />
       </div>
       <ul ref={cards} className="cards">
         {images.map((image, index) => {
-          const dialog = { editor, image, onError };
+          const dialog = { image, save, onError };
           return (
             <li key={image.id}>
               <Link to={imagePath(image.id)}>
@@ -68,8 +70,8 @@ export function ImagesPage({ images, onAdd, ...files }: Props) {
                 <small>{factsOf(image)}</small>
               </Link>
               <div role="group" aria-label={image.name}>
-                <RenameImage {...dialog} onChange={onChange} />
-                <DeleteImage {...dialog} onChange={() => afterDeletion(index)} />
+                <RenameImage {...dialog} />
+                <DeleteImage {...dialog} editor={editor} onDelete={() => deleteImage(image.id, index)} />
               </div>
             </li>
           );
