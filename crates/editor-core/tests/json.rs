@@ -575,10 +575,11 @@ fn req_027_the_json_budget_covers_all_images_together() {
 }
 
 #[test]
-fn req_006_a_new_project_and_an_imported_png_name_their_image() {
+fn req_006_and_req_024_a_new_project_names_its_image_and_an_imported_png_gives_it_the_file_name() {
     let project = Project::new("Star", 1, 1, &[[0; 4]]).expect("a project");
     let png = project.images()[0].to_png(0).expect("a PNG");
-    for project in [Project::from_png("Moon", &png).expect("an imported PNG").0, project] {
-        assert_eq!(parse(&project.to_json().expect("save"))["images"][0]["name"], "Image 1", "the first image");
+    for (project, name, image) in [(Project::from_png("Moon", &png).expect("an imported PNG").0, "Moon", "Moon"), (project, "Star", "Image 1")] {
+        let saved = parse(&project.to_json().expect("save"));
+        assert_eq!((&saved["name"], &saved["images"][0]["name"]), (&name.into(), &image.into()));
     }
 }

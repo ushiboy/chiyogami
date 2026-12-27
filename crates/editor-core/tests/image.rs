@@ -1,7 +1,7 @@
 #![cfg(test)]
 
 use editor_core::{
-    CelPosition, ChangeSet, Command, Direction, Edit, Editor, EditorError, FrameEdit, ImageId, LayerEdit, LayerId, NewImage, Project, RangeEdit, Rect,
+    CelPosition, ChangeSet, Command, Direction, Edit, Editor, EditorError, FrameEdit, Image, ImageId, LayerEdit, LayerId, NewImage, Project, RangeEdit, Rect,
     Rejection, Tool,
 };
 use serde::de::DeserializeOwned;
@@ -127,6 +127,44 @@ fn req_027_a_65th_image_and_one_that_cannot_be_saved_are_not_added() {
     let mut exact = editor_with_json_room(needed);
     exact.add_image(image("Moon")).expect("exactly 16 MiB is allowed");
     assert_eq!(exact.project().to_json().expect("save").len(), LARGEST_JSON, "the file is full");
+}
+
+fn moon() -> Image {
+    let mut moon = Editor::new(Project::new("Moon", 2, 1, &[[0; 4], [9; 4]]).expect("a project"));
+    draw(&mut moon, 0, 1);
+    moon.apply(0, Edit::Layer(0, LayerEdit::AddAbove(None))).expect("a second layer");
+    moon.apply(0, Edit::Frame(0, FrameEdit::AddAfter { id: None, duplicate: true })).expect("a second frame");
+    moon.project().images()[0].clone()
+}
+
+#[test]
+fn req_024_a_drawn_image_is_added_whole_after_the_others_and_leaves_them_as_they_were() {
+    let mut editor = three_images();
+    leave_an_undo_and_a_redo(&mut editor, 1);
+    let (before, revision) = (editor.project().clone(), editor.change_set().revision);
+    let moon = moon();
+    let change = editor.add_drawn_image(moon.clone()).expect("a fourth image");
+    assert_eq!((change.revision, change.can_undo, change.can_redo), (revision + 1, false, false), "one revision that is not an undo step");
+    let [others @ .., last] = editor.project().images() else { panic!("four images") };
+    assert_eq!((others, last), (before.images(), &moon));
+}
+
+#[test]
+fn req_024_a_drawn_image_is_refused_during_a_stroke_beyond_a_limit_or_with_an_id_of_the_project() {
+    let mut editor = three_images();
+    leave_an_undo_and_a_redo(&mut editor, 1);
+    let own = editor.project().images()[1].clone();
+    assert_refused(&mut editor, EditorError::InvalidReference, |editor| editor.add_drawn_image(own));
+    editor.begin(0, CelPosition::FIRST, Tool::Pencil, (0, 0), 1).expect("a stroke");
+    assert_refused(&mut editor, EditorError::PreviewActive, |editor| editor.add_drawn_image(moon()));
+    editor.cancel();
+    for _ in 3..64 {
+        editor.add_drawn_image(moon()).expect("up to 64 images");
+    }
+    leave_an_undo_and_a_redo(&mut editor, 63);
+    assert_refused(&mut editor, EditorError::ResourceLimit, |editor| editor.add_drawn_image(moon()));
+    let mut full = editor_with_json_room(100);
+    assert_refused(&mut full, EditorError::ResourceLimit, |editor| editor.add_drawn_image(moon()));
 }
 
 #[test]

@@ -116,7 +116,7 @@ impl std::fmt::Display for EditorError {
         f.write_str(match self {
             Self::LayerLocked => "the layer is locked",
             Self::LayerHidden => "the layer is hidden",
-            Self::InvalidLayerName => "a layer name needs non-whitespace text",
+            Self::InvalidLayerName => "a name needs non-whitespace text",
             Self::NameTooLong => return write!(f, "the name is too long (at most {} UTF-8 bytes)", LIMITS.name_bytes),
             Self::LastLayer => "the last layer cannot be removed",
             Self::LastFrame => "the only frame cannot be removed",

@@ -140,7 +140,13 @@ export function App() {
             </>
           ) : (
             <>
-              <Files actions={['new', 'JSON']} editor={session.editor} replace={replace} onError={setProblem} />
+              <Files
+                actions={['new', 'JSON']}
+                editor={session.editor}
+                replace={replace}
+                onChange={readAgain}
+                onError={setProblem}
+              />
               <SaveProject editor={session.editor} onError={setProblem} />
             </>
           ))}

@@ -87,8 +87,8 @@ test('REQ-024 and REQ-007 export the imported PNG pixels at their original dimen
   const chooser = page.waitForEvent('filechooser');
   await page.getByRole('button', { name: 'Import PNG' }).click();
   await (await chooser).setFiles({ name: 'sprite.png', mimeType: 'image/png', buffer: Buffer.from(png) });
-  await page.getByRole('button', { name: 'Replace' }).click();
-  await page.getByRole('link', { name: /^Image 1/ }).click();
+  await page.getByRole('button', { name: 'Add to this project' }).click();
+  await page.getByRole('link', { name: /^sprite/ }).click();
   const download = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Export PNG' }).click();
   const file = await readFile(await (await download).path());

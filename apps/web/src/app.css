@@ -628,6 +628,14 @@ dialog.wide:has(.sheet-preview) {
 dialog.wide:has(textarea, .facts) {
   width: 410px;
 }
+dialog:has(.png-preview) {
+  box-sizing: border-box;
+  width: 520px;
+}
+.png-preview {
+  padding: 12px;
+  background: #f1f1ee;
+}
 .facts {
   margin: 12px 0;
   text-align: center;

@@ -28,23 +28,26 @@ const FORMATS = {
   JSON: { label: 'Open project', accept: '.json,application/json', check: WasmEditor.checkJsonSize },
   PNG: { label: 'Import PNG', accept: '.png,image/png', check: WasmEditor.checkPngSize },
 } as const;
+const TITLES = { import: FORMATS.PNG.label, replace: 'Replace project' };
+const IMPORT_PICTURE = { width: 446, height: 192 };
 type Format = keyof typeof FORMATS;
-type Preview = { editor: WasmEditor; change: string; removed: string | undefined };
-type Replacement = { name: string; opensImage: boolean; png?: Preview };
+type Imported = { kind: 'import'; png: WasmEditor; change: string; removed: string | undefined };
+type Replacement = { kind: 'replace'; name: string; opensImage: boolean };
 type SaveProps = Pick<Props, 'editor' | 'onError'>;
 export interface Props {
   actions: readonly ('new' | Format)[];
   replace: (next: WasmEditor, opensImage: boolean) => void;
   editor: WasmEditor;
+  onChange: () => void;
   onError: (message: string) => void;
 }
-export function Files({ actions, editor, onError, replace }: Props) {
+export function Files({ actions, editor, onChange, onError, replace }: Props) {
   const request = useRef(0);
   const cancel = useRef<HTMLButtonElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   const opener = useRef<HTMLButtonElement | null>(null);
   const candidate = useRef<WasmEditor | null>(null);
-  const [mode, setMode] = useState<'new' | Replacement | 'Reading JSON' | 'Reading PNG'>();
+  const [mode, setMode] = useState<'new' | 'Reading JSON' | 'Reading PNG' | Imported | Replacement>();
   const [issue, setIssue] = useState('');
   useLayoutEffect(() => {
     if (mode !== 'new') cancel.current?.focus();
@@ -83,16 +86,10 @@ export function Files({ actions, editor, onError, replace }: Props) {
         const result = WasmEditor.importPng(file.name.replace(/\.png$/i, '') || DEFAULTS.name, data);
         const change = result.change(),
           removed = result.removed();
-        candidate.current = result.intoEditor();
-        setMode({
-          name: projectName(candidate.current),
-          opensImage: false,
-          png: { editor: candidate.current, change, removed },
-        });
-      } else {
-        candidate.current = WasmEditor.openJson(data);
-        setMode({ name: projectName(candidate.current), opensImage: false });
-      }
+        const png = result.intoEditor();
+        candidate.current = png;
+        setMode({ kind: 'import', png, change, removed });
+      } else confirmReplacing(WasmEditor.openJson(data), false);
     } catch (error) {
       if (id !== request.current) return;
       close();
@@ -102,12 +99,25 @@ export function Files({ actions, editor, onError, replace }: Props) {
   function create(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     try {
-      candidate.current = new WasmEditor(...imageFields(new FormData(event.currentTarget)));
-      setIssue('');
-      setMode({ name: projectName(candidate.current), opensImage: true });
+      confirmReplacing(new WasmEditor(...imageFields(new FormData(event.currentTarget))), true);
     } catch (error) {
       setIssue(messageOf(error));
     }
+  }
+  function confirmReplacing(next: WasmEditor, opensImage: boolean) {
+    candidate.current = next;
+    setIssue('');
+    setMode({ kind: 'replace', name: projectName(next), opensImage });
+  }
+  function add(png: WasmEditor) {
+    try {
+      editor.addFirstImageOf(png);
+    } catch (error) {
+      setIssue(messageOf(error));
+      return;
+    }
+    close();
+    onChange();
   }
   function start(button: HTMLButtonElement) {
     opener.current = button;
@@ -133,7 +143,7 @@ export function Files({ actions, editor, onError, replace }: Props) {
       )}
       <dialog
         ref={dialog}
-        aria-label={typeof mode === 'object' ? 'Replace project' : mode === 'new' ? 'New project' : mode}
+        aria-label={typeof mode === 'object' ? TITLES[mode.kind] : mode === 'new' ? 'New project' : mode}
         onCancel={(event) => {
           event.preventDefault();
           close();
@@ -147,7 +157,21 @@ export function Files({ actions, editor, onError, replace }: Props) {
             <button type="submit">Create</button>
           </form>
         )}
-        {typeof mode === 'object' && (
+        {typeof mode === 'object' && mode.kind === 'import' && (
+          <>
+            <h2>{TITLES.import}</h2>
+            <PngPreview {...mode} onError={setIssue} />
+            <p>Adding it keeps the other images as they are. It has its own palette.</p>
+            <div className="dialog-actions">
+              <button onClick={() => confirmReplacing(mode.png, false)}>Open as new project…</button>
+              <button onClick={() => close()}>Cancel</button>
+              <button autoFocus onClick={() => add(mode.png)}>
+                Add to this project
+              </button>
+            </div>
+          </>
+        )}
+        {typeof mode === 'object' && mode.kind === 'replace' && (
           <Confirmation
             question="Replace current project?"
             action="Replace"
@@ -161,7 +185,6 @@ export function Files({ actions, editor, onError, replace }: Props) {
               <dt>New project</dt>
               <dd dir="auto">{mode.name}</dd>
             </dl>
-            {mode.png && <PngPreview {...mode.png} onError={setIssue} />}
             <p>
               Replacing the current project can’t be undone. Save project downloads the current project without
               replacing it.
@@ -291,20 +314,23 @@ function FileButton({ format, onStart, onFile }: FileButtonProps) {
   );
 }
 
-function PngPreview({ editor, change, removed, onError }: Preview & Pick<Props, 'onError'>) {
-  const [{ id, width, height }] = listImages(editor);
-  const colors = editor.colors(id).length / 4;
+function PngPreview({ png, change, removed, onError }: Omit<Imported, 'kind'> & Pick<Props, 'onError'>) {
+  const [{ id, name, width, height }] = listImages(png);
+  const colors = png.colors(id).length / 4;
   return (
     <>
-      <PictureCanvas
-        label="PNG preview"
-        width={width}
-        height={height}
-        pixels={() => editor.frameRgba(id, 0)}
-        onError={onError}
-      />
+      <div className="png-preview">
+        <PictureCanvas
+          label="PNG preview"
+          width={width}
+          height={height}
+          box={IMPORT_PICTURE}
+          pixels={() => png.frameRgba(id, 0)}
+          onError={onError}
+        />
+      </div>
       <p>
-        {width} × {height} · {colors} {colors === 1 ? 'color' : 'colors'}
+        <strong>{name}</strong> · {width} × {height} px · {colors} {colors === 1 ? 'color' : 'colors'}
       </p>
       <p>
         {change}{' '}

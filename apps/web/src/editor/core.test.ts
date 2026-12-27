@@ -306,7 +306,7 @@ it('REQ-025 and REQ-007 export the visible composite at the original background 
   e.begin(image, 0, 1, 'pencil', [2, 0], 2);
   e.commit();
   const exported = () => {
-    const picture = releasing(WasmEditor.importPng('', e.png(image, 0)).intoEditor());
+    const picture = releasing(WasmEditor.importPng('sprite', e.png(image, 0)).intoEditor());
     const [only] = picture.images();
     return [picture.width(only), picture.height(only), picture.rgba(only, 0, 0, 0, 3, 1).toHex()];
   };
@@ -353,7 +353,7 @@ it('REQ-027 checks PNG lengths before Wasm integer conversion and before decodin
   for (const size of [-1, NaN, 0.5, limit + 1, 2 ** 32]) {
     expect(() => WasmEditor.checkPngSize(size)).toThrow();
   }
-  expect(() => WasmEditor.importPng('', new Uint8Array(limit + 1))).toThrow(/too large/);
+  expect(() => WasmEditor.importPng('sprite', new Uint8Array(limit + 1))).toThrow(/too large/);
 });
 
 it('REQ-017 lists the persisted frame IDs in display order', () => {
@@ -793,6 +793,28 @@ it('REQ-032 lists the images in order and adds, renames and deletes one, each as
   editor.setColor(HERO, 1, 0, 0, 0, 255);
   expect(changed(() => editor.deleteImage(TREE))).toEqual([1n, false]);
   expect(listed()).toEqual([hero, ['House', 4, 5, 1]]);
+});
+
+it('REQ-024 adds the image of a decoded PNG to a project, or refuses it and keeps both', () => {
+  const editor = town();
+  const source = releasing(new WasmEditor('', 2, 1, PALETTE));
+  const [picture] = source.images();
+  source.begin(picture, 0, 0, 'pencil', [1, 0], 1);
+  source.commit();
+  const imported = releasing(WasmEditor.importPng('House', source.png(picture, 0)).intoEditor());
+  editor.setColor(HERO, 1, 1, 2, 3, 255);
+  editor.undo();
+  const [heroAndTree, revision] = [savedImages(editor), editor.revision()];
+  editor.addFirstImageOf(imported);
+  expect([editor.revision() - revision, editor.canUndo(), editor.canRedo()]).toEqual([1n, false, false]);
+  expect(savedImages(editor)).toEqual([...heroAndTree, ...savedImages(imported)]);
+  expect(listImages(editor)[2]).toMatchObject({ name: 'House', width: 2, height: 1, frameCount: 1 });
+
+  while (editor.images().length < 64) editor.addImage('More', 1, 1, PALETTE);
+  const [full, last] = [savedImages(editor), editor.revision()];
+  const another = releasing(WasmEditor.importPng('House', source.png(picture, 0)).intoEditor());
+  refused(() => editor.addFirstImageOf(another), 'ResourceLimit', /at most 64 images; delete one first/);
+  expect([savedImages(editor), editor.revision(), another.name()]).toEqual([full, last, 'House']);
 });
 
 function refused(change: () => void, name: string, message: RegExp) {

@@ -1,5 +1,5 @@
 use crate::model::{LIMITS, pixel_count, validate_pixels};
-use crate::{EditorError, Image, Project};
+use crate::{EditorError, Image, Layer, Project};
 use png::Transformations;
 use std::{collections::HashMap, io::Cursor};
 
@@ -23,6 +23,7 @@ impl Project {
         if bytes > LIMITS.png_bytes { Err(EditorError::PngTooLarge) } else { Ok(()) }
     }
 
+    /// A project of one image. Both have the name.
     pub fn from_png(name: &str, data: &[u8]) -> Result<(Self, PngPalette), EditorError> {
         Self::check_png_size_bytes(data.len())?;
         let mut options = png::DecodeOptions::default();
@@ -59,8 +60,11 @@ impl Project {
             (collect_colors(&buffer, output.color_type.samples(), &mut pixels)?, PngPalette::Created)
         };
         validate_pixels(width, height, &pixels)?;
+        Layer::validate_name(name)?;
         let mut project = Self::new(name, width, height, &colors)?;
-        project.images[0].pixels_mut(crate::CelPosition::FIRST).copy_from_slice(&pixels);
+        let image = &mut project.images[0];
+        image.rename(name.to_owned());
+        image.pixels_mut(crate::CelPosition::FIRST).copy_from_slice(&pixels);
         Ok((project, change))
     }
 }

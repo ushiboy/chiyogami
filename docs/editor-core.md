@@ -35,7 +35,7 @@ UndoとRedoは1つの履歴を共有し、カーソルの前をUndo、後をRedo
 
 `Image::to_png(コマ位置)` は可視層を合成した原寸RGBAをPNGに符号化する。符号化は[プレビュー](#作品の読み取りreq-016)と共用する。[JSONとPNGの形式](file-format.md)はcoreで扱い、ファイル操作はアダプターが担う。
 
-`Project::from_png(name, bytes)` は[PNG入力の規則](file-format.md#p2のpng入力req-024027)で新規作品を作り、`Project` と `PngPalette` を返す。`PngPalette` はパレット番号をどう変えたかを表す。
+`Project::from_png(name, bytes)` は[PNG入力の規則](file-format.md#p2のpng入力req-024027)で画像1件の作品を作り、`Project` と `PngPalette` を返す。名前は作品と画像の両方に付け、画像名の決まりで検査する。今の作品に足すときは、その画像を[`add_drawn_image`](#複数の画像と履歴)に渡す。`PngPalette` はパレット番号をどう変えたかを表す。
 
 | 種類 | 意味 |
 |---|---|
@@ -96,7 +96,7 @@ REQ-031では `Edit::SetColor(番号, RGBA)` で既存色を変更し、`Edit::A
 
 ### 複数の画像と履歴
 
-`Editor::add_image(NewImage)` は末尾に画像を足す。名前、寸法、色のほか、画像・層・コマのIDを指定でき、省けば乱数で決める。`rename_image(画像の位置, 名前)` は改名し、`delete_image(画像の位置)` は層・コマ・範囲・色ごと消す。消せるかは `check_image_deletion(画像の位置)` が決め、`delete_image` も同じ判定を使う。MCPとCLIのパッチは `Operation` の `add_image`・`rename_image`・`delete_image` から、画面は[Wasmの境界](architecture.md#p2の実装方針編集セッション描画レイヤーパレットファイル操作は実装済み)から呼ぶ。
+`Editor::add_image(NewImage)` は末尾に画像を足す。名前、寸法、色のほか、画像・層・コマのIDを指定でき、省けば乱数で決める。`add_drawn_image(Image)` は、描いてある画像をIDも含めてそのまま足す。`add_image` は空の画像を作ってこれを呼ぶので、件数・IDの重複・保存容量の検査と、履歴を消してrevisionを進める処理は1か所にある。`rename_image(画像の位置, 名前)` は改名し、`delete_image(画像の位置)` は層・コマ・範囲・色ごと消す。消せるかは `check_image_deletion(画像の位置)` が決め、`delete_image` も同じ判定を使う。`add_drawn_image` を使うのは画面のPNGの追加だけで、`Operation` には入れない。MCPとCLIのパッチは `Operation` の `add_image`・`rename_image`・`delete_image` から、画面は[Wasmの境界](architecture.md#p2の実装方針編集セッション描画レイヤーパレットファイル操作は実装済み)から呼ぶ。
 
 - 1件しかなければ `LastImage`、ロックした層があれば `LayerLocked` で削除を拒否する。件数か保存容量の超過、IDの重複、名前・寸法・色の誤りは、ほかの追加・改名と同じ種別で拒否する。`message` には、使われているIDとその引数の名前、使える範囲、ロックを外す層の名前など、直し方を書く。
 - 成功すると、revisionを1進めて履歴を消す。履歴には入れないので、Undoできない。同じ名前への改名は変更ではなく、revisionも履歴も変えない。

@@ -6,8 +6,13 @@ use crate::{
 };
 
 impl Editor {
-    /// Adds an image after the others.
+    /// Adds an empty image after the others.
     pub fn add_image(&mut self, image: NewImage<'_>) -> Result<ChangeSet, Rejection> {
+        self.add_drawn_image(Image::new(image).map_err(refused)?)
+    }
+
+    /// Adds an image after the others, with its layers, frames, ranges, palette and IDs as they are.
+    pub fn add_drawn_image(&mut self, image: Image) -> Result<ChangeSet, Rejection> {
         self.require_idle()?;
         let project = &mut self.project;
         if project.images.len() == LIMITS.images {
@@ -15,14 +20,13 @@ impl Editor {
             return Err(Rejection::new(EditorError::ResourceLimit, message));
         }
         let taken = [
-            image.id.filter(|&id| project.images.iter().any(|other| other.id() == id)).map(|id| taken_id("an image", "id", &id)),
-            image.layer.filter(|&id| project.has_layer(id)).map(|id| taken_id("a layer", "layer_id", &id.0)),
-            image.frame.filter(|&id| project.has_frame(id)).map(|id| taken_id("a frame", "frame_id", &id)),
+            project.images.iter().find(|other| other.id() == image.id()).map(|other| taken_id("an image", "id", &other.id())),
+            image.layers().iter().find(|layer| project.has_layer(layer.id)).map(|layer| taken_id("a layer", "layer_id", &layer.id.0)),
+            image.frame_ids().find(|&id| project.has_frame(id)).map(|id| taken_id("a frame", "frame_id", &id)),
         ];
         if let Some(message) = taken.into_iter().flatten().next() {
             return Err(Rejection::new(EditorError::InvalidReference, message));
         }
-        let image = Image::new(image).map_err(refused)?;
         let added = Added::Image { image_id: image.id(), layer_id: image.layers()[0].id, frame_id: image.frames[0].id };
         project.images.push(image);
         if let Err(error) = project.check_json_size() {

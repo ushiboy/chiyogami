@@ -82,6 +82,11 @@ impl WasmEditor {
         let (width, height, colors) = (integer(width)?, integer(height)?, &colors(palette)?);
         self.editor.add_image(NewImage { name, width, height, colors, id: None, layer: None, frame: None }).map(|_| ()).map_err(error)
     }
+    /// Adds a copy of the first image of another project, such as an imported PNG, as [`WasmEditor::add_image`] does.
+    #[wasm_bindgen(js_name=addFirstImageOf)]
+    pub fn add_first_image_of(&mut self, other: &Self) -> Result<(), Error> {
+        self.editor.add_drawn_image(other.editor.project().images()[0].clone()).map(|_| ()).map_err(error)
+    }
     #[wasm_bindgen(js_name=renameImage)]
     pub fn rename_image(&mut self, image: &str, name: &str) -> Result<(), Error> {
         self.editor.rename_image(self.image_index(image)?, name).map(|_| ()).map_err(error)

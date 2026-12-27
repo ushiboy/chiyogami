@@ -437,6 +437,7 @@ it('REQ-013 reads the project opened last through the tools registered once, and
   await replaced();
   fireEvent.click(button('Import PNG'));
   fireEvent.change(screen.getByLabelText('Project PNG'), { target: { files: [new File([png], 'From PNG.png')] } });
+  fireEvent.click(await screen.findByRole('button', { name: 'Open as new project…' }));
   await replaced();
   expect([...tools.values()]).toEqual(registered);
 
@@ -1318,6 +1319,13 @@ async function openProject(json: string) {
   fireEvent.click(await screen.findByRole('button', { name: 'Replace' }));
 }
 
+function importPng(name: string) {
+  fireEvent.click(button('Import PNG'));
+  fireEvent.change(screen.getByLabelText('Project PNG'), {
+    target: { files: [new File([indexedPng(2, [0])], name)] },
+  });
+}
+
 function fillField(label: string, value: string) {
   fireEvent.change(screen.getByLabelText(label), { target: { value } });
 }
@@ -1739,7 +1747,7 @@ it('REQ-024 and REQ-027 preserve edits on refused or cancelled PNGs and autosave
   const file = new File([new Uint8Array(bytes)], '花.PNG');
   choose(file);
   expect(await screen.findByText('花')).toBeDefined();
-  expect(screen.getByText(/2 × 1 · 2 colors/)).toBeDefined();
+  expect(screen.getByText(/2 × 1 px · 2 colors/)).toBeDefined();
   expect(screen.getByText(/first appearance/)).toBeDefined();
   expect(screen.getByLabelText('PNG preview')).toHaveProperty('width', 2);
   expect(screen.getByLabelText('PNG preview').closest('[aria-hidden="true"]')).toBeNull();
@@ -1748,8 +1756,19 @@ it('REQ-024 and REQ-027 preserve edits on refused or cancelled PNGs and autosave
   expect(document.activeElement).toBe(opener);
   expect(everything()).toEqual(before);
   choose(file);
-  fireEvent.click(await screen.findByRole('button', { name: 'Replace' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Open as new project…' }));
+  const confirmation = within(screen.getByRole('dialog'));
+  expect(confirmation.getByRole('heading').textContent).toBe('Replace current project?');
+  expect(confirmation.getAllByRole('definition').map(({ textContent }) => textContent)).toEqual(['Untitled', '花']);
+  expect([confirmation.queryByLabelText('PNG preview'), confirmation.queryByText(/first appearance/)]).toEqual([
+    null,
+    null,
+  ]);
+  expect(document.activeElement).toBe(confirmation.getByRole('button', { name: 'Cancel' }));
+  expect(everything()).toEqual(before);
+  fireEvent.click(confirmation.getByRole('button', { name: 'Replace' }));
   await saved();
+  expect([cardNames(), location.pathname]).toEqual([['花'], '/']);
   expect(await openImage()).toHaveProperty('width', 2);
   cleanup();
   render(<Page />);
@@ -1790,7 +1809,7 @@ it.each([
   });
   await screen.findByLabelText('PNG preview');
   expect(screen.getByText(/index/).textContent?.trim().replace(/\s+/g, ' ')).toBe(text);
-  expect(screen.getByText(`1 × 1 · ${count} colors`)).toBeDefined();
+  expect(screen.getByText(`· 1 × 1 px · ${count} colors`)).toBeDefined();
 });
 
 it('REQ-017 shows one compact frame row without controls for unavailable actions', async () => {
@@ -1947,7 +1966,7 @@ it('REQ-017 draws on the selected frame only, and shows and exports each frame o
   const exported = async () => {
     fireEvent.click(button('Export PNG'));
     const png = new Uint8Array((await create.mock.lastCall?.[0].arrayBuffer()) ?? []);
-    const image = core.WasmEditor.importPng('', png).intoEditor();
+    const image = core.WasmEditor.importPng('sprite', png).intoEditor();
     const alphas = [...image.rgba(image.images()[0], 0, 0, 0, 32, 1)].filter((_, index) => index % 4 === 3);
     image.free();
     return alphas.flatMap((alpha, column) => (alpha ? [column] : []));
@@ -2807,7 +2826,7 @@ async function unzipped(blob: Blob | undefined) {
   expect(others).toEqual({});
   expect(Buffer.from(zip).includes(Buffer.from(png))).toBe(true);
   const coordinates = JSON.parse(new TextDecoder().decode(json));
-  const picture = core.WasmEditor.importPng('', png).intoEditor();
+  const picture = core.WasmEditor.importPng('sprite', png).intoEditor();
   const [only] = picture.images();
   const size = [picture.width(only), picture.height(only)];
   const cells = coordinates.frames.map(({ frame }: { frame: Record<'x' | 'y' | 'w' | 'h', number> }) =>
@@ -3205,21 +3224,30 @@ describe('REQ-033 pages', () => {
     },
   );
 
-  it('REQ-024 keeps telling why the PNG preview could not be drawn after the project is saved there', async () => {
-    downloads();
+  it('REQ-024 tells why the PNG preview could not be drawn, on the screen that shows it', async () => {
     dialogs();
     await workspace();
     manage();
     vi.spyOn(core.WasmEditor.prototype, 'frameRgba').mockImplementationOnce(() => {
       throw new Error('No picture');
     });
-    fireEvent.change(screen.getByLabelText('Project PNG'), {
-      target: { files: [new File([indexedPng(2, [0])], 'sprite.png')] },
+    importPng('sprite.png');
+    await screen.findByRole('button', { name: 'Add to this project' });
+    expect(openDialog().getByRole('alert').textContent).toBe('No picture');
+    fireEvent.click(openDialog().getByRole('button', { name: 'Open as new project…' }));
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('REQ-032 keeps telling why the image to delete could not be drawn after the project is saved there', async () => {
+    downloads();
+    await openTown();
+    vi.spyOn(core.WasmEditor.prototype, 'frameRgba').mockImplementationOnce(() => {
+      throw new Error('No picture');
     });
-    await screen.findByRole('button', { name: 'Replace' });
-    expect(within(screen.getByRole('dialog')).getByRole('alert').textContent).toBe('No picture');
-    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Save project' }));
-    expect(within(screen.getByRole('dialog')).getByRole('alert').textContent).toBe('No picture');
+    fireEvent.click(card('Tree').getByRole('button', { name: 'Delete…' }));
+    expect(openDialog().getByRole('alert').textContent).toBe('No picture');
+    fireEvent.click(openDialog().getByRole('button', { name: 'Save project' }));
+    expect(openDialog().getByRole('alert').textContent).toBe('No picture');
   });
 
   it('drops the message of one page when the other opens', async () => {
@@ -3527,6 +3555,90 @@ describe('REQ-032 and REQ-033 managing the images', () => {
     expect(cardNames()).toEqual(['Hero']);
   });
 
+  it.each([
+    ['Hero', 'Tree'],
+    ['Tree', 'Hero'],
+  ])('moves the focus to a neighbor after deleting %s', async (deleted, neighbor) => {
+    await openTown();
+    const opener = card(deleted).getByRole('button', { name: 'Delete…' });
+    opener.focus();
+    fireEvent.click(opener);
+    fireEvent.click(openDialog().getByRole('button', { name: 'Delete' }));
+    expect(cardNames()).toEqual([neighbor]);
+    expect(document.activeElement).toBe(card(neighbor).getByRole('link'));
+  });
+
+  it('REQ-024 adds a PNG after the images of this project, stays with them, and saves it', async () => {
+    const { create } = downloads();
+    const read = vi.spyOn(core.WasmEditor, 'importPng');
+    await openTown();
+    await saved();
+    importPng('village.png');
+    await screen.findByLabelText('PNG preview');
+    expect(openDialog().getByRole('heading').textContent).toBe('Import PNG');
+    expect(screen.getByRole('dialog').textContent).toContain('village · 1 × 1 px · 2 colors');
+    expect(
+      openDialog()
+        .getAllByRole('button')
+        .map(({ textContent }) => textContent),
+    ).toEqual(['Open as new project…', 'Cancel', 'Add to this project']);
+    expect(document.activeElement).toBe(button('Add to this project'));
+    expect([cardNames(), warnsOnClose()]).toEqual([['Hero', 'Tree'], false]);
+    fireEvent.click(button('Add to this project'));
+    expect([screen.queryByRole('dialog'), location.pathname]).toEqual([null, '/']);
+    expect([cardNames(), screen.getByText('3 images').tagName]).toEqual([['Hero', 'Tree', 'village'], 'SPAN']);
+    expect(document.activeElement).toBe(button('Import PNG'));
+    expect([warnsOnClose(), read.mock.calls.length]).toEqual([true, 1]);
+    await saved();
+    const images = await savedImages(create);
+    expect([images.slice(0, 2), images[2].name]).toEqual([TOWN, 'village']);
+    cleanup();
+    render(<Page />);
+    await screen.findByText('3 images');
+    expect(cardNames()).toEqual(['Hero', 'Tree', 'village']);
+  });
+
+  it('REQ-024 tells why a PNG cannot be added, keeps the project, and can still open that PNG as a new one', async () => {
+    const { everything } = agent();
+    await core.loadCore();
+    const full = core.WasmEditor.openJson(new TextEncoder().encode(TOWN_PROJECT));
+    while (full.images().length < 64) full.addImage('More', 1, 1, new Uint8Array(4));
+    const json = new TextDecoder().decode(full.json());
+    full.free();
+    const read = vi.spyOn(core.WasmEditor, 'importPng');
+    await openTown(json);
+    await saved();
+    const before = everything();
+    importPng('village.png');
+    fireEvent.click(await screen.findByRole('button', { name: 'Add to this project' }));
+    expect(openDialog().getByRole('alert').textContent).toBe('a project holds at most 64 images; delete one first');
+    expect(openDialog().getByLabelText('PNG preview')).toBeDefined();
+    expect([everything(), warnsOnClose()]).toEqual([before, false]);
+    fireEvent.click(button('Open as new project…'));
+    expect(openDialog().queryByRole('alert')).toBeNull();
+    fireEvent.click(button('Replace'));
+    expect([cardNames(), read.mock.calls.length]).toEqual([['village'], 1]);
+  });
+
+  it.each([
+    ['.png', undefined],
+    [' .png', 'a name needs non-whitespace text'],
+    ['x'.repeat(301) + '.png', 'the name is too long (at most 300 UTF-8 bytes)'],
+  ])('REQ-024 names the image after the file "%s" by the rules of the core', async (file, refusal) => {
+    dialogs();
+    await workspace();
+    manage();
+    importPng(file);
+    if (refusal) {
+      expect((await screen.findByRole('alert')).textContent).toBe(refusal);
+      expect([screen.queryByRole('dialog'), cards().length]).toEqual([null, 1]);
+      return;
+    }
+    fireEvent.click(await screen.findByRole('button', { name: 'Add to this project' }));
+    expect(card('Untitled').getByRole('link').textContent).toBe('Untitled1 × 1 px · 1 frame');
+    expect(cards()).toHaveLength(2);
+  });
+
   it('tells why an image cannot be deleted without asking to confirm', async () => {
     const locked = structuredClone(JSON.parse(TOWN_PROJECT));
     locked.images[1].layers[1].locked = true;
@@ -3620,7 +3732,7 @@ describe('REQ-032 editing the second image', () => {
     expect(painted(canvas)).toEqual([5]);
     fireEvent.click(button('Export PNG'));
     const png = new Uint8Array((await create.mock.lastCall?.[0].arrayBuffer()) ?? []);
-    const picture = core.WasmEditor.importPng('', png).intoEditor();
+    const picture = core.WasmEditor.importPng('sprite', png).intoEditor();
     const [only] = picture.images();
     expect([picture.width(only), picture.height(only), picture.rgba(only, 0, 2, 1, 1, 1).toHex()]).toEqual([
       3,

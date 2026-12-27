@@ -1,4 +1,5 @@
 import { useCallback, useRef } from 'react';
+import { flushSync } from 'react-dom';
 import { generatePath, Link } from 'react-router';
 
 import type { ImageSummary } from './editor/core';
@@ -11,11 +12,10 @@ export const IMAGE_ROUTE = '/images/:id';
 
 interface Props extends Omit<FilesProps, 'actions'> {
   images: ImageSummary[];
-  onChange: () => void;
   onAdd: (id: string) => void;
 }
-export function ImagesPage({ images, onChange, onAdd, ...files }: Props) {
-  const { editor, onError } = files;
+export function ImagesPage({ images, onAdd, ...files }: Props) {
+  const { editor, onChange, onError } = files;
   const name = projectName(editor);
   const cards = useRef<HTMLUListElement>(null);
   const pictureOf = useCallback(
@@ -28,6 +28,11 @@ export function ImagesPage({ images, onChange, onAdd, ...files }: Props) {
     [editor, images],
   );
   useVisiblePictures(cards, pictureOf, onError);
+  function afterDeletion(index: number) {
+    flushSync(onChange);
+    const links = cards.current?.querySelectorAll('a');
+    links?.item(Math.min(index, links.length - 1)).focus();
+  }
   return (
     <div className="images-page">
       <div className="bar">
@@ -45,8 +50,8 @@ export function ImagesPage({ images, onChange, onAdd, ...files }: Props) {
         />
       </div>
       <ul ref={cards} className="cards">
-        {images.map((image) => {
-          const dialog = { editor, image, onError, onChange };
+        {images.map((image, index) => {
+          const dialog = { editor, image, onError };
           return (
             <li key={image.id}>
               <Link to={imagePath(image.id)}>
@@ -63,8 +68,8 @@ export function ImagesPage({ images, onChange, onAdd, ...files }: Props) {
                 <small>{factsOf(image)}</small>
               </Link>
               <div role="group" aria-label={image.name}>
-                <RenameImage {...dialog} />
-                <DeleteImage {...dialog} />
+                <RenameImage {...dialog} onChange={onChange} />
+                <DeleteImage {...dialog} onChange={() => afterDeletion(index)} />
               </div>
             </li>
           );
