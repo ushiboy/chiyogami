@@ -18,21 +18,24 @@ header > :is(form, p),
   align-items: center;
   gap: 8px;
 }
-header > strong,
+.project-name,
+.image-name,
 .layers button,
 .bar > h2,
-.cards a > :is(strong, small) {
+:is(.cards, .rows) a > :is(strong, small) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 header {
+  box-sizing: border-box;
+  min-height: var(--header-height);
   overflow-x: auto;
   background: white;
   padding: 12px 24px;
   border-bottom: 1px solid #bfc1c7;
 }
-h1 ~ :last-child {
+header > :last-child:not(h1) {
   margin-left: auto;
 }
 h1 {
@@ -352,6 +355,7 @@ main > .notice {
   background: #1d3557;
 }
 main {
+  --header-height: 61px;
   --tools-width: 232px;
   --layers-width: 168px;
   --workspace-gap: 24px;
@@ -420,7 +424,14 @@ kbd {
   grid-column: 1/-1;
 }
 
-header > strong {
+.project-name {
+  flex: none;
+  max-width: calc(25% - 5rem);
+}
+.project-name:is(:hover, :focus-visible) {
+  text-decoration: underline;
+}
+.image-name {
   min-width: 0;
   font-size: 16px;
 }
@@ -586,6 +597,67 @@ dialog.wide {
   box-sizing: border-box;
   width: 440px;
   font-size: 14px;
+}
+.drawer {
+  box-sizing: border-box;
+  inset: var(--header-height) auto 0 0;
+  width: 320px;
+  max-width: 100%;
+  height: auto;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+}
+.drawer > nav {
+  box-sizing: border-box;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  padding: 16px;
+}
+.drawer h2 {
+  margin: 0;
+  max-height: 3lh;
+  flex: none;
+  overflow: auto;
+}
+.drawer .button {
+  text-align: center;
+}
+.rows {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  margin: 12px 0;
+  padding: 3px;
+  list-style: none;
+}
+.rows a {
+  display: grid;
+  grid-template: auto auto / 48px minmax(0, 1fr);
+  align-content: center;
+  column-gap: 12px;
+  padding: 6px 8px;
+  border-radius: 6px;
+}
+.rows a:hover {
+  background: #e8e8e4;
+}
+.rows a:focus-visible {
+  outline-offset: 0;
+}
+.rows [aria-current] {
+  background: #1d3557;
+  color: white;
+}
+.rows .thumbnail {
+  grid-row: span 2;
+  height: 48px;
+  margin: 0;
+  border: 0;
+  background: none;
 }
 .range-fields {
   display: grid;

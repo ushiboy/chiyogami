@@ -4,6 +4,7 @@ import { DialogButton } from './DialogButton';
 import type { Autosave } from './editor/autosave';
 import { hexColors, type ImageSummary, type WasmEditor } from './editor/core';
 import { Confirmation, ImageFields, imageFields } from './Files';
+import { factsOf } from './ImageList';
 import { PictureCanvas } from './PictureCanvas';
 import { useAttempt } from './useAttempt';
 
@@ -109,14 +110,6 @@ export function DeleteImage({ editor, image, onError, onDelete }: DeleteProps) {
       )}
     </DialogButton>
   );
-}
-
-export function factsOf({ width, height, frameCount }: ImageSummary) {
-  return `${width} × ${height} px · ${counted(frameCount, 'frame')}`;
-}
-
-export function counted(count: number, noun: string) {
-  return `${count} ${noun}${count === 1 ? '' : 's'}`;
 }
 
 interface FormProps {

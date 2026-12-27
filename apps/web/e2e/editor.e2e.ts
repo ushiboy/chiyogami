@@ -129,14 +129,14 @@ test('REQ-011 keeps what two tabs draw on different images, while a tab waits fo
   await expect(other.getByRole('status')).toHaveText(
     'This image is open in another tab. It will open here when you leave it there.',
   );
-  await other.getByRole('link', { name: '← Images' }).click();
+  await other.getByRole('link', { name: 'Untitled' }).click();
   await other.getByRole('link', { name: /^Image 1/ }).click();
   await other.getByLabel('Canvas').click({ position: { x: 16 * 5 + 8, y: 8 } });
   await page.getByLabel('Canvas').click({ position: { x: 16 * 3 + 8, y: 8 } });
   await expect.poll(() => savedPixels(other)).toMatch(/^(00){5}01(00)+$/);
   await other.goto(page.url());
   await expect(other.getByRole('status')).toHaveText(/^This image is open in another tab/);
-  await page.getByRole('link', { name: '← Images' }).click();
+  await page.getByRole('link', { name: 'Untitled' }).click();
   await expect(other.getByLabel('Canvas')).toBeVisible();
   expect([await pixel(other, 2, 0), await pixel(other, 3, 0)]).toEqual([
     [24, 24, 24, 255],

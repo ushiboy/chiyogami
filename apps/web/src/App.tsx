@@ -5,7 +5,9 @@ import { BridgeConnection } from './bridge/BridgeConnection';
 import { Autosave, type SaveState } from './editor/autosave';
 import { type ImageSummary, listImages, loadCore, WasmEditor } from './editor/core';
 import { downloadBlob, Files, DEFAULTS, projectName, SaveProject } from './Files';
-import { IMAGE_ROUTE, imagePath, ImagesPage } from './ImagesPage';
+import { ImageDrawer } from './ImageDrawer';
+import { IMAGE_ROUTE, imagePath } from './ImageList';
+import { ImagesPage } from './ImagesPage';
 import { messageOf } from './messageOf';
 import { editorTools, registerEditorTools } from './webmcp/tools';
 import { Workspace } from './Workspace';
@@ -132,32 +134,39 @@ export function App() {
   return (
     <main>
       <header>
-        <h1>
-          <Link to="/">chiyogami</Link>
-        </h1>
-        {session &&
-          (image ? (
-            <>
-              <Link className="button" to="/">
-                ← Images
-              </Link>
-              <strong title={image.name}>{image.name}</strong>
-              <small>
-                {image.width} × {image.height} px
-              </small>
-            </>
-          ) : (
-            <>
-              <Files
-                actions={['new', 'JSON']}
-                editor={session.editor}
-                replace={replace}
-                save={session.save}
-                onError={setProblem}
-              />
-              <SaveProject editor={session.editor} onError={setProblem} />
-            </>
-          ))}
+        {session && image ? (
+          <>
+            <ImageDrawer editor={session.editor} onError={setProblem} />
+            <Link className="project-name" to="/" title={projectName(session.editor)}>
+              {projectName(session.editor)}
+            </Link>
+            <span aria-hidden="true">/</span>
+            <h1 className="image-name" title={image.name}>
+              {image.name}
+            </h1>
+            <small>
+              {image.width} × {image.height} px
+            </small>
+          </>
+        ) : (
+          <>
+            <h1>
+              <Link to="/">chiyogami</Link>
+            </h1>
+            {session && (
+              <>
+                <Files
+                  actions={['new', 'JSON']}
+                  editor={session.editor}
+                  replace={replace}
+                  save={session.save}
+                  onError={setProblem}
+                />
+                <SaveProject editor={session.editor} onError={setProblem} />
+              </>
+            )}
+          </>
+        )}
         {tools && <BridgeConnection tools={tools} />}
       </header>
       {session && saveProblem && (

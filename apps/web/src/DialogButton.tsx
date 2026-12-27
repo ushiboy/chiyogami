@@ -1,4 +1,6 @@
-import { type ReactNode, useLayoutEffect, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
+
+import { useModal } from './useModal';
 
 export interface Props {
   title: string;
@@ -8,29 +10,13 @@ export interface Props {
   children: (close: () => void) => ReactNode;
 }
 export function DialogButton({ title, label = title, disabled, onOpen, children }: Props) {
-  const dialog = useRef<HTMLDialogElement>(null);
-  const [isOpen, setOpen] = useState(false);
-  useLayoutEffect(() => {
-    const shown = dialog.current;
-    if (!isOpen || !shown) return;
-    shown.showModal();
-    return () => shown.close();
-  }, [isOpen]);
-  const close = () => setOpen(false);
+  const { isOpen, open, close, dialog } = useModal();
   return (
     <>
-      <button disabled={disabled} onClick={() => onOpen(() => setOpen(true))}>
+      <button disabled={disabled} onClick={() => onOpen(open)}>
         {label}…
       </button>
-      <dialog
-        ref={dialog}
-        className="wide"
-        aria-label={title}
-        onCancel={(event) => {
-          event.preventDefault();
-          close();
-        }}
-      >
+      <dialog {...dialog} className="wide" aria-label={title}>
         {isOpen && children(close)}
       </dialog>
     </>

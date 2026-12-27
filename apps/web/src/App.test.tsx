@@ -69,6 +69,7 @@ beforeEach(() => {
   resizeObservers.clear();
   vi.stubGlobal('indexedDB', new IDBFactory());
   thumbnailObservers();
+  dialogs();
   vi.stubGlobal(
     'ResizeObserver',
     class {
@@ -113,7 +114,15 @@ async function openImage() {
 }
 
 function manage() {
-  fireEvent.click(screen.getByRole('link', { name: '← Images' }));
+  fireEvent.click(projectLink());
+}
+
+function projectLink() {
+  return within(screen.getByRole('banner')).getByRole('link');
+}
+
+function openDrawer() {
+  fireEvent.click(button('Images'));
 }
 
 function shownProject() {
@@ -419,7 +428,6 @@ it('REQ-013 reading changes neither the history, the revision nor the saved stat
 });
 
 it('REQ-013 reads the project opened last through the tools registered once, and tells every revision apart', async () => {
-  dialogs();
   const { tools, call } = agent();
   await workspace();
   manage();
@@ -466,7 +474,6 @@ it('REQ-013 reads the project opened last through the tools registered once, and
 });
 
 it('REQ-013 keeps reading the open project while another file is read, refused or cancelled', async () => {
-  dialogs();
   const { everything } = agent();
   const { canvas } = await workspace();
   dot(canvas, 0);
@@ -492,7 +499,6 @@ it('REQ-013 keeps reading the open project while another file is read, refused o
 });
 
 it('REQ-013 answers NoProject while one project takes the place of another and after the page has gone', async () => {
-  dialogs();
   const { call, everything, signals } = agent();
   await workspace();
   manage();
@@ -1246,18 +1252,15 @@ it('REQ-004 leaves Enter to the focused button while a selection floats', async 
   expect(screen.queryByLabelText('Selection')).toBeNull();
 });
 
-it.each(['← Images', 'chiyogami'])(
-  'REQ-033 leaves Enter to the focused %s link while a selection floats',
-  async (name) => {
-    await workspace();
-    fireEvent.keyDown(document, { key: 'a', ctrlKey: true });
-    fireEvent.click(button('Rotate'));
-    const link = screen.getByRole('link', { name });
-    link.focus();
-    expect(fireEvent.keyDown(link, { key: 'Enter' })).toBe(true);
-    expect(screen.getByLabelText('Selection')).toBeDefined();
-  },
-);
+it('REQ-033 leaves Enter to the focused link of the project while a selection floats', async () => {
+  await workspace();
+  fireEvent.keyDown(document, { key: 'a', ctrlKey: true });
+  fireEvent.click(button('Rotate'));
+  const link = projectLink();
+  link.focus();
+  expect(fireEvent.keyDown(link, { key: 'Enter' })).toBe(true);
+  expect(screen.getByLabelText('Selection')).toBeDefined();
+});
 
 it('REQ-004 and REQ-009 center an invisible paste in the visible image and preserve visible placement', async () => {
   const { canvas } = await viewport();
@@ -1348,7 +1351,6 @@ function fillField(label: string, value: string) {
   fireEvent.change(screen.getByLabelText(label), { target: { value } });
 }
 it('REQ-001 and REQ-009 create a rectangular image with the supplied palette after confirmation', async () => {
-  dialogs();
   const { draw } = await workspace();
   manage();
   await startProject();
@@ -1378,7 +1380,6 @@ it('REQ-001 and REQ-009 create a rectangular image with the supplied palette aft
 });
 
 it('REQ-006 and REQ-027 refuse oversized files before reading, retry invalid JSON and open a validated replacement', async () => {
-  dialogs();
   const { everything } = agent();
   const { canvas } = await workspace();
   dot(canvas, 0);
@@ -1426,7 +1427,6 @@ it.each([
   ['a. ', 'a'],
   ['x'.repeat(61), 'x'.repeat(60)],
 ])('REQ-006 and REQ-025 download a project named "%s" as "%s"', async (name, stem) => {
-  dialogs();
   const { names } = downloads();
   await workspace();
   manage();
@@ -1446,7 +1446,6 @@ it.each([
 });
 
 it('REQ-005 and REQ-006 release only the candidate on cancel and the old editor on replace under StrictMode', async () => {
-  dialogs();
   canvasApi();
   const { names } = downloads();
   const freed: string[] = [];
@@ -1504,7 +1503,6 @@ it('REQ-005 and REQ-006 release only the candidate on cancel and the old editor 
 });
 
 it('REQ-006 and REQ-033 starts afresh when the project just edited is opened again', async () => {
-  dialogs();
   const { create } = downloads();
   const { call } = agent();
   const { canvas } = await workspace();
@@ -1530,7 +1528,6 @@ it('REQ-006 and REQ-033 starts afresh when the project just edited is opened aga
 });
 
 it('REQ-006 ignores a file read or refused after cancellation or unmount', async () => {
-  dialogs();
   canvasApi();
   const app = render(<Page />);
   const opener = await screen.findByRole('button', { name: 'Open project' });
@@ -1559,7 +1556,6 @@ it('REQ-006 ignores a file read or refused after cancellation or unmount', async
 });
 
 it('REQ-001 keeps invalid new projects in the form and focuses safe actions for keyboard replacement', async () => {
-  dialogs();
   await workspace();
   manage();
   await startProject();
@@ -1613,7 +1609,6 @@ it('REQ-008 blocks the export until a pointer stroke ends', async () => {
 });
 
 it('REQ-009 fits each newly mounted project once and preserves manual zoom on resize', async () => {
-  dialogs();
   canvasApi();
   let bounds = new DOMRect(0, 0, 320, 240);
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(() => bounds);
@@ -1636,7 +1631,6 @@ it('REQ-009 fits each newly mounted project once and preserves manual zoom on re
 });
 
 it('REQ-011 restores the last completed edit without undo history and saves an unedited replacement', async () => {
-  dialogs();
   const { call } = agent();
   canvasApi();
   const app = render(
@@ -1740,7 +1734,6 @@ it('REQ-011 keeps editing after a read failure and never overwrites unknown data
   expect(savesOf(put)).toBe(2);
 });
 it('REQ-024 and REQ-027 preserve edits on refused or cancelled PNGs and autosave only the confirmed conversion', async () => {
-  dialogs();
   const { everything } = agent();
   const { canvas } = await workspace();
   fireEvent.pointerDown(canvas, { pointerId: 1, button: 0, clientX: 15, clientY: 25 });
@@ -1823,7 +1816,6 @@ it.each([
   [256, [255], 'Inserted transparency at 0. Indices below 255 shift by +1. Removed unused index 255 #FF0102FF'],
   [3, [255, 0], 'Moved index 1 to 0. Earlier indices shift by +1.'],
 ])('REQ-024 explains how a %i-color indexed PNG was converted', async (count, alpha, text) => {
-  dialogs();
   await workspace();
   manage();
   fireEvent.click(button('Import PNG'));
@@ -1905,7 +1897,6 @@ function recordPictures() {
 
 async function openFrames(count: number, ranges: { name: string; first: number; last: number }[] = []) {
   const thumbnails = thumbnailObservers();
-  dialogs();
   await workspace();
   manage();
   const painted = recordPictures();
@@ -3048,7 +3039,7 @@ describe('REQ-033 pages', () => {
     expect(document.title).toBe('Image 1 – Untitled – chiyogami');
     expect(location.pathname).toBe(href);
     expect(href).toMatch(/^\/images\/[0-9a-f-]{36}$/);
-    expect(screen.getByRole('banner').textContent).toContain('Image 132 × 32 px');
+    expect(screen.getByRole('banner').textContent).toMatch(/^☰Untitled\/Image 132 × 32 px/);
     for (const name of ['New project', 'Open project', 'Save project', 'Import PNG'])
       expect(screen.queryByRole('button', { name })).toBeNull();
     expect(call('get_project').isError).toBe(false);
@@ -3071,14 +3062,14 @@ describe('REQ-033 pages', () => {
     const before = facts();
     const address = location.pathname;
     const moves = [
-      () => manage(),
-      () => history.back(),
-      () => history.back(),
-      () => history.forward(),
-      () => fireEvent.click(screen.getByRole('link', { name: 'chiyogami' })),
+      manage,
+      () => act(() => history.back()),
+      () => act(() => history.back()),
+      () => act(() => history.forward()),
+      manage,
     ];
     for (const [index, move] of moves.entries()) {
-      act(move);
+      move();
       await vi.waitFor(() => expect(location.pathname).toBe(index % 2 ? address : '/'));
       await vi.waitFor(() => expect(screen.queryByLabelText('Canvas') !== null).toBe(index % 2 === 1));
       expect(facts()).toEqual(before);
@@ -3141,7 +3132,6 @@ describe('REQ-033 pages', () => {
   });
 
   it('opens a new project on its image, and stays with the images after a file is opened', async () => {
-    dialogs();
     await workspace();
     manage();
     await startProject();
@@ -3183,7 +3173,6 @@ describe('REQ-033 pages', () => {
   it.each(['New project', 'Open project', 'Import PNG'])(
     'drops the reason an unreadable file was refused when %s starts',
     async (name) => {
-      dialogs();
       await workspace();
       manage();
       fireEvent.change(screen.getByLabelText('Project JSON'), { target: { files: [new File(['{'], 'bad.json')] } });
@@ -3229,7 +3218,6 @@ describe('REQ-033 pages', () => {
     'tells in the confirmation why saving failed there, until %s',
     async (next) => {
       const { names } = downloads();
-      dialogs();
       await workspace();
       manage();
       await startProject();
@@ -3250,7 +3238,6 @@ describe('REQ-033 pages', () => {
   );
 
   it('REQ-024 tells why the PNG preview could not be drawn, on the screen that shows it', async () => {
-    dialogs();
     await workspace();
     manage();
     vi.spyOn(core.WasmEditor.prototype, 'frameRgba').mockImplementationOnce(() => {
@@ -3283,6 +3270,101 @@ describe('REQ-033 pages', () => {
     expect(screen.getByRole('alert').textContent).toMatch(/last layer/);
     manage();
     expect(screen.queryByRole('alert')).toBeNull();
+  });
+});
+
+function drawerEntries() {
+  return openDialog()
+    .getAllByRole('link', { name: / px · / })
+    .map((link) => [link.textContent, link.getAttribute('aria-current')]);
+}
+
+function drawerPictures() {
+  return [...screen.getByRole('dialog').querySelectorAll('canvas')];
+}
+
+describe('REQ-033 the list of images on the page of one', () => {
+  it('shows the project and its images as they are drawn now, and leads to another one', async () => {
+    const { painted } = await openTown();
+    expect(screen.queryByRole('button', { name: 'Images' })).toBeNull();
+    fireEvent.click(card('Hero').getByRole('link'));
+    const canvas = await shownCanvas(2);
+    expect(button('Images').getAttribute('aria-expanded')).toBe('false');
+    click(canvas, 1, 0);
+    fireEvent.click(button('Add frame'));
+    openDrawer();
+    expect(button('Images').getAttribute('aria-expanded')).toBe('true');
+    expect(openDialog().getByRole('heading').textContent).toBe('Town');
+    expect(openDialog().getByText('2 images')).toBeDefined();
+    expect(drawerEntries()).toEqual([
+      ['Hero2 × 1 px · 2 frames', 'page'],
+      ['Tree3 × 2 px · 2 frames', null],
+    ]);
+    expect(drawerPictures().map(({ dataset }) => dataset.picture)).toEqual([HERO, TREE]);
+    const [hero] = drawerPictures();
+    expect(painted(hero)).toEqual([0, 1]);
+    fireEvent.click(openDialog().getByRole('link', { name: /^Tree/ }));
+    expect([location.pathname, screen.queryByRole('dialog')]).toEqual([`/images/${TREE}`, null]);
+    await shownCanvas(3);
+    expect(button('Undo')).toHaveProperty('disabled', true);
+  });
+
+  it('leads to the images by the name of the project and from the list', async () => {
+    await openTree();
+    expect([projectLink().textContent, projectLink().title]).toEqual(['Town', 'Town']);
+    fireEvent.click(projectLink());
+    expect([location.pathname, cardNames()]).toEqual(['/', ['Hero', 'Tree']]);
+    visit(TREE);
+    await shownCanvas(3);
+    openDrawer();
+    fireEvent.click(openDialog().getByRole('link', { name: 'Manage images' }));
+    expect([location.pathname, cardNames()]).toEqual(['/', ['Hero', 'Tree']]);
+  });
+
+  it('settles a floating selection and clears the history when it leads to another image', async () => {
+    const { create } = downloads();
+    const { canvas } = await openTree();
+    fireEvent.click(button('Select'));
+    click(canvas, 1, 0);
+    fireEvent.pointerDown(canvas, at(1, 0));
+    fireEvent.pointerMove(canvas, at(2, 1));
+    openDrawer();
+    fireEvent.click(openDialog().getByRole('link', { name: /^Hero/ }));
+    await shownCanvas(2);
+    expect(button('Undo')).toHaveProperty('disabled', true);
+    manage();
+    const [hero, tree] = await savedImages(create);
+    expect([hero, tree.frames[0].cels[0].pixels]).toEqual([TOWN[0], '000000000002']);
+  });
+
+  it.each([
+    ['Escape', () => fireEvent(screen.getByRole('dialog'), new Event('cancel', { cancelable: true }))],
+    ['a click outside', () => fireEvent.click(screen.getByRole('dialog'))],
+    ['the image shown', () => fireEvent.click(openDialog().getByRole('link', { name: /^Tree/ }))],
+  ])('closes by %s without leaving the image', async (_way, close) => {
+    const { canvas } = await openTree();
+    click(canvas, 0, 0);
+    openDrawer();
+    fireEvent.click(openDialog().getByRole('heading'));
+    fireEvent.keyDown(document, { key: 'e', shiftKey: true });
+    expect(button('Eraser').getAttribute('aria-pressed')).toBe('false');
+    close();
+    expect([screen.queryByRole('dialog'), location.pathname]).toEqual([null, `/images/${TREE}`]);
+    expect(button('Undo')).toHaveProperty('disabled', false);
+    fireEvent.keyDown(document, { key: 'e', shiftKey: true });
+    expect(button('Eraser').getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('holds the pictures only of the images in view, and none once closed', async () => {
+    const { painted, scroll, observers } = await openTown();
+    visit(HERO);
+    await shownCanvas(2);
+    openDrawer();
+    const [, tree] = drawerPictures();
+    scroll(tree, false);
+    expect(painted(tree)).toBe('blank');
+    fireEvent.click(screen.getByRole('dialog'));
+    expect(observers.size).toBe(0);
   });
 });
 
@@ -3393,7 +3475,6 @@ describe('REQ-033 leaving the image', () => {
 
 async function openTown(json = TOWN_PROJECT) {
   const thumbnails = thumbnailObservers();
-  dialogs();
   await workspace();
   manage();
   const painted = recordPictures();
@@ -3471,7 +3552,7 @@ describe('REQ-032 and REQ-033 managing the images', () => {
     expect(card('Tree').getByText('Tree').title).toBe('Tree');
     fireEvent.click(card('Tree').getByRole('link'));
     expect(location.pathname).toBe(`/images/${TREE}`);
-    expect(screen.getByRole('banner').textContent).toContain('Tree3 × 2 px');
+    expect(screen.getByRole('banner').textContent).toMatch(/^☰Town\/Tree3 × 2 px/);
     expect(document.title).toBe('Tree – Town – chiyogami');
   });
 
@@ -3684,7 +3765,6 @@ describe('REQ-032 and REQ-033 managing the images', () => {
     [' .png', 'a name needs non-whitespace text'],
     ['x'.repeat(301) + '.png', 'the name is too long (at most 300 UTF-8 bytes)'],
   ])('REQ-024 names the image after the file "%s" by the rules of the core', async (file, refusal) => {
-    dialogs();
     await workspace();
     manage();
     importPng(file);
