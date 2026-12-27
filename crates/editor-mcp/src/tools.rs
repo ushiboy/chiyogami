@@ -18,8 +18,8 @@ const DISCARD: &str = "discard_changes";
 pub enum Kind {
     Read,
     Edit,
-    ImageList,
-    ImageDeletion,
+    EditWithoutUndo,
+    Deletion,
     History,
     Save,
     Open,
@@ -29,18 +29,18 @@ pub enum Kind {
 impl Kind {
     fn of_operation(tool: &str) -> Self {
         match tool {
-            "add_image" | "rename_image" => Self::ImageList,
-            "delete_image" => Self::ImageDeletion,
+            "add_image" | "rename_image" | "set_tile_size" | "add_map" | "rename_map" => Self::EditWithoutUndo,
+            "delete_image" | "delete_map" => Self::Deletion,
             _ => Self::Edit,
         }
     }
 
     const fn needs_revision(self) -> bool {
-        matches!(self, Self::Edit | Self::ImageList | Self::ImageDeletion | Self::History | Self::Save)
+        matches!(self, Self::Edit | Self::EditWithoutUndo | Self::Deletion | Self::History | Self::Save)
     }
 
     const fn can_lose_work(self) -> bool {
-        matches!(self, Self::ImageDeletion | Self::Save | Self::Open)
+        matches!(self, Self::Deletion | Self::Save | Self::Open)
     }
 
     const fn discard_note(self) -> Option<&'static str> {
@@ -48,8 +48,8 @@ impl Kind {
             Self::Open => {
                 Some("true throws away the unsaved changes of the open project; without it they make the call fail. Only when the user agrees to lose them")
             }
-            Self::ImageDeletion => Some(
-                "true deletes the image even though the project has unsaved changes; without it they make the call fail. Only when the user agrees to lose what is not saved of this image",
+            Self::Deletion => Some(
+                "true deletes even though the project has unsaved changes; without it they make the call fail. Only when the user agrees to lose what is not saved of the image or map",
             ),
             _ => None,
         }
@@ -59,7 +59,7 @@ impl Kind {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum HistoryTool {
-    /// Take back the latest step of the history. That is one edit call with everything it changed, or a run of update_layer calls on visible or locked of one layer. Only the image edited last has steps: editing another image, or adding, renaming or deleting an image, clears them. The answer gives the image that changed as image_id.
+    /// Take back the latest step of the history. That is one edit call with everything it changed, or a run of update_layer calls on visible or locked of one layer. Only the image or map edited last has steps: editing another one, adding, renaming or deleting one, or set_tile_size clears them. The answer gives what changed as image_id or map_id.
     Undo {},
     /// Make the step undone last again. Possible until the next edit.
     Redo {},
@@ -139,7 +139,7 @@ pub enum Request {
 
 pub enum Change {
     Edit(Operation),
-    ImageDeletion { operation: Operation, discard_changes: bool },
+    Deletion { operation: Operation, discard_changes: bool },
     History(HistoryTool),
     Save(SaveTool),
 }
@@ -148,10 +148,10 @@ impl Request {
     pub fn parse(kind: Kind, tool: &str, mut arguments: JsonObject) -> Result<Self, Rejection> {
         Ok(match kind {
             Kind::Read => Self::Read(parse_call(tool, arguments)?),
-            Kind::Edit | Kind::ImageList => Self::change(tool, arguments, Change::Edit)?,
-            Kind::ImageDeletion => {
+            Kind::Edit | Kind::EditWithoutUndo => Self::change(tool, arguments, Change::Edit)?,
+            Kind::Deletion => {
                 let discard_changes = take_discard(&mut arguments)?;
-                Self::change(tool, arguments, |operation| Change::ImageDeletion { operation, discard_changes })?
+                Self::change(tool, arguments, |operation| Change::Deletion { operation, discard_changes })?
             }
             Kind::History => Self::change(tool, arguments, Change::History)?,
             Kind::Save => Self::change(tool, arguments, Change::Save)?,

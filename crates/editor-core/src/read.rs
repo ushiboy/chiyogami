@@ -3,7 +3,8 @@ use std::num::NonZeroU32;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Editor, EditorError, EditorState, FrameId, ImageId, LayerId, ProjectSummary, Rect, Rejection,
+    Editor, EditorError, EditorState, FrameId, ImageId, LayerId, ProjectSummary, Rect, Rejection, TilemapId,
+    command::{Surface, Target},
     grid::{Grid, Size},
     model::{LIMITS, json::pixels::hex},
 };
@@ -12,7 +13,7 @@ use crate::{
 pub const READ_TOOLS: &str = include_str!("read_tools.json");
 
 /// One question about the committed project, received as JSON.
-/// An omitted range of `PreviewImage` reaches to the edges of the image, and an omitted `scale` is the largest one allowed.
+/// The range of `PreviewImage` counts pixels of an image or tiles of a map and reaches to the edges if omitted. An omitted `scale` is the largest one allowed.
 #[derive(Debug, Deserialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
@@ -26,10 +27,18 @@ pub enum Read {
         width: NonZeroU32,
         height: NonZeroU32,
     },
+    GetTiles {
+        layer: LayerId,
+        x: u32,
+        y: u32,
+        width: NonZeroU32,
+        height: NonZeroU32,
+    },
     PreviewImage {
         image: Option<ImageId>,
         #[cfg_attr(feature = "schemars", schemars(with = "Option<String>"))]
         frame: Option<FrameChoice>,
+        map: Option<TilemapId>,
         x: Option<u32>,
         y: Option<u32>,
         width: Option<NonZeroU32>,
@@ -70,6 +79,10 @@ pub enum Reading {
         revision: String,
         rows: Vec<String>,
     },
+    Tiles {
+        revision: String,
+        rows: Vec<Vec<u32>>,
+    },
     Image {
         #[serde(skip)]
         png: Vec<u8>,
@@ -103,46 +116,56 @@ impl Editor {
             Read::GetPixels { frame, layer, x, y, width, height } => {
                 let (image_index, cel) = project.cel_position(frame, layer)?;
                 let image = &project.images()[image_index];
-                let layer = image.pixels(cel).ok_or(EditorError::InvalidReference)?;
+                let pixels = image.pixels(cel).ok_or(EditorError::InvalidReference)?;
                 let rect = Rect { x, y, width: width.get(), height: height.get() };
-                match rect.area(image.rect()) {
-                    Ok(pixels) if pixels <= LIMITS.batch_commands => {}
-                    Ok(_) | Err(EditorError::ResourceLimit) => {
-                        let message = format!(
-                            "at most {} pixels can be read at once, and at most {} on each side; read a smaller area",
-                            LIMITS.batch_commands, LIMITS.side_px
-                        );
-                        return Err(Rejection::new(EditorError::ResourceLimit, message));
-                    }
-                    Err(error) => return Err(error.into()),
-                }
-                let columns = x as usize..(x + rect.width) as usize;
-                let rows = layer.chunks(image.width() as usize).skip(y as usize).take(rect.height as usize);
-                Ok(Reading::Pixels { revision, rows: rows.map(|row| hex(&row[columns.clone()])).collect() })
+                project.check_block(Target::Image(image_index), rect)?;
+                Ok(Reading::Pixels { revision, rows: rows(pixels, rect, image.width()).map(hex).collect() })
             }
-            Read::PreviewImage { image, frame, x, y, width, height, scale } => {
-                let one = |id| project.frame_position(image, id).map(|(image_index, frame)| (image_index, Some(frame)));
-                let (image_index, one) = match frame {
-                    Some(FrameChoice::All) => (project.image_position(image)?, None),
-                    Some(FrameChoice::One(id)) => one(Some(id))?,
-                    None => one(None)?,
-                };
-                let image = &project.images()[image_index];
-                let (first, count, ways_out) = match one {
-                    Some(position) => (position, 1, "preview a smaller area"),
-                    None => (0, image.frame_ids().len() as u32, "preview a smaller area, or one frame by its ID"),
-                };
+            Read::GetTiles { layer, x, y, width, height } => {
+                let surface = project.map_layer(layer)?;
+                let (_, tiles) = surface.layer(project).ok_or(EditorError::InvalidReference)?;
+                let rect = Rect { x, y, width: width.get(), height: height.get() };
+                project.check_block(surface.target(), rect)?;
+                Ok(Reading::Tiles { revision, rows: rows(tiles, rect, surface.target().rect(project).width).map(<[u32]>::to_vec).collect() })
+            }
+            Read::PreviewImage { image, frame, map, x, y, width, height, scale } => {
                 let side = LIMITS.preview_side_px;
-                let (x, width) = span(x, width, image.width());
-                let (y, height) = span(y, height, image.height());
+                let one = |id| project.frame_position(image, id).map(|(image_index, frame)| (Target::Image(image_index), Some(frame)));
+                let (target, one) = match (map, frame) {
+                    (Some(_), _) if image.is_some() || frame.is_some() => {
+                        return Err(Rejection::new(EditorError::InvalidInput, "pass map, or image and frame, but not both"));
+                    }
+                    (Some(map), _) => (Target::Map(project.map_position(map)?), None),
+                    (None, Some(FrameChoice::All)) => (Target::Image(project.image_position(image)?), None),
+                    (None, Some(FrameChoice::One(id))) => one(Some(id))?,
+                    (None, None) => one(None)?,
+                };
+                let whole = target.rect(project);
+                let (x, width) = span(x, width, whole.width);
+                let (y, height) = span(y, height, whole.height);
                 let rect = Rect { x, y, width, height };
-                rect.area(image.rect()).map_err(|error| match error {
+                let (count, ways_out) = match (target, one) {
+                    (Target::Map(map_index), _) => {
+                        let (tile_width, tile_height) = project.maps()[map_index].tile_size();
+                        (1, format!("preview a smaller area, at scale 1 at most {} × {} tiles", side / tile_width, side / tile_height))
+                    }
+                    (Target::Image(_), Some(_)) => (1, "preview a smaller area".into()),
+                    (Target::Image(image_index), None) => {
+                        (project.images()[image_index].frame_ids().len() as u32, "preview a smaller area, or one frame by its ID".into())
+                    }
+                };
+                rect.area(whole).map_err(|error| match error {
                     EditorError::ResourceLimit => Rejection::new(error, format!("a preview is at most {side} pixels on each side; {ways_out}")),
-                    _ => error.into(),
+                    _ => project.misplaced(target, error),
                 })?;
-                let grid = |scale: u32| Grid::widest(count, Size { w: width * scale, h: height * scale }, side);
-                let largest = (1..=side / width.max(height)).rev().find(|&scale| grid(scale).fits(side)).ok_or_else(|| {
-                    let message = format!("{count} frames of this area do not fit in a preview, which is at most {side} pixels on each side; {ways_out}");
+                let shown = match target {
+                    Target::Map(map_index) => project.maps()[map_index].area_px(rect),
+                    Target::Image(_) => rect,
+                };
+                let grid = |scale: u32| Grid::widest(count, Size { w: shown.width * scale, h: shown.height * scale }, side);
+                let largest = (1..=side / shown.width.max(shown.height)).rev().find(|&scale| grid(scale).fits(side)).ok_or_else(|| {
+                    let subject = if count == 1 { "this area does".into() } else { format!("{count} frames of this area do") };
+                    let message = format!("{subject} not fit in a preview, which is at most {side} pixels on each side; {ways_out}");
                     Rejection::new(EditorError::ResourceLimit, message)
                 })?;
                 let scale = scale.map_or(largest, NonZeroU32::get);
@@ -152,16 +175,27 @@ impl Editor {
                     return Err(Rejection::new(EditorError::ResourceLimit, message));
                 }
                 let grid = grid(scale);
-                let png = grid.to_png(|index| image.enlarge_over_checkerboard(first + index, rect, scale))?;
-                let listed = || {
-                    let frames = image.frame_ids().zip(image.durations_ms()).zip(grid.corners()).enumerate();
-                    frames.map(|(position, ((id, duration_ms), corner))| ShownFrame { id, position, at: [corner.x, corner.y], duration_ms }).collect()
+                let png = grid.to_png(|index| match target {
+                    Target::Map(map_index) => project.enlarge_map_over_checkerboard(map_index, rect, scale),
+                    Target::Image(image_index) => project.images()[image_index].enlarge_over_checkerboard(one.unwrap_or(index), rect, scale),
+                })?;
+                let frames = match (target, one) {
+                    (Target::Image(image_index), None) => {
+                        let image = &project.images()[image_index];
+                        let frames = image.frame_ids().zip(image.durations_ms()).zip(grid.corners()).enumerate();
+                        Some(frames.map(|(position, ((id, duration_ms), corner))| ShownFrame { id, position, at: [corner.x, corner.y], duration_ms }).collect())
+                    }
+                    _ => None,
                 };
-                let frames = one.is_none().then(listed);
                 Ok(Reading::Image { png, revision, x, y, width, height, scale, frames })
             }
         }
     }
+}
+
+fn rows<V>(values: &[V], rect: Rect, width: u32) -> impl Iterator<Item = &[V]> {
+    let columns = rect.x as usize..(rect.x + rect.width) as usize;
+    values.chunks(width as usize).skip(rect.y as usize).take(rect.height as usize).map(move |row| &row[columns.clone()])
 }
 
 fn span(start: Option<u32>, length: Option<NonZeroU32>, side: u32) -> (u32, u32) {

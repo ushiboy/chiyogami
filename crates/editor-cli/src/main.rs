@@ -15,7 +15,7 @@ const STANDARD_INPUT: &str = "-";
 #[derive(Parser)]
 #[command(name = "chiyogami", version)]
 enum Command {
-    /// Check a project and print its images with their size, palette, layers and frames
+    /// Check a project and print its images with their size, palette, layers, frames and tiles, and its maps
     Validate { project: PathBuf },
     /// Apply every operation of a patch, or none, and write the result as a project
     Apply {

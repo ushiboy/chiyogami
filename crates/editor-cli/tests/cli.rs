@@ -286,6 +286,33 @@ fn req_015_images_are_added_renamed_and_deleted_by_a_patch_and_exported_by_id() 
 }
 
 #[test]
+fn req_015_a_patch_cuts_an_image_adds_a_map_and_places_tiles_that_validate_lists() {
+    let directory = workspace();
+    let apply =
+        |operations: &[&str], output: &str| run_with_input(directory.path(), &["apply", PROJECT, "--patch", "-", "--output", output], &patch(operations));
+    let cut = r#"{"op":"set_tile_size","image":"image-1","tile_size":[1,1]}"#;
+    let add = r#"{"op":"add_map","name":"Village","width":3,"height":2,"tile_size":[1,1],"id":"map-1","layer_id":"layer-3"}"#;
+    let operations = [
+        cut,
+        add,
+        r#"{"op":"set_tiles","layer":"layer-3","x":0,"y":0,"rows":[[1,2]],"width":3,"height":2}"#,
+        r#"{"op":"set_tiles","layer":"layer-3","x":1,"y":1,"rows":[[0,null]]}"#,
+        r#"{"op":"add_layer","above":"layer-3"}"#,
+        r#"{"op":"rename_map","map":"map-1","name":"Harbor"}"#,
+    ];
+    success(&apply(&operations, "town"));
+    let town = Project::from_json(fs::read(directory.path().join("town")).expect("read")).expect("a project");
+    assert_eq!(town.maps()[0].cells(0), Some(&[1, 2, 1, 1, 0, 1][..]));
+    let listed = success(&run(directory.path(), &["validate", "town"]));
+    assert_eq!(json!([listed["maps"][0]["name"], listed["maps"][0]["layers"].as_array().map(Vec::len)]), json!(["Harbor", 2]));
+    assert_eq!(listed["images"][0]["tiles"], json!({"first": 1, "columns": 2, "count": 2, "tile_size": [1, 1]}));
+    let error = failure(&apply(&[cut, add, r#"{"op":"set_tiles","layer":"layer-3","x":2,"y":1,"rows":[[9]]}"#], "refused"));
+    assert_eq!(json!([error["error"], error["operation"]]), json!(["InvalidReference", 2]));
+    assert!(error["message"].as_str().expect("message").contains("the tile 9 for [2, 1]"), "{error}");
+    assert_eq!(names(&directory), [PROJECT, "town"], "nothing else is written");
+}
+
+#[test]
 fn req_020_a_patch_keeps_the_maps_and_an_image_in_use() {
     let directory = tempfile::tempdir().expect("a temporary directory");
     let block = include_str!("../../../docs/file-format.md").split("```json\n").nth(1).expect("the JSON example");

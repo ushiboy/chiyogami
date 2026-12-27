@@ -1,7 +1,7 @@
 [
   {
     "name": "get_project",
-    "description": "Read the open project: revision, name, whether undo and redo are possible, and images, each with its id, name, size, palette, layers from bottom to top, frames in playing order with durations and named frame ranges. IDs of layers and frames also tell the other tools which image is meant. Call it first, and again when a revision is refused.",
+    "description": "Read the open project: revision, name, whether undo and redo are possible, and images, each with its id, name, size, palette, layers from bottom to top, frames in playing order with durations, named frame ranges and, if it is cut into tiles, `tiles`: the number `first` of its top-left tile, the `columns` and `count` of tiles, and their size in pixels. A project with maps also lists `maps`, each with its id, name, size in tiles, tile_size in pixels and layers. IDs of layers and frames also tell the other tools which image or map is meant. Call it first, and again when a revision is refused.",
     "annotations": { "readOnlyHint": true, "openWorldHint": false, "untrustedContentHint": true },
     "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false }
   },
@@ -32,8 +32,25 @@
     }
   },
   {
+    "name": "get_tiles",
+    "description": "Read the tile numbers in an area of one layer of a map, at most 10000 tiles (100x100) at once, as rows from top to bottom; 0 is no tile. set_tiles takes rows in the same form.",
+    "annotations": { "readOnlyHint": true, "openWorldHint": false, "untrustedContentHint": true },
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "layer": { "type": "string", "format": "uuid", "description": "ID of a layer of a map, from get_project" },
+        "x": { "type": "integer", "minimum": 0, "description": "Left edge in tiles; 0 is the leftmost column" },
+        "y": { "type": "integer", "minimum": 0, "description": "Top edge in tiles; 0 is the top row" },
+        "width": { "type": "integer", "minimum": 1, "description": "Width in tiles" },
+        "height": { "type": "integer", "minimum": 1, "description": "Height in tiles" }
+      },
+      "required": ["layer", "x", "y", "width", "height"],
+      "additionalProperties": false
+    }
+  },
+  {
     "name": "preview_image",
-    "description": "Look at the visible layers as an enlarged PNG. A gray checkerboard marks transparency and is not part of the image: each transparent pixel shows two grays, while a painted pixel is one plain color. At scale 1 gray paint and transparency cannot be told apart, and low scales are easy to misread; preview a smaller area at a larger scale, or check the indices with get_pixels. With frame \"all\" the same area of every frame is laid out from left to right and then down, without gaps, and the answer lists each frame with its id, position in playing order, top-left corner `at` in the PNG and duration; the rest of the last row is fully transparent.",
+    "description": "Look at the visible layers of an image or a map as an enlarged PNG. A gray checkerboard marks transparency and is not part of the image: each transparent pixel shows two grays, while a painted pixel is one plain color. At scale 1 gray paint and transparency cannot be told apart, and low scales are easy to misread; preview a smaller area at a larger scale, or check the indices with get_pixels. With frame \"all\" the same area of every frame is laid out from left to right and then down, without gaps, and the answer lists each frame with its id, position in playing order, top-left corner `at` in the PNG and duration; the rest of the last row is fully transparent. A map shows the first frame of its tiles; look at a large one area by area.",
     "annotations": { "readOnlyHint": true, "openWorldHint": false, "untrustedContentHint": true },
     "inputSchema": {
       "type": "object",
@@ -47,25 +64,30 @@
           "type": ["string", "null"],
           "description": "Frame ID from get_project, or \"all\" to see every frame of the image in one picture. Required for multiple frames."
         },
+        "map": {
+          "type": ["string", "null"],
+          "format": "uuid",
+          "description": "Map ID from get_project, to see a map; without image and frame"
+        },
         "x": {
           "type": ["integer", "null"],
           "minimum": 0,
-          "description": "Left edge of the area in image pixels; 0 if omitted"
+          "description": "Left edge of the area in image pixels, or in tiles for a map; 0 if omitted"
         },
         "y": {
           "type": ["integer", "null"],
           "minimum": 0,
-          "description": "Top edge of the area in image pixels; 0 if omitted"
+          "description": "Top edge of the area, likewise; 0 if omitted"
         },
         "width": {
           "type": ["integer", "null"],
           "minimum": 1,
-          "description": "Width of the area; up to the right edge of the image if omitted"
+          "description": "Width of the area in image pixels, or in tiles for a map; up to the right edge if omitted"
         },
         "height": {
           "type": ["integer", "null"],
           "minimum": 1,
-          "description": "Height of the area; up to the bottom edge of the image if omitted"
+          "description": "Height of the area, likewise; up to the bottom edge if omitted"
         },
         "scale": {
           "type": ["integer", "null"],

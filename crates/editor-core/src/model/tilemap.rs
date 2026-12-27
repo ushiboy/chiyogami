@@ -62,6 +62,11 @@ impl Tilemap {
         (self.tile_width, self.tile_height)
     }
 
+    pub(crate) const fn area_px(&self, tiles: Rect) -> Rect {
+        let (width, height) = self.tile_size();
+        Rect { x: tiles.x * width, y: tiles.y * height, width: tiles.width * width, height: tiles.height * height }
+    }
+
     pub(crate) fn tile_checker(&self, images: &[Image]) -> Result<impl Fn(u32) -> Result<(), EditorError> + use<>, EditorError> {
         let is_same_size = |tiles: Tileset| (tiles.width, tiles.height) == self.tile_size();
         let placeable = numbers_in_order(images.iter().filter(|image| image.tiles.is_some_and(is_same_size)))?;
@@ -167,6 +172,8 @@ pub(crate) struct TileUse<'a> {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schemars", schemars(description = "Map ID from get_project"))]
 pub struct TilemapId(pub(crate) Uuid);
 
 impl std::fmt::Display for TilemapId {

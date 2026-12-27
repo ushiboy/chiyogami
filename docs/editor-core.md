@@ -64,7 +64,7 @@ UndoとRedoは1つの履歴を共有し、カーソルの前をUndo、後をRedo
 | `UnsupportedFormat` | 読み込んだ整数の `schema_version` が未対応 |
 | `InvalidPalette` | 色が1つもない、またはプロジェクトのパレットの0番が完全に透明でない、または0番を変更しようとした |
 | `IndexOutsidePalette` | 変更対象の色番号・描画色・ピクセルのインデックスに対応する色がない |
-| `OutsideImage` | 描画・スポイトの座標または領域編集の元矩形が画像外 |
+| `OutsideImage` | 描画・スポイトの座標、領域編集の元矩形、置く・読む・見る範囲が、画像またはマップの外。マップでも種別の名前は同じで、`message` がどちらかを書く |
 | `PreviewActive` | 仮表示中に別の編集（画像の追加・改名・削除を含む）またはRedoを要求した |
 | `RevisionConflict` | 期待するrevisionの文字列が今の値と一致しない |
 | `InvalidInput` | 設定する範囲の名前がほかの範囲と同じ、設定する、または読み込んだ表示時間が範囲外、シートの列数が範囲外、操作の引数の型・名前・組み合わせ、またはパッチの形が定義に合わない |
@@ -105,7 +105,7 @@ REQ-031では `Edit::SetColor(番号, RGBA)` で既存色を変更し、`Edit::A
 
 ### タイルとマップ（REQ-019、020）
 
-次の操作は画像の追加・改名・削除と同じく、仮表示中は断り、成功するとrevisionを1進めて履歴を消し、Undoできない。改名、IDの重複、件数、保存容量の検査は、画像と同じ処理を使う。[マスを置く操作](#マップへの描画req-020)を含め、MCP・CLI・画面から呼ぶ道はまだない。
+次の操作は画像の追加・改名・削除と同じく、仮表示中は断り、成功するとrevisionを1進めて履歴を消し、Undoできない。改名、IDの重複、件数、保存容量の検査は、画像と同じ処理を使う。[マスを置く操作](#マップへの描画req-020)を含め、MCPとCLIは[JSONの操作](#jsonの操作req-012015)から呼ぶ。画面から呼ぶ道はまだない。
 
 - `Editor::set_tile_size(画像の位置, 大きさ)` は[タイル](data-model.md#タイルreq-019)の大きさを決め、`None` で解除する。今と同じ大きさは変更ではない。変えるときは、その画像の今の番号も空きとみなして `first` を決め直す。
 - `Editor::add_map(NewMap)` は、1つの空の層を持つマップを末尾に足し、マップと層のIDを返す。`rename_map`、`delete_map` はマップの位置で指定する。ロックした層があれば `LayerLocked` で削除を拒否する。
@@ -160,9 +160,9 @@ Meadow is used on map Town: 312 cells of layer Ground (first at 0, 0) and 67 cel
 
 ## JSONの操作（REQ-012、015）
 
-`Operation` は、JSONから読む編集1件の型で、[ツールの引数の形](ai-integration.md#引数の形)に従う。`op` で18種類を区別し、知らないキー、長さの違う行、2桁の16進数でも `..` でもない画素、`#RRGGBBAA` でない色、ちょうど1つでない `change` は、読み込みの時点でserdeのエラーになる。16進数の読み取りは作品のJSONと共用する。
+`Operation` は、JSONから読む編集1件の型で、[ツールの引数の形](ai-integration.md#引数の形)に従う。`op` で23種類を区別し、知らないキー、長さの違う行、マスが1つもない `rows`、2桁の16進数でも `..` でもない画素、`#RRGGBBAA` でない色、ちょうど1つでない `change` は、読み込みの時点でserdeのエラーになる。16進数の読み取りは作品のJSONと共用する。
 
-`Operation::apply(&mut Editor)` は、IDを[対象の画像](#対象の画像)とその中の位置に直し、`Edit` 1件に変換して `Editor::apply` を1回だけ呼ぶ。画像の追加・改名・削除は `Edit` にせず、`Editor` の同名の処理を呼ぶ。編集の規則、検査、履歴は `Editor` だけが持つ。失敗は `Rejection` で返す。`error` は[種別](#エラー)、`message` は理由、`operation` はパッチの中の番号で、パッチでなければ `None`。serdeで[共通のエラーのJSON](ai-integration.md#結果とエラー)になり、`None` のキーは書かない。該当するIDの層がなければ `InvalidReference` とし、`message` に渡されたIDと、層の一覧のIDを使うことを書く。`position` や表示時間が範囲外なら使える範囲を、足す層のIDが使われていればそのIDと直し方を、`message` に書く。文は拒否したときだけ作る。
+`Operation::apply(&mut Editor)` は、IDを[対象の画像](#対象の画像)とその中の位置に直し、`Edit` 1件に変換して `Editor::apply` を1回だけ呼ぶ。画像とマップの追加・改名・削除とタイルの大きさは `Edit` にせず、`Editor` の同名の処理を呼ぶ。マップの中の編集は `MapEdit` 1件にして `Editor::apply_to_map` を呼ぶ。編集の規則、検査、履歴は `Editor` だけが持つ。失敗は `Rejection` で返す。`error` は[種別](#エラー)、`message` は理由、`operation` はパッチの中の番号で、パッチでなければ `None`。serdeで[共通のエラーのJSON](ai-integration.md#結果とエラー)になり、`None` のキーは書かない。該当するIDの層がなければ `InvalidReference` とし、`message` に渡されたIDと、層の一覧のIDを使うことを書く。`position` や表示時間が範囲外なら使える範囲を、足す層のIDが使われていればそのIDと直し方を、ロック中・非表示の層なら `update_layer` での直し方を、`message` に書く。文は拒否したときだけ作る。
 
 型と項目に付けた説明は、MCPのツールの説明になる。引数の定義は、任意のfeature `schemars` で型から作る。このfeatureはmcpとテストだけで有効にし、Wasmには入れない。
 
@@ -174,9 +174,11 @@ Meadow is used on map Town: 312 cells of layer Ground (first at 0, 0) and 67 cel
 | `copy_region` | `Image::copy` と `Block::transform` の結果の `Region::Paste`。`erase_source` なら `Region::Move` |
 | `add_frame`、`delete_frame`、`update_frame` | `Edit::Frame` |
 | `set_range`、`delete_range` | `Edit::Range` |
-| `add_layer`、`delete_layer`、`update_layer` | `Edit::Layer` |
+| `add_layer`、`delete_layer`、`update_layer` | 層が画像のものなら `Edit::Layer`、マップのものなら `MapEdit::Layer`。拒否の文も共通 |
+| `set_tiles` | マスごとの点を並べた `MapEdit::Draw`。`null` は今の番号の点にする。範囲と番号は先に調べ、範囲外と、合わない最初のマスの位置を `message` に書く |
 | `set_color`、`add_color` | `Edit::SetColor`、`Edit::AppendColor` |
 | `add_image`、`rename_image`、`delete_image` | [`Editor` の同名の処理](#複数の画像と履歴) |
+| `set_tile_size`、`add_map`、`rename_map`、`delete_map` | [`Editor` の同名の処理](#タイルとマップreq-019020) |
 
 ### 対象の画像
 
@@ -186,10 +188,12 @@ Meadow is used on map Town: 312 cells of layer Ground (first at 0, 0) and 67 cel
 |---|---|---|
 | `image_position` | 画像のID（省略可） | 画像の位置 |
 | `frame_position` | 画像とコマのID（どちらも省略可） | 画像の位置と、その中のコマの位置 |
-| `layer_position` | 層のID | 画像の位置と、その中の層の位置 |
-| `cel_position` | 層のIDと、コマのID（省略可） | 画像の位置と `CelPosition` |
+| `map_position` | マップのID | マップの位置 |
+| `layer_position` | 層のID | 画像かマップの位置（`Target`）と、その中の層の位置 |
+| `cel_position` | 層のIDと、コマのID（省略可） | 画像の位置と `CelPosition`。マップの層なら断る |
+| `map_layer` | 層のID | マップと層の位置（`MapLayer`）。画像の層なら断る |
 
-コマが別の画像にあるときに拒否するのは `frame_position` だけで、`cel_position` は層のある画像を渡してこれを呼ぶ。`set_range` は、先頭のコマの画像を渡して末尾のコマを引く。名前より先に両端を調べる。
+コマが別の画像にあるときに拒否するのは `frame_position` だけで、`cel_position` は層のある画像を渡してこれを呼ぶ。`set_range` は、先頭のコマの画像を渡して末尾のコマを引く。名前より先に両端を調べる。`check_block` は `set_tiles`・`get_tiles`・`get_pixels` の範囲と件数の上限を調べ、文の「画像とピクセル」「マップとタイル」を対象に合わせる。
 
 ### パッチ（REQ-015）
 
@@ -202,27 +206,28 @@ Meadow is used on map Town: 312 cells of layer Ground (first at 0, 0) and 67 cel
 
 引数は適用の直前に読むので、前の操作の失敗が、後の操作の引数の誤りより先に返る。
 
-core内では編集の適用結果として `ChangeSet` とその操作の推定訪問数を組にして返す。画素の差分がなくても検査で求めた分を数える。`add_frame` は空でも複製でも、作った全層の画素数を数える。`add_image` も画像の画素数を数える。コマの削除・移動・表示時間、範囲、層とパレットの操作、画像の改名・削除は訪問数を消費しない。1コマの画素数は保存できる作品なら上限に届かないため、1件だけでは拒否しない。`apply_patch` は操作が成功するたびにその分を残りから引き、足りなければその操作の番号で拒否する。`Editor` に累計は持たせず、仮表示や単独の編集では今回の訪問数を捨てる。
+core内では編集の適用結果として `ChangeSet` とその操作の推定訪問数を組にして返す。画素の差分がなくても検査で求めた分を数える。`add_frame` は空でも複製でも、作った全層の画素数を数える。`add_image` は画像の画素数を、`add_map` と `set_tiles` はマスの数を数える。コマの削除・移動・表示時間、範囲、層とパレットの操作、画像とマップの改名・削除、タイルの大きさは訪問数を消費しない。1コマの画素数は保存できる作品なら上限に届かないため、1件だけでは拒否しない。`apply_patch` は操作が成功するたびにその分を残りから引き、足りなければその操作の番号で拒否する。`Editor` に累計は持たせず、仮表示や単独の編集では今回の訪問数を捨てる。
 
 CLIの `apply` が使う。MCPは操作を1件ずつ `Operation::apply` に渡す。
 
 ### 作品の要約（REQ-015）
 
-`Editor::summary()` は、作品の名前と、画像ごとの `ImageSummary` を `ProjectSummary` で返す。`ImageSummary` はID、名前、寸法、パレット、下から順の層、コマ順のIDと表示時間、名前付き範囲を持つ。画像が1件でも一覧にする。確定済みの内容だけを含み、serdeでJSONになる。CLIの `validate` と[`get_project`](#作品の読み取りreq-016)が使う。
+`Editor::summary()` は、作品の名前と、画像ごとの `ImageSummary`、マップごとの `MapSummary` を `ProjectSummary` で返す。`ImageSummary` はID、名前、寸法、パレット、下から順の層、コマ順のIDと表示時間、名前付き範囲を持つ。画像が1件でも一覧にする。タイルに切った画像だけが `tiles` を、マップのある作品だけが `maps` を持ち、どちらもない作品の答えは大きくならない。`MapSummary` にマスは入れない。確定済みの内容だけを含み、serdeでJSONになる。CLIの `validate` と[`get_project`](#作品の読み取りreq-016)が使う。
 
 ## 作品の読み取り（REQ-016）
 
-`Read` は、JSONから読む[読み取り3つ](ai-integration.md#ツール)の引数の型で、`Operation` と同じく `op` にツールの名前を入れて区別する。`Editor::read(Read)` は `Reading` を返す。`Reading` はserdeで結果のJSONになり、プレビューのPNGはJSONに入れず別に持つ。保存先など `Editor` が知らない値は、呼び出し側が足す。
+`Read` は、JSONから読む[読み取り4つ](ai-integration.md#ツール)の引数の型で、`Operation` と同じく `op` にツールの名前を入れて区別する。`Editor::read(Read)` は `Reading` を返す。`Reading` はserdeで結果のJSONになり、プレビューのPNGはJSONに入れず別に持つ。保存先など `Editor` が知らない値は、呼び出し側が足す。
 
 | ツール | 処理 |
 |---|---|
 | `get_project` | [作品の要約](#作品の要約req-015)に、revisionの文字列とUndo・Redoの可否（`Editor::state()` の `EditorState`。MCPの編集の結果も同じ）を足す |
 | `get_pixels` | 1行を1つの16進文字列にする。上限は1バッチのコマンド数と同じ値を使い、読んだ範囲を `set_pixels` でそのまま書き戻せる。ロック中・非表示の層も読める |
-| `preview_image` | 可視層の合成結果を拡大し、[市松模様](ai-integration.md#プレビュー)に重ねる。PNGは不透明な8ビットRGBA。`frame` の型は `FrameChoice` で、ここだけが `"all"` を受け付け、[一覧](ai-integration.md#全コマの一覧)の余りは透明になる |
+| `get_tiles` | マップの1つの層の番号を、行ごとの配列にする。上限と、書き戻せることは `get_pixels` と同じ |
+| `preview_image` | 画像またはマップの可視層の合成結果を拡大し、[市松模様](ai-integration.md#プレビュー)に重ねる。PNGは不透明な8ビットRGBA。`frame` の型は `FrameChoice` で、ここだけが `"all"` を受け付け、[一覧](ai-integration.md#全コマの一覧)の余りは透明になる |
 
-どれも確定済みの画素だけを読み、仮表示は含めない。幅・高さ・倍率の0は引数の読み取りで拒否する。画像の外にかかる範囲は `OutsideImage`、上限を超える大きさは `ResourceLimit` で、`message` に上限と、読める大きさにする方法を書く。
+どれも確定済みの画素だけを読み、仮表示は含めない。幅・高さ・倍率の0は引数の読み取りで拒否する。画像やマップの外にかかる範囲は `OutsideImage`、上限を超える大きさは `ResourceLimit` で、`message` に上限と、読める大きさにする方法を書く。
 
-`READ_TOOLS` は3つのツールの名前、説明、引数の定義、注釈のJSON。引数の定義が `Read` と一致することは、`schemars` で型から作った定義と比べるテストで確かめる。
+`READ_TOOLS` は4つのツールの名前、説明、引数の定義、注釈のJSON。引数の定義が `Read` と一致することは、`schemars` で型から作った定義と比べるテストで確かめる。
 
 ツールの呼び出しは、MCPもページも `parse_call(ツール名, 引数のオブジェクト)` で型にする。ツール名を `op` に入れて読み、引数に `op` があれば知らない引数として拒否する。拒否は、理由と今のrevisionをまとめる `Refusal` で[共通のJSON](ai-integration.md#結果とエラー)にする。
 

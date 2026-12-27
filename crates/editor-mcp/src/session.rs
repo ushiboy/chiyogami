@@ -29,14 +29,14 @@ impl Session {
     pub fn change(&mut self, revision: &str, change: Change) -> Result<Answer, Reason> {
         let opened = opened(&mut self.opened)?;
         opened.editor.expect_revision(revision)?;
-        if matches!(change, Change::ImageDeletion { discard_changes: false, .. }) && opened.has_unsaved_changes() {
+        if matches!(change, Change::Deletion { discard_changes: false, .. }) && opened.has_unsaved_changes() {
             return Err(Reason::unsaved_changes(
-                "the project has unsaved changes, and only a saved file brings a deleted image back; save them with save_project first, or pass discard_changes: true only if the user agrees to lose what is not saved of this image",
+                "the project has unsaved changes, and only a saved file brings a deleted image or map back; save them with save_project first, or pass discard_changes: true only if the user agrees to lose what is not saved of it",
             ));
         }
         let editor = &mut opened.editor;
         match change {
-            Change::Edit(operation) | Change::ImageDeletion { operation, .. } => {
+            Change::Edit(operation) | Change::Deletion { operation, .. } => {
                 let added = operation.apply(editor)?.added;
                 Ok(Answer::Changed { state: editor.state(), added })
             }

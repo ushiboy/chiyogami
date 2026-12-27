@@ -38,6 +38,20 @@ impl Target {
             Self::Map(index) => project.maps[index].rect(),
         }
     }
+
+    pub(crate) fn layers(self, project: &Project) -> &[Layer] {
+        match self {
+            Self::Image(index) => project.images[index].layers(),
+            Self::Map(index) => project.maps[index].layers(),
+        }
+    }
+
+    pub(crate) const fn kind_and_unit(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Image(_) => ("image", "pixels"),
+            Self::Map(_) => ("map", "tiles"),
+        }
+    }
 }
 
 pub(crate) trait Surface: Copy {
