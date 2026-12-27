@@ -1,73 +1,55 @@
 import { deploymentKey } from '../deploymentKey';
 import { messageOf } from '../messageOf';
 import { WasmEditor } from './core';
-import { EDITING, REPLACING, TabLocks } from './tabLocks';
+import { lockImage } from './imageLock';
 
 const IDLE_MS = 500;
 const MAX_WAIT_MS = 5000;
-const LOST_CHANGE = 'Another tab saved this project first, so your last change was not saved. Make it again.';
-const IMAGE_IS_OPEN = 'This image is open in another tab. Leave it there first.';
-const PROJECT_IS_OPEN = 'An image of this project is open in another tab. Leave it there first.';
-const NOTHING: Unsaved = { project: false, list: false, images: new Set(), added: new Set() };
 
-export type SaveProblem =
-  | { kind: 'failed'; reason: string }
-  | { kind: 'unavailable'; reason: string; dirty: boolean }
-  | { kind: 'recovery'; reason: string; raw: unknown; dirty: boolean };
-export type SaveState = { kind: 'clean' | 'dirty' | 'saving' } | SaveProblem;
+type SaveProblem =
+  | { kind: 'failed' | 'unavailable'; reason: string }
+  | { kind: 'recovery'; reason: string; raw: unknown };
 
-interface Unsaved {
-  project: boolean;
-  list: boolean;
-  images: ReadonlySet<string>;
-  added: ReadonlySet<string>;
-}
-
-interface Saved {
-  serial: number | undefined;
-  bytes?: unknown;
+export interface SaveState {
+  isDirty: boolean;
+  problem?: SaveProblem;
 }
 
 type Edit = (editor: WasmEditor) => void;
 
-interface Outcome {
-  refusal?: unknown;
-}
-
 interface Step {
-  hasRead: boolean;
-  isLost: boolean;
-  taken: Unsaved;
+  isLatest: boolean;
+  strokes: number;
   merged?: WasmEditor;
-  outcome?: Outcome;
+  refusal?: unknown;
 }
 
 interface Events {
   onState: (state: SaveState) => void;
   /** The open project is `editor` from now on, or its images changed. */
   onProject: (editor: WasmEditor) => void;
-  onNotice: (message: string) => void;
 }
 
 /**
  * Keeps the open project and the one saved in this browser together, while other tabs do the same with theirs. The saved project has a serial number that
- * every save raises, so a different number means that another tab saved. What is unsaved here is then put into the project as it was saved last, in one
+ * every save raises, so a different number means that another tab saved. The images drawn on here are then put into the project as it was saved last, in one
  * transaction, and the open project takes in the rest only while no image is being edited.
  */
 export class Autosave {
   private readonly events: Events;
-  private readonly locks = new TabLocks();
   private readonly listeners = new AbortController();
   private readonly channel = newChannel();
+  private readonly held = new Map<string, () => void>();
   private editor?: WasmEditor;
   private revision = 0n;
-  private unsaved = NOTHING;
   private seen?: number;
-  private state: SaveState = { kind: 'clean' };
+  private readonly drawn = new Map<string, number>();
+  private strokes = 0;
+  private isListChanged = false;
+  private isReplaced = false;
+  private problem?: SaveProblem;
   private turn?: Promise<void>;
   private page?: { image: string; opening: AbortController; isEditing: boolean };
-  private readonly deleting = new Set<string>();
-  private isEditedInTurn = false;
   private idle?: number;
   private deadline?: number;
 
@@ -75,81 +57,55 @@ export class Autosave {
     this.events = events;
     const { signal } = this.listeners;
     window.addEventListener('pagehide', this.flush, { signal });
-    document.addEventListener(
-      'visibilitychange',
-      () => {
-        if (document.visibilityState === 'hidden') this.flush();
-      },
-      { signal },
-    );
-    this.channel?.addEventListener('message', this.refresh);
+    window.addEventListener('focus', this.flush, { signal });
+    document.addEventListener('visibilitychange', this.flush, { signal });
+    this.channel?.addEventListener('message', this.flush);
   }
 
   async restore() {
-    let saved: Saved;
+    const bytes = await this.look();
+    if (bytes === undefined) return;
     try {
-      saved = await transact('readonly', (store) => read(store));
+      return WasmEditor.openJson(checked(bytes));
     } catch (error) {
-      this.publish({ kind: 'unavailable', reason: messageOf(error), dirty: false });
-      return;
-    }
-    if (this.listeners.signal.aborted) return;
-    if (saved.bytes === undefined) return;
-    this.seen = saved.serial;
-    try {
-      return WasmEditor.openJson(checked(saved.bytes));
-    } catch (error) {
-      this.publish({ kind: 'recovery', reason: messageOf(error), raw: saved.bytes, dirty: false });
+      this.problem = { kind: 'recovery', reason: messageOf(error), raw: bytes };
+      this.publish();
     }
   }
 
-  attach(editor: WasmEditor) {
-    this.editor = editor;
-    this.revision = editor.revision();
+  /** Begins to save `editor`, which {@link restore} answered or which is the first project. */
+  start(editor: WasmEditor) {
+    this.attach(editor);
+    this.flush();
   }
 
-  /** Puts another project in the place of the open one and of the saved one. Refuses while another tab edits an image. */
+  /** Puts another project in the place of the open one and of the saved one. */
   replace(editor: WasmEditor) {
     return this.inTurn(async () => {
-      if (!(await this.locks.tryProject())) throw new Error(PROJECT_IS_OPEN);
-      this.clear();
       this.attach(editor);
-      this.unsaved = { ...NOTHING, project: true };
+      this.drawn.clear();
+      this.isReplaced = true;
       this.events.onProject(editor);
-      this.publishUnsaved();
+      await this.sync();
     });
-  }
-
-  async checkReplaceable() {
-    if (await this.locks.isProjectElsewhere()) throw new Error(PROJECT_IS_OPEN);
   }
 
   /**
    * Takes the image for this tab and brings its latest saved state. `onWait` is called when another tab has it. Answers `missing` when the project has no such
-   * image, `behind` when its latest state cannot be brought before what is unsaved is saved, `unread` when a project read before cannot be read now, and nothing
-   * once {@link leave} is called.
+   * image, `behind` when its latest state cannot be brought, and nothing once {@link leave} is called.
    */
   async open(image: string, onWait: () => void) {
     const page = { image, opening: new AbortController(), isEditing: false };
     this.page = page;
-    if (!(await this.locks.waitForImage(image, page.opening.signal, onWait))) {
-      this.settle();
-      return;
+    if (!this.held.has(image)) {
+      const release = await lockImage(image, page.opening.signal, onWait);
+      if (this.page !== page) return release?.();
+      if (release) this.held.set(image, release);
     }
     return this.inTurn(async () => {
+      const isLatest = await this.sync();
       if (this.page !== page) return;
-      const isBehind = this.isWritable() && (await this.isBehind());
-      const { project, images, added } = this.unsaved;
-      const isOwn = project || images.has(image) || added.has(image);
-      const { seen } = this;
-      if (this.state.kind === 'unavailable' && seen !== undefined && !isOwn) return 'unread';
-      if (isAny(this.unsaved)) {
-        if (isBehind && !isOwn) return 'behind';
-      } else if (this.isWritable() && (isBehind || seen === undefined)) {
-        await this.sync(undefined, true);
-        if (isBehind && this.seen === seen) return 'unread';
-      }
-      if (this.page !== page) return;
+      if (!isLatest) return 'behind';
       if (!this.editor?.images().includes(image)) return 'missing';
       page.isEditing = true;
       return 'open';
@@ -166,85 +122,37 @@ export class Autosave {
       this.events.onProject(editor);
     }
     this.page = undefined;
-    if (this.state.kind === 'dirty') this.flush();
-    else this.refresh();
-    this.settle();
+    this.flush();
   }
 
   changed = (revision: bigint, image: string) => {
     if (this.revision === revision) return;
     this.revision = revision;
-    this.unsaved = { ...this.unsaved, images: new Set([...this.unsaved.images, image]) };
-    this.isEditedInTurn = true;
-    if (this.state.kind === 'failed') this.warnWhileUnsaved();
-    else this.publishUnsaved();
-    if (this.isWritable() && !this.turn) this.schedule();
+    this.drawn.set(image, ++this.strokes);
+    this.publish();
+    if (!this.turn) this.schedule();
   };
 
-  /**
-   * Changes the list of images in its latest saved state, and saves it. Resolves once that is done, also when only the save failed. Refuses while another tab
-   * replaces the project, once it was replaced, and while another tab edits the image `deleted`.
-   */
-  change(edit: Edit, deleted?: string) {
-    return this.inTurn(async () => {
-      if (!(await this.locks.tryEditing())) throw new Error(PROJECT_IS_OPEN);
-      if (deleted) {
-        if (!(await this.locks.tryImage(deleted))) throw new Error(IMAGE_IS_OPEN);
-        this.deleting.add(deleted);
-      }
-      if (this.isWritable()) return this.sync(edit);
-      const { refusal } = this.apply(edit);
-      if (refusal) throw refusal;
-      this.publishUnsaved();
-    });
-  }
-
-  async checkDeletable(image: string) {
-    if (await this.locks.isImageElsewhere(image)) throw new Error(IMAGE_IS_OPEN);
-  }
-
-  deleteImage(image: string) {
-    return this.change((editor) => editor.deleteImage(image), image);
+  /** Changes the list of images in its latest saved state, and saves it. Resolves once that is done, also when only the save failed. */
+  change(edit: Edit) {
+    return this.inTurn(async () => void (await this.sync(edit)));
   }
 
   retry = () =>
     this.inTurn(async () => {
-      if (this.state.kind === 'unavailable') {
-        try {
-          const { serial, bytes } = await transact('readonly', (store) => read(store));
-          if (bytes !== undefined && this.seen === undefined) {
-            this.seen = serial;
-            const reason = 'Saved data found. Download it before continuing.';
-            this.publish({ kind: 'recovery', reason, raw: bytes, dirty: isAny(this.unsaved) });
-            return;
-          }
-          this.publish({ kind: 'clean' });
-        } catch (error) {
-          this.publish({ ...this.state, reason: messageOf(error) });
-          return;
-        }
+      if (this.problem?.kind === 'unavailable') {
+        const raw = await this.look();
+        const reason = 'Saved data found. Download it before continuing.';
+        if (raw !== undefined) this.problem = { kind: 'recovery', reason, raw };
       }
-      if (this.isWritable()) await this.sync();
+      await this.sync();
     });
 
   discard = () =>
     this.inTurn(async () => {
-      if (this.state.kind !== 'recovery') return;
-      try {
-        await this.checkReplaceable();
-        const isDeleted = await transact('readwrite', async (store) => {
-          const { serial } = await read(store, this.seen);
-          if (serial !== this.seen) return false;
-          store.delete('latest');
-          store.put(following(serial), 'serial');
-          return true;
-        });
-        this.publish({ kind: isAny(this.unsaved) ? 'dirty' : 'clean' });
-        if (isDeleted) this.seen = undefined;
-        else await this.sync();
-      } catch (error) {
-        this.publish({ ...this.state, reason: messageOf(error) });
-      }
+      this.problem = undefined;
+      this.isListChanged = true;
+      await this.sync();
     });
 
   dispose() {
@@ -255,148 +163,123 @@ export class Autosave {
     this.page?.opening.abort();
     this.page = undefined;
     this.editor = undefined;
-    this.locks.keepOnly(new Set());
+    this.drawn.clear();
+    this.releaseHeld();
   }
 
-  private flush = () => {
-    if (this.editor && !this.turn && (this.state.kind === 'dirty' || this.state.kind === 'failed'))
-      void this.inTurn(() => this.sync());
-  };
+  private attach(editor: WasmEditor) {
+    this.editor = editor;
+    this.revision = editor.revision();
+  }
 
-  private refresh = () => {
-    void this.inTurn(async () => {
-      if (this.page?.isEditing || isAny(this.unsaved) || !this.isWritable()) return;
-      if (await this.isBehind()) await this.sync();
-    });
-  };
+  private async look() {
+    try {
+      const { serial, bytes } = await transact('readonly', (store) => read(store));
+      this.seen = serial;
+      this.isListChanged = bytes === undefined;
+      this.problem = undefined;
+      return bytes;
+    } catch (error) {
+      this.problem = { kind: 'unavailable', reason: messageOf(error) };
+    }
+    this.publish();
+  }
+
+  private flush = () => void this.inTurn(() => this.sync());
 
   private async inTurn<T>(work: () => Promise<T>) {
     while (this.turn) await this.turn;
-    this.isEditedInTurn = false;
+    const { strokes } = this;
     const answer = work();
-    this.turn = answer.then(
-      () => this.endTurn(),
-      () => this.endTurn(),
-    );
+    const end = () => {
+      this.turn = undefined;
+      this.releaseHeld();
+      if (this.strokes !== strokes) this.schedule();
+    };
+    this.turn = answer.then(end, end);
     return answer;
   }
 
-  private endTurn() {
-    this.turn = undefined;
-    this.settle();
-    if (this.state.kind === 'dirty') this.flush();
-    else if (this.state.kind === 'failed' && this.isEditedInTurn) this.schedule();
-  }
-
-  private settle() {
-    if (this.turn) return;
-    const { project, list, images } = this.unsaved;
-    if (!list) this.deleting.clear();
-    const kept = new Set([...images, ...this.deleting]);
-    if (this.page) kept.add(this.page.image);
-    if (this.page || images.size > 0) kept.add(EDITING);
-    if (project) kept.add(REPLACING);
-    this.locks.keepOnly(kept);
-  }
-
-  private async isBehind() {
-    try {
-      const serial = await transact('readonly', readSerial);
-      return (serial ?? 0) !== (this.seen ?? 0);
-    } catch (error) {
-      this.publish({ kind: 'unavailable', reason: messageOf(error), dirty: isAny(this.unsaved) });
-      return false;
+  private releaseHeld() {
+    for (const [image, release] of this.held) {
+      if (image === this.page?.image || this.drawn.has(image)) continue;
+      this.held.delete(image);
+      release();
     }
   }
 
-  private async sync(edit?: Edit, isFirst = false) {
+  private async sync(edit?: Edit) {
+    if (!this.editor) return false;
     this.clear();
-    if (isAny(this.unsaved)) this.publish({ kind: 'saving' });
-    const step: Step = { hasRead: false, isLost: false, taken: NOTHING };
+    if (this.problem && this.problem.kind !== 'failed') {
+      if (edit) this.apply(edit);
+      this.publish();
+      return true;
+    }
+    const step: Step = { isLatest: false, strokes: 0 };
     try {
-      const saved = await transact('readwrite', (store) => this.write(store, step, edit, isFirst));
-      if (saved !== undefined) {
-        if (!step.merged) this.seen = saved;
-        this.channel?.postMessage(saved);
+      const serial = await transact('readwrite', (store) => this.write(store, step, edit));
+      if (serial !== undefined) {
+        if (!step.merged) this.seen = serial;
+        for (const [image, stroke] of this.drawn) if (stroke <= step.strokes) this.drawn.delete(image);
+        this.isListChanged = this.isReplaced = false;
+        this.channel?.postMessage(serial);
       }
-      if (step.isLost) this.publish({ kind: 'failed', reason: LOST_CHANGE });
-      else this.publish({ kind: isAny(this.unsaved) ? 'dirty' : 'clean' });
+      this.problem = undefined;
     } catch (error) {
-      if (edit) step.outcome ??= step.hasRead ? { refusal: error } : this.apply(edit);
-      this.fail(error, step.taken);
+      if (edit && !step.isLatest) throw error;
+      this.problem = { kind: 'failed', reason: messageOf(error) };
     } finally {
       step.merged?.free();
+      this.publish();
     }
-    const refusal = step.outcome?.refusal;
-    if (!refusal) return;
-    if (edit) throw refusal;
-    this.events.onNotice(messageOf(refusal));
+    if (step.refusal) throw step.refusal;
+    return step.isLatest;
   }
 
-  private async write(store: IDBObjectStore, step: Step, edit?: Edit, isFirst = false) {
-    const saved = await read(store, this.seen);
-    const { serial, bytes } = saved;
-    step.hasRead = true;
-    if (bytes !== undefined && serial !== this.seen && !this.unsaved.project) {
+  private async write(store: IDBObjectStore, step: Step, edit?: Edit) {
+    const { serial, bytes } = await read(store, this.seen);
+    if (bytes !== undefined && serial !== this.seen && !this.isReplaced) {
+      if (this.page?.isEditing && !this.isDirty()) return;
       await pause(store);
-      const { list, images, added } = this.unsaved;
-      if (this.page?.isEditing) {
-        step.isLost = list;
-        if (!hasImages(this.unsaved)) return;
-        step.merged = this.openSaved(saved);
-        this.take(step, { ...NOTHING, images, added });
-      } else {
-        const opened = this.openSaved(saved);
-        if (list || (edit && !opened.isSameProject(this.current()))) step.outcome = { refusal: new Error(LOST_CHANGE) };
-        this.unsaved = { ...this.unsaved, list: false };
+      step.strokes = this.strokes;
+      const opened = this.current().openWithImages(checked(bytes), [...this.drawn.keys()]);
+      if (this.page?.isEditing) step.merged = opened;
+      else {
         this.seen = serial;
+        this.isListChanged = false;
         this.attach(opened);
         this.events.onProject(opened);
       }
       await pause(store);
     }
-    if (edit) step.outcome ??= this.apply(edit);
-    if (!step.merged) {
-      const isNew = isFirst && bytes === undefined && this.seen === undefined;
-      if (!isAny(this.unsaved) && !isNew) return;
-      this.take(step, this.unsaved);
+    step.isLatest = true;
+    try {
+      if (edit) this.apply(edit);
+    } catch (refusal) {
+      step.refusal = refusal;
     }
+    if (!this.isDirty()) return;
+    if (!step.merged) step.strokes = this.strokes;
     const json = (step.merged ?? this.current()).json();
     await pause(store);
-    const next = following(serial, this.seen);
+    const next = Math.max(serial ?? 0, this.seen ?? 0) + 1;
     store.put(json, 'latest');
     store.put(next, 'serial');
     return next;
   }
 
-  private openSaved({ serial, bytes }: Saved) {
-    const { images, added } = this.unsaved;
-    try {
-      return this.current().openWithImages(checked(bytes), [...images.difference(added)], [...added]);
-    } catch (error) {
-      if (hasImages(this.unsaved)) throw error;
-      this.seen = serial;
-      throw new UnreadableError(bytes, error);
-    }
-  }
-
-  private take(step: Step, taken: Unsaved) {
-    step.taken = taken;
-    this.unsaved = { ...NOTHING, list: this.unsaved.list && !taken.list };
-    this.publish({ kind: 'saving' });
-  }
-
-  private fail(error: unknown, taken: Unsaved) {
-    if (!this.editor) return;
-    this.unsaved = {
-      project: taken.project || this.unsaved.project,
-      list: taken.list || this.unsaved.list,
-      images: taken.images.union(this.unsaved.images),
-      added: taken.added.union(this.unsaved.added),
-    };
-    if (error instanceof UnreadableError)
-      this.publish({ kind: 'recovery', reason: error.message, raw: error.raw, dirty: isAny(this.unsaved) });
-    else this.publish({ kind: 'failed', reason: messageOf(error) });
+  private apply(edit: Edit) {
+    const editor = this.current();
+    const before = new Set(editor.images());
+    edit(editor);
+    if (editor.revision() === this.revision) return;
+    const left = new Set(editor.images());
+    for (const added of left.difference(before)) this.drawn.set(added, ++this.strokes);
+    for (const deleted of before.difference(left)) this.drawn.delete(deleted);
+    this.isListChanged = true;
+    this.revision = editor.revision();
+    this.events.onProject(editor);
   }
 
   private current() {
@@ -404,49 +287,16 @@ export class Autosave {
     return this.editor;
   }
 
-  private apply(edit: Edit): Outcome {
-    try {
-      const editor = this.current();
-      const { project, list, images, added } = this.unsaved;
-      const saved = new Map(editor.images().map((image) => [image, editor.imageName(image)]));
-      for (const image of added) saved.delete(image);
-      edit(editor);
-      if (editor.revision() !== this.revision) {
-        const left = new Set(editor.images());
-        this.unsaved = {
-          project,
-          list: list || [...saved].some(([image, name]) => !left.has(image) || editor.imageName(image) !== name),
-          images: images.intersection(left),
-          added: left.difference(saved),
-        };
-        this.revision = editor.revision();
-        this.events.onProject(editor);
-      }
-      return {};
-    } catch (refusal) {
-      return { refusal };
-    }
+  private isDirty() {
+    return this.drawn.size > 0 || this.isListChanged || this.isReplaced;
   }
 
-  private isWritable() {
-    return !('dirty' in this.state);
-  }
-
-  private publishUnsaved() {
-    const dirty = isAny(this.unsaved);
-    this.publish('dirty' in this.state ? { ...this.state, dirty } : { kind: dirty ? 'dirty' : 'clean' });
-  }
-
-  private publish(state: SaveState) {
+  private publish() {
     if (this.listeners.signal.aborted) return;
-    this.state = state;
-    this.warnWhileUnsaved();
-    this.events.onState(state);
-  }
-
-  private warnWhileUnsaved() {
-    if (this.state.kind === 'saving' || isAny(this.unsaved)) window.addEventListener('beforeunload', this.warn);
+    const isDirty = this.isDirty();
+    if (isDirty) window.addEventListener('beforeunload', this.warn);
     else window.removeEventListener('beforeunload', this.warn);
+    this.events.onState({ isDirty, problem: this.problem });
   }
 
   private warn = (event: BeforeUnloadEvent) => {
@@ -455,7 +305,7 @@ export class Autosave {
   };
 
   private schedule() {
-    if (this.state.kind !== 'failed') {
+    if (!this.problem) {
       window.clearTimeout(this.idle);
       this.idle = window.setTimeout(this.flush, IDLE_MS);
     }
@@ -469,29 +319,9 @@ export class Autosave {
   }
 }
 
-class UnreadableError extends Error {
-  readonly raw: unknown;
-  constructor(raw: unknown, reason: unknown) {
-    super(messageOf(reason));
-    this.raw = raw;
-  }
-}
-
 function newChannel() {
   if (typeof BroadcastChannel === 'undefined') return;
   return new BroadcastChannel(deploymentKey());
-}
-
-function isAny(unsaved: Unsaved) {
-  return unsaved.project || unsaved.list || hasImages(unsaved);
-}
-
-function hasImages({ images, added }: Unsaved) {
-  return images.size > 0 || added.size > 0;
-}
-
-function following(serial = 0, seen = 0) {
-  return Math.max(serial, seen) + 1;
 }
 
 function checked(bytes: unknown) {
@@ -500,16 +330,12 @@ function checked(bytes: unknown) {
   return new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 }
 
-async function read(store: IDBObjectStore, seen?: number): Promise<Saved> {
-  const serial = await readSerial(store);
+async function read(store: IDBObjectStore, seen?: number) {
+  const stored: unknown = await answerOf(store.get('serial'));
+  const serial = typeof stored === 'number' && Number.isSafeInteger(stored) ? stored : undefined;
   if (serial !== undefined && serial === seen) return { serial };
   const bytes: unknown = await answerOf(store.get('latest'));
   return { serial: serial ?? (bytes === undefined ? undefined : 0), bytes };
-}
-
-async function readSerial(store: IDBObjectStore) {
-  const serial: unknown = await answerOf(store.get('serial'));
-  return typeof serial === 'number' && Number.isSafeInteger(serial) ? serial : undefined;
 }
 
 /** Lets input and drawing in between two steps, without letting another transaction in. */

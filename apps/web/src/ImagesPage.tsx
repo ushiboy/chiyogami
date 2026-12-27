@@ -37,7 +37,7 @@ export function ImagesPage({ images, onAdd, ...files }: Props) {
   async function deleteImage(id: string, index: number) {
     deleted.current = { id, index };
     try {
-      await save.deleteImage(id);
+      await save.change((project) => project.deleteImage(id));
     } catch (error) {
       deleted.current = undefined;
       throw error;
@@ -53,7 +53,7 @@ export function ImagesPage({ images, onAdd, ...files }: Props) {
       </div>
       <ul ref={cards} className="cards">
         {images.map((image, index) => {
-          const dialog = { image, save, onError };
+          const dialog = { image, onError };
           return (
             <li key={image.id}>
               <Link to={imagePath(image.id)}>
@@ -70,7 +70,7 @@ export function ImagesPage({ images, onAdd, ...files }: Props) {
                 <small>{factsOf(image)}</small>
               </Link>
               <div role="group" aria-label={image.name}>
-                <RenameImage {...dialog} />
+                <RenameImage {...dialog} save={save} />
                 <DeleteImage {...dialog} editor={editor} onDelete={() => deleteImage(image.id, index)} />
               </div>
             </li>

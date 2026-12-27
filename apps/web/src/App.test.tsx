@@ -4034,42 +4034,21 @@ describe('REQ-011 another tab', () => {
     await shownCanvas(3);
   });
 
-  it('refuses to delete the image and to replace the project that the other edits, and says why', async () => {
-    const { save, open } = await townInTwoTabs();
-    const picks = vi.spyOn(HTMLInputElement.prototype, 'click');
-    await open(TREE);
-    fireEvent.click(card('Tree').getByRole('button', { name: 'Delete…' }));
-    await screen.findByText('This image is open in another tab. Leave it there first.');
-    for (const name of ['New project', 'Open project']) {
-      fireEvent.click(button(name));
-      await screen.findByText('An image of this project is open in another tab. Leave it there first.');
-      expect(screen.queryByRole('dialog')).toBeNull();
-    }
-    expect(picks).not.toHaveBeenCalled();
-    save.leave();
-    await released();
-    await askToDelete('Tree');
-    await open(TREE);
-    fireEvent.click(openDialog().getByRole('button', { name: 'Delete' }));
-    await openDialog().findByText('This image is open in another tab. Leave it there first.');
-    fireEvent.click(openDialog().getByRole('button', { name: 'Cancel' }));
-    expect(cardNames()).toEqual(['Hero', 'Tree']);
-  });
-
-  it('refuses at Replace when the other began to edit since, and replaces once it left', async () => {
-    const { save, open } = await townInTwoTabs();
-    await startProject();
-    fillField('Name', 'Next');
-    fireEvent.click(button('Create'));
-    await open(TREE);
-    fireEvent.click(button('Replace'));
-    await openDialog().findByText('An image of this project is open in another tab. Leave it there first.');
-    expect(shownProject()).toBe('Town');
-    save.leave();
-    await released();
-    await confirm('Replace');
-    await screen.findByLabelText('Canvas');
-    expect(document.title).toBe('Image 1 – Next – chiyogami');
+  it('tells on both pages that a drawing was not saved after the other deleted its image, which stays to be downloaded', async () => {
+    const other = await townInTwoTabs();
+    fireEvent.click(card('Hero').getByRole('link'));
+    const canvas = await shownCanvas(2);
+    await other.save.change((editor) => editor.deleteImage(HERO));
+    click(canvas, 1, 0);
+    fireEvent(window, new Event('pagehide'));
+    const reason = 'Save failed the saved project no longer has this image';
+    await vi.waitFor(() => expect(saveProblem()).toBe(reason));
+    manage();
+    await screen.findByText('2 images');
+    expect([saveProblem(), warnsOnClose()]).toEqual([reason, true]);
+    const { create } = downloads();
+    const [hero] = await savedImages(create);
+    expect(hero.frames[0].cels[0].pixels).toBe('0101');
   });
 
   it.each(['Rename', 'Delete'])(
@@ -4079,7 +4058,7 @@ describe('REQ-011 another tab', () => {
       const { save } = await townInTwoTabs();
       fireEvent.click(card('Tree').getByRole('button', { name: `${action}…` }));
       await screen.findByRole('dialog');
-      await save.deleteImage(TREE);
+      await save.change((editor) => editor.deleteImage(TREE));
       expect(cardNames()).toEqual(['Hero', 'Tree']);
       fireEvent.click(openDialog().getByRole('button', { name: action }));
       expect((await screen.findByRole('alert')).textContent).toMatch(/image/);
@@ -4087,56 +4066,18 @@ describe('REQ-011 another tab', () => {
     },
   );
 
-  it('says why it does not open an image that the other changed while changes here are not saved', async () => {
-    const { open, draw, save } = await townInTwoTabs();
-    fireEvent.click(card('Hero').getByRole('link'));
-    click(await shownCanvas(2), 1, 0);
-    const put = failWrites();
-    manage();
-    await vi.waitFor(() => expect(saveProblem()).toMatch(/^Save failed/));
-    put.mockRestore();
-    await open(TREE);
-    draw(TREE, 1);
-    save.leave();
-    await vi.waitFor(async () => expect((await locks.query()).held).toHaveLength(2));
-    fireEvent.click(card('Tree').getByRole('link'));
-    await screen.findByText(
-      'Another tab changed this project. Save your changes here with Retry before opening this image.',
-    );
-    expect(location.pathname).toBe('/');
-    fireEvent.click(button('Retry'));
-    await saved();
-    fireEvent.click(card('Tree').getByRole('link'));
-    await shownCanvas(3);
-    expect(screen.queryByRole('alert')).toBeNull();
-  });
-
   it('goes back to the images and says so when what was saved cannot be read before opening one', async () => {
     await townInTwoTabs();
     const fails = vi.spyOn(indexedDB, 'open').mockImplementation(() => {
       throw new Error('Storage is busy');
     });
     fireEvent.click(card('Hero').getByRole('link'));
-    await screen.findByText('The saved project could not be read. Use Retry before opening this image.');
-    expect([location.pathname, saveProblem()]).toEqual(['/', 'Storage unavailable Storage is busy']);
+    await screen.findByText('The latest saved project could not be brought here. Use Retry before opening this image.');
+    expect([location.pathname, saveProblem()]).toEqual(['/', 'Save failed Storage is busy']);
     fails.mockRestore();
     fireEvent.click(button('Retry'));
     await vi.waitFor(() => expect(saveProblem()).toBeUndefined());
     fireEvent.click(card('Hero').getByRole('link'));
     await shownCanvas(2);
-  });
-
-  it('asks to make a change to the list again when the other saved before it', async () => {
-    const { save } = await townInTwoTabs();
-    const put = failWrites();
-    fireEvent.click(card('Tree').getByRole('button', { name: 'Rename…' }));
-    fillField('Name', 'Oak');
-    await confirm('Rename');
-    expect([cardNames(), saveProblem()]).toEqual([['Hero', 'Oak'], expect.stringMatching(/^Save failed/)]);
-    put.mockRestore();
-    await save.change((editor) => editor.addImage('House', 1, 1, new Uint8Array(4)));
-    fireEvent.click(button('Retry'));
-    await screen.findByText('Another tab saved this project first, so your last change was not saved. Make it again.');
-    expect([cardNames(), saveProblem()]).toEqual([['Hero', 'Tree', 'House'], undefined]);
   });
 });

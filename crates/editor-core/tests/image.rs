@@ -392,39 +392,3 @@ fn req_011_an_image_does_not_go_into_another_project_a_full_one_or_one_that_lack
     own.apply(1, Edit::Layer(0, LayerEdit::Rename(&"z".repeat(67)))).expect("60 bytes more fit alone here too");
     refused(full.project().clone(), own.project(), EditorError::ResourceLimit, "other tabs");
 }
-
-#[test]
-fn req_011_an_image_added_here_goes_after_the_saved_ones_with_all_it_holds() {
-    let mut here = three_images();
-    let mut elsewhere = Editor::new(here.project().clone());
-    elsewhere.add_image(image("House")).expect("add another");
-    here.add_drawn_image(moon()).expect("add one here");
-    let mut saved = elsewhere.project().clone();
-    saved.take_added(here.project(), 3).expect("both fit");
-    assert_eq!(saved.images(), [elsewhere.project().images(), &here.project().images()[3..]].concat());
-}
-
-#[test]
-fn req_011_an_image_added_here_does_not_go_into_another_project_or_past_a_limit() {
-    let mut here = three_images();
-    here.add_drawn_image(moon()).expect("add one here");
-    let refused = |mut saved: Project, own: &Project, error, reason| {
-        let before = saved.clone();
-        let rejection = saved.take_added(own, own.images().len() - 1).expect_err(reason);
-        assert_eq!((rejection.error, rejection.message.contains(reason), &saved), (error, true, &before), "{}", rejection.message);
-    };
-    refused(three_images().project().clone(), here.project(), EditorError::InvalidReference, "another project");
-
-    let mut many = Editor::new(here.project().clone());
-    many.delete_image(3).expect("the image added here is not saved there");
-    while many.project().images().len() < 64 {
-        many.add_image(image("More")).expect("up to the limit");
-    }
-    refused(many.project().clone(), here.project(), EditorError::ResourceLimit, "at most 64 images");
-
-    let full = editor_with_json_room(100);
-    let mut own = Editor::new(full.project().clone());
-    own.apply(0, Edit::Layer(0, LayerEdit::Rename("Shorter"))).expect("make room here");
-    own.add_image(image("Tree")).expect("it fits here");
-    refused(full.project().clone(), own.project(), EditorError::ResourceLimit, "other tabs");
-}

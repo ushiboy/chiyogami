@@ -125,27 +125,18 @@ export function Files({ actions, editor, save, onError, replace }: Props) {
     }
     close();
   }
-  async function startReplacing(button: HTMLButtonElement, proceed: () => void) {
-    opener.current = button;
-    await save.checkReplaceable();
-    proceed();
-  }
   return (
     <>
       {actions.map((action) =>
         action === 'new' ? (
           <button
             key={action}
-            onClick={({ currentTarget }) =>
-              void attempt(
-                () =>
-                  startReplacing(currentTarget, () => {
-                    setMode('new');
-                    dialog.current?.showModal();
-                  }),
-                onError,
-              )
-            }
+            onClick={({ currentTarget }) => {
+              onError('');
+              opener.current = currentTarget;
+              setMode('new');
+              dialog.current?.showModal();
+            }}
           >
             New project
           </button>
@@ -153,13 +144,11 @@ export function Files({ actions, editor, save, onError, replace }: Props) {
           <FileButton
             key={action}
             format={action}
-            onStart={(button, choose) =>
-              void attempt(() => {
-                if (action === 'JSON') return startReplacing(button, choose);
-                opener.current = button;
-                choose();
-              }, onError)
-            }
+            onStart={(button, choose) => {
+              onError('');
+              opener.current = button;
+              choose();
+            }}
             onFile={(file) => void open(file, action)}
           />
         ),
@@ -186,16 +175,7 @@ export function Files({ actions, editor, save, onError, replace }: Props) {
             <PngPreview {...mode} onError={setIssue} />
             <p>Adding it keeps the other images as they are. It has its own palette.</p>
             <div className="dialog-actions">
-              <button
-                onClick={() =>
-                  void attempt(async () => {
-                    await save.checkReplaceable();
-                    confirmReplacing(mode.png, false);
-                  }, setIssue)
-                }
-              >
-                Open as new project…
-              </button>
+              <button onClick={() => confirmReplacing(mode.png, false)}>Open as new project…</button>
               <button onClick={cancelUnlessBusy}>Cancel</button>
               <button autoFocus onClick={() => void attempt(() => handOver(add), setIssue)}>
                 Add to this project

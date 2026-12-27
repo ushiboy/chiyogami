@@ -33,17 +33,11 @@ New project で作った後と Add image… の後は、その編集ページへ
 | こと | 画面 |
 |---|---|
 | ほかのタブで編集中の画像を開く | Loading… と同じ場所に「This image is open in another tab. It will open here when you leave it there.」と示して待つ。相手が離れると、最新の内容で自動で開く |
-| ほかのタブで編集中の画像を消す | 確認を出さずに「This image is open in another tab. Leave it there first.」と断る。確認の後に開かれたときは、確認の中で断る |
-| ほかのタブで編集中に作品を置き換える | New project・Open project・Open as new project… を押したときと、Replace を押したときに確かめ、「An image of this project is open in another tab. Leave it there first.」と断る。ファイルは選ばせない |
 | ほかのタブで編集中の画像の名前を変える | できる。編集側の見出しと書き出しの名前は、開き直すまで前のまま |
+| ほかのタブで編集中の画像を消す、作品を置き換える | できる。編集側では描いた内容が手元に残り、Save failed に「the saved project no longer has this image」または「another project was saved in the place of this one」と理由を出す。要るものは Save project でファイルに残し、再読み込みすると保存されている作品になる |
 | ほかのタブが保存した | 管理ページの一覧と縮小画に出る。編集ページには取り込まない |
 | 消えた画像を改名・削除する | 理由をページに出し、一覧を最新にする |
-| 保存に失敗したまま、ほかのタブが変えた作品の画像を開く | 開かずに「Another tab changed this project. Save your changes here with Retry before opening this image.」と知らせる |
-| 前に読めた保存先を、画像を開くときに読めない | 開かずに管理ページへ戻り、「The saved project could not be read. Use Retry before opening this image.」と知らせる。保存していない中身が手元にある画像は開ける |
-| ほかのタブが作品を置き換えている間に、画像を追加・改名・削除する | 何も変えずに「An image of this project is open in another tab. Leave it there first.」と断る。置き換えの保存が終わった後なら、下と同じ文で断り、一覧を新しい作品にする |
-| ほかのタブで編集中に、復旧の画面で Delete saved data… を押す | 復旧の画面を残し、理由を「An image of this project is open in another tab. Leave it there first.」に替える |
-| 保存に失敗した画像の追加（PNGも）より先に、ほかのタブが保存した | 取り消さない。次の保存で、描いた内容ごと一覧の最後に加わる。画像の数か容量の上限を超えるとき、別の作品に置き換わっていたときは Save failed に理由を出し、画像は手元に残る |
-| 保存に失敗した改名・削除より先に、ほかのタブが保存した | その操作だけを取り消し、「Another tab saved this project first, so your last change was not saved. Make it again.」と知らせる。編集ページでは Save failed の理由に出し、画像の中身は保存する |
+| 画像を開くときに、保存されている最新の作品を取り込めない | 開かずに管理ページへ戻り、「The latest saved project could not be brought here. Use Retry before opening this image.」と知らせる |
 
 ### PNGの取り込み（REQ-024）
 

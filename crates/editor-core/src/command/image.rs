@@ -5,8 +5,6 @@ use crate::{
     operation::{over_file_size, taken_id, while_locked},
 };
 
-const OTHER_TABS: &str = "the changes of other tabs";
-
 impl Editor {
     /// Adds an empty image after the others.
     pub fn add_image(&mut self, image: NewImage<'_>) -> Result<ChangeSet, Rejection> {
@@ -63,28 +61,20 @@ impl Project {
     /// Replaces the contents of an image (layers, frames, ranges and palette) with those in `edited`, another state of this project. The image keeps the
     /// name and the position it has here, and the others stay.
     pub fn take_contents(&mut self, edited: &Self, image_index: usize) -> Result<(), Rejection> {
-        let mut image = edited.image_for(self, image_index)?;
-        let missing = || Rejection::new(EditorError::InvalidReference, "the saved project no longer has this image");
-        let position = self.images.iter().position(|other| other.id() == image.id()).ok_or_else(missing)?;
+        let lost = |message| Rejection::new(EditorError::InvalidReference, message);
+        if self.id != edited.id {
+            return Err(lost("another project was saved in the place of this one"));
+        }
+        let mut image = edited.images[image_index].clone();
+        let position = self.images.iter().position(|other| other.id() == image.id());
+        let position = position.ok_or_else(|| lost("the saved project no longer has this image"))?;
         let previous = self.images.remove(position);
         image.rename(previous.name().to_owned());
-        let inserted = self.insert_image(position, image, OTHER_TABS);
+        let inserted = self.insert_image(position, image, "the changes of other tabs");
         if inserted.is_err() {
             self.images.insert(position, previous);
         }
         inserted
-    }
-
-    /// Adds an image of `edited`, another state of this project, after the others, as [`Editor::add_drawn_image`] does.
-    pub fn take_added(&mut self, edited: &Self, image_index: usize) -> Result<(), Rejection> {
-        self.insert_image(self.images.len(), edited.image_for(self, image_index)?, OTHER_TABS)
-    }
-
-    fn image_for(&self, saved: &Self, image_index: usize) -> Result<Image, Rejection> {
-        if !self.is_same(saved) {
-            return Err(Rejection::new(EditorError::InvalidReference, "another project was saved in the place of this one"));
-        }
-        Ok(self.images[image_index].clone())
     }
 
     fn insert_image(&mut self, position: usize, image: Image, growth: &str) -> Result<(), Rejection> {

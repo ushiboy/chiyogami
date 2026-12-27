@@ -60,17 +60,16 @@ export function RenameImage({ image, save, onError }: Omit<Props, 'editor'>) {
   );
 }
 
-interface DeleteProps extends Props {
+interface DeleteProps extends Omit<Props, 'save'> {
   onDelete: () => Promise<void>;
 }
-export function DeleteImage({ editor, image, save, onError, onDelete }: DeleteProps) {
+export function DeleteImage({ editor, image, onError, onDelete }: DeleteProps) {
   const { id, name, width, height } = image;
   const [issue, setIssue] = useState('');
   const { attempt } = useAttempt(onError);
   function openIfDeletable(open: () => void) {
-    void attempt(async () => {
+    void attempt(() => {
       editor.checkImageDeletion(id);
-      await save.checkDeletable(id);
       setIssue('');
       open();
     }, onError);

@@ -72,11 +72,6 @@ impl WasmEditor {
     pub fn name(&self) -> String {
         self.editor.project().name().to_owned()
     }
-    /// Whether both opened the same project, whatever changed in between.
-    #[wasm_bindgen(js_name=isSameProject)]
-    pub fn is_same_project(&self, other: &Self) -> bool {
-        self.editor.project().is_same(other.editor.project())
-    }
     /// The IDs of the images, in the order they are saved.
     pub fn images(&self) -> Vec<String> {
         self.editor.project().images().iter().map(|image| image.id().to_string()).collect()
@@ -166,16 +161,13 @@ impl WasmEditor {
         project(bytes).map(Self::from)
     }
 
-    /// Opens another saved state of this project, with the contents of `images` as they are committed here, `added` after the others and everything else as it
-    /// was saved. Refuses an image of `images` that is not saved there.
+    /// Opens another saved state of this project, with the contents of `images` as they are committed here and everything else as it was saved. Refuses an
+    /// image that is not saved there. Without `images` it opens any project.
     #[wasm_bindgen(js_name=openWithImages)]
-    pub fn open_with_images(&self, saved: &js_sys::Uint8Array, images: Vec<String>, added: Vec<String>) -> Result<Self, Error> {
+    pub fn open_with_images(&self, saved: &js_sys::Uint8Array, images: Vec<String>) -> Result<Self, Error> {
         let mut opened = project(saved)?;
         for image in images {
             opened.take_contents(self.editor.project(), self.image_index(&image)?).map_err(error)?;
-        }
-        for image in added {
-            opened.take_added(self.editor.project(), self.image_index(&image)?).map_err(error)?;
         }
         Ok(Self::from(opened))
     }

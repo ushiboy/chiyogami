@@ -2,7 +2,7 @@ import { useRef, useLayoutEffect, useState } from 'react';
 import { Link, useLocation, useMatch, useNavigate } from 'react-router';
 
 import { BridgeConnection } from './bridge/BridgeConnection';
-import { Autosave, type SaveProblem } from './editor/autosave';
+import { Autosave, type SaveState } from './editor/autosave';
 import { type ImageSummary, listImages, loadCore, WasmEditor } from './editor/core';
 import { downloadBlob, Files, DEFAULTS, projectName, SaveProject } from './Files';
 import { IMAGE_ROUTE, imagePath, ImagesPage } from './ImagesPage';
@@ -13,8 +13,7 @@ import { Workspace } from './Workspace';
 const WAITING = 'This image is open in another tab. It will open here when you leave it there.';
 const NOT_OPENED = {
   missing: 'This project has no image at that address.',
-  behind: 'Another tab changed this project. Save your changes here with Retry before opening this image.',
-  unread: 'The saved project could not be read. Use Retry before opening this image.',
+  behind: 'The latest saved project could not be brought here. Use Retry before opening this image.',
 };
 const SAVE_PROBLEMS = {
   failed: 'Save failed',
@@ -29,7 +28,7 @@ interface Session {
 }
 
 export function App() {
-  const [saveProblem, setSaveProblem] = useState<SaveProblem>();
+  const [{ isDirty, problem: saveProblem }, setSaveState] = useState<SaveState>({ isDirty: false });
   const [session, setSession] = useState<Session>();
   const { editor, save: openSave } = session ?? {};
   const [problem, setProblem] = useState('');
@@ -46,9 +45,8 @@ export function App() {
   const [tools, setTools] = useState<ReturnType<typeof editorTools>>();
   useLayoutEffect(() => {
     const save = new Autosave({
-      onState: (state) => setSaveProblem('reason' in state ? state : undefined),
+      onState: setSaveState,
       onProject: show,
-      onNotice: setProblem,
     });
     function show(next: WasmEditor) {
       if (next !== open.current && next !== pending.current) {
@@ -70,8 +68,8 @@ export function App() {
         const first =
           restored ??
           new WasmEditor(DEFAULTS.name, DEFAULTS.width, DEFAULTS.height, Uint8Array.fromHex(DEFAULTS.colors.join('')));
-        save.attach(first);
         show(first);
+        save.start(first);
         const pageTools = editorTools(() => (pending.current ? null : open.current));
         setTools(pageTools);
         if (document.modelContext) unregister = registerEditorTools(document.modelContext, pageTools);
@@ -183,7 +181,7 @@ export function App() {
                 Download saved data
               </button>
               <button onClick={() => void session.save.discard()}>
-                {saveProblem.dirty ? 'Delete saved data and keep current edits' : 'Delete saved data and start fresh'}
+                {isDirty ? 'Delete saved data and keep current edits' : 'Delete saved data and start fresh'}
               </button>
             </>
           )}
