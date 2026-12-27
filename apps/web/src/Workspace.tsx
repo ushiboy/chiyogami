@@ -1,12 +1,4 @@
-import {
-  useImperativeHandle,
-  type Ref,
-  useRef,
-  useLayoutEffect,
-  useEffectEvent,
-  useState,
-  type PointerEvent,
-} from 'react';
+import { useRef, useLayoutEffect, useEffectEvent, useState, type PointerEvent } from 'react';
 import { flushSync } from 'react-dom';
 
 import { bandRows, rangeBands } from './editor/bands';
@@ -20,6 +12,7 @@ import {
   resizeView,
   zoomAt,
 } from './editor/viewport';
+import { downloadBlob, fileStem } from './Files';
 import { messageOf } from './messageOf';
 import { RangeDialog } from './RangeDialog';
 import { SheetDialog } from './SheetDialog';
@@ -59,15 +52,12 @@ type LayerAction = 'add' | 'delete' | 'up' | 'down' | 'visibility' | 'lock';
 type FrameAction = (typeof FRAME_ACTIONS)[number];
 type Change = 'undo' | 'redo' | LayerAction | FrameAction | 'duration' | 'set' | 'append' | 'rename';
 
-export type Prepare = (action: (frame: number) => void) => void;
-
 interface Props {
   onRevision: (revision: bigint) => void;
   editor: WasmEditor;
-  prepare: Ref<Prepare>;
   onError: (message: string) => void;
 }
-export function Workspace({ onRevision, editor, prepare, onError }: Props) {
+export function Workspace({ onRevision, editor, onError }: Props) {
   const [size] = useState(() => ({ width: editor.width(), height: editor.height() }));
   const [tool, setTool] = useState<Tool>('pencil');
   const [area, setArea] = useState<Area>();
@@ -308,6 +298,7 @@ export function Workspace({ onRevision, editor, prepare, onError }: Props) {
       (event.target instanceof HTMLButtonElement || document.activeElement instanceof HTMLButtonElement)
     )
       return;
+    if (event.key === 'Enter' && document.activeElement instanceof HTMLAnchorElement) return;
     const modifier = event.ctrlKey || event.metaKey;
     const shortcut = (event.shiftKey ? 'Shift+' : '') + event.key.toUpperCase();
     if (!modifier) {
@@ -463,17 +454,23 @@ export function Workspace({ onRevision, editor, prepare, onError }: Props) {
     }
   }
 
-  function prepareAction(action: (frame: number) => void) {
+  function prepareAction(action: () => void) {
     if (active.current) return;
     stop();
     try {
       settle();
-      action(frame);
+      action();
     } catch (error) {
       onError(messageOf(error));
     }
   }
-  useImperativeHandle(prepare, () => prepareAction);
+  function exportPng() {
+    prepareAction(() => {
+      const blob = new Blob([new Uint8Array(editor.png(frame))], { type: 'image/png' });
+      downloadBlob(blob, fileStem(editor.name()) + '.png');
+      onError('');
+    });
+  }
   function settle() {
     if (area?.floating) commit();
   }
@@ -920,14 +917,6 @@ export function Workspace({ onRevision, editor, prepare, onError }: Props) {
             </div>
           </>
         )}
-        <div className="count">
-          {hasFrameList && (
-            <SheetDialog editor={editor} frameCount={frames.length} disabled={isDrawing} onOpen={prepareAction} />
-          )}
-          <span>
-            {frame + 1} of {frames.length}
-          </span>
-        </div>
         <fieldset disabled={isLocked}>
           <button onClick={() => change('addFrame')}>Add frame</button>
           <button onClick={() => change('duplicateFrame')}>Duplicate</button>
@@ -943,6 +932,17 @@ export function Workspace({ onRevision, editor, prepare, onError }: Props) {
             </>
           )}
         </fieldset>
+        <div className="count">
+          <button disabled={isDrawing} onClick={exportPng}>
+            Export PNG
+          </button>
+          {hasFrameList && (
+            <SheetDialog editor={editor} frameCount={frames.length} disabled={isDrawing} onOpen={prepareAction} />
+          )}
+          <span>
+            {frame + 1} of {frames.length}
+          </span>
+        </div>
       </section>
       <footer>
         {area?.floating && <span>Enter to apply · Esc to cancel</span>}

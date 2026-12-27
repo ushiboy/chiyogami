@@ -1,9 +1,8 @@
-import { Fragment, useRef, useState, useLayoutEffect, type RefObject, type FormEvent } from 'react';
+import { useRef, useState, useLayoutEffect, type FormEvent } from 'react';
 
 import { WasmEditor } from './editor/core';
 import { messageOf } from './messageOf';
 import { PictureCanvas } from './PictureCanvas';
-import type { Prepare } from './Workspace';
 
 const COLORS = [
   '00000000',
@@ -24,38 +23,28 @@ const COLORS = [
   '92400eff',
 ];
 export const DEFAULTS = { name: 'Untitled', width: 32, height: 32, colors: COLORS };
+const FORMATS = {
+  JSON: { label: 'Open project', accept: '.json,application/json', check: WasmEditor.checkJsonSize },
+  PNG: { label: 'Import PNG', accept: '.png,image/png', check: WasmEditor.checkPngSize },
+} as const;
+type Format = keyof typeof FORMATS;
 type Preview = { editor: WasmEditor; change: string; removed: string | undefined };
-interface Props {
-  replace: (next: WasmEditor) => void;
+type Replacement = { name: string; opensImage: boolean; png?: Preview };
+type SaveProps = Pick<Props, 'editor' | 'onError'>;
+export interface Props {
+  actions: readonly ('new' | Format)[];
+  replace: (next: WasmEditor, opensImage: boolean) => void;
   editor: WasmEditor;
-  prepare: RefObject<Prepare | null>;
   onError: (message: string) => void;
 }
-export function Files({ editor, prepare, onError, replace }: Props) {
-  const name = editor.name();
-  const formats = [
-    {
-      label: 'Open JSON',
-      type: 'JSON',
-      accept: '.json,application/json',
-      input: useRef<HTMLInputElement>(null),
-      check: WasmEditor.checkJsonSize,
-    },
-    {
-      label: 'Import PNG',
-      type: 'PNG',
-      accept: '.png,image/png',
-      input: useRef<HTMLInputElement>(null),
-      check: WasmEditor.checkPngSize,
-    },
-  ] as const;
+export function Files({ actions, editor, onError, replace }: Props) {
   const request = useRef(0);
   const nameInput = useRef<HTMLInputElement>(null);
   const cancel = useRef<HTMLButtonElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   const opener = useRef<HTMLButtonElement | null>(null);
   const candidate = useRef<WasmEditor | null>(null);
-  const [mode, setMode] = useState<'new' | { name: string; png?: Preview } | 'Reading JSON' | 'Reading PNG'>();
+  const [mode, setMode] = useState<'new' | Replacement | 'Reading JSON' | 'Reading PNG'>();
   const [issue, setIssue] = useState('');
   useLayoutEffect(() => {
     if (mode === 'new') nameInput.current?.focus();
@@ -69,12 +58,12 @@ export function Files({ editor, prepare, onError, replace }: Props) {
     },
     [],
   );
-  function close(accept = false) {
+  function close(accepted?: Replacement) {
     request.current++;
     const next = candidate.current;
     candidate.current = null;
     if (next) {
-      if (accept) replace(next);
+      if (accepted) replace(next, accepted.opensImage);
       else next.free();
     }
     dialog.current?.close();
@@ -82,24 +71,28 @@ export function Files({ editor, prepare, onError, replace }: Props) {
     setIssue('');
     opener.current?.focus();
   }
-  async function open(file: File, format: (typeof formats)[number]) {
+  async function open(file: File, format: Format) {
     const id = ++request.current;
     try {
-      format.check(file.size);
-      setMode(`Reading ${format.type}`);
+      FORMATS[format].check(file.size);
+      setMode(`Reading ${format}`);
       dialog.current?.showModal();
       const bytes = await file.arrayBuffer();
       if (id !== request.current) return;
       const data = new Uint8Array(bytes);
-      if (format.type === 'PNG') {
+      if (format === 'PNG') {
         const result = WasmEditor.importPng(file.name.replace(/\.png$/i, '') || DEFAULTS.name, data);
         const change = result.change(),
           removed = result.removed();
         candidate.current = result.intoEditor();
-        setMode({ name: candidate.current.name(), png: { editor: candidate.current, change, removed } });
+        setMode({
+          name: projectName(candidate.current),
+          opensImage: false,
+          png: { editor: candidate.current, change, removed },
+        });
       } else {
         candidate.current = WasmEditor.openJson(data);
-        setMode({ name: candidate.current.name() });
+        setMode({ name: projectName(candidate.current), opensImage: false });
       }
     } catch (error) {
       if (id !== request.current) return;
@@ -119,57 +112,33 @@ export function Files({ editor, prepare, onError, replace }: Props) {
         colors,
       );
       setIssue('');
-      setMode({ name: candidate.current.name() });
+      setMode({ name: projectName(candidate.current), opensImage: true });
     } catch (error) {
       setIssue(messageOf(error));
     }
   }
-  function download(format: 'json' | 'png') {
-    prepare.current?.((frame) => {
-      const bytes = format === 'json' ? editor.json() : editor.png(frame);
-      const blob = new Blob([new Uint8Array(bytes)], { type: format === 'json' ? 'application/json' : 'image/png' });
-      downloadBlob(blob, fileStem(name) + (format === 'json' ? '.chiyogami.json' : '.png'));
-      onError('');
-    });
-  }
-  function start(button: HTMLButtonElement, action: () => void) {
-    prepare.current?.(() => {
-      opener.current = button;
-      onError('');
-      action();
-    });
+  function start(button: HTMLButtonElement) {
+    opener.current = button;
+    onError('');
   }
   return (
     <>
-      <button
-        onClick={(event) =>
-          start(event.currentTarget, () => {
-            setMode('new');
-            dialog.current?.showModal();
-          })
-        }
-      >
-        New
-      </button>
-      {formats.map((format) => (
-        <Fragment key={format.type}>
-          <button onClick={(event) => start(event.currentTarget, () => format.input.current?.click())}>
-            {format.label}
-          </button>
-          <input
-            hidden
-            type="file"
-            aria-label={`Project ${format.type}`}
-            accept={format.accept}
-            ref={format.input}
-            onChange={(event) => {
-              const file = event.currentTarget.files?.[0];
-              event.currentTarget.value = '';
-              if (file) void open(file, format);
+      {actions.map((action) =>
+        action === 'new' ? (
+          <button
+            key={action}
+            onClick={(event) => {
+              start(event.currentTarget);
+              setMode('new');
+              dialog.current?.showModal();
             }}
-          />
-        </Fragment>
-      ))}
+          >
+            New project
+          </button>
+        ) : (
+          <FileButton key={action} format={action} onStart={start} onFile={(file) => void open(file, action)} />
+        ),
+      )}
       <dialog
         ref={dialog}
         aria-label={typeof mode === 'object' ? 'Replace project' : mode === 'new' ? 'New project' : mode}
@@ -206,17 +175,17 @@ export function Files({ editor, prepare, onError, replace }: Props) {
             <h2>Replace current project?</h2>
             <dl>
               <dt>Current project</dt>
-              <dd dir="auto">{name || '(unnamed)'}</dd>
+              <dd dir="auto">{projectName(editor)}</dd>
               <dt>New project</dt>
-              <dd dir="auto">{mode.name || '(unnamed)'}</dd>
+              <dd dir="auto">{mode.name}</dd>
             </dl>
             {mode.png && <PngPreview {...mode.png} onError={setIssue} />}
             <p>
-              Replacing the current project can’t be undone. Download JSON saves the current project without replacing
-              it.
+              Replacing the current project can’t be undone. Save project downloads the current project without
+              replacing it.
             </p>
-            <button onClick={() => download('json')}>Download JSON</button>
-            <button onClick={() => close(true)}>Replace</button>
+            <SaveProject editor={editor} onError={setIssue} />
+            <button onClick={() => close(mode)}>Replace</button>
           </>
         )}
         {issue && <p role="alert">{issue}</p>}
@@ -224,9 +193,53 @@ export function Files({ editor, prepare, onError, replace }: Props) {
           Cancel
         </button>
       </dialog>
-      <button onClick={() => download('json')}>Download JSON</button>
-      <button onClick={() => download('png')}>Export PNG</button>
-      <strong title={name}>{name}</strong>
+    </>
+  );
+}
+
+export function SaveProject({ editor, onError }: SaveProps) {
+  function save() {
+    try {
+      const blob = new Blob([new Uint8Array(editor.json())], { type: 'application/json' });
+      downloadBlob(blob, fileStem(editor.name()) + '.chiyogami.json');
+      onError('');
+    } catch (error) {
+      onError(messageOf(error));
+    }
+  }
+  return <button onClick={save}>Save project</button>;
+}
+
+interface FileButtonProps {
+  format: Format;
+  onStart: (button: HTMLButtonElement) => void;
+  onFile: (file: File) => void;
+}
+function FileButton({ format, onStart, onFile }: FileButtonProps) {
+  const input = useRef<HTMLInputElement>(null);
+  const { label, accept } = FORMATS[format];
+  return (
+    <>
+      <button
+        onClick={(event) => {
+          onStart(event.currentTarget);
+          input.current?.click();
+        }}
+      >
+        {label}
+      </button>
+      <input
+        hidden
+        type="file"
+        aria-label={`Project ${format}`}
+        accept={accept}
+        ref={input}
+        onChange={(event) => {
+          const file = event.currentTarget.files?.[0];
+          event.currentTarget.value = '';
+          if (file) onFile(file);
+        }}
+      />
     </>
   );
 }
@@ -258,6 +271,11 @@ function PngPreview({ editor, change, removed, onError }: Preview & Pick<Props, 
     </>
   );
 }
+
+export function projectName(editor: WasmEditor) {
+  return editor.name() || '(unnamed)';
+}
+
 export function fileStem(name: string) {
   const stem =
     Array.from(name.slice(0, 122))

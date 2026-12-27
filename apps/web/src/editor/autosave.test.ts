@@ -17,18 +17,27 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
   editor = new WasmEditor('Test', 2, 1, palette);
   save = new Autosave(notify);
-  save.attach(editor, 'empty');
+  save.attach(editor, 'clean');
 });
 afterEach(() => {
   save?.dispose();
   editor.free();
   vi.useRealTimers();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
   vi.restoreAllMocks();
 });
 function edit() {
   editor.layer(0, 'lock');
   save.changed(editor.revision());
+}
+async function savedJson() {
+  const restored = await save.restore();
+  try {
+    return restored?.json();
+  } finally {
+    restored?.free();
+  }
 }
 it('REQ-011 waits for 500 ms idle or 5 seconds of continuous commits and ignores unchanged revisions', async () => {
   const json = vi.spyOn(editor, 'json');
@@ -41,7 +50,7 @@ it('REQ-011 waits for 500 ms idle or 5 seconds of continuous commits and ignores
   vi.advanceTimersByTime(1);
   expect(json).toHaveBeenCalledOnce();
   expect(status.kind).toBe('saving');
-  await vi.waitFor(() => expect(status.kind).toBe('saved'));
+  await vi.waitFor(() => expect(status.kind).toBe('clean'));
   for (let i = 0; i < 12; i++) {
     edit();
     vi.advanceTimersByTime(400);
@@ -51,7 +60,8 @@ it('REQ-011 waits for 500 ms idle or 5 seconds of continuous commits and ignores
   expect(json).toHaveBeenCalledOnce();
   vi.advanceTimersByTime(1);
   expect(json).toHaveBeenCalledTimes(2);
-  await vi.waitFor(() => expect(status).toEqual({ kind: 'saved', revision: 14n }));
+  await vi.waitFor(() => expect([status, editor.revision()]).toEqual([{ kind: 'clean' }, 14n]));
+  expect(await savedJson()).toEqual(editor.json());
 });
 
 it('REQ-011 serializes the next edit after transaction completion and ignores a replaced project’s late abort', async () => {
@@ -81,7 +91,8 @@ it('REQ-011 serializes the next edit after transaction completion and ignores a 
   edit();
   vi.advanceTimersByTime(500);
   await vi.waitFor(() => expect(events).toEqual(['put', 'dirty', 'complete', 'put', 'abort', 'put', 'complete']));
-  expect(status).toEqual({ kind: 'saved', revision: 0n });
+  expect([status, editor.revision()]).toEqual([{ kind: 'clean' }, 0n]);
+  expect(await savedJson()).toEqual(editor.json());
 });
 
 function warned() {
@@ -109,12 +120,12 @@ it('REQ-011 flushes hidden or pagehide edits, warns only while unsaved and retri
   expect(calls).toHaveBeenCalledOnce();
   expect(warned()).toBe(true);
   save.retry();
-  await vi.waitFor(() => expect(status.kind).toBe('saved'));
+  await vi.waitFor(() => expect(status.kind).toBe('clean'));
   expect(warned()).toBe(false);
   edit();
   window.dispatchEvent(new Event('pagehide'));
   expect(status.kind).toBe('saving');
-  await vi.waitFor(() => expect(status.kind).toBe('saved'));
+  await vi.waitFor(() => expect(status.kind).toBe('clean'));
   edit();
   save.dispose();
   vi.advanceTimersByTime(5000);
@@ -122,27 +133,29 @@ it('REQ-011 flushes hidden or pagehide edits, warns only while unsaved and retri
   expect(calls).toHaveBeenCalledTimes(3);
 });
 
-it('REQ-011 separates deployment paths and shares a directory with its index file', async () => {
+it('REQ-011 and REQ-026 keep one save per deployment path whatever page is open', async () => {
   const original = location.href;
   try {
-    history.replaceState(null, '', '/one');
+    vi.stubEnv('BASE_URL', '/one/');
     edit();
     vi.advanceTimersByTime(500);
-    await vi.waitFor(() => expect(status.kind).toBe('saved'));
-    history.replaceState(null, '', '/two');
-    const other = await save.restore();
-    try {
-      expect(other).toBeUndefined();
-    } finally {
-      other?.free();
-    }
-    history.replaceState(null, '', '/one/index.html?tab=1');
+    await vi.waitFor(() => expect(status.kind).toBe('clean'));
+    history.replaceState(null, '', '/one/images/a?tab=1');
     const same = await save.restore();
     try {
       expect(same?.name()).toBe('Test');
     } finally {
       same?.free();
     }
+    vi.stubEnv('BASE_URL', '/');
+    const other = await save.restore();
+    try {
+      expect(other).toBeUndefined();
+    } finally {
+      other?.free();
+    }
+    const names = (await indexedDB.databases()).map(({ name }) => name);
+    expect(names.toSorted()).toEqual(['chiyogami:', 'chiyogami:/one']);
   } finally {
     history.replaceState(null, '', original);
   }
@@ -160,7 +173,7 @@ it('REQ-011 rate limits further edits after quota failure and reopens after a da
   vi.advanceTimersByTime(4999);
   expect(calls).toHaveBeenCalledOnce();
   vi.advanceTimersByTime(1);
-  await vi.waitFor(() => expect(status.kind).toBe('saved'));
+  await vi.waitFor(() => expect(status.kind).toBe('clean'));
   const [db] = await indexedDB.databases();
   await new Promise<void>((resolve, reject) => {
     const request = indexedDB.open(db.name ?? '', 2);
@@ -172,7 +185,8 @@ it('REQ-011 rate limits further edits after quota failure and reopens after a da
   });
   edit();
   vi.advanceTimersByTime(500);
-  await vi.waitFor(() => expect(status).toEqual({ kind: 'saved', revision: 3n }));
+  await vi.waitFor(() => expect([status, editor.revision()]).toEqual([{ kind: 'clean' }, 3n]));
+  expect(await savedJson()).toEqual(editor.json());
   expect(calls).toHaveBeenCalledTimes(3);
 });
 
@@ -189,13 +203,8 @@ it('REQ-011 saves a second replacement made while the first is being written', a
     return request;
   });
   save.attach(editor, 'replace');
-  await vi.waitFor(() => expect(status).toEqual({ kind: 'saved', revision: 0n }));
-  const restored = await save.restore();
-  try {
-    expect(restored?.name()).toBe('Later');
-  } finally {
-    restored?.free();
-  }
+  await vi.waitFor(() => expect([status, editor.revision()]).toEqual([{ kind: 'clean' }, 0n]));
+  expect(await savedJson()).toEqual(editor.json());
 });
 
 it('REQ-011 does not retry immediately when an edit overlaps a failing transaction', async () => {
@@ -214,7 +223,8 @@ it('REQ-011 does not retry immediately when an edit overlaps a failing transacti
   vi.advanceTimersByTime(4500);
   expect(status.kind).toBe('failed');
   vi.advanceTimersByTime(500);
-  await vi.waitFor(() => expect(status).toEqual({ kind: 'saved', revision: 2n }));
+  await vi.waitFor(() => expect([status, editor.revision()]).toEqual([{ kind: 'clean' }, 2n]));
+  expect(await savedJson()).toEqual(editor.json());
 });
 
 it.each(['edit', 'replacement'])(
@@ -233,6 +243,7 @@ it.each(['edit', 'replacement'])(
     else save.attach(editor, 'replace');
     expect(warned()).toBe(true);
     await save.retry();
-    expect(status).toEqual({ kind: 'saved', revision: editor.revision() });
+    expect(status).toEqual({ kind: 'clean' });
+    expect(await savedJson()).toEqual(editor.json());
   },
 );

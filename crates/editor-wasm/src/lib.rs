@@ -73,6 +73,10 @@ impl WasmEditor {
     pub fn name(&self) -> String {
         self.editor.project().name().to_owned()
     }
+    #[wasm_bindgen(js_name=imageId)]
+    pub fn image_id(&self) -> String {
+        self.editor.project().image_id().to_string()
+    }
     pub fn width(&self) -> u32 {
         self.editor.project().width()
     }
@@ -327,6 +331,18 @@ impl WasmEditor {
     pub fn commit(&mut self) {
         self.editor.commit();
         self.floating = None;
+    }
+
+    /// Ends the work on the image: applies what floats, drops an unfinished stroke, then forgets what was copied and every undo and redo.
+    #[wasm_bindgen(js_name=leaveImage)]
+    pub fn leave_image(&mut self) {
+        if self.floating.is_some() {
+            self.commit();
+        } else {
+            self.cancel();
+        }
+        self.clipboard = None;
+        self.editor.clear_history();
     }
 
     pub fn rgba(&self, frame: f64, x: f64, y: f64, width: f64, height: f64) -> Result<Vec<u8>, Error> {

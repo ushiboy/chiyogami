@@ -13,23 +13,64 @@ async function pixel(page: Page, column: number, row: number) {
   );
 }
 
+async function openImage(page: Page) {
+  await page.goto('./');
+  await page.getByRole('link', { name: / px · / }).click();
+  await expect(page.getByLabel('Canvas')).toBeVisible();
+}
+
+async function savedPixels(page: Page) {
+  const saved = await page.evaluate(
+    () =>
+      new Promise<string | undefined>((resolve, reject) => {
+        const opening = indexedDB.open('chiyogami:/some/path');
+        opening.addEventListener('error', () => reject(opening.error));
+        opening.addEventListener('success', () => {
+          const database = opening.result;
+          const reading = database.transaction('projects').objectStore('projects').get('latest');
+          reading.addEventListener('error', () => reject(reading.error));
+          reading.addEventListener('success', () => {
+            database.close();
+            resolve(reading.result && new TextDecoder().decode(reading.result));
+          });
+        });
+      }),
+  );
+  return saved && JSON.parse(saved).images[0].frames[0].cels[0].pixels;
+}
+
 test('REQ-026 loads the editor and its assets from the deployment directory', async ({ page, baseURL }) => {
   const requests: string[] = [];
   page.on('request', (request) => requests.push(request.url()));
   page.on('websocket', (socket) => requests.push(socket.url()));
-  await page.goto('./');
-  await expect(page.getByLabel('Canvas')).toBeVisible();
+  await openImage(page);
   expect(requests.filter((url) => !url.startsWith(String(baseURL)))).toEqual([]);
   expect(requests.some((url) => url.endsWith('.wasm'))).toBe(true);
 });
 
-test('REQ-008 and REQ-011 restore a saved stroke on reload and at index.html', async ({ page }) => {
-  await page.goto('./');
+test('REQ-008, REQ-011 and REQ-026 restore a saved stroke on reload, at index.html and at a deep URL', async ({
+  page,
+}) => {
+  await openImage(page);
   await page.getByLabel('Canvas').click({ position: { x: 16 * 2 + 8, y: 16 * 3 + 8 } });
-  await expect(page.getByRole('status')).toHaveText('Saved · revision 1');
+  await expect.poll(() => savedPixels(page)).toBe('00'.repeat(3 * 32 + 2) + '01' + '00'.repeat(32 * 32 - 3 * 32 - 3));
+  const deepUrl = page.url() + '?x=1&y=2#a&b';
+  const statuses: number[] = [];
+  page.on('response', (response) => {
+    if (response.request().isNavigationRequest()) statuses.push(response.status());
+  });
   await page.reload();
+  await expect.poll(() => statuses).toEqual([404, 200]);
   expect(await pixel(page, 2, 3)).toEqual([24, 24, 24, 255]);
+  await page.goto('about:blank');
+  await page.goto(deepUrl);
+  await expect.poll(() => statuses).toEqual([404, 200, 404, 200]);
+  expect(await pixel(page, 2, 3)).toEqual([24, 24, 24, 255]);
+  expect(page.url()).toBe(deepUrl);
+  await page.goBack();
+  expect(page.url()).toBe('about:blank');
   await page.goto('index.html');
+  await page.getByRole('link', { name: / px · / }).click();
   expect(await pixel(page, 2, 3)).toEqual([24, 24, 24, 255]);
 });
 
@@ -47,6 +88,7 @@ test('REQ-024 and REQ-007 export the imported PNG pixels at their original dimen
   await page.getByRole('button', { name: 'Import PNG' }).click();
   await (await chooser).setFiles({ name: 'sprite.png', mimeType: 'image/png', buffer: Buffer.from(png) });
   await page.getByRole('button', { name: 'Replace' }).click();
+  await page.getByRole('link', { name: /^sprite/ }).click();
   const download = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Export PNG' }).click();
   const file = await readFile(await (await download).path());
@@ -65,7 +107,7 @@ test('REQ-024 and REQ-007 export the imported PNG pixels at their original dimen
 });
 
 test('REQ-009 draws at the intended image coordinate after zooming', async ({ page }) => {
-  await page.goto('./');
+  await openImage(page);
   await expect(page.getByLabel('Zoom')).toHaveText('16×');
   await page.keyboard.press('-');
   await expect(page.getByLabel('Zoom')).toHaveText('12×');

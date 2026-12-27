@@ -303,6 +303,11 @@ impl Editor {
         }
     }
 
+    /// Forgets every undo and redo. The project, its revision and a preview in progress stay.
+    pub fn clear_history(&mut self) {
+        self.history.clear();
+    }
+
     pub fn undo(&mut self) -> Result<ChangeSet, EditorError> {
         self.step(Direction::Undo).map(|(change, _)| change)
     }
@@ -789,6 +794,44 @@ mod tests {
         editor.undo().expect("undo the replacement");
         editor.undo().expect("the original first edit still fits");
         assert_eq!(editor.project().pixels(CelPosition::FIRST).expect("first layer"), [0, 0, 0], "both retained batches were undone");
+    }
+
+    #[test]
+    fn req_033_clearing_the_history_keeps_the_project_and_revision_and_frees_the_whole_budget() {
+        let mut editor = blank_editor(3, 1);
+        editor.history = History::new(2 * 72);
+        let draw_twice = |editor: &mut Editor| {
+            for (x, color) in [(0, 1), (1, 1), (0, 0), (1, 0)] {
+                editor.apply(Edit::Draw(CelPosition::FIRST, &[Command::point((x, 0), color)])).expect("one 72-byte record");
+            }
+        };
+        draw_twice(&mut editor);
+        editor.undo().expect("leave one record on each side");
+        let before = (editor.project.clone(), editor.revision_token());
+
+        editor.clear_history();
+
+        assert_eq!((editor.project.clone(), editor.revision_token()), before, "only the history changed");
+        assert_eq!((editor.undo(), editor.redo()), (Err(EditorError::HistoryEmpty), Err(EditorError::HistoryEmpty)), "both directions are gone");
+        assert_eq!(editor.history, History::new(2 * 72), "nothing is still counted against the budget");
+        draw_twice(&mut editor);
+        editor.undo().expect("the newest edit");
+        editor.undo().expect("as many edits fit as in a new history");
+        assert_eq!(editor.undo(), Err(EditorError::HistoryEmpty), "the budget itself did not grow");
+    }
+
+    #[test]
+    fn req_033_clearing_the_history_leaves_a_preview_in_progress_to_be_committed() {
+        let mut editor = blank_editor(3, 1);
+        editor.apply(Edit::Draw(CelPosition::FIRST, &[Command::point((0, 0), 1)])).expect("an edit to forget");
+        editor.begin(CelPosition::FIRST, Tool::Pencil, (1, 0), 1).expect("start");
+
+        editor.clear_history();
+
+        assert_eq!(editor.rgba(0, editor.project.rect()).expect("shown"), [[255; 4], [255; 4], [0; 4]].concat(), "still previewed");
+        editor.drag((1, 0)).expect("the stroke goes on");
+        assert!(editor.commit().can_undo, "the stroke is the only edit to undo");
+        assert_eq!(editor.project.pixels(CelPosition::FIRST).expect("layer"), [1, 1, 1], "committed whole");
     }
 
     #[test]

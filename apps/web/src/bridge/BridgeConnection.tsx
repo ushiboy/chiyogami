@@ -1,9 +1,9 @@
 import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react';
 
+import { deploymentKey } from '../deploymentKey';
 import { messageOf } from '../messageOf';
 import { connectBridge } from './connectBridge';
 
-const STORED_CODE_KEY = 'chiyogami.bridgeCode';
 const NOT_CONNECTED = () => {};
 const NOT_OPENED =
   'Could not connect. Check that the connection code is the latest one, that chiyogami-mcp is running, and that the browser allows this page to connect to apps on this device.';
@@ -15,7 +15,8 @@ interface Props {
 }
 
 export function BridgeConnection({ tools }: Props) {
-  const [storedCode] = useState(() => sessionStorage.getItem(STORED_CODE_KEY));
+  const storedCodeKey = deploymentKey('chiyogami.bridgeCode');
+  const [storedCode] = useState(() => sessionStorage.getItem(storedCodeKey));
   const [connection, setConnection] = useState<Connection>(
     storedCode ? { kind: 'connecting' } : { kind: 'disconnected' },
   );
@@ -31,7 +32,7 @@ export function BridgeConnection({ tools }: Props) {
         onClose: () => {
           if (disconnectCurrent.current !== disconnect) return;
           disconnectCurrent.current = NOT_CONNECTED;
-          sessionStorage.removeItem(STORED_CODE_KEY);
+          sessionStorage.removeItem(storedCodeKey);
           setConnection(({ kind }) => ({
             kind: 'disconnected',
             problem: kind === 'connecting' ? NOT_OPENED : undefined,
@@ -39,9 +40,9 @@ export function BridgeConnection({ tools }: Props) {
         },
       });
       disconnectCurrent.current = disconnect;
-      sessionStorage.setItem(STORED_CODE_KEY, codeToUse);
+      sessionStorage.setItem(storedCodeKey, codeToUse);
     },
-    [tools],
+    [storedCodeKey, tools],
   );
 
   useEffect(() => {
@@ -64,7 +65,7 @@ export function BridgeConnection({ tools }: Props) {
   }
 
   function stop() {
-    sessionStorage.removeItem(STORED_CODE_KEY);
+    sessionStorage.removeItem(storedCodeKey);
     setConnection({ kind: 'disconnected' });
     disconnectCurrent.current();
   }

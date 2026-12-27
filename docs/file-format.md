@@ -74,7 +74,7 @@ pixelsは行優先、番号ごとにASCIIの16進2桁を連結した文字列。
 
 ### Webでの読み書き
 
-Webでは File.size を core のバイト数検査に渡し、超過時は内容を読み込まない。読込後は、Wasmのメモリーへ写す前にもう一度バイト数を検査し、残りの検査と解析は `from_json` に任せる。Download JSON は `.chiyogami.json`、Export PNG は `.png` を付ける。ファイル名では日本語を保ち、禁止文字・制御文字は下線に置き換え、予約名を避ける。空の場合は Untitled を使う。作品名そのものは変更しない。ダウンロード後にオブジェクトURLを解放する。
+Webでは File.size を core のバイト数検査に渡し、超過時は内容を読み込まない。読込後は、Wasmのメモリーへ写す前にもう一度バイト数を検査し、残りの検査と解析は `from_json` に任せる。Save project は `.chiyogami.json`、Export PNG は `.png` を付ける。ファイル名では日本語を保ち、禁止文字・制御文字は下線に置き換え、予約名を避ける。空の場合は Untitled を使う。作品名そのものは変更しない。ダウンロード後にオブジェクトURLを解放する。
 
 存在するProjectは必ず正規出力が上限に収まる。JSON読込時と[容量が変わる編集](#保存容量の検査)の確定前に、エスケープ後の実際の出力バイト数を検査する。超過は ResourceLimit とし、編集中の内容・履歴・revisionを保つ。画素は値によらず2バイトでエスケープ不要のため再検査しない。Undo/Redoは検査済みの状態間を移動する。新規作成とPNG取込は1層・1コマだけで名前にも上限があり、最大の画像と色数でも上限に届かないため検査しない。
 
@@ -116,7 +116,7 @@ Webでは File.size を core のバイト数検査に渡し、超過時は内容
 
 ## P2の保存（REQ-011、027）
 
-IndexedDBに配信先の直近1作品のJSON v3をUTF-8の Uint8Array として保存する。データベース名は `chiyogami:` に配信先の pathname から末尾の `/` または `/index.html` を除いた文字列を連結する。`projects` ストアの `latest` キーを使う。履歴とrevisionは保存しない。初回の未編集の Untitled は書き込まず、New・Open JSON で置き換えた作品はすぐ保存を試みる。
+IndexedDBに配信先の直近1作品のJSON v3をUTF-8の Uint8Array として保存する。データベース名は `chiyogami:` に、[ビルド時に決めた配信先のパス](architecture.md#静的配信req-026)から末尾の `/` を除いた文字列を連結する。開いているページのURLには依存しない。`projects` ストアの `latest` キーを使う。履歴とrevisionは保存しない。初回の未編集の Untitled は書き込まず、New project・Open project・Import PNG で置き換えた作品はすぐ保存を試みる。
 
 確定した変更が止まって0.5秒後、続く間も5秒ごと、visibilitychange で hidden になったときと pagehide では即座に保存を試みる。ドラッグや浮いた内容は確定まで含めない。同じタブの書込みは直列にし、完了したトランザクションだけを保存済みとする。別作品の古い完了通知で現在の表示を変えない。
 

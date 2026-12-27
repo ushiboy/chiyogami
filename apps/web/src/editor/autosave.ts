@@ -1,14 +1,14 @@
+import { deploymentKey } from '../deploymentKey';
 import { messageOf } from '../messageOf';
 import { WasmEditor } from './core';
 
 const IDLE_MS = 500;
 const MAX_WAIT_MS = 5000;
-export type SaveState =
-  | { kind: 'empty' | 'dirty' | 'saving' }
-  | { kind: 'saved'; revision: bigint }
+export type SaveProblem =
   | { kind: 'failed'; reason: string }
   | { kind: 'unavailable'; reason: string; dirty: boolean }
   | { kind: 'recovery'; reason: string; raw: unknown; dirty: boolean };
+export type SaveState = { kind: 'clean' | 'dirty' | 'saving' } | SaveProblem;
 
 export class Autosave {
   private readonly notify: (state: SaveState) => void;
@@ -17,7 +17,7 @@ export class Autosave {
   private revision = 0n;
   private idle?: number;
   private deadline?: number;
-  private state: SaveState = { kind: 'empty' };
+  private state: SaveState = { kind: 'clean' };
   private readonly listeners = new AbortController();
   constructor(notify: (state: SaveState) => void) {
     this.notify = notify;
@@ -37,7 +37,7 @@ export class Autosave {
   };
   private publish(state: SaveState) {
     this.state = state;
-    if (state.kind === 'empty' || state.kind === 'saved' || ('dirty' in state && !state.dirty))
+    if (state.kind === 'clean' || ('dirty' in state && !state.dirty))
       window.removeEventListener('beforeunload', this.warn);
     else window.addEventListener('beforeunload', this.warn);
     this.notify(state);
@@ -78,7 +78,7 @@ export class Autosave {
           raw: records[0],
           dirty,
         });
-      else this.publish({ kind: dirty ? 'dirty' : 'empty' });
+      else this.publish({ kind: dirty ? 'dirty' : 'clean' });
       return;
     }
     if (!records.length) return;
@@ -98,7 +98,7 @@ export class Autosave {
     try {
       await transaction('readwrite', (store) => store.delete('latest'));
       if (!this.editor) return;
-      this.publish({ kind: this.state.dirty ? 'dirty' : 'empty' });
+      this.publish({ kind: this.state.dirty ? 'dirty' : 'clean' });
     } catch (error) {
       if (this.editor) this.publish({ ...this.state, reason: messageOf(error) });
     } finally {
@@ -107,7 +107,7 @@ export class Autosave {
     void this.flush();
   }
 
-  attach(editor: WasmEditor, initial: 'empty' | 'replace' | 'saved') {
+  attach(editor: WasmEditor, initial: 'clean' | 'replace') {
     this.clear();
     this.editor = editor;
     this.revision = editor.revision();
@@ -118,8 +118,7 @@ export class Autosave {
     if (initial === 'replace') {
       this.publish({ kind: 'dirty' });
       void this.flush();
-    } else if (initial === 'saved') this.publish({ kind: 'saved', revision: this.revision });
-    else this.publish({ kind: 'empty' });
+    } else this.publish({ kind: initial });
   }
 
   changed = (revision: bigint) => {
@@ -161,7 +160,7 @@ export class Autosave {
     try {
       const json = editor.json();
       await transaction('readwrite', (store) => store.put(json, 'latest'));
-      if (editor === this.editor && revision === this.revision) this.publish({ kind: 'saved', revision });
+      if (editor === this.editor && revision === this.revision) this.publish({ kind: 'clean' });
     } catch (error) {
       if (editor === this.editor) {
         this.publish({ kind: 'failed', reason: messageOf(error) });
@@ -177,7 +176,7 @@ export class Autosave {
 
 function transaction<T>(mode: IDBTransactionMode, start: (store: IDBObjectStore) => IDBRequest<T>) {
   return new Promise<T>((resolve, reject) => {
-    const request = indexedDB.open('chiyogami:' + location.pathname.replace(/\/(?:index\.html)?$/u, ''));
+    const request = indexedDB.open(deploymentKey('chiyogami'));
     request.addEventListener('upgradeneeded', () => request.result.createObjectStore('projects'));
     request.addEventListener('error', () => reject(request.error));
     request.addEventListener('success', () => {
