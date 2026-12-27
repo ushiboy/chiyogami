@@ -298,7 +298,7 @@ fn req_005_an_undone_frame_edit_reports_no_single_changed_frame() {
     let mut editor = editor(1, 1);
     apply(&mut editor, SECOND);
     for direction in [Direction::Undo, Direction::Redo] {
-        assert_eq!(editor.step(direction).expect("a step").1, None);
+        assert_eq!(editor.step(direction).expect("a step").2, None);
     }
 }
 

@@ -7,7 +7,7 @@ use serde::{
 use serde_json::ser::{CompactFormatter, Formatter, Serializer};
 use uuid::Uuid;
 
-use super::{Cel, EditorError, Frame, Image, LIMITS, Layer, Project, ProjectId};
+use super::{Cel, EditorError, Image, LIMITS, Layer, Project, ProjectId};
 
 pub(super) const SCHEMA_VERSION: i128 = 4;
 
@@ -78,18 +78,18 @@ impl Project {
             let blank: Vec<_> = image.layers.iter().map(|layer| Cel { layer_id: layer.id, pixels: Vec::new() }).collect();
             let headers = serde_json::to_string(&blank).map_err(|_| EditorError::ResourceLimit)?.len() - "[]".len();
             let frame_cels = headers + 2 * blank.len() * image.pixel_count();
-            room = room.checked_sub(image.frames.len() * frame_cels).ok_or(EditorError::ResourceLimit)?;
+            let colors = image.palette.len() * r##""#RRGGBBAA","##.len() - ",".len();
+            room = room.checked_sub(colors + image.frames.len() * frame_cels).ok_or(EditorError::ResourceLimit)?;
         }
-        let detached: Vec<_> = self.frames_mut().map(|frame| std::mem::take(&mut frame.cels)).collect();
+        let detached: Vec<_> = self.images.iter_mut().map(Image::take_colors_and_cels).collect();
         let result = self.write_json(io::sink(), room);
-        for (frame, cels) in self.frames_mut().zip(detached) {
-            frame.cels = cels;
+        for (image, (palette, cels)) in self.images.iter_mut().zip(detached) {
+            image.palette = palette;
+            for (frame, cels) in image.frames.iter_mut().zip(cels) {
+                frame.cels = cels;
+            }
         }
         result
-    }
-
-    fn frames_mut(&mut self) -> impl Iterator<Item = &mut Frame> {
-        self.images.iter_mut().flat_map(|image| &mut image.frames)
     }
 
     fn write_json(&self, output: impl io::Write, remaining: usize) -> Result<(), EditorError> {
@@ -100,6 +100,10 @@ impl Project {
 }
 
 impl Image {
+    fn take_colors_and_cels(&mut self) -> (Vec<[u8; 4]>, Vec<Vec<Cel>>) {
+        (std::mem::take(&mut self.palette), self.frames.iter_mut().map(|frame| std::mem::take(&mut frame.cels)).collect())
+    }
+
     fn check_counts(&self) -> Result<(), EditorError> {
         if self.layers.len() > LIMITS.layers || self.frames.len() > LIMITS.frames || self.frames.iter().any(|frame| frame.cels.len() > LIMITS.layers) {
             return Err(EditorError::ResourceLimit);

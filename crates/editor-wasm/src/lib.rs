@@ -300,18 +300,18 @@ impl WasmEditor {
     }
 
     pub fn undo(&mut self) -> Result<Option<usize>, Error> {
-        let (_, frame) = self.editor.step(Direction::Undo).map_err(error)?;
+        let (.., frame) = self.editor.step(Direction::Undo).map_err(error)?;
         self.floating = None;
         Ok(frame)
     }
 
     pub fn redo(&mut self) -> Result<Option<usize>, Error> {
-        self.editor.step(Direction::Redo).map(|(_, frame)| frame).map_err(error)
+        self.editor.step(Direction::Redo).map(|(.., frame)| frame).map_err(error)
     }
 
     #[wasm_bindgen(js_name=takeDirty)]
     pub fn take_dirty(&mut self) -> Vec<u32> {
-        self.editor.take_dirty().map_or_else(Vec::new, |r| vec![r.x, r.y, r.width, r.height])
+        self.editor.take_dirty().map_or_else(Vec::new, |(_, r)| vec![r.x, r.y, r.width, r.height])
     }
 
     #[wasm_bindgen(js_name=canUndo)]

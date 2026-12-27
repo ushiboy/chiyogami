@@ -1,9 +1,10 @@
+mod image;
 mod region;
 
 use std::collections::HashMap;
 
 use crate::{
-    Added, CelPosition, EditorError, FrameId, Image, Layer, LayerId, Project,
+    Added, CelPosition, EditorError, FrameId, Image, ImageId, Layer, LayerId, Project,
     history::{Direction, History, PixelChange, Record},
     model::{Cel, Frame, FrameChange, FrameRange, LIMITS, LayerChange, RangeChange, StructureChange, palette_entry},
 };
@@ -36,6 +37,10 @@ impl Image {
                 Direction::Redo => change.after,
             };
         }
+    }
+
+    fn changed_area(&self, changes: &[PixelChange]) -> Option<Rect> {
+        bounds(self.width(), changes.iter().map(|change| change.position))
     }
 }
 
@@ -147,7 +152,7 @@ pub struct Editor {
     revision: u64,
     history: History,
     preview: Option<Preview>,
-    dirty: Option<Rect>,
+    dirty: Option<(ImageId, Rect)>,
 }
 
 impl Editor {
@@ -221,12 +226,14 @@ impl Editor {
         Ok((change, 0))
     }
 
-    pub fn take_dirty(&mut self) -> Option<Rect> {
+    /// The area to repaint on the image changed last. Areas of images changed before it are forgotten.
+    pub fn take_dirty(&mut self) -> Option<(ImageId, Rect)> {
         self.dirty.take()
     }
 
     pub fn rgba(&self, image_index: usize, frame: usize, rect: Rect) -> Result<Vec<u8>, EditorError> {
-        self.project.images[image_index].composite_rect(frame, rect, self.preview.as_ref())
+        let preview = self.preview.as_ref().filter(|preview| preview.image_index == image_index);
+        self.project.images[image_index].composite_rect(frame, rect, preview)
     }
 
     pub fn begin(&mut self, image_index: usize, index: CelPosition, tool: Tool, at: (u32, u32), color: u8) -> Result<(), EditorError> {
@@ -279,14 +286,18 @@ impl Editor {
             }
         });
         stroke.last = to;
-        self.invalidate(dirty);
+        let image_index = *image_index;
+        self.invalidate(image_index, dirty);
         Ok(())
     }
 
     fn stage(&mut self, image_index: usize, index: CelPosition, edit: PixelEdit<'_>, stroke: Option<Stroke>) -> Result<(), EditorError> {
         let (changes, _) = self.execute(image_index, index, edit)?;
-        self.project.images[image_index].replay(index, &changes, Direction::Undo);
+        let image = &mut self.project.images[image_index];
+        image.replay(index, &changes, Direction::Undo);
+        let dirty = image.changed_area(&changes);
         self.cancel();
+        self.invalidate(image_index, dirty);
         self.preview = Some(Preview { stroke, image_index, index, pixels: changes.iter().map(|c| (c.position, c.after)).collect() });
         Ok(())
     }
@@ -298,12 +309,13 @@ impl Editor {
             .into_iter()
             .map(|(position, after)| PixelChange { position, before: std::mem::replace(&mut layer[position as usize], after), after })
             .collect();
-        self.record_pixels(index, changes)
+        self.record_pixels(image_index, index, changes)
     }
 
     pub fn cancel(&mut self) {
         if let Some(preview) = self.preview.take() {
-            self.invalidate(bounds(self.project.images[preview.image_index].width(), preview.pixels.keys().copied()));
+            let width = self.project.images[preview.image_index].width();
+            self.invalidate(preview.image_index, bounds(width, preview.pixels.keys().copied()));
         }
     }
 
@@ -313,23 +325,28 @@ impl Editor {
     }
 
     pub fn undo(&mut self) -> Result<ChangeSet, EditorError> {
-        self.step(Direction::Undo).map(|(change, _)| change)
+        self.step(Direction::Undo).map(|(change, ..)| change)
     }
 
     pub fn redo(&mut self) -> Result<ChangeSet, EditorError> {
-        self.step(Direction::Redo).map(|(change, _)| change)
+        self.step(Direction::Redo).map(|(change, ..)| change)
     }
 
-    /// Undoes or redoes one edit, or cancels the preview when undoing during one. Also returns the position of the frame whose pixels
-    /// changed: `None` for an edit to the list of frames, their times or the ranges, for one to the layers or the palette, which all frames share, and for a
-    /// cancelled preview.
-    pub fn step(&mut self, direction: Direction) -> Result<(ChangeSet, Option<usize>), EditorError> {
-        if direction == Direction::Undo && self.preview.is_some() {
+    /// Undoes or redoes one edit, or cancels the preview when undoing during one. Also returns the image that changed and the position of the frame whose
+    /// pixels changed: `None` for an edit to the list of frames, their times or the ranges, for one to the layers or the palette, which all frames share, and
+    /// for a cancelled preview.
+    pub fn step(&mut self, direction: Direction) -> Result<(ChangeSet, ImageId, Option<usize>), EditorError> {
+        if direction == Direction::Undo
+            && let Some(preview) = &self.preview
+        {
+            let id = self.project.images[preview.image_index].id();
             self.cancel();
-            return Ok((self.change_set(), None));
+            return Ok((self.change_set(), id, None));
         }
         self.require_idle()?;
-        let image = &mut self.project.images[0];
+        let image_index = self.history.image_index();
+        let image = &mut self.project.images[image_index];
+        let id = image.id();
         let (dirty, frame) = match self.history.step(direction)? {
             Record::Structure { change, .. } => {
                 change.swap(image);
@@ -337,14 +354,18 @@ impl Editor {
             }
             Record::Pixels(index, changes) => {
                 image.replay(*index, changes, direction);
-                (bounds(image.width(), changes.iter().map(|c| c.position)), Some(index.frame))
+                (image.changed_area(changes), Some(index.frame))
             }
         };
-        Ok((self.advance_revision(dirty), frame))
+        self.invalidate(image_index, dirty);
+        Ok((self.advance_revision(), id, frame))
     }
 
-    fn invalidate(&mut self, area: Option<Rect>) {
-        self.dirty = self.dirty.into_iter().chain(area).reduce(union);
+    fn invalidate(&mut self, image_index: usize, area: Option<Rect>) {
+        let Some(area) = area else { return };
+        let id = self.project.images[image_index].id();
+        let before = self.dirty.filter(|&(image, _)| image == id);
+        self.dirty = Some((id, before.map_or(area, |(_, before)| union(before, area))));
     }
 
     fn require_idle(&self) -> Result<(), EditorError> {
@@ -356,7 +377,8 @@ impl Editor {
 
     fn edit_pixels(&mut self, image_index: usize, index: CelPosition, edit: PixelEdit<'_>) -> Result<(ChangeSet, usize), EditorError> {
         let (changes, visits) = self.execute(image_index, index, edit)?;
-        Ok((self.record_pixels(index, changes), visits))
+        self.invalidate(image_index, self.project.images[image_index].changed_area(&changes));
+        Ok((self.record_pixels(image_index, index, changes), visits))
     }
 
     fn execute(&mut self, image_index: usize, index: CelPosition, edit: PixelEdit<'_>) -> Result<(Box<[PixelChange]>, usize), EditorError> {
@@ -385,17 +407,15 @@ impl Editor {
             change.after = pixels[change.position as usize];
             change.before != change.after
         });
-        let changes = batch.changes.into_boxed_slice();
-        self.invalidate(bounds(self.project.images[image_index].width(), changes.iter().map(|c| c.position)));
-        Ok((changes, visits))
+        Ok((batch.changes.into_boxed_slice(), visits))
     }
 
-    fn record_pixels(&mut self, index: CelPosition, changes: Box<[PixelChange]>) -> ChangeSet {
+    fn record_pixels(&mut self, image_index: usize, index: CelPosition, changes: Box<[PixelChange]>) -> ChangeSet {
         if changes.is_empty() {
             return self.change_set();
         }
-        self.history.record(Record::Pixels(index, changes));
-        self.advance_revision(None)
+        self.history.record(image_index, Record::Pixels(index, changes));
+        self.advance_revision()
     }
 
     fn edit_layer(&mut self, image_index: usize, mut index: usize, op: LayerEdit<'_>) -> Result<ChangeSet, EditorError> {
@@ -404,7 +424,7 @@ impl Editor {
         let layer = layers.get(index).ok_or(EditorError::InvalidReference)?;
         let (change, payload) = match op {
             LayerEdit::AddAbove(id) => {
-                if self.project.images.iter().flat_map(Image::layers).any(|other| Some(other.id) == id) {
+                if id.is_some_and(|id| self.project.has_layer(id)) {
                     return Err(EditorError::InvalidReference);
                 }
                 if layers.len() == LIMITS.layers {
@@ -451,15 +471,16 @@ impl Editor {
         let frame = image.frames.get(index).ok_or(EditorError::InvalidReference)?;
         let (index, change, payload, visits) = match op {
             FrameEdit::AddAfter { id, duplicate } => {
-                if self.project.images.iter().flat_map(Image::frame_ids).any(|other| Some(other) == id) {
+                if id.is_some_and(|id| self.project.has_frame(id)) {
                     return Err(EditorError::InvalidReference);
                 }
                 if image.frames.len() == LIMITS.frames {
                     return Err(EditorError::ResourceLimit);
                 }
                 let layers = image.layers();
-                let mut added = if duplicate { frame.clone() } else { Frame::blank(layers, image.pixel_count()) };
-                added.id = id.unwrap_or_else(FrameId::random);
+                let id = id.unwrap_or_else(FrameId::random);
+                let mut added = if duplicate { frame.clone() } else { Frame::blank(id, layers, image.pixel_count()) };
+                added.id = id;
                 (index + 1, FrameChange::Presence(Some(Box::new(added))), frame.payload(), layers.len() * image.pixel_count())
             }
             FrameEdit::Delete => {
@@ -527,13 +548,13 @@ impl Editor {
             change.swap(&mut self.project.images[image_index]);
             return Err(error);
         }
-        self.history.record(Record::Structure { change, bytes });
-        Ok(ChangeSet { added, ..self.advance_revision(Some(self.project.images[image_index].rect())) })
+        self.history.record(image_index, Record::Structure { change, bytes });
+        self.invalidate(image_index, Some(self.project.images[image_index].rect()));
+        Ok(ChangeSet { added, ..self.advance_revision() })
     }
 
-    fn advance_revision(&mut self, dirty: Option<Rect>) -> ChangeSet {
+    fn advance_revision(&mut self) -> ChangeSet {
         self.revision += 1;
-        self.invalidate(dirty);
         self.change_set()
     }
 }
@@ -1202,19 +1223,20 @@ mod tests {
     #[test]
     fn req_008_pencil_updates_only_the_new_segment_and_undo_restores_the_whole_stroke() {
         let mut e = blank_editor(4, 2);
+        let image = e.project.image().id();
         e.begin(0, CelPosition::FIRST, Tool::Pencil, (0, 0), 1).expect("start");
         e.drag((3, 0)).expect("across");
         e.take_dirty();
         e.drag((3, 1)).expect("down");
         let dirty = e.take_dirty();
-        assert_eq!(dirty, Some(Rect { x: 3, y: 1, width: 1, height: 1 }), "new pixel only");
+        assert_eq!(dirty, Some((image, Rect { x: 3, y: 1, width: 1, height: 1 })), "new pixel only");
         assert_eq!(e.project().image().pixels(CelPosition::FIRST).expect("committed"), [0; 8], "floating");
         let change = e.commit();
         assert_eq!(change.revision, 1, "one edit");
         assert_eq!(e.project().image().pixels(CelPosition::FIRST).expect("row"), [1, 1, 1, 1, 0, 0, 0, 1], "connected");
         e.take_dirty();
         let undo = e.undo().expect("undo");
-        assert_eq!(e.take_dirty(), Some(Rect { x: 0, y: 0, width: 4, height: 2 }), "whole stroke");
+        assert_eq!(e.take_dirty(), Some((image, Rect { x: 0, y: 0, width: 4, height: 2 })), "whole stroke");
         assert!(undo.can_redo, "one redo");
         assert_eq!(e.project().image().pixels(CelPosition::FIRST).expect("undone"), [0; 8], "all restored");
         assert!(!e.redo().expect("redo").can_redo, "redo consumed");
@@ -1239,9 +1261,9 @@ mod tests {
             e.drag((0, 2)).expect("first");
             e.take_dirty();
             e.drag((3, 2)).expect("reshape");
-            assert_eq!(e.take_dirty(), Some(e.project.image().rect()), "clear previous outline");
+            assert_eq!(e.take_dirty(), Some((e.project.image().id(), e.project.image().rect())), "clear previous outline");
             e.drag((0, 0)).expect("shrink");
-            assert_eq!(e.take_dirty(), Some(e.project.image().rect()), "repaint everything the longer shape covered");
+            assert_eq!(e.take_dirty(), Some((e.project.image().id(), e.project.image().rect())), "repaint everything the longer shape covered");
             e.drag((3, 2)).expect("reshape again");
             e.commit();
             assert_eq!(e.project().image().pixels(CelPosition::FIRST).expect("layer"), expected, "{tool:?}");

@@ -37,14 +37,9 @@ pub struct Project {
 
 impl Project {
     pub fn new(name: &str, width: u32, height: u32, colors: &[[u8; 4]]) -> Result<Self, EditorError> {
-        let pixels = pixel_count(width, height)?;
         check_name_size(name)?;
-        validate_palette(colors)?;
-        let layers = vec![Layer::new(None, &[])];
-        let frames = vec![Frame::blank(&layers, pixels)];
-        let image =
-            Image { id: ImageId(Uuid::new_v4()), name: "Image 1".to_owned(), width, height, palette: colors.to_vec(), layers, frames, ranges: Vec::new() };
-        Ok(Self { id: ProjectId(Uuid::new_v4()), name: name.to_owned(), images: vec![image] })
+        let image = NewImage { name: "Image 1", width, height, colors, id: None, layer: None, frame: None };
+        Ok(Self { id: ProjectId(Uuid::new_v4()), name: name.to_owned(), images: vec![Image::new(image)?] })
     }
 
     pub fn name(&self) -> &str {
@@ -54,6 +49,30 @@ impl Project {
     pub fn image(&self) -> &Image {
         &self.images[0]
     }
+
+    pub fn images(&self) -> &[Image] {
+        &self.images
+    }
+
+    pub(crate) fn has_layer(&self, id: LayerId) -> bool {
+        self.images.iter().flat_map(Image::layers).any(|layer| layer.id == id)
+    }
+
+    pub(crate) fn has_frame(&self, id: FrameId) -> bool {
+        self.images.iter().flat_map(Image::frame_ids).any(|frame| frame == id)
+    }
+}
+
+/// An image to add, with one empty layer and one frame. The IDs are those of the image, its layer and its frame, or `None` for random ones.
+#[derive(Clone, Copy)]
+pub struct NewImage<'a> {
+    pub name: &'a str,
+    pub width: u32,
+    pub height: u32,
+    pub colors: &'a [[u8; 4]],
+    pub id: Option<ImageId>,
+    pub layer: Option<LayerId>,
+    pub frame: Option<FrameId>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -74,6 +93,7 @@ pub enum EditorError {
     NameTooLong,
     LastLayer,
     LastFrame,
+    LastImage,
     InvalidDimensions,
     InvalidJson,
     InvalidReference,
@@ -104,6 +124,7 @@ impl std::fmt::Display for EditorError {
             Self::NameTooLong => return write!(f, "the name is too long (at most {} UTF-8 bytes)", LIMITS.name_bytes),
             Self::LastLayer => "the last layer cannot be removed",
             Self::LastFrame => "the only frame cannot be removed",
+            Self::LastImage => "the only image cannot be deleted; add another image first",
             Self::InvalidDimensions => "width and height must be positive and pixels must fill rows of the given width",
             Self::InvalidJson => "the project JSON is invalid",
             Self::InvalidReference => "a project reference is invalid",
@@ -137,7 +158,7 @@ pub(crate) struct Limits {
     pub(crate) sheet_side_px: u32,
     pub(crate) pixels: usize,
     pub(crate) palette_entries: usize,
-    images: usize,
+    pub(crate) images: usize,
     pub(crate) layers: usize,
     pub(crate) frames: usize,
     pub(crate) ranges: usize,
@@ -170,8 +191,18 @@ pub struct Image {
 }
 
 impl Image {
-    pub fn id(&self) -> impl std::fmt::Display + use<> {
-        self.id.0
+    pub(crate) fn new(NewImage { name, width, height, colors, id, layer, frame }: NewImage<'_>) -> Result<Self, EditorError> {
+        let pixels = pixel_count(width, height)?;
+        Layer::validate_name(name)?;
+        validate_palette(colors)?;
+        let layers = vec![Layer::new(layer, &[])];
+        let frames = vec![Frame::blank(frame.unwrap_or_else(FrameId::random), &layers, pixels)];
+        let id = id.unwrap_or_else(|| ImageId(Uuid::new_v4()));
+        Ok(Self { id, name: name.to_owned(), width, height, palette: colors.to_vec(), layers, frames, ranges: Vec::new() })
+    }
+
+    pub const fn id(&self) -> ImageId {
+        self.id
     }
 
     pub const fn width(&self) -> u32 {
@@ -285,6 +316,10 @@ impl Image {
         Ok(self.layers.iter().zip(&frame.cels).enumerate().filter(|(_, (layer, _))| layer.visible).map(|(i, (_, cel))| (i, cel.pixels.as_slice())))
     }
 
+    pub(crate) fn rename(&mut self, name: String) -> String {
+        std::mem::replace(&mut self.name, name)
+    }
+
     fn remove(&mut self, index: usize) -> (Layer, Vec<Cel>) {
         (self.layers.remove(index), self.frames.iter_mut().map(|frame| frame.cels.remove(index)).collect())
     }
@@ -343,9 +378,9 @@ pub(crate) struct Frame {
 }
 
 impl Frame {
-    pub(crate) fn blank(layers: &[Layer], pixel_count: usize) -> Self {
+    pub(crate) fn blank(id: FrameId, layers: &[Layer], pixel_count: usize) -> Self {
         let cels = layers.iter().map(|layer| Cel { layer_id: layer.id, pixels: vec![0; pixel_count] }).collect();
-        Self { id: FrameId::random(), duration_ms: DEFAULT_DURATION_MS, cels }
+        Self { id, duration_ms: DEFAULT_DURATION_MS, cels }
     }
 
     pub(crate) fn payload(&self) -> usize {
@@ -372,7 +407,7 @@ pub(crate) struct Cel {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct ProjectId(Uuid);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-struct ImageId(Uuid);
+pub struct ImageId(Uuid);
 /// Layer ID from get_project, a UUID such as 7c9e6679-7425-40de-944b-e07fc1f90ae7
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
@@ -381,6 +416,12 @@ pub struct LayerId(pub(crate) Uuid);
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[cfg_attr(feature = "schemars", schemars(description = "Frame ID from get_project. Required for multiple frames."))]
 pub struct FrameId(Uuid);
+
+impl std::fmt::Display for ImageId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
 
 impl FrameId {
     pub(crate) fn random() -> Self {
@@ -668,7 +709,7 @@ mod tests {
             };
             editor.apply(0, Edit::Layer(0, edit)).expect("edit");
             check(&editor, expected);
-            assert_eq!(editor.step(Direction::Undo).expect("undo").1, None, "no single frame changed");
+            assert_eq!(editor.step(Direction::Undo).expect("undo").2, None, "no single frame changed");
             check(&editor, [&[1, 2], &[2, 1]]);
             editor.redo().expect("redo");
             check(&editor, expected);
@@ -727,9 +768,9 @@ mod tests {
             assert_eq!(editor.project(), &before);
             assert_eq!(editor.change_set(), state);
         }
-        assert_eq!(editor.step(Direction::Undo).expect("undo second").1, Some(1));
+        assert_eq!(editor.step(Direction::Undo).expect("undo second").2, Some(1));
         assert_eq!(pixels(&editor), [[1, 1, 1, 1], [2, 2, 2, 2]]);
-        assert_eq!(editor.step(Direction::Redo).expect("redo second").1, Some(1));
+        assert_eq!(editor.step(Direction::Redo).expect("redo second").2, Some(1));
         assert_eq!(pixels(&editor), [[1, 1, 1, 1], [0, 2, 2, 2]]);
         editor.redo().expect("redo first");
         assert_eq!(pixels(&editor), [[1, 2, 1, 1], [0, 2, 2, 2]]);
