@@ -7,7 +7,7 @@ use std::collections::HashMap;
 
 use editor_core::{
     Added, Block, CelPosition, ChangeSet, Command, Direction, Edit, Editor, EditorError, Image, ImageId, LayerEdit, LayerId, MapEdit, NewImage, NewMap,
-    Project, Rect, Rejection, Target, TilemapId, Tileset, Tool,
+    Project, Rect, Rejection, Target, Tilemap, TilemapId, Tileset, Tool,
 };
 use room::{LARGEST_JSON, editor_with_json_room};
 use serde::de::DeserializeOwned;
@@ -51,6 +51,10 @@ fn edited(editor: &Editor, edit: impl FnOnce(&mut Value)) -> Editor {
 
 fn placed(editor: &Editor, rows: Value) -> Editor {
     edited(editor, |document| document["maps"][0]["cells"][0]["rows"] = rows)
+}
+
+fn rows_of(editor: &Editor) -> Vec<u32> {
+    editor.project().maps()[0].cells(0).expect("cells").to_vec()
 }
 
 fn leave_an_undo_and_a_redo(editor: &mut Editor) {
@@ -317,6 +321,60 @@ fn req_011_a_map_does_not_go_where_its_tiles_were_changed_or_where_it_is_gone() 
 }
 
 #[test]
+fn req_011_a_map_goes_on_in_the_project_of_other_tabs_with_its_history_and_the_stroke_in_progress() {
+    let mut editor = town();
+    for x in 0..2 {
+        editor.apply_to_map(0, MapEdit::Draw(0, &[Command::point((x, 0), 5)])).expect("place a tile");
+    }
+    editor.step(Direction::Undo).expect("leave a redo");
+    editor.begin_on_map(0, 0, Tool::Pencil, (2, 1), Block::new(1, vec![6]).expect("one tile")).expect("a stroke");
+    let mut elsewhere = Editor::new(editor.project().clone());
+    elsewhere.apply(1, Edit::Draw(CelPosition::FIRST, &[Command::point((0, 0), 1)])).expect("draw on a tile of the map");
+    elsewhere.add_image(image("House")).expect("an image");
+    elsewhere.set_tile_size(3, Some((2, 2))).expect("more tiles");
+    elsewhere.add_map(NewMap { name: "River", ..FOREST }).expect("a map after it");
+    let before = editor.change_set();
+    editor.renew(elsewhere.project().clone());
+    assert_eq!(editor.change_set(), ChangeSet { revision: before.revision + 1, ..before }, "one revision, with an undo and a redo");
+    assert_eq!(editor.project(), elsewhere.project());
+    assert_eq!(rows_of(&editor), [5, 0, 0, 0, 0, 0]);
+    editor.commit().expect("the stroke goes on");
+    assert_eq!(rows_of(&editor), [5, 0, 0, 0, 0, 6]);
+    for expected in [[5, 0, 0, 0, 0, 0], [0; 6]] {
+        editor.step(Direction::Undo).expect("undo");
+        assert_eq!(rows_of(&editor), expected);
+    }
+    editor.step(Direction::Redo).expect("redo");
+    assert_eq!(editor.project(), elsewhere.project(), "what the others saved stays");
+}
+
+#[test]
+fn req_019_no_undo_and_no_stroke_brings_back_a_tile_or_a_map_that_other_tabs_changed() {
+    let two_maps = || {
+        let mut editor = town();
+        editor.add_map(NewMap { name: "River", ..FOREST }).expect("a second map");
+        for value in [5, 0] {
+            editor.apply_to_map(1, MapEdit::Draw(0, &[Command::point((0, 0), value)])).expect("place and erase a tile");
+        }
+        editor.begin_on_map(1, 0, Tool::Pencil, (1, 0), Block::new(1, vec![6]).expect("one tile")).expect("a stroke");
+        editor
+    };
+    let elsewhere: [&dyn Fn(&mut Editor); 3] =
+        [&|other| assert!(other.set_tile_size(1, Some((1, 1))).is_ok()), &|other| assert!(other.delete_image(1).is_ok()), &|other| {
+            assert!(other.delete_map(0).is_ok())
+        }];
+    for edit in elsewhere {
+        let mut editor = two_maps();
+        let mut other = Editor::new(editor.project().clone());
+        edit(&mut other);
+        editor.renew(other.project().clone());
+        editor.commit().expect("no stroke is left");
+        assert_eq!((editor.change_set().can_undo, editor.change_set().can_redo), (false, false));
+        assert_eq!(editor.project(), other.project());
+    }
+}
+
+#[test]
 fn req_020_a_tile_is_picked_from_the_top_visible_layer_and_placed_from_an_area_of_its_image() {
     let mut editor = placed(&town(), json!([[1, 6, 0], [0, 0, 0]]));
     editor.edit_layer(Target::Map(0), 0, LayerEdit::AddAbove(None)).expect("a layer above");
@@ -341,16 +399,21 @@ fn req_020_a_tile_is_picked_from_the_top_visible_layer_and_placed_from_an_area_o
 type Placed = HashMap<(String, usize), (ImageId, u32)>;
 
 fn placed_tiles(project: &Project) -> Placed {
+    project.maps().iter().flat_map(|map| placed_on(project, map)).collect()
+}
+
+fn placed_on(project: &Project, map: &Tilemap) -> Placed {
     let source = |tile: u32| {
         let first = |image: &Image| image.tiles().map(|tiles| tiles.first).filter(|&first| first <= tile);
         let (first, image) = project.images().iter().filter_map(|image| Some((first(image)?, image.id()))).max_by_key(|&(first, _)| first).expect("a tile");
         (image, tile - first)
     };
-    let layers = project.maps().iter().flat_map(|map| map.layers().iter().enumerate().map(move |(index, layer)| (map, index, layer.id)));
-    layers
-        .flat_map(|(map, index, layer)| {
+    map.layers()
+        .iter()
+        .enumerate()
+        .flat_map(|(index, layer)| {
             let cells = map.cells(index).expect("cells").iter().enumerate().filter(|(_, tile)| **tile != 0);
-            cells.map(move |(at, &tile)| ((format!("{layer:?}"), at), source(tile)))
+            cells.map(move |(at, &tile)| ((format!("{:?}", layer.id), at), source(tile)))
         })
         .collect()
 }
@@ -364,17 +427,22 @@ fn req_019_after_any_mix_of_edits_every_cell_has_the_tile_put_there_and_a_refuse
         seed ^= seed << 5;
         seed as usize % below
     };
-    let mut outcomes = [[0, 0]; 14];
+    let mut outcomes = [[0, 0]; 15];
     let mut editor = town();
     let mut pictures: HashMap<String, Placed> = HashMap::new();
-    for _ in 0..1500 {
+    let mut is_renewed = false;
+    let mut steps_after_renewal = 0;
+    for step in 0..2000 {
+        let is_on_a_map = step % 40 >= 20;
         let before = (editor.project().clone(), editor.change_set());
         let [images, maps] = [before.0.images().len(), before.0.maps().len()];
-        let image_index = random(images);
-        let map_index = random(maps.max(1));
+        let map_index = if is_on_a_map { 0 } else { random(maps.max(1)) };
+        let fits = |image: &Image| before.0.maps().first().is_some_and(|map| image.tiles().is_some_and(|tiles| (tiles.width, tiles.height) == map.tile_size()));
+        let fitting = before.0.images().iter().position(fits).filter(|_| is_on_a_map);
+        let image_index = fitting.unwrap_or_else(|| random(images));
         let size = [None, Some((1, 1)), Some((2, 2)), Some((4, 2)), Some((2, 0))][random(5)];
         let mut expected = placed_tiles(&before.0);
-        let kind = random(outcomes.len());
+        let kind = if is_on_a_map { [8, 9, 9, 10, 12, 12, 13, 13, 14][random(9)] } else { random(outcomes.len()) };
         let result = match kind {
             0 => editor.set_tile_size(image_index, size),
             1 if images < 6 => editor.add_image(image("Meadow")),
@@ -390,8 +458,7 @@ fn req_019_after_any_mix_of_edits_every_cell_has_the_tile_put_there_and_a_refuse
             }
             9 => editor.step(Direction::Undo).map(|(change, ..)| change).map_err(Into::into),
             10 => editor.step(Direction::Redo).map(|(change, ..)| change).map_err(Into::into),
-            11 => {
-                let target = if maps > 0 && random(2) == 0 { Target::Map(map_index) } else { Target::Image(image_index) };
+            11 | 14 => {
                 let mut elsewhere = Editor::new(before.0.clone());
                 if random(2) == 0 {
                     for map in 0..maps {
@@ -401,16 +468,42 @@ fn req_019_after_any_mix_of_edits_every_cell_has_the_tile_put_there_and_a_refuse
                         }
                     }
                 }
-                let _ = elsewhere.set_tile_size(random(images), size);
+                let _ = match random(4) {
+                    0 if before.0.images()[image_index].tiles().is_some() => elsewhere.delete_image(image_index),
+                    1 if maps > 0 => elsewhere.delete_map(map_index),
+                    2 if images < 6 => elsewhere.add_image(image("House")),
+                    _ => elsewhere.set_tile_size(random(images), size),
+                };
+                let own: Vec<_> = if kind == 14 {
+                    let is_left = |&map: &usize| elsewhere.project().maps().iter().any(|other| other.id() == before.0.maps()[map].id());
+                    (0..maps).filter(is_left).map(Target::Map).collect()
+                } else {
+                    vec![if maps > 0 && random(2) == 0 { Target::Map(map_index) } else { Target::Image(image_index) }]
+                };
                 expected = placed_tiles(elsewhere.project());
-                if let Target::Map(map) = target {
-                    let own: Vec<_> = before.0.maps()[map].layers().iter().map(|layer| format!("{:?}", layer.id)).collect();
-                    expected.retain(|(layer, _), _| !own.contains(layer));
-                    expected.extend(placed_tiles(&before.0).into_iter().filter(|((layer, _), _)| own.contains(layer)));
+                for target in &own {
+                    let Target::Map(map) = *target else { continue };
+                    let layers: Vec<_> = before.0.maps()[map].layers().iter().map(|layer| format!("{:?}", layer.id)).collect();
+                    expected.retain(|(layer, _), _| !layers.contains(layer));
+                    expected.extend(placed_on(&before.0, &before.0.maps()[map]));
                 }
                 let mut saved = elsewhere.project().clone();
-                saved.take_contents(editor.project(), target).map(|()| {
-                    editor = Editor::new(saved);
+                own.into_iter().try_for_each(|target| saved.take_contents(editor.project(), target)).map(|()| {
+                    if kind == 14 {
+                        let chosen = &before.0.images()[image_index];
+                        if let (Some(tiles), true) = (chosen.tiles(), maps > 0) {
+                            let block = Block::new(1, vec![tiles.first]).expect("one tile");
+                            let _ = editor.begin_on_map(map_index, 0, Tool::Pencil, (0, 0), block);
+                        }
+                        editor.renew(saved);
+                        editor.commit().expect("room for a tile");
+                        let put = (before.0.maps().get(map_index).map_or(String::new(), |map| format!("{:?}", map.layers()[0].id)), 0);
+                        if placed_tiles(editor.project()).get(&put) == Some(&(chosen.id(), 0)) {
+                            expected.insert(put, (chosen.id(), 0));
+                        }
+                    } else {
+                        editor = Editor::new(saved);
+                    }
                     editor.change_set()
                 })
             }
@@ -455,17 +548,22 @@ fn req_019_after_any_mix_of_edits_every_cell_has_the_tile_put_there_and_a_refuse
         let now = placed_tiles(editor.project());
         if let Err(rejection) = result {
             assert_eq!((editor.project().clone(), editor.change_set()), before, "{kind}: {}", rejection.message);
-        } else if [0, 1, 2, 3, 5, 6, 7, 11, 12, 13].contains(&kind) {
+        } else if [0, 1, 2, 3, 5, 6, 7, 11, 12, 13, 14].contains(&kind) {
             assert_eq!(now, expected, "{kind}: every cell still shows what was put there");
         } else if [9, 10].contains(&kind) {
-            assert_eq!(Some(&now), pictures.get(&saved), "a step returns to a state that was there");
+            for map in editor.project().maps() {
+                assert_eq!(Some(&placed_on(editor.project(), map)), pictures.get(&format!("{map:?}")), "a step returns to a state that was there");
+            }
+            steps_after_renewal += usize::from(is_renewed);
         }
         let opened = Project::from_json(&saved).unwrap_or_else(|error| panic!("{kind}: {error}"));
         assert_eq!(&opened, editor.project(), "what is saved can be opened");
-        pictures.insert(saved, now);
+        pictures.extend(editor.project().maps().iter().map(|map| (format!("{map:?}"), placed_on(editor.project(), map))));
+        is_renewed = kind == 14 || is_renewed && [9, 10].contains(&kind);
     }
     assert!(outcomes.iter().all(|[done, _]| *done > 0), "every kind of edit was done: {outcomes:?}");
-    assert!([0, 2, 11, 12, 13].iter().all(|&kind| outcomes[kind][1] > 0), "edits were refused: {outcomes:?}");
+    assert!([0, 2, 11, 12, 13, 14].iter().all(|&kind| outcomes[kind][1] > 0), "edits were refused: {outcomes:?}");
+    assert!(steps_after_renewal >= 10, "steps went over the changes of other tabs: {steps_after_renewal}");
 }
 
 #[test]

@@ -1,8 +1,8 @@
 import { type PointerEvent, useLayoutEffect, useState } from 'react';
 import { Link } from 'react-router';
 
-import { counted, itemSnapshot, listImages, paint, type WasmEditor } from './editor/core';
-import { areaBetween, clampTo, type Point } from './editor/viewport';
+import { counted, type Item, itemSnapshot, paint, type WasmEditor } from './editor/core';
+import { areaBetween, clampTo, type Point, type Size } from './editor/viewport';
 import { pathOf } from './ItemList';
 import { changeLayer, type LayerAction, layerAfter, Layers } from './Layers';
 import { additionIssue, messageOf } from './messageOf';
@@ -28,17 +28,24 @@ const CHOSEN_PICTURE = { width: 64, height: 64 };
 interface Props {
   onRevision: (revision: bigint, map: string) => void;
   editor: WasmEditor;
-  map: string;
+  items: Item[];
+  item: Item;
   onError: (message: string) => void;
 }
-export function MapWorkspace({ onRevision, editor, map, onError }: Props) {
-  const [{ columns, rows, tile, size, images }] = useState(() => layoutOf(editor, map));
-  const [chosen, setChosen] = useState<ChosenTiles | undefined>(images[0] && { image: images[0], ...FIRST_TILE });
+export function MapWorkspace({ onRevision, editor, items, item, onError }: Props) {
+  const { id: map, revision: listed, pixels } = item;
+  const [{ columns, rows, tile, size }] = useState(() => layoutOf(editor, map));
+  const images = items.filter(({ kind, id }) => kind === 'image' && hasTilesOf(editor, id, tile));
+  const [choice, setChosen] = useState<ChosenTiles>();
+  const source = images.find(({ id }) => id === choice?.image.id) ?? images[0];
+  const { from, to } = choice && choice.image.id === source?.id ? choice : FIRST_TILE;
+  const chosen = source && { image: source, from, to };
   const area = chosen && areaBetween(chosen.from, chosen.to);
   const hasManyTiles = !!area && area.width * area.height > 1;
   const [tool, setTool] = useState<Tool>('pencil');
   const [hovered, setHovered] = useState<Point>();
   const [state, setState] = useState(() => itemSnapshot(editor, map));
+  if (state.revision < listed) setState(itemSnapshot(editor, map));
   useLayoutEffect(() => onRevision(state.revision, map), [onRevision, state.revision, map]);
   const [layer, setLayer] = useState(0);
   const { layers } = state;
@@ -64,11 +71,11 @@ export function MapWorkspace({ onRevision, editor, map, onError }: Props) {
   };
   useLayoutEffect(() => {
     try {
-      paint(canvas.current, editor.mapRgba(map, 0, 0, columns, rows), 0, 0, size.width);
+      paint(canvas.current, pixels(), 0, 0, size.width);
     } catch (error) {
       onError(messageOf(error));
     }
-  }, [editor, map, columns, rows, size, canvas, onError]);
+  }, [pixels, size, canvas, onError]);
 
   function selectTool(name: Tool) {
     if (!active.current) setTool(name);
@@ -145,7 +152,7 @@ export function MapWorkspace({ onRevision, editor, map, onError }: Props) {
             <legend>Tiles to place</legend>
             <div className="tile">
               <PictureCanvas
-                key={[chosen.image.id, area.x, area.y, area.width, area.height].join()}
+                key={[chosen.image.id, listed, area.x, area.y, area.width, area.height].join()}
                 label="Chosen tiles"
                 width={area.width * tile.width}
                 height={area.height * tile.height}
@@ -229,9 +236,10 @@ export function MapWorkspace({ onRevision, editor, map, onError }: Props) {
 
 function layoutOf(editor: WasmEditor, map: string) {
   const [columns, rows, width, height] = editor.mapSize(map);
-  const images = listImages(editor).filter(({ id }) => {
-    const [, tileWidth, tileHeight] = editor.tiles(id);
-    return tileWidth === width && tileHeight === height;
-  });
-  return { columns, rows, tile: { width, height }, size: { width: columns * width, height: rows * height }, images };
+  return { columns, rows, tile: { width, height }, size: { width: columns * width, height: rows * height } };
+}
+
+function hasTilesOf(editor: WasmEditor, image: string, { width, height }: Size) {
+  const [, tileWidth, tileHeight] = editor.tiles(image);
+  return tileWidth === width && tileHeight === height;
 }

@@ -42,10 +42,10 @@ New project で作った後と、Add image… と Add map… の後は、その�
 | ほかのタブで編集中の画像を開く | Loading… と同じ場所に「This image is open in another tab. It will open here when you leave it there.」と示して待つ。相手が離れると、最新の内容で自動で開く |
 | ほかのタブで編集中の画像の名前を変える | できる。編集側の見出しと書き出しの名前は、開き直すまで前のまま |
 | ほかのタブで編集中の画像を消す、作品を置き換える | できる。編集側では描いた内容が手元に残り、Save failed に「the saved project no longer has this image」または「another project was saved in the place of this one」と理由を出す。要るものは Save project でファイルに残し、再読み込みすると保存されている作品になる |
-| ほかのタブが保存した | 管理ページの一覧と縮小画に出る。編集ページには取り込まない |
+| ほかのタブが保存した | 管理ページの一覧と縮小画に出る。マップの編集ページでは、マップ、`Tiles` の一覧、`Tiles to place` の絵と画像の名前が新しくなる。置いた内容、Undo・Redo、道具、層、タイル、倍率は残り、置いている途中でも続けられる。選んだタイルの画像が使えなくなったら、一覧の最初の画像の最初のタイルに戻る。画像のタイルの大きさが変わったか、画像かマップが消された時は、Undo・Redoは空になり、置いている途中の内容は消える。画像の編集ページには取り込まない |
 | 消えた画像を改名・削除する | 理由をページに出し、一覧を最新にする |
 | 画像を開くときに、保存されている最新の作品を取り込めない | 開かずに管理ページへ戻り、「The latest saved project could not be brought here. Use Retry before opening this image.」と知らせる |
-| 編集中のマップに置いたタイルを、ほかのタブが切り直すか画像ごと消した | マップは手元に残り、Save failed に「This map uses tiles that were changed or deleted in another tab」と理由を出す。そのタイルを消せば保存でき、要らなければ再読み込みすると保存されている作品になる |
+| 編集中のマップに置いたタイルを、ほかのタブが切り直すか画像ごと消した | マップは手元の絵のまま残り、Save failed に「This map uses tiles that were changed or deleted in another tab」と理由を出す。そのタイルを消せば保存でき、要らなければ再読み込みすると保存されている作品になる |
 
 ### タイル（REQ-019）
 

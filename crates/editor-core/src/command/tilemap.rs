@@ -3,7 +3,7 @@ use super::{
     image::{check_room, check_unlocked, refused_name},
 };
 use crate::{
-    Added, EditorError, NewMap, Project, Rect, Rejection, Tilemap, Tileset,
+    Added, EditorError, Image, NewMap, Project, Rect, Rejection, Tilemap, Tileset,
     history::Record,
     model::{LIMITS, TileUse, numbers_in_order},
 };
@@ -111,15 +111,18 @@ impl Project {
 
     pub(super) fn has_tiles_of(&self, map: &Tilemap, other: &Self) -> Result<bool, EditorError> {
         for image in &other.images {
-            let is_here = || self.images.iter().any(|here| here.id() == image.id() && here.tiles == image.tiles);
             if let Some(numbers) = image.tile_numbers()?
                 && map.uses(&numbers).next().is_some()
-                && !is_here()
+                && !self.has_tiles_as_in(image)
             {
                 return Ok(false);
             }
         }
         Ok(true)
+    }
+
+    pub(super) fn has_tiles_as_in(&self, image: &Image) -> bool {
+        image.tiles.is_none() || self.images.iter().any(|here| here.id() == image.id() && here.tiles == image.tiles)
     }
 
     pub(super) fn check_unused(&self, image_index: usize) -> Result<(), Rejection> {

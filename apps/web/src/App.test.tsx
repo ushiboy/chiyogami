@@ -4562,6 +4562,15 @@ function released() {
   return vi.waitFor(async () => expect((await locks.query()).held).toEqual([]));
 }
 
+function mapChoices() {
+  return [
+    toolStates(),
+    chosen().slice(1),
+    screen.getByLabelText('Zoom').textContent,
+    document.querySelector('.layers [aria-pressed="true"]')?.textContent,
+  ];
+}
+
 async function townInTwoTabs(json = TOWN_PROJECT) {
   await openTown(json);
   await saved();
@@ -4609,6 +4618,57 @@ describe('REQ-011 another tab', () => {
     fireEvent.keyDown(document, { key: 'o' });
     click(canvas, 2, 0);
     expect(chosen()[0]).toBe('Tree');
+  });
+
+  it('shows on the open map what the other drew and renamed, with the tool, the tile, the layer and the zoom as they were', async () => {
+    const { painted } = await openTown(TOWN_WITH_MAP);
+    await saved();
+    const other = await openTab();
+    fireEvent.click(card('Village').getByRole('link'));
+    const canvas = await shownCanvas(3);
+    chooseImage('Tree');
+    click(canvas, 2, 0);
+    fireEvent.click(button('Add layer'));
+    chooseTiles([1, 1], [2, 1]);
+    fireEvent.keyDown(document, { key: 'e', shiftKey: true });
+    fireEvent.keyDown(document, { key: '+' });
+    const pictures = () =>
+      ['Canvas', 'Chosen tiles', chosen()[0] ?? ''].map((label) =>
+        painted(screen.getByLabelText(label, { selector: 'canvas' })),
+      );
+    const before = mapChoices();
+    expect([pictures(), before[3]]).toEqual([[[5], [], [1]], 'Layer 2']);
+    await other.open(TREE);
+    other.draw(TREE, 0);
+    other.editor.begin(TREE, 0, 0, 'pencil', [1, 1], 1);
+    other.editor.commit();
+    other.save.changed(other.editor.revision(), TREE);
+    await other.save.change((editor) => editor.renameItem(TREE, 'Oak'));
+    await vi.waitFor(() => expect(chosen()[0]).toBe('Oak'));
+    expect(pictures()).toEqual([[1, 2, 5], [0], [0, 1, 4]]);
+    expect(mapChoices()).toEqual(before);
+    expect(screen.getAllByRole('option').map(({ textContent }) => textContent)).toEqual(['Hero', 'Oak']);
+    fireEvent.click(button('Undo'));
+    fireEvent.click(button('Undo'));
+    expect([pictures()[0], button('Undo').matches(':disabled')]).toEqual([[1, 5], true]);
+  });
+
+  it('chooses the first tile left on the open map after the other cut the chosen image to another size', async () => {
+    const town = JSON.parse(TOWN_WITH_MAP);
+    town.maps[0].cells[0].rows = [
+      [8, 0, 0],
+      [0, 0, 0],
+    ];
+    const other = await townInTwoTabs(JSON.stringify(town));
+    fireEvent.click(card('Village').getByRole('link'));
+    const canvas = await shownCanvas(3);
+    chooseImage('Tree');
+    chooseTiles([1, 1]);
+    click(canvas, 2, 0);
+    fireEvent.click(button('Undo'));
+    await other.save.change((editor) => editor.setTileSize(TREE, 3, 1));
+    await vi.waitFor(() => expect(chosen()).toEqual(['Hero', `/images/${HERO}`, '1 tile, column 1, row 1']));
+    expect(button('Redo')).toHaveProperty('disabled', true);
   });
 
   it('stops waiting when the page is left, and shows on the images page what the other saved', async () => {

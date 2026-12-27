@@ -50,6 +50,10 @@ async function rowsOf(map = 0) {
   return (await record()).maps[map].cells[0].rows;
 }
 
+function imageOf(editor: WasmEditor, image: number) {
+  return JSON.parse(new TextDecoder().decode(editor.json())).images[image];
+}
+
 function tilesOf({ tiles }: { tiles: unknown }) {
   return tiles;
 }
@@ -285,6 +289,57 @@ describe('REQ-011 and REQ-020 a map in two tabs', () => {
     await vi.waitFor(() => expect(one.editor.json()).toEqual(two.editor.json()));
   });
 
+  it('takes in the picture that the other saved, and undoes and redoes what was placed here', async () => {
+    const [one, two] = [await savedTown(TOWN_WITH_MAP), await openTab()];
+    await one.open(VILLAGE);
+    one.place(VILLAGE, 2);
+    await two.open(TREE);
+    two.draw(TREE, 0, 2);
+    await two.save.change((editor) => editor.renameItem(TREE, 'Oak'));
+    await vi.waitFor(() => expect(one.names).toEqual(['Hero', 'Oak']));
+    await one.flushed();
+    const oak = (await record()).images[1];
+    expect(imageOf(one.editor, 1)).toEqual(oak);
+    const placed = async () => {
+      one.save.changed(one.editor.revision(), VILLAGE);
+      await one.flushed();
+      expect((await record()).images[1]).toEqual(oak);
+      return (await rowsOf())[0];
+    };
+    expect(await placed()).toEqual([8, 1, 1]);
+    one.editor.undo();
+    expect(await placed()).toEqual([8, 1, 0]);
+    one.editor.redo();
+    expect(await placed()).toEqual([8, 1, 1]);
+  });
+
+  it('takes it in during a stroke, which goes on', async () => {
+    const [one, two] = [await savedTown(TOWN_WITH_MAP), await openTab()];
+    await one.open(VILLAGE);
+    one.editor.beginOnMap(VILLAGE, 0, 'pencil', [0, 1], TREE, [0, 0, 1, 1]);
+    await two.save.change(rename(TREE, 'Oak'));
+    await vi.waitFor(() => expect(one.names).toEqual(['Hero', 'Oak']));
+    one.editor.drag(1, 0);
+    one.editor.commit();
+    one.save.changed(one.editor.revision(), VILLAGE);
+    await one.flushed();
+    expect([await savedNames(), (await rowsOf())[1]]).toEqual([
+      ['Hero', 'Oak'],
+      [1, 1, 7],
+    ]);
+  });
+
+  it('reads the project of the other once, and saves what is placed then as it is here', async () => {
+    const [one, two] = [await savedTown(TOWN_WITH_MAP), await openTab()];
+    await one.open(VILLAGE);
+    await two.save.change(rename(TREE, 'Oak'));
+    await vi.waitFor(() => expect(one.names).toEqual(['Hero', 'Oak']));
+    const takeSaved = vi.spyOn(WasmEditor.prototype, 'takeSaved');
+    one.place(VILLAGE, 2);
+    await one.flushed();
+    expect([takeSaved.mock.contexts.includes(one.editor), await savedNames()]).toEqual([false, ['Hero', 'Oak']]);
+  });
+
   it('is edited in one of them at a time: the second waits, then opens it with what the first saved', async () => {
     const [one, two] = [await savedTown(TOWN_WITH_MAP), await openTab()];
     await one.open(VILLAGE);
@@ -297,13 +352,14 @@ describe('REQ-011 and REQ-020 a map in two tabs', () => {
     expect([...two.editor.pickTile(VILLAGE, 2, 0)]).toEqual([1, 0, 0]);
   });
 
-  it('is not saved where the other deleted it', async () => {
+  it.each(['untouched', 'edited'])('stays as it is where the other deleted it, with the reason (%s)', async (state) => {
     const [one, two] = [await savedTown(TOWN_WITH_MAP), await openTab()];
     await one.open(VILLAGE);
+    if (state === 'edited') one.place(VILLAGE, 2);
     await two.save.change((editor) => editor.deleteItem(VILLAGE));
-    one.place(VILLAGE, 2);
     window.dispatchEvent(new Event('pagehide'));
     await one.settled('failed');
+    expect([...one.editor.maps()]).toEqual([VILLAGE]);
     expect(one.state.reason).toBe('the saved project no longer has this map');
   });
 

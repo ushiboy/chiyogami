@@ -57,7 +57,7 @@ export function TileSheet({ editor, chosen, tile, onChoose, onError }: Props) {
         onPointerMove={point}
       >
         <TilePicture
-          key={image.id}
+          key={`${image.id},${image.revision}`}
           label={image.name}
           width={image.width}
           height={image.height}

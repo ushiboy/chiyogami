@@ -220,11 +220,16 @@ impl WasmEditor {
     /// item that is not saved there, and a map whose tiles are not. Without `items` it opens any project.
     #[wasm_bindgen(js_name=openWith)]
     pub fn open_with(&self, saved: &js_sys::Uint8Array, items: Vec<String>) -> Result<Self, Error> {
-        let mut opened = project(saved)?;
-        for item in items {
-            opened.take_contents(self.editor.project(), self.target(&item)?).map_err(error)?;
-        }
-        Ok(Self::from(opened))
+        self.merged(saved, items).map(Self::from)
+    }
+
+    /// Takes in that state here instead, and keeps the undos, the redos and the preview in progress of a map among `items`, unless a tile they may use changed
+    /// there. Nothing changes when it is refused.
+    #[wasm_bindgen(js_name=takeSaved)]
+    pub fn take_saved(&mut self, saved: &js_sys::Uint8Array, items: Vec<String>) -> Result<(), Error> {
+        let project = self.merged(saved, items)?;
+        self.editor.renew(project);
+        Ok(())
     }
 
     pub fn selection(&mut self, image: &str, frame: f64, layer: f64, action: &str, bounds: &[f64]) -> Result<(), Error> {
@@ -479,6 +484,14 @@ impl WasmEditor {
 
     fn image(&self, id: &str) -> Result<&Image, Error> {
         Ok(&self.editor.project().images()[self.image_index(id)?])
+    }
+
+    fn merged(&self, saved: &js_sys::Uint8Array, items: Vec<String>) -> Result<Project, Error> {
+        let mut project = project(saved)?;
+        for item in items {
+            project.take_contents(self.editor.project(), self.target(&item)?).map_err(error)?;
+        }
+        Ok(project)
     }
 
     fn target(&self, id: &str) -> Result<Target, Error> {

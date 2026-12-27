@@ -33,7 +33,7 @@ interface Events {
 /**
  * Keeps the open project and the one saved in this browser together, while other tabs do the same with theirs. The saved project has a serial number that
  * every save raises, so a different number means that another tab saved. The images and maps drawn on here are then put into the project as it was saved last, in
- * one transaction, and the open project takes in the rest only while none of them is being edited. An `item` is the ID of an image or a map.
+ * one transaction, and the open project takes in the rest, except while an image is being edited. An `item` is the ID of an image or a map.
  */
 export class Autosave {
   private readonly events: Events;
@@ -240,16 +240,21 @@ export class Autosave {
   private async write(store: IDBObjectStore, step: Step, edit?: Edit) {
     const { serial, bytes } = await read(store, this.seen);
     if (bytes !== undefined && serial !== this.seen && !this.isReplaced) {
-      if (this.page?.isEditing && !this.isDirty()) return;
       await pause(store);
-      step.strokes = this.strokes;
-      const opened = this.current().openWith(checked(bytes), [...this.drawn.keys()]);
-      if (this.page?.isEditing) step.merged = opened;
-      else {
+      const editor = this.current();
+      const item = this.page?.isEditing ? this.page.item : undefined;
+      if (item && editor.images().includes(item)) {
+        if (!this.isDirty()) return;
+        step.strokes = this.strokes;
+        step.merged = editor.openWith(checked(bytes), [...this.drawn.keys()]);
+      } else {
+        const own = new Set(this.drawn.keys());
+        if (item) own.add(item);
+        editor.takeSaved(checked(bytes), [...own]);
         this.seen = serial;
         this.isListChanged = false;
-        this.attach(opened);
-        this.events.onProject(opened);
+        this.attach(editor);
+        this.events.onProject(editor);
       }
       await pause(store);
     }

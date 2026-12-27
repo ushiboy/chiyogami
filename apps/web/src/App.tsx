@@ -218,7 +218,8 @@ export function App() {
               onRevision={session.save.changed}
               key={itemId}
               editor={session.editor}
-              map={itemId}
+              items={session.items}
+              item={item}
               onError={setProblem}
             />
           ) : (

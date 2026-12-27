@@ -43,6 +43,7 @@ export function listImages(editor: WasmEditor) {
       frameCount,
       size,
       facts: `${size} · ${counted(frameCount, 'frame')}`,
+      revision: editor.revision(),
       pixels: () => editor.frameRgba(id, 0),
     };
   });
@@ -61,6 +62,7 @@ export function listMaps(editor: WasmEditor) {
       height,
       size,
       facts: size,
+      revision: editor.revision(),
       pixels: () => editor.mapRgba(id, 0, 0, columns, rows),
     };
   });

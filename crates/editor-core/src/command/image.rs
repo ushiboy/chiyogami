@@ -2,7 +2,7 @@ use uuid::Uuid;
 
 use super::{ChangeSet, Editor, Target};
 use crate::{
-    Added, EditorError, Image, Layer, NewImage, Project, Rejection,
+    Added, EditorError, Image, Layer, NewImage, Project, Rejection, Tilemap,
     model::LIMITS,
     operation::{over_file_size, taken_id, while_locked},
 };
@@ -40,6 +40,19 @@ impl Editor {
         }
         check_unlocked("an image", images[image_index].layers())?;
         self.project.check_unused(image_index)
+    }
+
+    /// Goes on in `project`, another state of this one that has the contents of the image or the map edited last as they are here. The undos, the redos and
+    /// the preview in progress stay, unless a tile here does not have its number there or the maps are not at the same positions.
+    pub fn renew(&mut self, project: Project) {
+        let has_tiles = self.project.images.iter().all(|image| project.has_tiles_as_in(image));
+        let maps = self.project.maps.iter().map(Tilemap::id);
+        if !has_tiles || !maps.eq(project.maps.iter().map(Tilemap::id).take(self.project.maps.len())) {
+            self.cancel();
+            self.clear_history();
+        }
+        self.project = project;
+        self.advance_revision();
     }
 
     pub(super) fn rename(&mut self, kind: &str, name: &str, owner: impl Fn(&mut Project) -> &mut String) -> Result<ChangeSet, Rejection> {
