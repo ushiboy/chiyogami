@@ -22,8 +22,12 @@ impl Project {
         }
     }
 
-    pub(crate) fn map_position(&self, id: TilemapId) -> Result<usize, Rejection> {
-        self.maps.iter().position(|other| other.id() == id).ok_or_else(|| unknown("map", &id))
+    /// The position of a map. It may be omitted while the project has only one.
+    pub fn map_position(&self, map: Option<TilemapId>) -> Result<usize, Rejection> {
+        match map {
+            Some(id) => self.maps.iter().position(|other| other.id() == id).ok_or_else(|| unknown("map", &id)),
+            None => only("project", self.maps.len(), "map"),
+        }
     }
 
     /// The positions of an image in the project and of a frame in that image. An omitted image is the one the frame is in, and a frame may be omitted while
@@ -97,10 +101,12 @@ impl Project {
 }
 
 fn only(owner: &str, count: usize, kind: &str) -> Result<usize, Rejection> {
-    if count == 1 {
-        return Ok(0);
-    }
-    Err(Rejection::new(EditorError::InvalidInput, format!("the {owner} has {count} {kind}s; pass {kind}, an ID from get_project or validate")))
+    let message = match count {
+        0 => format!("the {owner} has no {kind}"),
+        1 => return Ok(0),
+        _ => format!("the {owner} has {count} {kind}s; pass {kind}, an ID from get_project or validate"),
+    };
+    Err(Rejection::new(EditorError::InvalidInput, message))
 }
 
 fn unknown(kind: &str, id: &impl Display) -> Rejection {

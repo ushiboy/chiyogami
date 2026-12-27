@@ -46,12 +46,12 @@ P3で、CLI、MCPの独立編集、ページの読み取り、接続中の拒否
 | `open_project` | path, discard_changes? | false | true |
 | `save_project` | path?, overwrite? | false | true |
 | `export_sheet` | image?, path, columns?, overwrite? | false | true |
+| `export_map` | map?, path, overwrite? | false | true |
 | `connect_browser` | なし | false | false |
 
-- `set_pixels` から `redo` までの行と、`save_project`、`export_sheet` は、ほかに `expected_revision` を必須とする。
+- `set_pixels` から `redo` までの行と、`save_project`、`export_sheet`、`export_map` は、ほかに `expected_revision` を必須とする。
 - openWorldHintはすべてfalse。編集のdestructiveがfalseなのは、[履歴の上限](requirements.md#非機能要件)まではUndoで戻せるため。`add_image` は `delete_image` で、`rename_image` は元の名前への改名で戻せる。タイルの大きさとマップも同じように戻せる。`delete_image` と `delete_map` は戻せないのでtrueにする。
 - 知らない引数は無視せず拒否する。引数の誤りは、作品を開いていなくても先に `InvalidInput` を返す。ただし、ページの接続中の拒否（`PageConnected`）は引数より先に決める。ページは、作品を開いていない切替中だけ、引数の誤りより先に `NoProject` を返す。
-- マップの書き出しのツールは未実装。
 
 ### 引数の形
 
@@ -75,7 +75,7 @@ P3で、CLI、MCPの独立編集、ページの読み取り、接続中の拒否
 
 ### 対象の画像
 
-層とコマのIDは[作品全体で重ならない](data-model.md)ので、どちらかを受け取る操作はそのIDだけで対象の画像またはマップが決まる。画素のツールにマップの層を、マスのツールに画像の層を渡すと `InvalidReference` で断り、合うツールの名前を示す。`image`（`get_project` の `images` にある画像のUUID）は、どちらも受け取らない `delete_range`・`set_color`・`add_color`・`export_sheet` と、コマを省ける `preview_image` だけに足す。画像が1件なら省略でき、複数あるのに省けば `InvalidInput` とする。先頭や最後に使った画像を代わりに選ぶことはしない。
+層とコマのIDは[作品全体で重ならない](data-model.md)ので、どちらかを受け取る操作はそのIDだけで対象の画像またはマップが決まる。画素のツールにマップの層を、マスのツールに画像の層を渡すと `InvalidReference` で断り、合うツールの名前を示す。`image`（`get_project` の `images` にある画像のUUID）は、どちらも受け取らない `delete_range`・`set_color`・`add_color`・`export_sheet` と、コマを省ける `preview_image` だけに足す。画像が1件なら省略でき、複数あるのに省けば `InvalidInput` とする。先頭や最後に使った画像を代わりに選ぶことはしない。`export_map` の `map` も同じ決まりで、マップが1つなら省略できる。
 
 | `image` | `frame` | `preview_image` とCLIの `export` の対象 |
 |---|---|---|
@@ -88,7 +88,7 @@ P3で、CLI、MCPの独立編集、ページの読み取り、接続中の拒否
 
 ### 操作の定義は1つ
 
-`set_pixels` から `set_tiles` までの23種類は、coreの1つの型 [`Operation`](editor-core.md#jsonの操作req-012015)（実装済み）で定義する。MCPのツールの名前・説明・引数の定義は、この型と型に付けた英語の説明から起動時に生成し、共通の `expected_revision` と、1回の呼び出しが最大で1回のUndoになることの説明（画像とマップの追加・改名・削除とタイルの大きさを除く）を足す。`delete_image` と `delete_map` には、パッチにない `discard_changes` も足す。`tools/list` のツール配列は空白なしのJSONで、34個・39,196バイト。最も大きい定義は `copy_region` の2,173バイトで（`preview_image` は2,067、`set_tiles` は1,849、`update_layer` は1,824、`add_image` は1,664）、Codex CLIが削る5,000バイトに届かない（2026-12-27）。CLIのパッチも同じ型を読む。
+`set_pixels` から `set_tiles` までの23種類は、coreの1つの型 [`Operation`](editor-core.md#jsonの操作req-012015)（実装済み）で定義する。MCPのツールの名前・説明・引数の定義は、この型と型に付けた英語の説明から起動時に生成し、共通の `expected_revision` と、1回の呼び出しが最大で1回のUndoになることの説明（画像とマップの追加・改名・削除とタイルの大きさを除く）を足す。`delete_image` と `delete_map` には、パッチにない `discard_changes` も足す。`tools/list` のツール配列は空白なしのJSONで、35個・40,544バイト。最も大きい定義は `copy_region` の2,173バイトで（`preview_image` は2,067、`set_tiles` は1,849、`update_layer` は1,824、`add_image` は1,664）、Codex CLIが削る5,000バイトに届かない（2026-12-28）。CLIのパッチも同じ型を読む。
 
 読み取り4つの名前・説明・引数の定義は、coreの1つのJSON（`crates/editor-core/src/read_tools.json`、実装済み）とする。MCPはそのまま使い、ページはWasmの `readTools()` から受け取るため、TypeScriptに同じ定義を書かない。引数を解釈する型 [`Read`](editor-core.md#作品の読み取りreq-016) とJSONが一致することはcoreのテストで確かめる。
 
@@ -114,6 +114,7 @@ revisionは `7f3a91c2-12` のような1つの文字列とし、作品を作成�
 | 編集、`undo`、`redo` | revisionとUndo・Redoの可否。[coreの適用結果](editor-core.md#p1の編集単位req-001003005027)に追加があれば、`add_layer` は新しい層のID `layer_id`、`add_frame` は新しいコマのID `frame_id`、`add_color` は新しい番号 `color_index`、`add_image` は `image_id`・`layer_id`・`frame_id`、`add_map` は `map_id`・`layer_id` も返す。`undo` と `redo` は、変わった画像の `image_id` かマップの `map_id` も返す |
 | `save_project` | revision（保存では変わらない）と保存先 `path` |
 | `export_sheet` | revision（変わらない）、PNGとJSONのパス `path`・`json_path`、寸法 `width`・`height`、`columns`、`rows`、コマ数 `frame_count` |
+| `export_map` | revision（変わらない）、`.tmj` のパス `path` と、PNGのパス `image_paths`（全体、タイルの順） |
 
 保存先と未保存の有無は、ファイルを扱うMCPが足す。ページにはファイルがないため足さない。残りはcoreが返す。
 
@@ -132,7 +133,7 @@ revisionは `7f3a91c2-12` のような1つの文字列とし、作品を作成�
 | `NoProject` | 作品を開いていない |
 | `UnsavedChanges` | 未保存の作品があるのに、作成・開く・画像かマップの削除を求めた |
 | `PageConnected` | ページの接続中に、読み取りと `connect_browser` 以外を求めた |
-| `FileAccess` | 許可されていない場所・名前、ディレクトリなど通常のファイルでない保存先、シートで置き換えられない作品やリンク、または読み書きの失敗 |
+| `FileAccess` | 許可されていない場所・名前、ディレクトリなど通常のファイルでない保存先、書き出しで置き換えられない作品やリンク、または読み書きの失敗 |
 | `FileExists`、`FileChanged` | 指定なしの上書き、開いた後に外で変わったファイルへの保存 |
 
 ブリッジそのものの失敗（待ち受けられない、ページが[待ち時間](requirements.md#p3の受入条件と上限)の内に答えない、途中で切れた、答えの形が違う）は、合う種別がないため、文だけのエラーで返す。種別は、P5で接続の扱いを決めるときに見直す。
@@ -152,9 +153,13 @@ MCPは `isError: true` で返し、知らないツール名だけをJSON-RPCの�
 独立MCPの `export_sheet` は、[対象の画像](#対象の画像)の全コマを1枚のPNGに並べ、座標のJSONを隣に書く。確定済みの作品を読むだけなので、成否によらず作品、履歴、revision、保存先、未保存の状態は変わらない。同じ列数なら、2つのファイルはCLIの `export-sheet` と1バイトも違わない。
 
 - 検査は、revision、`--dir` の指定、書き出し先の場所、対象の画像、列数、名前と既存のファイルの順に行う。
-- 書き出し先は `--dir` の中だけ。[場所の検査](file-format.md#mcpの保存)は作品の保存と共用する。ただし、ファイル自体がリンクならたどらず、行き先によらず拒否する。[名前の検査と保存](file-format.md#cliとmcpのシート保存)はCLIと共通。
+- 書き出し先は `--dir` の中だけ。[場所の検査](file-format.md#mcpの保存)は作品の保存と共用する。ただし、ファイル自体がリンクならたどらず、行き先によらず拒否する。[名前の検査と保存](file-format.md#cliとmcpの書き出し)はCLIと共通。
 - どちらか片方でも既にあれば、その呼び出しの `overwrite: true` がない限り両方とも書かない。`save_project` に渡した許可は引き継がない。
 - 書き出しはパッチに含めない。ページにも渡さない。
+
+### マップの書き出し（REQ-021・028）
+
+独立MCPの `export_map` は、マップ1つをTiled形式の `.tmj` と[画像の組](file-format.md#マップの書き出しreq-021)にして書く。作品に触れないこと、検査の順、`--dir`、上書きの決まりは、[シート](#シートの書き出しreq-018028)と同じ。全てのファイルは、CLIの `export-map` と1バイトも違わない。
 
 ### プレビュー
 
@@ -222,19 +227,21 @@ chiyogami validate <PROJECT>
 chiyogami apply    <PROJECT> --patch <FILE|-> --output <FILE> [--force]
 chiyogami export   <PROJECT> [--image UUID] [--frame UUID] --output <FILE.png> [--force]
 chiyogami export-sheet <PROJECT> [--image UUID] [--columns N] --output <FILE.png> [--force]
+chiyogami export-map <PROJECT> [--map UUID] --output <FILE.tmj> [--force]
 ```
 
 - `--version`（`-V`）は `chiyogami 0.0.1` の形で版を、`--help` は使い方を標準出力に出す。この2つだけはJSONにしない。
 - 終了コードは0が成功、1が処理の失敗、2が使い方の誤り。
-- 標準出力は成功でも失敗でも1行のJSON 1件。`apply` と `export` の成功は、書いたファイルを `{"output":"hero.png"}` で、`export-sheet` の成功は `{"output":"walk.png","json":"walk.json"}` で返す。失敗は[共通のエラー](#結果とエラー)で、`revision` は付かない。
+- 標準出力は成功でも失敗でも1行のJSON 1件。`apply` と `export` の成功は、書いたファイルを `{"output":"hero.png"}` で、`export-sheet` の成功は `{"output":"walk.png","json":"walk.json"}` で、`export-map` の成功は `{"output":"town.tmj","images":["town.png","town-tiles-1.png"]}` で返す。失敗は[共通のエラー](#結果とエラー)で、`revision` は付かない。
 - 人向けの文は標準エラーに出し、成功なら何も出さない。使い方の誤りはclapの表示に従い、標準出力は空になる。
 - 標準出力に書けなければ（パイプの相手が先に閉じた場合など）、理由を標準エラーに出して1で終わる。呼び出し側に結果が届いていないため。出力ファイルは、このとき既に書かれている。
 - 作品名やパスに含まれる制御文字（C0、DEL、C1）は、標準出力でも標準エラーでも `\u001b` の形で書く。端末でそのまま表示しても、文字の消去やタイトルの変更などの命令として働かないようにするため。JSONとしての値は変わらない。
 - 既存の出力先は `--force` がなければ拒否する。入力と同じファイルでも同じ。書き方は[保存の規則](file-format.md#mcpとcliの保存)に従う。
 - `validate` は作品の名前と、画像ごとの内容を並べた `images` と、マップがあれば `maps` を返す。`get_project` と同じcoreの型 [`ProjectSummary`](editor-core.md#作品の要約req-015) を使う。
-- `--image` と `--frame` には `validate` が返したIDを指定する。省略の規則は[ツール](#対象の画像)と同じ。
-- `export-sheet` は1つの画像の全コマを1枚のPNGに並べ、座標のJSONを隣に書く。1コマの作品でも使える。`--columns` を省くと[自動で配置](file-format.md#シートの配置と座標json)する。[出力先の検査と保存](file-format.md#cliとmcpのシート保存)では、どちらか片方でも既にあれば `--force` がない限り両方とも書かない。
-- 触れる場所は呼び出した人の権限に従い、`--dir` は設けない。1コマのPNGを書き出せるのは画面とCLIだけで、独立MCPはシートだけを書き出す。
+- `--image`、`--frame`、`--map` には `validate` が返したIDを指定する。省略の規則は[ツール](#対象の画像)と同じ。
+- `export-sheet` は1つの画像の全コマを1枚のPNGに並べ、座標のJSONを隣に書く。1コマの作品でも使える。`--columns` を省くと[自動で配置](file-format.md#シートの配置と座標json)する。[出力先の検査と保存](file-format.md#cliとmcpの書き出し)では、どちらか片方でも既にあれば `--force` がない限り両方とも書かない。
+- `export-map` はマップ1つを[Tiled形式のファイルと画像の組](file-format.md#マップの書き出しreq-021)で書く。1つでも既にあれば、`--force` がない限りどれも書かない。
+- 触れる場所は呼び出した人の権限に従い、`--dir` は設けない。1コマのPNGを書き出せるのは画面とCLIだけで、独立MCPはシートとマップだけを書き出す。
 
 `--patch -` は標準入力から読む。上限を超えても、入力が閉じるか次の塊が届くまでは拒否を返さずに待つ（既知の制限）。パッチは[1つの定義](#操作の定義は1つ)の操作を並べ、`op` にツールと同じ名前を書く。
 

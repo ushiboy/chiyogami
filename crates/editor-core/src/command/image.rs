@@ -94,7 +94,7 @@ impl Project {
             }
             Target::Map(index) => {
                 let mut map = edited.maps[index].clone();
-                let position = self.map_position(map.id()).map_err(|_| gone())?;
+                let position = self.map_position(Some(map.id())).map_err(|_| gone())?;
                 if !self.has_tiles_of(&map, edited)? {
                     return Err(lost("This map uses tiles that were changed or deleted in another tab".into()));
                 }

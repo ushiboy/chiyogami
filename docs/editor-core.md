@@ -189,7 +189,7 @@ Meadow is used on map Town: 312 cells of layer Ground (first at 0, 0) and 67 cel
 |---|---|---|
 | `image_position` | 画像のID（省略可） | 画像の位置 |
 | `frame_position` | 画像とコマのID（どちらも省略可） | 画像の位置と、その中のコマの位置 |
-| `map_position` | マップのID | マップの位置 |
+| `map_position` | マップのID（省略可） | マップの位置 |
 | `layer_position` | 層のID | 画像かマップの位置（`Target`）と、その中の層の位置 |
 | `cel_position` | 層のIDと、コマのID（省略可） | 画像の位置と `CelPosition`。マップの層なら断る |
 | `map_layer` | 層のID | マップと層の位置（`MapLayer`）。画像の層なら断る |
@@ -283,6 +283,10 @@ CLIの `apply` が使う。MCPは操作を1件ずつ `Operation::apply` に渡�
 ## シート（REQ-018）
 
 `Image::sheet(列数)` は[配置](file-format.md#シートの配置と座標json)を決め、[上限](requirements.md#p4の受入条件と上限)を画素の確保より前に検査して `Sheet` を返す。列数・行数・寸法・コマ数は `Sheet::layout()` でまとめて読める。`Sheet::rgba()` はコマごとに[可視層の合成](#レンダリングと入出力req-006007)を1枚に並べ、`Sheet::to_png()` はそれを符号化する。画面の見本は `rgba()` だけを使い、PNGを作らない。`Sheet::to_json(画像名)` は座標JSONを返す。絵と座標は、同じ計算（`Grid`）からコマの左上を求める。[全コマのプレビュー](ai-integration.md#全コマの一覧)も同じ計算で並べ、1コマのプレビューは枠が1つの場合として扱う。
+
+## マップの書き出し（REQ-021）
+
+`Project::map_export(マップの位置)` は、マップで使っている画像を番号の順に集めた `MapExport` を返す。`file_names(基底名)` は[ファイルの名前](file-format.md#マップの書き出しreq-021)を、全体のPNG、タイルのPNG、`.tmj` の順に返し、`contents(基底名)` は同じ順の中身を返す。`.tmj` を最後にするのは、書く側がこの順に確定すれば、画像のない `.tmj` が残らないため。全体の絵は[マップの合成](#マップへの描画req-020)を使うので、大きさの上限も同じ。
 
 ## 再生位置
 

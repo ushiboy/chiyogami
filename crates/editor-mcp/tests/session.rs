@@ -20,8 +20,20 @@ const CODEX_DEFINITION_BYTES: usize = 5_000;
 const PNG_IN_THE_PAGE: &str =
     "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAECAYAAACzzX7wAAAANklEQVR4nIXMOw0AMBACUNKcI0TVQi1UAqLQ1M/QpMMl9xYWICQtHCRvoI+JX0Mh3tJ2WigfNgNHB9hM0gMeAAAAAElFTkSuQmCC";
 const EVERY_FRAME_IN_THE_PAGE: &str = "iVBORw0KGgoAAAANSUhEUgAAABAAAAAECAYAAACHtL/sAAAARElEQVR4nKWOywkAIAxDg3SjruAKrqAruIIjdKjO5Ocg1IKnvksIgSQkIhMbZj6C1gcstWTYXFUfnxCEfLPnt3x9+MEC7BEScDEy6X4AAAAASUVORK5CYII=";
-const WITHOUT_UNDO_STEP: [&str; 11] =
-    ["undo", "redo", "save_project", "export_sheet", "add_image", "rename_image", "delete_image", "set_tile_size", "add_map", "rename_map", "delete_map"];
+const WITHOUT_UNDO_STEP: [&str; 12] = [
+    "undo",
+    "redo",
+    "save_project",
+    "export_sheet",
+    "export_map",
+    "add_image",
+    "rename_image",
+    "delete_image",
+    "set_tile_size",
+    "add_map",
+    "rename_map",
+    "delete_map",
+];
 const WITHOUT_PROJECT: [&str; 3] = ["connect_browser", "create_project", "open_project"];
 
 fn example(tool: &str, project: &Value) -> Value {
@@ -35,6 +47,7 @@ fn example(tool: &str, project: &Value) -> Value {
         "create_project" => new_project(),
         "open_project" | "save_project" => json!({"path": "star.chiyogami.json"}),
         "export_sheet" => json!({"image": image, "path": "star.png", "columns": 1}),
+        "export_map" => json!({"map": map, "path": "town.tmj"}),
         "set_pixels" => json!({"frame": frame, "layer": layer, "x": 1, "y": 0, "rows": ["01..", "..01"]}),
         "draw_line" => json!({"frame": frame, "layer": layer, "from": [0, 1], "to": [2, 1], "color": 1}),
         "draw_rectangle" => json!({"frame": frame, "layer": layer, "from": [0, 0], "to": [2, 1], "color": 1}),
@@ -183,7 +196,7 @@ async fn req_028_every_changing_tool_refuses_revisions_that_are_not_the_current_
     let folder = tempfile::tempdir().expect("a temporary directory");
     let client = connect(&["--dir", folder.path().to_str().expect("UTF-8")]).await;
     let changes: Vec<_> = tools(&client).await.into_iter().filter(is_change).collect();
-    assert_eq!(changes.len(), 27, "twenty-three edits, undo, redo, save and export");
+    assert_eq!(changes.len(), 28, "twenty-three edits, undo, redo, save and two exports");
     for tool in changes {
         let name = tool.name.as_ref();
         let other_session = project_with_undo_and_redo(&client).await.0["revision"].clone();
@@ -210,7 +223,7 @@ async fn req_028_every_changing_tool_refuses_revisions_that_are_not_the_current_
         let accepted = success(&client, name, &at_revision(example(name, &before.0), current)).await;
         assert_eq!(
             &accepted["revision"] == current,
-            ["save_project", "export_sheet"].contains(&name),
+            ["save_project", "export_sheet", "export_map"].contains(&name),
             "{name} works at the current revision, and only writing files keeps it"
         );
     }
@@ -231,7 +244,7 @@ async fn req_028_editing_while_a_page_is_connected_is_refused_and_continues_afte
 
     let tools = tools(&client).await;
     let refused: Vec<_> = tools.iter().filter(|tool| !is_read_only(tool) && tool.name != "connect_browser").collect();
-    assert_eq!(refused.len(), 29, "twenty-three edits, undo, redo, save, export, create and open");
+    assert_eq!(refused.len(), 30, "twenty-three edits, undo, redo, save, two exports, create and open");
     for tool in refused {
         let mut possible = example(&tool.name, &before.0);
         possible[if is_change(tool) { "expected_revision" } else { "discard_changes" }] =
@@ -321,7 +334,7 @@ async fn req_028_of_two_edits_sent_with_one_revision_only_one_is_made() {
 async fn req_012_every_project_tool_says_when_no_project_is_open() {
     let client = connect(&[]).await;
     let tools: Vec<_> = tools(&client).await.into_iter().filter(|tool| !WITHOUT_PROJECT.contains(&tool.name.as_ref())).collect();
-    assert_eq!(tools.len(), 31, "four reads, twenty-three edits, undo, redo, save and export");
+    assert_eq!(tools.len(), 32, "four reads, twenty-three edits, undo, redo, save and two exports");
     for tool in &tools {
         let id = json!("5b0f7a52-3c1e-4f0a-9a57-0c5d1f0e6b11");
         let mut arguments =
@@ -515,7 +528,7 @@ async fn req_012_the_tool_list_states_what_each_tool_changes_and_stays_small() {
     ];
     expected.extend(edits.map(|name| (name.to_owned(), Some(false), Some(false), Some(false))));
     expected.extend(
-        ["create_project", "open_project", "save_project", "export_sheet", "delete_image", "delete_map"]
+        ["create_project", "open_project", "save_project", "export_sheet", "export_map", "delete_image", "delete_map"]
             .map(|name| (name.to_owned(), Some(false), Some(true), Some(false))),
     );
     expected.sort();

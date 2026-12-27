@@ -406,7 +406,7 @@ async fn req_028_without_an_allowed_directory_projects_are_only_kept_in_memory()
     let client = connect(&[]).await;
     create(&client).await;
     draw(&client, 0).await;
-    for (tool, path) in [("open_project", STAR), ("save_project", STAR), ("export_sheet", WALK)] {
+    for (tool, path) in [("open_project", STAR), ("save_project", STAR), ("export_sheet", WALK), ("export_map", "town.tmj")] {
         let error = refused(&client, tool, forced(tool, path)).await;
         assert_eq!(error["error"], "FileAccess", "{error}");
         assert!(message(&error).contains("--dir"), "how the user allows it: {error}");

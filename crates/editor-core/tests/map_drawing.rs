@@ -1,8 +1,11 @@
 #![cfg(test)]
 
+#[path = "common/blend.rs"]
+mod blend;
 #[path = "common/room.rs"]
 mod room;
 
+use blend::blended;
 use editor_core::{
     Block, CelPosition, Command, Direction, Edit, Editor, EditorError, FrameEdit, LayerEdit, LayerId, MapEdit, NewImage, NewMap, Project, Rect, TargetId, Tool,
 };
@@ -272,16 +275,6 @@ fn req_005_the_history_belongs_to_the_map_or_the_image_edited_last() {
     editor.apply_to_map(0, MapEdit::Draw(0, &[Command::line((1, 1), (2, 3), 1)])).expect("a line");
     let area = Rect { x: 1, y: 1, width: 2, height: 3 };
     assert_eq!(editor.take_dirty(), Some((TargetId::Map(placed[0].id()), area)), "the area to repaint, in cells");
-}
-
-fn blended(bottom: [f64; 4], top: [f64; 4]) -> [f64; 4] {
-    let [over, under] = [top[3] / 255.0, bottom[3] / 255.0 * (1.0 - top[3] / 255.0)];
-    let total = over + under;
-    if top[3] == 0.0 {
-        return bottom;
-    }
-    let mixed = |channel: usize| ((top[channel] * over * 65025.0 + bottom[channel] * under * 65025.0).round() / (total * 65025.0).round() + 1e-9).round();
-    [mixed(0), mixed(1), mixed(2), (total * 255.0 + 1e-9).round()]
 }
 
 fn picture_from_json(document: &Value) -> Vec<u8> {

@@ -2,6 +2,7 @@ mod codec;
 mod command;
 mod grid;
 mod history;
+mod map_export;
 mod model;
 mod operation;
 mod read;
@@ -13,6 +14,7 @@ mod target;
 pub use codec::PngPalette;
 pub use command::{Block, ChangeSet, Command, Edit, Editor, FrameEdit, LayerEdit, MapEdit, RangeEdit, Rect, Region, Target, TargetId, Tool, Transform};
 pub use history::Direction;
+pub use map_export::MapExport;
 pub use model::{
     Added, CelPosition, EditorError, FrameId, FrameRange, Image, ImageId, Layer, LayerId, NewImage, NewMap, Project, Tilemap, TilemapId, Tileset,
     json::colors::deserialize as deserialize_colors,

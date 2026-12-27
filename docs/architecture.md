@@ -27,7 +27,7 @@ crates/
   editor-core/
   editor-wasm/
   editor-mcp/
-  editor-files/     作品ファイルの読み込みと保存、シートの保存
+  editor-files/     作品ファイルの読み込みと保存、シートとマップの保存
   editor-cli/
 apps/web/
   e2e/              PlaywrightのE2E
@@ -44,11 +44,11 @@ docs/
 | core | モデル、編集コマンド、検証、履歴、レンダリング用RGBA、形式変換 |
 | wasm | wasm-bindgen、型変換、エラー変換 |
 | mcp | ツール定義、stdio、独立編集、任意のセッション転送 |
-| files | 作品ファイルの読み込み、上限の検査、作品とシートの壊れにくい保存 |
-| cli | 引数の解析、検証・パッチ適用・PNGとシートの出力、結果のJSONと終了コード |
+| files | 作品ファイルの読み込み、上限の検査、作品・シート・マップの壊れにくい保存 |
+| cli | 引数の解析、検証・パッチ適用・PNGとシートとマップの出力、結果のJSONと終了コード |
 | web | React、Canvas 2D、入力、IndexedDB、WebMCP登録 |
 
-`editor-files` は、作品ファイルの読み込みと[壊れにくい保存](file-format.md#mcpとcliの保存)、[シートの保存](file-format.md#cliとmcpのシート保存)を担い、coreに依存する。cliとmcpが使う。coreはOSのファイルを扱わず、mcpとcliに同じ処理を書かないために分ける。`--dir` の中かどうかの判断と、開いている作品の保持は、mcpが担う。
+`editor-files` は、作品ファイルの読み込みと[壊れにくい保存](file-format.md#mcpとcliの保存)、[シートとマップの保存](file-format.md#cliとmcpの書き出し)を担い、coreに依存する。cliとmcpが使う。coreはOSのファイルを扱わず、mcpとcliに同じ処理を書かないために分ける。`--dir` の中かどうかの判断と、開いている作品の保持は、mcpが担う。
 
 coreはDOM、OSファイルI/O、ネットワークに依存せず、MCPの通信・サーバー・SDKを知らない。MCPとページが共用する[読み取りツールの定義](ai-integration.md#操作の定義は1つ)は持つ。I/Oはアダプターで行う。Reactは編集データを二重管理せず、revisionと表示用スナップショットを購読する。Canvasは最近傍拡大を使用する。Wasm境界は領域単位のバッファ転送を基本とする。
 

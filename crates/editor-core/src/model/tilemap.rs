@@ -178,12 +178,6 @@ pub(crate) struct TileUse<'a> {
 #[cfg_attr(feature = "schemars", schemars(description = "Map ID from get_project"))]
 pub struct TilemapId(pub(crate) Uuid);
 
-impl std::fmt::Display for TilemapId {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        self.0.fmt(f)
-    }
-}
-
 /// How an image is cut into tiles: from the top left, row by row, leaving out the pixels over at the right and bottom. The tiles have consecutive numbers from
 /// `first`, which no other image of the project uses.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

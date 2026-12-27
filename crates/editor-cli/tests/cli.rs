@@ -373,11 +373,59 @@ fn req_018_export_sheet_needs_force_for_either_file_and_never_replaces_a_project
 }
 
 #[test]
+fn req_021_export_map_writes_the_map_and_its_pictures_by_id_and_needs_force_for_any_of_them() {
+    let directory = workspace();
+    let add =
+        |map: &str, layer: &str| format!(r#"{{"op":"add_map","name":"Village","width":2,"height":1,"tile_size":[1,1],"id":"{map}","layer_id":"{layer}"}}"#);
+    let operations = [
+        r#"{"op":"set_tile_size","image":"image-1","tile_size":[1,1]}"#,
+        &add("map-1", "layer-3"),
+        r#"{"op":"set_tiles","layer":"layer-3","x":0,"y":0,"rows":[[2,1]]}"#,
+    ];
+    let project = project(2, 1);
+    let one = project.clone().apply_patch(patch(&operations)).expect("a valid patch");
+    let two = one.clone().apply_patch(patch(&[&add("map-2", "layer-4")])).expect("a valid patch");
+    let export = |project: &Project, arguments: &[&str]| {
+        fs::write(directory.path().join(PROJECT), project.to_json().expect("save")).expect("write");
+        run(directory.path(), &[&["export-map", PROJECT, "--output", "town.tmj"], arguments].concat())
+    };
+    for (project, arguments, code, reason) in [
+        (&project, &[][..], "InvalidInput", "the project has no map"),
+        (&two, &[], "InvalidInput", "the project has 2 maps; pass map, an ID from get_project or validate"),
+        (&two, &["--map", &known_ids("image-1")], "InvalidReference", "no map has the ID"),
+    ] {
+        let error = failure(&export(project, arguments));
+        assert_eq!(error["error"], code);
+        assert!(error["message"].as_str().expect("message").contains(reason), "{error}");
+        assert_eq!(names(&directory), [PROJECT], "nothing is written");
+    }
+    let first = known_ids("map-1");
+    for (project, arguments) in [(&one, &[][..]), (&two, &["--map", &first, "--force"])] {
+        assert_eq!(success(&export(project, arguments)), json!({"output": "town.tmj", "images": ["town.png", "town-tiles-1.png"]}));
+        let map = project.map_export(0).expect("an export");
+        for (name, contents) in map.file_names("town").iter().zip(map.contents("town").expect("contents")) {
+            assert_eq!(fs::read(directory.path().join(name)).expect("read"), contents, "{name}");
+        }
+        assert_eq!(names(&directory), [PROJECT, "town-tiles-1.png", "town.png", "town.tmj"]);
+    }
+    fs::remove_file(directory.path().join("town.tmj")).expect("remove");
+    let refused = failure(&export(&one, &[]));
+    assert_eq!(refused, json!({"error": "FileExists", "message": "town.png and town-tiles-1.png already exist; pass --force to overwrite"}));
+    assert_eq!(names(&directory), [PROJECT, "town-tiles-1.png", "town.png"], "no map without its pictures");
+}
+
+#[test]
 fn req_015_a_usage_error_exits_with_two_and_leaves_standard_output_empty() {
     let directory = workspace();
-    for arguments in
-        [&[][..], &["paint"], &["apply", PROJECT, "--output", "out"], &["export", PROJECT], &["export-sheet", PROJECT], &["validate", PROJECT, "--force"]]
-    {
+    for arguments in [
+        &[][..],
+        &["paint"],
+        &["apply", PROJECT, "--output", "out"],
+        &["export", PROJECT],
+        &["export-sheet", PROJECT],
+        &["export-map", PROJECT],
+        &["validate", PROJECT, "--force"],
+    ] {
         let output = run(directory.path(), arguments);
         assert_eq!((output.status.code(), output.stdout.is_empty(), output.stderr.is_empty()), (Some(2), true, false), "{arguments:?}");
     }
@@ -443,22 +491,34 @@ fn req_015_a_write_that_fails_halfway_keeps_the_old_file_and_no_temporary_file()
 
 #[cfg(unix)]
 #[test]
-fn req_018_coordinates_that_cannot_be_completed_keep_the_old_sheet() {
-    let (directory, project) = sheet_workspace();
+fn req_018_and_021_a_last_file_that_cannot_be_completed_keeps_all_the_old_ones() {
+    let (_, walk) = sheet_workspace();
     let frames = [3, 4, 5, 6].map(|number| format!(r#"{{"op":"add_frame","after":"frame-1","id":"00000000-0000-4000-8000-00000000000{number}"}}"#));
-    let project = project.apply_patch(patch(&frames.each_ref().map(String::as_str))).expect("a valid patch");
-    fs::write(directory.path().join(PROJECT), project.to_json().expect("save")).expect("write");
-    let old = [("walk.json", "old coordinates"), ("walk.png", "old picture")];
-    for before in [&[][..], &old] {
-        for (name, contents) in before {
-            fs::write(directory.path().join(name), contents).expect("write");
-        }
-        let limited = format!(r#"trap '' XFSZ; ulimit -f 1; exec "$0" export-sheet {PROJECT} --output walk.png --force"#);
-        let run = Command::new("sh").args(["-c", &limited, env!("CARGO_BIN_EXE_chiyogami")]).current_dir(directory.path()).output().expect("run");
-        assert!(failure(&run)["message"].as_str().expect("a message").starts_with("walk.json: "), "the PNG alone was small enough");
-        assert_eq!(names(&directory), [&[PROJECT][..], &before.iter().map(|(name, _)| *name).collect::<Vec<_>>()].concat(), "no temporary file");
-        for (name, contents) in before {
-            assert_eq!(fs::read_to_string(directory.path().join(name)).expect("read"), *contents, "{name}");
+    let walk = walk.apply_patch(patch(&frames.each_ref().map(String::as_str))).expect("a valid patch");
+    let town = project(2, 1).apply_patch(patch(&[
+        r#"{"op":"set_tile_size","image":"image-1","tile_size":[1,1]}"#,
+        r#"{"op":"add_map","name":"Village","width":20,"height":20,"tile_size":[1,1],"layer_id":"layer-3"}"#,
+        r#"{"op":"set_tiles","layer":"layer-3","x":0,"y":0,"rows":[[2,1]]}"#,
+    ]));
+    for (project, export, last, others) in [
+        (&walk, "export-sheet --output walk.png", "walk.json", &["walk.png"][..]),
+        (&town.expect("a valid patch"), "export-map --output town.tmj", "town.tmj", &["town-tiles-1.png", "town.png"]),
+    ] {
+        let directory = tempfile::tempdir().expect("a temporary directory");
+        fs::write(directory.path().join(PROJECT), project.to_json().expect("save")).expect("write");
+        for before in [&[][..], &[others, &[last]].concat()] {
+            for name in before {
+                fs::write(directory.path().join(name), format!("old {name}")).expect("write");
+            }
+            let listed = names(&directory);
+            let limited = format!(r#"trap '' XFSZ; ulimit -f 1; exec "$0" {export} --force {PROJECT}"#);
+            let run = Command::new("sh").args(["-c", &limited, env!("CARGO_BIN_EXE_chiyogami")]).current_dir(directory.path()).output().expect("run");
+            let error = failure(&run);
+            assert!(error["message"].as_str().expect("a message").starts_with(&format!("{last}: ")), "the PNGs alone were small enough: {error}");
+            assert_eq!(names(&directory), listed, "no temporary file");
+            for name in before {
+                assert_eq!(fs::read_to_string(directory.path().join(name)).expect("read"), format!("old {name}"));
+            }
         }
     }
 }

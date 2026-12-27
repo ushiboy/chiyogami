@@ -3,8 +3,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use editor_core::{Added, Direction, Editor, EditorError, EditorState, ImageId, Project, Read, Reading, Refusal, Rejection, SheetLayout, TargetId};
-use editor_files::{Existing, Failure, FileErrorKind, Place, parse_project, read_file, write, write_sheet};
+use editor_core::{Added, Direction, Editor, EditorError, EditorState, ImageId, Project, Read, Reading, Refusal, Rejection, SheetLayout, TargetId, TilemapId};
+use editor_files::{Existing, Failure, FileErrorKind, Place, parse_project, read_file, write, write_map, write_sheet};
 use serde::Serialize;
 
 use crate::{
@@ -52,6 +52,7 @@ impl Session {
             Change::Save(SaveTool::ExportSheet { image, path, columns, overwrite }) => {
                 opened.export_sheet(allowed(self.folder.as_ref())?, image, &path, columns, overwrite)
             }
+            Change::Save(SaveTool::ExportMap { map, path, overwrite }) => opened.export_map(allowed(self.folder.as_ref())?, map, &path, overwrite),
         }
     }
 
@@ -132,9 +133,17 @@ impl Opened {
         let place = folder.find(Path::new(path))?;
         let project = self.editor.project();
         let sheet = project.images()[project.image_position(image)?].sheet(columns)?;
-        let existing = if overwrite { Existing::Replace } else { Existing::Refuse };
-        let json = write_sheet(&place, &sheet, existing).map_err(suggest_overwrite)?;
-        Ok(Answer::Exported { revision: self.editor.revision_token(), path: shown(&place.name), json_path: shown(&json), layout: sheet.layout() })
+        let json = write_sheet(&place, &sheet, existing(overwrite)).map_err(suggest_overwrite)?;
+        Ok(Answer::ExportedSheet { revision: self.editor.revision_token(), path: shown(&place.name), json_path: shown(&json), layout: sheet.layout() })
+    }
+
+    fn export_map(&self, folder: &Folder, map: Option<TilemapId>, path: &str, overwrite: bool) -> Result<Answer, Reason> {
+        let place = folder.find(Path::new(path))?;
+        let project = self.editor.project();
+        let map = project.map_export(project.map_position(map)?)?;
+        let images = write_map(&place, &map, existing(overwrite)).map_err(suggest_overwrite)?;
+        let image_paths = images.iter().map(|image| shown(image)).collect();
+        Ok(Answer::ExportedMap { revision: self.editor.revision_token(), path: shown(&place.name), image_paths })
     }
 }
 
@@ -179,12 +188,17 @@ pub enum Answer {
         revision: String,
         path: String,
     },
-    Exported {
+    ExportedSheet {
         revision: String,
         path: String,
         json_path: String,
         #[serde(flatten)]
         layout: SheetLayout,
+    },
+    ExportedMap {
+        revision: String,
+        path: String,
+        image_paths: Vec<String>,
     },
 }
 
@@ -248,6 +262,10 @@ fn opened(opened: &mut Option<Opened>) -> Result<&mut Opened, Reason> {
 
 fn allowed(folder: Option<&Folder>) -> Result<&Folder, Failure> {
     folder.ok_or_else(|| Failure::refused("files", "are not available; ask the user to start chiyogami-mcp with --dir and the directory that may be used"))
+}
+
+const fn existing(overwrite: bool) -> Existing {
+    if overwrite { Existing::Replace } else { Existing::Refuse }
 }
 
 fn suggest_overwrite(failure: Failure) -> Failure {

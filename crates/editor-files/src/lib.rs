@@ -1,4 +1,4 @@
-mod sheet;
+mod export;
 
 use std::{
     fmt,
@@ -11,7 +11,7 @@ use editor_core::{EditorError, Project, Rejection};
 use serde::Serialize;
 use tempfile::NamedTempFile;
 
-pub use sheet::write_sheet;
+pub use export::{write_map, write_sheet};
 
 pub const PROJECT_EXTENSION: &str = ".chiyogami.json";
 const CHUNK_BYTES: u64 = 64 * 1024;

@@ -5,8 +5,8 @@ use std::{
 };
 
 use clap::{Args, Parser};
-use editor_core::{Editor, FrameId, ImageId, ProjectSummary, Sheet};
-use editor_files::{Existing, Failure, FileErrorKind, Place, read, read_file, read_project, write, write_sheet};
+use editor_core::{Editor, FrameId, ImageId, MapExport, ProjectSummary, Sheet, TilemapId};
+use editor_files::{Existing, Failure, FileErrorKind, Place, read, read_file, read_project, write, write_map, write_sheet};
 use serde::Serialize;
 
 const STANDARD_INPUT: &str = "-";
@@ -50,6 +50,15 @@ enum Command {
         #[command(flatten)]
         destination: Destination,
     },
+    /// Write a map as the JSON of Tiled, and beside it PNGs of the whole map and of its tiles (town.tmj, town.png and town-tiles-1.png)
+    ExportMap {
+        project: PathBuf,
+        /// Map ID from validate, required for multiple maps
+        #[arg(long, value_name = "UUID")]
+        map: Option<TilemapId>,
+        #[command(flatten)]
+        destination: Destination,
+    },
 }
 
 impl Command {
@@ -70,6 +79,10 @@ impl Command {
                 let project = read_project(&project)?;
                 destination.write_sheet(&project.images()[project.image_position(image)?].sheet(columns)?)
             }
+            Self::ExportMap { project, map, destination } => {
+                let project = read_project(&project)?;
+                destination.write_map(&project.map_export(project.map_position(map)?)?)
+            }
         }
     }
 }
@@ -79,7 +92,7 @@ struct Destination {
     /// File to write
     #[arg(long, value_name = "FILE")]
     output: PathBuf,
-    /// Replace the output file if it exists
+    /// Replace the output file, and those written beside it, if they exist
     #[arg(long)]
     force: bool,
 }
@@ -87,13 +100,26 @@ struct Destination {
 impl Destination {
     fn write(&self, contents: &[u8]) -> Result<Success, Failure> {
         write(&self.output, self.output.display(), contents, self.existing()).map_err(suggest_force)?;
-        Ok(Success::Written { output: self.output.display().to_string(), json: None })
+        Ok(self.written(None, &[]))
     }
 
     fn write_sheet(&self, sheet: &Sheet) -> Result<Success, Failure> {
-        let png = Place { path: self.output.clone(), name: self.output.clone() };
-        let json = write_sheet(&png, sheet, self.existing()).map_err(suggest_force)?;
-        Ok(Success::Written { output: self.output.display().to_string(), json: Some(json.display().to_string()) })
+        let json = write_sheet(&self.place(), sheet, self.existing()).map_err(suggest_force)?;
+        Ok(self.written(Some(&json), &[]))
+    }
+
+    fn write_map(&self, map: &MapExport) -> Result<Success, Failure> {
+        let images = write_map(&self.place(), map, self.existing()).map_err(suggest_force)?;
+        Ok(self.written(None, &images))
+    }
+
+    fn written(&self, json: Option<&Path>, images: &[PathBuf]) -> Success {
+        let shown = |path: &Path| path.display().to_string();
+        Success::Written { output: shown(&self.output), json: json.map(shown), images: images.iter().map(|image| shown(image)).collect() }
+    }
+
+    fn place(&self) -> Place {
+        Place { path: self.output.clone(), name: self.output.clone() }
     }
 
     fn existing(&self) -> Existing {
@@ -109,6 +135,8 @@ enum Success {
         output: String,
         #[serde(skip_serializing_if = "Option::is_none")]
         json: Option<String>,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        images: Vec<String>,
     },
 }
 

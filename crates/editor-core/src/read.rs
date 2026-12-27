@@ -135,7 +135,7 @@ impl Editor {
                     (Some(_), _) if image.is_some() || frame.is_some() => {
                         return Err(Rejection::new(EditorError::InvalidInput, "pass map, or image and frame, but not both"));
                     }
-                    (Some(map), _) => (Target::Map(project.map_position(map)?), None),
+                    (Some(_), _) => (Target::Map(project.map_position(map)?), None),
                     (None, Some(FrameChoice::All)) => (Target::Image(project.image_position(image)?), None),
                     (None, Some(FrameChoice::One(id))) => one(Some(id))?,
                     (None, None) => one(None)?,

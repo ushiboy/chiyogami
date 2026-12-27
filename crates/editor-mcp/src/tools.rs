@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use editor_core::{EditorError, ImageId, Operation, READ_TOOLS, Read, Rejection, parse_call};
+use editor_core::{EditorError, ImageId, Operation, READ_TOOLS, Read, Rejection, TilemapId, parse_call};
 use rmcp::{
     model::{JsonObject, Tool, ToolAnnotations},
     schemars::{self, JsonSchema, generate::SchemaSettings},
@@ -84,6 +84,16 @@ pub enum SaveTool {
         /// Number of frames in a row, 1 to the number of frames. If omitted, one row, or as many in a row as fit; a sheet is at most 4096 pixels on each side
         columns: Option<u32>,
         /// true replaces an existing PNG or JSON of that name; without it, neither is written if one of them exists. Only when the user agrees to lose what is in them
+        #[serde(default)]
+        overwrite: bool,
+    },
+    /// Write one map, at most 4096 pixels on each side, for a game as the JSON of Tiled (.tmj), and beside it a PNG of its visible layers and one of each image whose tiles are on it. All go into the directory the server was started with (--dir). This does not save the project; the project, its history and the revision stay the same.
+    ExportMap {
+        /// Map ID from get_project. Required for multiple maps
+        map: Option<TilemapId>,
+        /// File name or path of the JSON inside that directory, ending in .tmj. town.tmj also makes town.png, town-tiles-1.png and so on. Never replaces a project or a link
+        path: String,
+        /// true replaces existing files of those names; without it, nothing is written if one of them exists. Only when the user agrees to lose what is in them
         #[serde(default)]
         overwrite: bool,
     },

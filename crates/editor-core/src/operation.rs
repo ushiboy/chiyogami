@@ -338,8 +338,8 @@ impl Operation {
                 let map = NewMap { name: &name, width, height, tile_size: tile_size.into(), id, layer: layer_id };
                 return Ok((editor.add_map(map)?, (width * height) as usize));
             }
-            Self::RenameMap { map, name } => return Ok((editor.rename_map(project.map_position(map)?, &name)?, 0)),
-            Self::DeleteMap { map } => return Ok((editor.delete_map(project.map_position(map)?)?, 0)),
+            Self::RenameMap { map, name } => return Ok((editor.rename_map(project.map_position(Some(map))?, &name)?, 0)),
+            Self::DeleteMap { map } => return Ok((editor.delete_map(project.map_position(Some(map))?)?, 0)),
         };
         editor.apply_with_visits(image_index, edit).map_err(|error| Rejection::new(error, reason(edit, error, &editor.project().images()[image_index])))
     }

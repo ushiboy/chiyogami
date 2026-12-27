@@ -33,7 +33,7 @@ impl Project {
         Ok(enlarge_over_checkerboard(&self.composite_map(map_index, rect, None)?, self.maps[map_index].area_px(rect), scale))
     }
 
-    fn composite_map(&self, map_index: usize, rect: Rect, overlay: Option<&Overlay<MapLayer>>) -> Result<Vec<u8>, EditorError> {
+    pub(crate) fn composite_map(&self, map_index: usize, rect: Rect, overlay: Option<&Overlay<MapLayer>>) -> Result<Vec<u8>, EditorError> {
         let map = &self.maps[map_index];
         rect.area(map.rect())?;
         let (tile_width, tile_height) = map.tile_size();

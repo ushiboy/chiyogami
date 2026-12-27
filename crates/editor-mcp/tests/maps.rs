@@ -6,7 +6,9 @@ mod common;
 
 use calls::{at_revision, bottom, call, edit, failure, first_image, new_project, success, text};
 use common::{Client, connect};
+use editor_files::{Existing, Place, read_project, write_map};
 use serde_json::{Value, json};
+use std::{collections::BTreeMap, fs, path::Path};
 use tempfile::TempDir;
 
 const TOWN: &str = "town.chiyogami.json";
@@ -87,4 +89,43 @@ async fn req_019_deleting_a_map_or_an_image_in_use_asks_for_what_is_missing_firs
     let layers = edit(&client, "add_layer", json!({"above": bottom(&created)})).await;
     assert!(layers["layer_id"].is_string(), "the images are as they were");
     edit(&client, "delete_image", json!({"image": star, "discard_changes": true})).await;
+}
+
+fn files(folder: &Path) -> BTreeMap<String, Vec<u8>> {
+    let entries = fs::read_dir(folder).expect("list").map(|entry| entry.expect("entry"));
+    entries.map(|entry| (entry.file_name().into_string().expect("UTF-8"), fs::read(entry.path()).expect("read"))).collect()
+}
+
+#[tokio::test]
+async fn req_021_and_028_a_map_is_exported_as_the_command_line_does_and_the_session_stays_as_it_was() {
+    let (folder, client) = folder_and_client().await;
+    let created = success(&client, "create_project", &new_project()).await;
+    refused(&client, "export_map", json!({"path": "town.tmj"}), "InvalidInput", "the project has no map").await;
+    edit(&client, "set_tile_size", json!({"image": first_image(&created)["id"], "tile_size": [1, 1]})).await;
+    let village = edit(&client, "add_map", json!({"name": "Village", "width": 2, "height": 1, "tile_size": [1, 1]})).await;
+    edit(&client, "save_project", json!({"path": TOWN})).await;
+    edit(&client, "set_tiles", json!({"layer": village["layer_id"], "x": 0, "y": 0, "rows": [[2, 0]]})).await;
+    let before = project(&client).await;
+    let answer = json!({"revision": before["revision"], "path": "town.tmj", "image_paths": ["town.png", "town-tiles-1.png"]});
+    assert_eq!(edit(&client, "export_map", json!({"path": "town.tmj"})).await, answer);
+    assert_eq!(project(&client).await, before, "the project, its history, its revision and its unsaved changes");
+
+    edit(&client, "save_project", json!({})).await;
+    let beside = tempfile::tempdir().expect("a temporary directory");
+    let place = Place { path: beside.path().join("town.tmj"), name: "town.tmj".into() };
+    let saved = read_project(&folder.path().join(TOWN)).expect("a project");
+    write_map(&place, &saved.map_export(0).expect("an export"), Existing::Refuse).expect("what chiyogami export-map writes");
+    let mut written = files(folder.path());
+    written.remove(TOWN);
+    assert_eq!(written, files(beside.path()), "byte for byte");
+
+    let before = files(folder.path());
+    refused(&client, "export_map", json!({"path": "town.tmj"}), "FileExists", "town.png, town-tiles-1.png and town.tmj already exist; use another path").await;
+    refused(&client, "export_map", json!({"path": "town.png", "overwrite": true}), "FileAccess", "ends in .tmj").await;
+    refused(&client, "export_map", json!({"path": "../town.tmj", "overwrite": true}), "FileAccess", "--dir").await;
+    edit(&client, "add_map", json!({"name": "Harbor", "width": 1, "height": 1, "tile_size": [1, 1]})).await;
+    refused(&client, "export_map", json!({"path": "town.tmj", "overwrite": true}), "InvalidInput", "the project has 2 maps; pass map").await;
+    assert_eq!(files(folder.path()), before, "nothing is written");
+    edit(&client, "export_map", json!({"map": village["map_id"], "path": "town.tmj", "overwrite": true})).await;
+    assert_eq!(files(folder.path()), before, "the same map again");
 }
