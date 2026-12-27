@@ -1,7 +1,7 @@
 import { expect, it, onTestFinished } from 'vitest';
 
-import { listImages, loadCore, snapshot, WasmEditor } from './core';
-import { HERO, TOWN, TOWN_PROJECT, TREE, TREE_FRAME, TREE_LAST_FRAME } from './townForTests';
+import { listImages, listMaps, loadCore, snapshot, WasmEditor } from './core';
+import { HERO, TOWN, TOWN_PROJECT, TOWN_WITH_MAP, TREE, TREE_FRAME, TREE_LAST_FRAME } from './townForTests';
 
 const PALETTE = new Uint8Array([0, 0, 0, 0, 0x33, 0x44, 0x55, 0xff]);
 
@@ -701,10 +701,10 @@ it.each(['00000000-0000-4000-8000-000000000009', 'image-1', ''])(
       () => editor.appendColor(absent, 1, 2, 3, 4),
       () => editor.deleteRange(absent, 'same'),
       () => editor.takeDirty(absent),
-      () => editor.imageName(absent),
-      () => editor.renameImage(absent, 'Sky'),
-      () => editor.checkImageDeletion(absent),
-      () => editor.deleteImage(absent),
+      () => editor.itemName(absent),
+      () => editor.renameItem(absent, 'Sky'),
+      () => editor.checkDeletion(absent),
+      () => editor.deleteItem(absent),
     ])
       expect(use).toThrow(refusal);
     expect([savedImages(editor), editor.revision()]).toEqual([TOWN, 0n]);
@@ -789,9 +789,9 @@ it('REQ-032 lists the images in order and adds, renames and deletes one, each as
   expect(listed()).toEqual([hero, tree, ['House', 4, 5, 1]]);
   expect(editor.colors(editor.images()[2])).toEqual(PALETTE);
   editor.setColor(HERO, 1, 0, 0, 0, 255);
-  expect(changed(() => editor.renameImage(TREE, 'Oak'))).toEqual([1n, false]);
+  expect(changed(() => editor.renameItem(TREE, 'Oak'))).toEqual([1n, false]);
   editor.setColor(HERO, 1, 0, 0, 0, 255);
-  expect(changed(() => editor.deleteImage(TREE))).toEqual([1n, false]);
+  expect(changed(() => editor.deleteItem(TREE))).toEqual([1n, false]);
   expect(listed()).toEqual([hero, ['House', 4, 5, 1]]);
 });
 
@@ -826,16 +826,71 @@ it('REQ-032 refuses a bad image, name or deletion with the reason of the core an
   refused(() => editor.addImage(' ', 1, 1, PALETTE), 'InvalidLayerName', /image name/);
   refused(() => editor.addImage('A', 1.5, 1, PALETTE), 'InvalidNumber', /integer/);
   refused(() => editor.addImage('A', 1, 1, new Uint8Array(3)), 'InvalidPalette', /palette/);
-  refused(() => editor.renameImage(TREE, ''), 'InvalidLayerName', /image name/);
-  editor.checkImageDeletion(TREE);
+  refused(() => editor.renameItem(TREE, ''), 'InvalidLayerName', /image name/);
+  editor.checkDeletion(TREE);
   expect([savedImages(editor), editor.revision()]).toEqual([TOWN, 0n]);
   editor.layer(TREE, 1, 'lock');
   const locked = [editor.revision(), editor.canUndo()];
-  for (const ask of [() => editor.checkImageDeletion(TREE), () => editor.deleteImage(TREE)])
+  for (const ask of [() => editor.checkDeletion(TREE), () => editor.deleteItem(TREE)])
     refused(ask, 'LayerLocked', /locked \("?Leaves/);
   expect([editor.revision(), editor.canUndo()]).toEqual(locked);
-  editor.deleteImage(HERO);
+  editor.deleteItem(HERO);
   editor.layer(TREE, 1, 'lock');
-  for (const ask of [() => editor.checkImageDeletion(TREE), () => editor.deleteImage(TREE)])
+  for (const ask of [() => editor.checkDeletion(TREE), () => editor.deleteItem(TREE)])
     refused(ask, 'LastImage', /add another image first/);
+});
+
+it('REQ-019 and REQ-020 cut an image into tiles and manage maps, each as one revision without undo', () => {
+  const editor = town();
+  const changed = (change: () => void) => {
+    editor.setColor(HERO, 1, 1, 2, Number(editor.revision() % 100n), 255);
+    const before = editor.revision();
+    change();
+    return [editor.revision() - before, editor.canUndo()];
+  };
+  expect([[...editor.tiles(TREE)], [...editor.tileGrid(TREE, 2, 1)], editor.maps()]).toEqual([[], [1, 2], []]);
+  expect(changed(() => editor.setTileSize(TREE, 2, 1))).toEqual([1n, false]);
+  expect(changed(() => editor.setTileSize(HERO, 1, 1))).toEqual([1n, false]);
+  expect([[...editor.tiles(TREE)], [...editor.tiles(HERO)]]).toEqual([
+    [1, 2, 1],
+    [3, 1, 1],
+  ]);
+  expect(changed(() => editor.setTileSize(HERO))).toEqual([1n, false]);
+  expect([...editor.tiles(HERO)]).toEqual([]);
+  expect(changed(() => editor.addMap('Town', 3, 4, 2, 1))).toEqual([1n, false]);
+  const [map] = editor.maps();
+  expect([[...editor.mapSize(map)], editor.itemName(map)]).toEqual([[3, 4, 2, 1], 'Town']);
+  expect(listMaps(editor)).toMatchObject([{ id: map, name: 'Town', width: 6, height: 4 }]);
+  expect(changed(() => editor.renameItem(map, 'City'))).toEqual([1n, false]);
+  expect([editor.itemName(map), listImages(editor).map(({ name }) => name)]).toEqual(['City', ['Hero', 'Tree']]);
+  editor.checkDeletion(map);
+  expect(changed(() => editor.deleteItem(map))).toEqual([1n, false]);
+  expect([editor.maps(), editor.images()]).toEqual([[], [HERO, TREE]]);
+});
+
+it('REQ-019 and REQ-020 refuse bad tiles and maps with the reason of the core and change nothing', () => {
+  const editor = releasing(WasmEditor.openJson(new TextEncoder().encode(TOWN_WITH_MAP)));
+  const [map] = editor.maps();
+  const absent = '00000000-0000-4000-8000-000000000999';
+  refused(() => editor.tileGrid(TREE, 4, 1), 'InvalidDimensions', /at most 3 × 2 pixels/);
+  refused(() => editor.setTileSize(TREE, 1.5, 1), 'InvalidNumber', /integer/);
+  refused(() => editor.setTileSize(TREE), 'InvalidReference', /is used on map Village/);
+  refused(() => editor.addMap('A', 0, 1, 1, 1), 'InvalidDimensions', /from 1 to 1024 tiles/);
+  refused(() => editor.addMap(' ', 1, 1, 1, 1), 'InvalidLayerName', /map name/);
+  refused(() => editor.renameItem(map, ''), 'InvalidLayerName', /map name/);
+  refused(() => editor.mapRgba(map, 0, 0, 4, 1), 'OutsideImage', /./);
+  for (const ask of [() => editor.mapSize(absent), () => editor.mapSize(HERO), () => editor.mapRgba(HERO, 0, 0, 1, 1)])
+    refused(ask, 'InvalidReference', /./);
+  expect(editor.revision()).toBe(0n);
+});
+
+function alphasOf(pixels: Uint8Array) {
+  return [...pixels].filter((_, index) => index % 4 === 3);
+}
+
+it('REQ-020 draws the cells asked for of a map', () => {
+  const editor = releasing(WasmEditor.openJson(new TextEncoder().encode(TOWN_WITH_MAP)));
+  const [map] = editor.maps();
+  expect(alphasOf(editor.mapRgba(map, 0, 0, 3, 2))).toEqual([0, 0, 0, 0, 0, 255]);
+  expect(alphasOf(editor.mapRgba(map, 2, 1, 1, 1))).toEqual([255]);
 });

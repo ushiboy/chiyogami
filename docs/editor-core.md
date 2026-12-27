@@ -107,8 +107,8 @@ REQ-031では `Edit::SetColor(番号, RGBA)` で既存色を変更し、`Edit::A
 
 次の操作は画像の追加・改名・削除と同じく、仮表示中は断り、成功するとrevisionを1進めて履歴を消し、Undoできない。改名、IDの重複、件数、保存容量の検査は、画像と同じ処理を使う。[マスを置く操作](#マップへの描画req-020)を含め、MCPとCLIは[JSONの操作](#jsonの操作req-012015)から呼ぶ。画面から呼ぶ道はまだない。
 
-- `Editor::set_tile_size(画像の位置, 大きさ)` は[タイル](data-model.md#タイルreq-019)の大きさを決め、`None` で解除する。今と同じ大きさは変更ではない。変えるときは、その画像の今の番号も空きとみなして `first` を決め直す。
-- `Editor::add_map(NewMap)` は、1つの空の層を持つマップを末尾に足し、マップと層のIDを返す。`rename_map`、`delete_map` はマップの位置で指定する。ロックした層があれば `LayerLocked` で削除を拒否する。
+- `Editor::set_tile_size(画像の位置, 大きさ)` は[タイル](data-model.md#タイルreq-019)の大きさを決め、`None` で解除する。今と同じ大きさは変更ではない。変えるときは、その画像の今の番号も空きとみなして `first` を決め直す。`Project::tile_grid(画像の位置, 大きさ)` は、その大きさで切った時の列と行か、切れない理由を返す。大きさの設定も同じ判定を使う。
+- `Editor::add_map(NewMap)` は、1つの空の層を持つマップを末尾に足し、マップと層のIDを返す。`rename_map`、`delete_map` はマップの位置で指定する。ロックした層があれば `LayerLocked` で削除を拒否する。消せるかは `check_map_deletion` が決め、`delete_map` も同じ判定を使う。`Project::target(ID)` は、IDを持つ画像かマップの位置（`Target`）を返す。
 - 画像の削除とタイルの大きさの変更・解除は、その画像のタイルがマップにあれば `InvalidReference` で断る。非表示の層とロックした層での使用も数える。判定は `Project::check_unused` の1か所にある。`message` は次の形で、層は3件まで並べ、残りは数だけを書く。
 
 ```text

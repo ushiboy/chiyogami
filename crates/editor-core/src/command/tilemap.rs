@@ -44,10 +44,14 @@ impl Editor {
     }
 
     pub fn delete_map(&mut self, map_index: usize) -> Result<ChangeSet, Rejection> {
-        self.require_idle()?;
-        check_unlocked("a map", self.project.maps[map_index].layers())?;
+        self.check_map_deletion(map_index)?;
         self.project.maps.remove(map_index);
         Ok(self.commit_project())
+    }
+
+    pub fn check_map_deletion(&self, map_index: usize) -> Result<(), Rejection> {
+        self.require_idle()?;
+        check_unlocked("a map", self.project.maps[map_index].layers())
     }
 
     /// `map_index`, here and in the other functions for maps, must be the position of a map in the project.
@@ -101,15 +105,21 @@ impl Project {
         Err(Rejection::new(EditorError::InvalidReference, message))
     }
 
-    fn numbered_tiles(&self, image_index: usize, (width, height): (u32, u32)) -> Result<Tileset, Rejection> {
+    /// The columns and the rows of tiles of a width and a height in pixels that an image holds.
+    pub fn tile_grid(&self, image_index: usize, size: (u32, u32)) -> Result<(u32, u32), Rejection> {
         let image = &self.images[image_index];
-        let count = image.tile_count(width, height).map_err(|error| {
+        image.tile_grid(size).map_err(|error| {
             let message = format!("a tile of this image is at least 1 × 1 and at most {} × {} pixels", image.width(), image.height());
             Rejection::new(error, message)
-        })?;
+        })
+    }
+
+    fn numbered_tiles(&self, image_index: usize, (width, height): (u32, u32)) -> Result<Tileset, Rejection> {
+        let (columns, rows) = self.tile_grid(image_index, (width, height))?;
+        let others = self.images.iter().enumerate().filter(|&(index, _)| index != image_index).map(|(_, other)| other);
         let mut first = 1;
-        for taken in numbers_in_order(self.images.iter().filter(|other| other.id() != image.id()))? {
-            if first + count <= taken.start {
+        for taken in numbers_in_order(others)? {
+            if first + columns * rows <= taken.start {
                 break;
             }
             first = taken.end;

@@ -69,7 +69,7 @@ function addMoon(editor: WasmEditor) {
 }
 
 function rename(image: string, name: string) {
-  return (editor: WasmEditor) => editor.renameImage(image, name);
+  return (editor: WasmEditor) => editor.renameItem(image, name);
 }
 
 async function failedHero() {
@@ -161,7 +161,7 @@ describe('REQ-011 two tabs', () => {
   });
 
   it.each([
-    ['deletes', /no longer has this image/, (editor: WasmEditor) => editor.deleteImage(HERO)],
+    ['deletes', /no longer has this image/, (editor: WasmEditor) => editor.deleteItem(HERO)],
     ['replaces the project of', /another project/, undefined],
   ])(
     'are not in the way when the other %s the image being edited, whose drawing stays there',
@@ -215,7 +215,7 @@ describe('REQ-011 two tabs', () => {
   it('refuse a change to an image the other deleted, and show the list as it is', async () => {
     vi.stubGlobal('BroadcastChannel', undefined);
     const [one, two] = [await savedTown(), await openTab()];
-    await one.save.change((editor) => editor.deleteImage(TREE));
+    await one.save.change((editor) => editor.deleteItem(TREE));
     expect(two.names).toEqual(['Hero', 'Tree']);
     await expect(two.save.change(rename(TREE, 'Oak'))).rejects.toThrow(/image/);
     expect([two.names, two.state.kind]).toEqual([['Hero'], 'clean']);
@@ -445,7 +445,7 @@ describe('REQ-011 a save that does not fit or fails', () => {
     await one.open(TREE);
     one.draw(TREE, 0);
     one.save.leave();
-    await one.save.change((editor) => editor.deleteImage(TREE));
+    await one.save.change((editor) => editor.deleteItem(TREE));
     expect([one.names, one.state.kind]).toEqual([['Hero'], 'clean']);
   });
 });

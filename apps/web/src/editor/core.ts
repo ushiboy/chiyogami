@@ -21,15 +21,45 @@ export function readToolDefinitions() {
   return parseList<ToolDefinition>('tool', readTools(), { name: 'string', description: 'string' });
 }
 
-export type ImageSummary = ReturnType<typeof listImages>[number];
+export type Item = ReturnType<typeof listItems>[number];
+export function listItems(editor: WasmEditor) {
+  return [...listImages(editor), ...listMaps(editor)];
+}
+
 export function listImages(editor: WasmEditor) {
-  return editor.images().map((id) => ({
-    id,
-    name: editor.imageName(id),
-    width: editor.width(id),
-    height: editor.height(id),
-    frameCount: editor.durations(id).length,
-  }));
+  return editor.images().map((id) => {
+    const [width, height, frameCount] = [editor.width(id), editor.height(id), editor.durations(id).length];
+    return {
+      kind: 'image' as const,
+      id,
+      name: editor.itemName(id),
+      width,
+      height,
+      frameCount,
+      facts: `${width} × ${height} px · ${counted(frameCount, 'frame')}`,
+      pixels: () => editor.frameRgba(id, 0),
+    };
+  });
+}
+
+export function listMaps(editor: WasmEditor) {
+  return editor.maps().map((id) => {
+    const [columns, rows, tileWidth, tileHeight] = editor.mapSize(id);
+    const [width, height] = [columns * tileWidth, rows * tileHeight];
+    return {
+      kind: 'map' as const,
+      id,
+      name: editor.itemName(id),
+      width,
+      height,
+      facts: `${columns} × ${rows} tiles · ${width} × ${height} px`,
+      pixels: () => editor.mapRgba(id, 0, 0, columns, rows),
+    };
+  });
+}
+
+export function counted(count: number, noun: string) {
+  return `${count} ${noun}${count === 1 ? '' : 's'}`;
 }
 
 export function hexColors(editor: WasmEditor, image: string): string[] {

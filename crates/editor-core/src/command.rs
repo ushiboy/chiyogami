@@ -11,8 +11,8 @@ use crate::{
 };
 pub(crate) use preview::{Overlay, Preview};
 pub use region::{Block, Rect, Region, Transform};
-pub use surface::TargetId;
-pub(crate) use surface::{ImageCel, MapLayer, Surface, Target};
+pub(crate) use surface::{ImageCel, MapLayer, Surface};
+pub use surface::{Target, TargetId};
 pub use tilemap::MapEdit;
 
 const VALUES_PER_WORD: usize = u64::BITS as usize;

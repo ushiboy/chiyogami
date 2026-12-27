@@ -3,11 +3,11 @@ import { Link, useLocation, useMatch, useNavigate } from 'react-router';
 
 import { BridgeConnection } from './bridge/BridgeConnection';
 import { Autosave, type SaveState } from './editor/autosave';
-import { type ImageSummary, listImages, loadCore, WasmEditor } from './editor/core';
+import { type Item, listItems, loadCore, WasmEditor } from './editor/core';
 import { downloadBlob, Files, DEFAULTS, projectName, SaveProject } from './Files';
 import { ImageDrawer } from './ImageDrawer';
-import { IMAGE_ROUTE, imagePath } from './ImageList';
 import { ImagesPage } from './ImagesPage';
+import { pathOf } from './ItemList';
 import { messageOf } from './messageOf';
 import { editorTools, registerEditorTools } from './webmcp/tools';
 import { Workspace } from './Workspace';
@@ -26,7 +26,7 @@ const SAVE_PROBLEMS = {
 interface Session {
   editor: WasmEditor;
   save: Autosave;
-  images: ImageSummary[];
+  items: Item[];
 }
 
 export function App() {
@@ -55,7 +55,7 @@ export function App() {
         pending.current?.free();
         pending.current = next;
       }
-      setSession({ editor: next, save, images: listImages(next) });
+      setSession({ editor: next, save, items: listItems(next) });
     }
     let disposed = false;
     let unregister: (() => void) | undefined;
@@ -90,8 +90,8 @@ export function App() {
   }, []);
   const navigate = useNavigate();
   const location = useLocation();
-  const imageId = useMatch(IMAGE_ROUTE)?.params.id;
-  const image = session?.images.find(({ id }) => id === imageId);
+  const imageId = useMatch('/images/:id')?.params.id;
+  const image = session?.items.find(({ kind, id }) => kind === 'image' && id === imageId);
   const [page, setPage] = useState<{ image: string; kind: 'waiting' | 'open' }>();
   const arrivalNotice = useRef('');
   useLayoutEffect(() => {
@@ -125,7 +125,7 @@ export function App() {
   }, [title]);
   const [isListing, setListing] = useState(false);
   function openImage(id: string) {
-    void navigate(imagePath(id));
+    void navigate(pathOf({ kind: 'image', id }));
   }
   async function replace(next: WasmEditor, opensImage: boolean) {
     const [first] = next.images();
@@ -209,7 +209,7 @@ export function App() {
             <ImagesPage
               editor={session.editor}
               save={session.save}
-              images={session.images}
+              items={session.items}
               onAdd={openImage}
               replace={replace}
               onError={setProblem}

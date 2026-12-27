@@ -7,6 +7,13 @@ use crate::{
 };
 
 impl Project {
+    /// Finds what has an ID among the images and the maps, which share no ID.
+    pub fn target(&self, id: &str) -> Result<Target, Rejection> {
+        let image = self.images.iter().position(|image| image.id().to_string() == id).map(Target::Image);
+        let map = || self.maps.iter().position(|map| map.id().to_string() == id).map(Target::Map);
+        image.or_else(map).ok_or_else(|| unknown("image or map", &id))
+    }
+
     /// The position of an image. It may be omitted while the project has only one.
     pub fn image_position(&self, image: Option<ImageId>) -> Result<usize, Rejection> {
         match image {

@@ -7,7 +7,7 @@ use std::collections::HashMap;
 
 use editor_core::{
     Added, Block, CelPosition, ChangeSet, Command, Direction, Edit, Editor, EditorError, Image, ImageId, LayerEdit, LayerId, MapEdit, NewImage, NewMap,
-    Project, Rejection, TilemapId, Tileset, Tool,
+    Project, Rejection, Target, TilemapId, Tileset, Tool,
 };
 use room::{LARGEST_JSON, editor_with_json_room};
 use serde::de::DeserializeOwned;
@@ -101,15 +101,18 @@ fn req_019_setting_the_same_tile_size_is_not_an_edit_and_a_size_without_tiles_is
     leave_an_undo_and_a_redo(&mut editor);
     let state = editor.change_set();
     assert_eq!(editor.set_tile_size(1, Some((2, 2))), Ok(state));
+    assert_eq!(editor.project().tile_grid(1, (3, 2)), Ok((1, 2)), "columns and rows, with a column of pixels left over");
     for size in [(0, 2), (2, 0), (5, 1), (1, 5), (u32::MAX, u32::MAX)] {
         let message = assert_refused(&mut editor, EditorError::InvalidDimensions, |editor| editor.set_tile_size(1, Some(size)));
         assert!(message.contains("at most 4 × 4"), "{message}");
+        assert_eq!(editor.project().tile_grid(1, size).expect_err("no grid either").message, message);
     }
     editor.begin(0, CelPosition::FIRST, Tool::Pencil, (0, 0), 1).expect("a stroke");
     assert_refused(&mut editor, EditorError::PreviewActive, |editor| editor.set_tile_size(1, None));
     assert_refused(&mut editor, EditorError::PreviewActive, |editor| editor.add_map(FOREST));
     assert_refused(&mut editor, EditorError::PreviewActive, |editor| editor.rename_map(0, "Wood"));
     assert_refused(&mut editor, EditorError::PreviewActive, |editor| editor.delete_map(0));
+    assert_eq!(editor.check_map_deletion(0).map_err(|rejection| rejection.error), Err(EditorError::PreviewActive));
 }
 
 #[test]
@@ -219,6 +222,8 @@ fn req_020_a_map_is_renamed_and_deleted_alone_and_a_locked_layer_keeps_it() {
     let mut locked = edited(&editor, |document| document["maps"][0]["layers"][0]["locked"] = json!(true));
     let message = assert_refused(&mut locked, EditorError::LayerLocked, |editor| editor.delete_map(0));
     assert_eq!(message, "a map cannot be deleted while a layer is locked (\"Layer 1\"); unlock it first");
+    assert_eq!(locked.check_map_deletion(0).expect_err("known without trying").message, message);
+    editor.check_map_deletion(0).expect("an unlocked map");
     editor.delete_map(0).expect("a project needs no map");
 }
 
@@ -376,4 +381,17 @@ fn req_019_after_any_mix_of_edits_every_cell_has_the_tile_put_there_and_a_refuse
     }
     assert!(outcomes.iter().all(|[done, _]| *done > 0), "every kind of edit was done: {outcomes:?}");
     assert!([0, 2, 12, 13].iter().all(|&kind| outcomes[kind][1] > 0), "edits were refused: {outcomes:?}");
+}
+
+#[test]
+fn req_033_an_id_leads_to_the_image_or_the_map_that_has_it() {
+    let editor = town();
+    let project = editor.project();
+    assert_eq!(project.target(&project.images()[1].id().to_string()), Ok(Target::Image(1)));
+    assert_eq!(project.target(&project.maps()[0].id().to_string()), Ok(Target::Map(0)));
+    for unknown in ["00000000-0000-4000-8000-000000000999", "not an ID"] {
+        let rejection = project.target(unknown).expect_err("neither has it");
+        assert_eq!(rejection.error, EditorError::InvalidReference);
+        assert!(rejection.message.contains(unknown), "{}", rejection.message);
+    }
 }

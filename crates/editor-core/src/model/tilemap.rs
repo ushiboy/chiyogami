@@ -54,11 +54,13 @@ impl Tilemap {
         &mut self.cells[layer].rows.tiles
     }
 
-    pub(crate) const fn rect(&self) -> Rect {
+    /// The whole map in tiles.
+    pub const fn rect(&self) -> Rect {
         Rect::whole(self.width, self.height)
     }
 
-    pub(crate) const fn tile_size(&self) -> (u32, u32) {
+    /// The width and the height of a tile in pixels.
+    pub const fn tile_size(&self) -> (u32, u32) {
         (self.tile_width, self.tile_height)
     }
 
@@ -197,18 +199,19 @@ impl Image {
         self.tiles
     }
 
-    pub(crate) fn tile_count(&self, width: u32, height: u32) -> Result<u32, EditorError> {
+    pub(crate) fn tile_grid(&self, (width, height): (u32, u32)) -> Result<(u32, u32), EditorError> {
         let columns = self.width.checked_div(width).unwrap_or(0);
         let rows = self.height.checked_div(height).unwrap_or(0);
         if columns * rows == 0 {
             return Err(EditorError::InvalidDimensions);
         }
-        Ok(columns * rows)
+        Ok((columns, rows))
     }
 
     pub(crate) fn tile_numbers(&self) -> Result<Option<Range<u32>>, EditorError> {
         let Some(Tileset { first, width, height }) = self.tiles else { return Ok(None) };
-        let count = self.tile_count(width, height)?;
+        let (columns, rows) = self.tile_grid((width, height))?;
+        let count = columns * rows;
         if first == 0 || first > LIMITS.tile_number || LIMITS.tile_number - first < count - 1 {
             return Err(EditorError::InvalidReference);
         }

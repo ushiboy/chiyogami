@@ -18,8 +18,9 @@ pub enum TargetId {
     Map(TilemapId),
 }
 
+/// The position of an image or of a map in the project.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Target {
+pub enum Target {
     Image(usize),
     Map(usize),
 }
