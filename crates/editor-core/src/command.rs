@@ -1,5 +1,6 @@
 mod image;
 mod region;
+mod tilemap;
 
 use std::collections::HashMap;
 
@@ -479,7 +480,7 @@ impl Editor {
                 if image.frames.len() == 1 {
                     return Err(EditorError::LastFrame);
                 }
-                image.locked_layers().try_for_each(Layer::require_unlocked)?;
+                image.layers().iter().try_for_each(Layer::require_unlocked)?;
                 if image.ranges_ending_at(frame.id).next().is_some() {
                     return Err(EditorError::InvalidReference);
                 }

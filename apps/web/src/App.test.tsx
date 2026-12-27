@@ -13,11 +13,11 @@ import { App } from './App';
 import * as bridge from './bridge/connectBridge';
 import * as core from './editor/core';
 import { closeTabs, failWrites, openTab } from './editor/tabsForTests';
-import { HERO, TOWN, TOWN_PROJECT, TREE } from './editor/townForTests';
+import { HERO, TOWN, TOWN_PROJECT, TOWN_WITH_MAP, TREE } from './editor/townForTests';
 import { exportStem } from './Files';
 
 const PROJECT_WITH_NUMBERED_IDS = JSON.stringify({
-  schema_version: 4,
+  schema_version: 5,
   id: 'project-1',
   name: 'Star',
   images: [
@@ -30,8 +30,10 @@ const PROJECT_WITH_NUMBERED_IDS = JSON.stringify({
       layers: [{ id: 'layer-1', name: 'Layer 1', visible: true, locked: false }],
       frames: [{ id: 'frame-1', duration_ms: 100, cels: [{ layer_id: 'layer-1', pixels: '00' }] }],
       ranges: [],
+      tiles: null,
     },
   ],
+  maps: [],
 });
 const PROJECT_WITH_UUIDS = PROJECT_WITH_NUMBERED_IDS.replaceAll(
   /"(?:project|image|layer|frame)-1"/gu,
@@ -3821,6 +3823,15 @@ describe('REQ-032 and REQ-033 managing the images', () => {
     await confirm('Add to this project');
     expect(card('Untitled').getByRole('link').textContent).toBe('Untitled1 × 1 px · 1 frame');
     expect(cards()).toHaveLength(2);
+  });
+
+  it('REQ-019 keeps an image that a map uses, and names the map and its layer', async () => {
+    await openTown(TOWN_WITH_MAP);
+    fireEvent.click(card('Tree').getByRole('button', { name: 'Delete…' }));
+    expect((await screen.findByRole('alert')).textContent).toBe(
+      'Tree is used on map Village: 2 cells of layer Ground (first at 1, 0). Erase them or delete the map first',
+    );
+    expect([screen.queryByRole('dialog'), cardNames()]).toEqual([null, ['Hero', 'Tree']]);
   });
 
   it('tells why an image cannot be deleted without asking to confirm', async () => {

@@ -1,13 +1,16 @@
 #![cfg(test)]
 
+#[path = "common/room.rs"]
+mod room;
+
 use editor_core::{
     CelPosition, ChangeSet, Command, Direction, Edit, Editor, EditorError, FrameEdit, Image, ImageId, LayerEdit, LayerId, NewImage, Project, RangeEdit, Rect,
     Rejection, Tool,
 };
+use room::{LARGEST_JSON, editor_with_json_room};
 use serde::de::DeserializeOwned;
 
 const COLORS: [[u8; 4]; 2] = [[0; 4], [255, 0, 0, 255]];
-const LARGEST_JSON: usize = 16 * 1024 * 1024;
 const WHOLE: Rect = Rect { x: 0, y: 0, width: 2, height: 1 };
 
 fn id<T: DeserializeOwned>(number: usize) -> T {
@@ -52,22 +55,6 @@ fn assert_refused(editor: &mut Editor, error: EditorError, edit: impl FnOnce(&mu
 fn names(editor: &Editor) -> Vec<String> {
     let json: serde_json::Value = serde_json::from_str(&editor.project().to_json().expect("save")).expect("JSON");
     json["images"].as_array().expect("images").iter().map(|image| image["name"].as_str().expect("a name").to_owned()).collect()
-}
-
-fn editor_with_json_room(room: usize) -> Editor {
-    let mut editor = Editor::new(Project::new("Star", 1004, 928, &COLORS).expect("a large project"));
-    for _ in 1..9 {
-        editor.apply(0, Edit::Layer(0, LayerEdit::AddAbove(None))).expect("nine layers of 931,712 pixels");
-    }
-    let mut filler = LARGEST_JSON - room - editor.project().to_json().expect("measure").len();
-    for layer in 0..9 {
-        let added = filler.min(280 * r"\u0000".len());
-        let name = "\0".repeat(added / r"\u0000".len()) + &"x".repeat("Layer 1".len() + added % r"\u0000".len());
-        editor.apply(0, Edit::Layer(layer, LayerEdit::Rename(&name))).expect("a longer name");
-        filler -= added;
-    }
-    assert_eq!(editor.project().to_json().expect("save").len(), LARGEST_JSON - room, "only the wanted room is left");
-    editor
 }
 
 #[test]

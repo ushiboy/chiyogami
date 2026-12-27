@@ -16,6 +16,7 @@ export const TOWN = [
     ranges: [
       { name: 'same', from: '00000000-0000-4000-8000-000000000111', to: '00000000-0000-4000-8000-000000000111' },
     ],
+    tiles: null,
   },
   {
     id: '00000000-0000-4000-8000-000000000002',
@@ -38,15 +39,46 @@ export const TOWN = [
     ranges: [
       { name: 'same', from: '00000000-0000-4000-8000-000000000212', to: '00000000-0000-4000-8000-000000000212' },
     ],
+    tiles: null,
   },
 ];
 
 export const [HERO, TREE] = TOWN.map(({ id }) => id);
 export const [TREE_FRAME, TREE_LAST_FRAME] = TOWN[1].frames.map(({ id }) => id);
 
-export const TOWN_PROJECT = JSON.stringify({
-  schema_version: 4,
+const PROJECT = {
+  schema_version: 5,
   id: '00000000-0000-4000-8000-000000000000',
   name: 'Town',
   images: TOWN,
+  maps: [],
+};
+export const TOWN_PROJECT = JSON.stringify(PROJECT);
+
+export const TOWN_WITH_MAP = JSON.stringify({
+  ...PROJECT,
+  images: [
+    { ...TOWN[0], tiles: { first: 7, width: 1, height: 1 } },
+    { ...TOWN[1], tiles: { first: 1, width: 1, height: 1 } },
+  ],
+  maps: [
+    {
+      id: '00000000-0000-4000-8000-000000000003',
+      name: 'Village',
+      width: 3,
+      height: 2,
+      tile_width: 1,
+      tile_height: 1,
+      layers: [{ id: '00000000-0000-4000-8000-000000000031', name: 'Ground', visible: true, locked: false }],
+      cells: [
+        {
+          layer_id: '00000000-0000-4000-8000-000000000031',
+          rows: [
+            [8, 1, 0],
+            [0, 6, 7],
+          ],
+        },
+      ],
+    },
+  ],
 });

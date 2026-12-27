@@ -14,7 +14,8 @@ pub use codec::PngPalette;
 pub use command::{Block, ChangeSet, Command, Edit, Editor, FrameEdit, LayerEdit, RangeEdit, Rect, Region, Tool, Transform};
 pub use history::Direction;
 pub use model::{
-    Added, CelPosition, EditorError, FrameId, FrameRange, Image, ImageId, Layer, LayerId, NewImage, Project, json::colors::deserialize as deserialize_colors,
+    Added, CelPosition, EditorError, FrameId, FrameRange, Image, ImageId, Layer, LayerId, NewImage, NewMap, Project, Tilemap, TilemapId, Tileset,
+    json::colors::deserialize as deserialize_colors,
 };
 pub use operation::{FrameProperty, Operation, Refusal, Rejection, parse_call};
 pub use read::{READ_TOOLS, Read, Reading};

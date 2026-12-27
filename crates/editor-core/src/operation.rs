@@ -7,7 +7,7 @@ use serde::{
 use serde_json::{Map, Value, value::RawValue};
 
 use crate::{
-    ChangeSet, Command, Edit, Editor, EditorError, FrameEdit, FrameId, Image, ImageId, LayerEdit, LayerId, NewImage, Project, RangeEdit, Rect, Region,
+    ChangeSet, Command, Edit, Editor, EditorError, FrameEdit, FrameId, Image, ImageId, Layer, LayerEdit, LayerId, NewImage, Project, RangeEdit, Rect, Region,
     Transform,
     command::remaining_visits,
     model::{
@@ -435,7 +435,7 @@ fn reason(edit: Edit<'_>, error: EditorError, image: &Image) -> String {
             format!("an image holds at most {} frames; delete one first", LIMITS.frames)
         }
         (Edit::Frame(_, FrameEdit::AddAfter { .. }), EditorError::ResourceLimit) => over_file_size("another frame"),
-        (Edit::Frame(_, FrameEdit::Delete), EditorError::LayerLocked) => while_locked("a frame", image),
+        (Edit::Frame(_, FrameEdit::Delete), EditorError::LayerLocked) => while_locked("a frame", image.layers()),
         (Edit::Frame(index, FrameEdit::Delete), EditorError::InvalidReference) => held_by(image.ranges_ending_at(image.frames[index].id)),
         (Edit::Frame(_, FrameEdit::Reorder(to)), EditorError::InvalidReference) if to >= image.frames.len() => {
             format!("position {to} is out of range; use 0 (first) to {} (last)", image.frames.len() - 1)
@@ -462,8 +462,8 @@ pub(crate) fn over_file_size(addition: &str) -> String {
     format!("with {addition} the project would exceed the {} MiB limit of its file", LIMITS.json_bytes >> 20)
 }
 
-pub(crate) fn while_locked(deleted: &str, image: &Image) -> String {
-    let locked = listed(image.locked_layers().map(|layer| &layer.name));
+pub(crate) fn while_locked(deleted: &str, layers: &[Layer]) -> String {
+    let locked = listed(layers.iter().filter(|layer| layer.locked).map(|layer| &layer.name));
     format!("{deleted} cannot be deleted while a layer is locked ({locked}); unlock it first")
 }
 

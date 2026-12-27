@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Autosave } from './autosave';
 import { WasmEditor } from './core';
 import { closeTabs, failWrites, openTab } from './tabsForTests';
-import { HERO, TOWN_PROJECT, TREE } from './townForTests';
+import { HERO, TOWN_PROJECT, TOWN_WITH_MAP, TREE } from './townForTests';
 
 const PALETTE = new Uint8Array([0, 0, 0, 0]);
 
@@ -24,8 +24,8 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 
-async function savedTown() {
-  const file = WasmEditor.openJson(new TextEncoder().encode(TOWN_PROJECT));
+async function savedTown(project = TOWN_PROJECT) {
+  const file = WasmEditor.openJson(new TextEncoder().encode(project));
   const tab = await openTab();
   await tab.save.replace(file);
   await tab.settled('clean');
@@ -44,6 +44,10 @@ async function record() {
 
 async function row(image: number) {
   return (await record()).images[image].frames[0].cels[0].pixels;
+}
+
+function tilesOf({ tiles }: { tiles: unknown }) {
+  return tiles;
 }
 
 async function editTheTownInTwoTabs() {
@@ -97,6 +101,19 @@ describe('REQ-011 two tabs', () => {
     two.save.leave();
     await vi.waitFor(() => expect(one.editor.json()).toEqual(two.editor.json()));
     expect(await row(1)).toBe('020200000000');
+  });
+
+  it('keep the map and the tiles of the images they save', async () => {
+    const [one, two] = [await savedTown(TOWN_WITH_MAP), await openTab()];
+    await one.open(HERO);
+    await two.open(TREE);
+    one.draw(HERO, 1);
+    two.draw(TREE, 0);
+    await Promise.all([one.flushed(), two.flushed()]);
+    const { images, maps } = JSON.parse(TOWN_WITH_MAP);
+    const saved = await record();
+    expect([await row(0), await row(1)]).toEqual(['0101', '010200000000']);
+    expect([saved.maps, saved.images.map(tilesOf)]).toEqual([maps, images.map(tilesOf)]);
   });
 
   it('do not edit one image at once: the second waits, then opens it with what the first saved', async () => {

@@ -63,7 +63,7 @@ impl Project {
         Layer::validate_name(name)?;
         let mut project = Self::new(name, width, height, &colors)?;
         let image = &mut project.images[0];
-        image.rename(name.to_owned());
+        image.name = name.to_owned();
         image.pixels_mut(crate::CelPosition::FIRST).copy_from_slice(&pixels);
         Ok((project, change))
     }

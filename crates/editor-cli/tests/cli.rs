@@ -286,6 +286,22 @@ fn req_015_images_are_added_renamed_and_deleted_by_a_patch_and_exported_by_id() 
 }
 
 #[test]
+fn req_020_a_patch_keeps_the_maps_and_an_image_in_use() {
+    let directory = tempfile::tempdir().expect("a temporary directory");
+    let block = include_str!("../../../docs/file-format.md").split("```json\n").nth(1).expect("the JSON example");
+    let project = Project::from_json(block.split_once("\n```").expect("the end of the example").0).expect("a project with a map");
+    fs::write(directory.path().join(PROJECT), project.to_json().expect("save")).expect("write");
+    let apply = |operation: &str| run_with_input(directory.path(), &["apply", PROJECT, "--patch", "-", "--output", PROJECT, "--force"], &patch(&[operation]));
+    success(&apply(r#"{"op":"add_layer","above":"layer-1","id":"layer-9"}"#));
+    let written = Project::from_json(fs::read(directory.path().join(PROJECT)).expect("read")).expect("a project");
+    assert_eq!((written.maps(), written.images()[0].tiles()), (project.maps(), project.images()[0].tiles()));
+    success(&apply(r##"{"op":"add_image","name":"Moon","width":1,"height":1,"palette":["#00000000"]}"##));
+    let error = failure(&apply(r#"{"op":"delete_image","image":"image-1"}"#));
+    assert_eq!(error["error"], "InvalidReference");
+    assert!(error["message"].as_str().expect("message").contains("is used on map Sky"), "{error}");
+}
+
+#[test]
 fn req_018_export_sheet_accepts_a_project_of_one_frame() {
     let directory = workspace();
     success(&run(directory.path(), &["export-sheet", PROJECT, "--output", "hero.png"]));

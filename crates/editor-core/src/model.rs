@@ -1,9 +1,13 @@
 pub(crate) mod json;
+mod tilemap;
 
 use std::ops::RangeInclusive;
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
+
+pub use tilemap::{NewMap, Tilemap, TilemapId, Tileset};
+pub(crate) use tilemap::{TileUse, numbers_in_order};
 
 const SIDE_PX: u32 = 1024;
 const DEFAULT_DURATION_MS: u32 = 100;
@@ -14,6 +18,9 @@ pub(crate) const LIMITS: Limits = Limits {
     pixels: (SIDE_PX * SIDE_PX) as usize,
     palette_entries: 256,
     images: 64,
+    maps: 64,
+    map_side_tiles: 1024,
+    tile_number: (1 << 28) - 1,
     layers: 16,
     frames: 256,
     ranges: 64,
@@ -33,13 +40,14 @@ pub struct Project {
     pub(crate) id: ProjectId,
     name: String,
     pub(crate) images: Vec<Image>,
+    pub(crate) maps: Vec<Tilemap>,
 }
 
 impl Project {
     pub fn new(name: &str, width: u32, height: u32, colors: &[[u8; 4]]) -> Result<Self, EditorError> {
         check_name_size(name)?;
         let image = NewImage { name: "Image 1", width, height, colors, id: None, layer: None, frame: None };
-        Ok(Self { id: ProjectId(Uuid::new_v4()), name: name.to_owned(), images: vec![Image::new(image)?] })
+        Ok(Self { id: ProjectId(Uuid::new_v4()), name: name.to_owned(), images: vec![Image::new(image)?], maps: Vec::new() })
     }
 
     pub fn name(&self) -> &str {
@@ -51,7 +59,7 @@ impl Project {
     }
 
     pub(crate) fn has_layer(&self, id: LayerId) -> bool {
-        self.images.iter().flat_map(Image::layers).any(|layer| layer.id == id)
+        self.images.iter().flat_map(Image::layers).chain(self.maps.iter().flat_map(Tilemap::layers)).any(|layer| layer.id == id)
     }
 
     pub(crate) fn has_frame(&self, id: FrameId) -> bool {
@@ -155,6 +163,9 @@ pub(crate) struct Limits {
     pub(crate) pixels: usize,
     pub(crate) palette_entries: usize,
     pub(crate) images: usize,
+    pub(crate) maps: usize,
+    pub(crate) map_side_tiles: u32,
+    tile_number: u32,
     pub(crate) layers: usize,
     pub(crate) frames: usize,
     pub(crate) ranges: usize,
@@ -173,7 +184,7 @@ pub(crate) struct Limits {
 #[serde(deny_unknown_fields)]
 pub struct Image {
     id: ImageId,
-    name: String,
+    pub(crate) name: String,
     width: u32,
     height: u32,
     #[serde(with = "json::colors")]
@@ -184,6 +195,8 @@ pub struct Image {
     pub(crate) frames: Vec<Frame>,
     #[serde(deserialize_with = "json::entries::<{ LIMITS.ranges }, _, _>")]
     pub(crate) ranges: Vec<FrameRange>,
+    #[serde(deserialize_with = "json::tiles")]
+    pub(crate) tiles: Option<Tileset>,
 }
 
 impl Image {
@@ -194,7 +207,7 @@ impl Image {
         let layers = vec![Layer::new(layer, &[])];
         let frames = vec![Frame::blank(frame.unwrap_or_else(FrameId::random), &layers, pixels)];
         let id = id.unwrap_or_else(|| ImageId(Uuid::new_v4()));
-        Ok(Self { id, name: name.to_owned(), width, height, palette: colors.to_vec(), layers, frames, ranges: Vec::new() })
+        Ok(Self { id, name: name.to_owned(), width, height, palette: colors.to_vec(), layers, frames, ranges: Vec::new(), tiles: None })
     }
 
     pub const fn id(&self) -> ImageId {
@@ -264,10 +277,6 @@ impl Image {
         layer.name.len() + self.frames.len() * self.pixel_count() + (self.frames.len() - 1) * size_of::<Cel>()
     }
 
-    pub(crate) fn locked_layers(&self) -> impl Iterator<Item = &Layer> {
-        self.layers.iter().filter(|layer| layer.locked)
-    }
-
     pub(crate) fn check_range_at(&self, index: usize, range: &FrameRange) -> Result<(), EditorError> {
         if index >= LIMITS.ranges {
             return Err(EditorError::ResourceLimit);
@@ -314,10 +323,6 @@ impl Image {
     pub(crate) fn visible_cels(&self, frame: usize) -> Result<impl DoubleEndedIterator<Item = (usize, &[u8])>, EditorError> {
         let frame = self.frames.get(frame).ok_or(EditorError::InvalidReference)?;
         Ok(self.layers.iter().zip(&frame.cels).enumerate().filter(|(_, (layer, _))| layer.visible).map(|(i, (_, cel))| (i, cel.pixels.as_slice())))
-    }
-
-    pub(crate) fn rename(&mut self, name: String) -> String {
-        std::mem::replace(&mut self.name, name)
     }
 
     fn remove(&mut self, index: usize) -> (Layer, Vec<Cel>) {
@@ -409,7 +414,7 @@ pub(crate) struct ProjectId(Uuid);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[cfg_attr(feature = "schemars", schemars(description = "Image ID from get_project. Required for multiple images."))]
-pub struct ImageId(Uuid);
+pub struct ImageId(pub(crate) Uuid);
 /// Layer ID from get_project, a UUID such as 7c9e6679-7425-40de-944b-e07fc1f90ae7
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
@@ -458,13 +463,18 @@ pub(crate) fn palette_entry(colors: &[[u8; 4]], index: u8) -> Result<[u8; 4], Ed
 }
 
 pub(crate) fn pixel_count(width: u32, height: u32) -> Result<usize, EditorError> {
-    if width > LIMITS.side_px || height > LIMITS.side_px {
+    check_sides(width, height, LIMITS.side_px)?;
+    Ok((width * height) as usize)
+}
+
+fn check_sides(width: u32, height: u32, limit: u32) -> Result<(), EditorError> {
+    if width > limit || height > limit {
         return Err(EditorError::ResourceLimit);
     }
     if width == 0 || height == 0 {
         return Err(EditorError::InvalidDimensions);
     }
-    Ok((width * height) as usize)
+    Ok(())
 }
 
 pub(crate) fn validate_pixels(width: u32, height: u32, pixels: &[u8]) -> Result<(), EditorError> {
@@ -543,6 +553,11 @@ pub enum Added {
         image_id: ImageId,
         layer_id: LayerId,
         frame_id: FrameId,
+    },
+    #[serde(untagged)]
+    Map {
+        map_id: TilemapId,
+        layer_id: LayerId,
     },
 }
 

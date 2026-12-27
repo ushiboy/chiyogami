@@ -36,7 +36,7 @@ fn two_images() -> Value {
             {"layer_id": "layer-2", "pixels": "00010001"},
             {"layer_id": "layer-3", "pixels": "01010101"},
         ]}],
-        "ranges": [{"name": "twinkle", "from": "frame-3", "to": "frame-3"}],
+        "ranges": [{"name": "twinkle", "from": "frame-3", "to": "frame-3"}], "tiles": null,
     });
     document["images"].as_array_mut().expect("images").push(parse(&known_ids(&second.to_string())));
     document
@@ -46,7 +46,7 @@ fn many_images(count: usize) -> String {
     let mut document = parse(documented_example());
     let mut image = document["images"][0].take();
     image["frames"].as_array_mut().expect("frames").truncate(1);
-    image["ranges"] = json!([]);
+    (image["ranges"], image["tiles"], document["maps"]) = (json!([]), Value::Null, json!([]));
     let id = |kind: &str, number: usize| format!("00000000-0000-4000-{kind}-{number:012}");
     let numbered = |number| {
         let mut image = image.clone();
@@ -61,13 +61,13 @@ fn many_images(count: usize) -> String {
 }
 
 #[test]
-fn req_006_the_documented_json_v4_example_round_trips_without_losing_data() {
+fn req_006_the_documented_json_v5_example_round_trips_without_losing_data() {
     let project = Project::from_json(documented_example()).expect("load the documented example");
     assert_eq!(project.images()[0].pixels(CelPosition::FIRST).expect("first layer"), [2, 0, 1, 1, 2, 0], "the example's row-major indices");
     assert_eq!(project.images()[0].colors(), [[0; 4], [51, 68, 85, 255], [170, 187, 204, 128]], "all RGBA bytes");
     let json = project.to_json().expect("save the example");
     let compact = known_ids(concat!(
-        r#"{"schema_version":4,"id":"project-1","name":"星","#,
+        r#"{"schema_version":5,"id":"project-1","name":"星","#,
         r##""images":[{"id":"image-1","name":"Twinkle","width":3,"height":2,"palette":["#00000000","#334455FF","#AABBCC80"],"##,
         r#""layers":[{"id":"layer-1","name":"Layer 1","visible":true,"locked":false}],"#,
         "\"frames\":[\n",
@@ -75,16 +75,19 @@ fn req_006_the_documented_json_v4_example_round_trips_without_losing_data() {
         "\n",
         r#"{"id":"frame-2","duration_ms":80,"cels":[{"layer_id":"layer-1","pixels":"000200010102"}]}"#,
         "\n",
-        r#"],"ranges":[{"name":"twinkle","from":"frame-1","to":"frame-2"}]}]}"#,
+        r#"],"ranges":[{"name":"twinkle","from":"frame-1","to":"frame-2"}],"tiles":{"first":1,"width":1,"height":2}}],"#,
+        r#""maps":[{"id":"map-1","name":"Sky","width":3,"height":2,"tile_width":1,"tile_height":2,"#,
+        r#""layers":[{"id":"layer-4","name":"Layer 1","visible":true,"locked":false}],"cells":[{"layer_id":"layer-4","rows":["#,
+        "\n[1,0,3],\n[2,2,0]\n]}]}]}",
     ));
-    assert_eq!(json, compact, "the documented order is stable and only the frames start new lines");
+    assert_eq!(json, compact, "the documented order is stable and only the frames and the rows of a map start new lines");
     assert_eq!(parse(&json), parse(documented_example()), "every field agrees with the published format");
     assert_eq!(Project::from_json(&json).expect("load again"), project, "the entire project survives");
 }
 
 #[test]
-fn req_006_rejects_blank_image_and_layer_names() {
-    for path in ["/images/0/name", "/images/0/layers/0/name"] {
+fn req_006_rejects_blank_image_layer_and_map_names() {
+    for path in ["/images/0/name", "/images/0/layers/0/name", "/maps/0/name", "/maps/0/layers/0/name"] {
         for name in ["", " \t　"] {
             assert_eq!(Project::from_json(modified(path, json!(name))), Err(EditorError::InvalidJson), "{path} needs non-whitespace text");
         }
@@ -100,25 +103,36 @@ fn json_colors_require_a_hash_and_exactly_eight_hex_digits() {
 }
 
 #[test]
-fn req_006_rejects_every_schema_version_but_four_and_names_the_one_it_reads() {
-    for version in [0, 1, 2, 3, 5, 99_999_999_999_i128, i128::from(u64::MAX), -1] {
+fn req_006_rejects_every_schema_version_but_five_and_names_the_one_it_reads() {
+    for version in [0, 1, 2, 3, 4, 6, 99_999_999_999_i128, i128::from(u64::MAX), -1] {
         let json = modified("/schema_version", json!(version));
         assert_eq!(Project::from_json(&json), Err(EditorError::UnsupportedFormat), "version {version} is unsupported");
     }
-    assert!(EditorError::UnsupportedFormat.to_string().contains("schema_version 4"), "the user learns why an older file is refused");
+    assert!(EditorError::UnsupportedFormat.to_string().contains("schema_version 5"), "the user learns why an older file is refused");
 }
 
 #[test]
 fn a_new_schema_version_takes_precedence_over_unknown_fields() {
     let mut document = parse(documented_example());
-    document["schema_version"] = json!(5);
+    document["schema_version"] = json!(6);
     document["new_field"] = json!(true);
     assert_eq!(Project::from_json(document.to_string()), Err(EditorError::UnsupportedFormat), "a later version need not conform to this one");
 }
 
 #[test]
 fn loading_json_rejects_unknown_fields_at_every_level() {
-    for path in ["", "/images/0", "/images/0/layers/0", "/images/0/frames/0", "/images/0/frames/0/cels/0", "/images/0/ranges/0"] {
+    for path in [
+        "",
+        "/images/0",
+        "/images/0/layers/0",
+        "/images/0/frames/0",
+        "/images/0/frames/0/cels/0",
+        "/images/0/ranges/0",
+        "/images/0/tiles",
+        "/maps/0",
+        "/maps/0/layers/0",
+        "/maps/0/cells/0",
+    ] {
         let mut document = parse(documented_example());
         document.pointer_mut(path).expect("an object in the example")["unexpected"] = json!(0);
         assert_eq!(Project::from_json(document.to_string()), Err(EditorError::InvalidJson), "unexpected field at {path}");
@@ -192,7 +206,7 @@ fn oversized_json_is_rejected_before_parsing() {
 #[test]
 fn json_objects_cannot_be_replaced_by_positional_arrays() {
     let document = parse(documented_example());
-    let array = json!([4, document["id"], "星", document["images"]]);
+    let array = json!([5, document["id"], "星", document["images"], document["maps"]]);
     assert_eq!(Project::from_json(array.to_string()), Err(EditorError::InvalidJson), "project keys are mandatory");
     let layer = modified("/images/0/layers/0", json!([known_ids("layer-1"), "Layer 1", true, false]));
     assert_eq!(Project::from_json(&layer), Err(EditorError::InvalidJson), "nested objects also require keys");
@@ -201,7 +215,7 @@ fn json_objects_cannot_be_replaced_by_positional_arrays() {
 #[test]
 fn loading_json_rejects_duplicate_ids_and_missing_or_extra_objects() {
     let document = parse(documented_example());
-    for path in ["/images", "/images/0/layers", "/images/0/frames", "/images/0/frames/0/cels"] {
+    for path in ["/images", "/images/0/layers", "/images/0/frames", "/images/0/frames/0/cels", "/maps/0/layers", "/maps/0/cells"] {
         let entry = &document.pointer(path).expect("a collection")[0];
         for invalid in [json!([]), json!([entry, entry])] {
             assert_eq!(Project::from_json(modified(path, invalid)), Err(EditorError::InvalidJson), "{path} is refused empty and with a repeated entry");
@@ -259,6 +273,9 @@ fn req_006_refuses_ids_that_are_not_uuids() {
         "/images/0/frames/0/cels/0/layer_id",
         "/images/0/ranges/0/from",
         "/images/0/ranges/0/to",
+        "/maps/0/id",
+        "/maps/0/layers/0/id",
+        "/maps/0/cells/0/layer_id",
     ] {
         for id in [json!("layer-1"), json!(""), json!("x".repeat(3_000_000)), json!(1)] {
             assert_eq!(Project::from_json(modified(path, id)), Err(EditorError::InvalidJson), "{path}");
@@ -269,10 +286,10 @@ fn req_006_refuses_ids_that_are_not_uuids() {
 }
 
 #[test]
-fn req_006_json_v4_requires_one_integer_schema_version() {
+fn req_006_json_v5_requires_one_integer_schema_version() {
     for text in [
-        documented_example().replace("\"schema_version\": 4,", ""),
-        documented_example().replace("\"schema_version\": 4,", "\"schema_version\": 4, \"schema_version\": 4,"),
+        documented_example().replace("\"schema_version\": 5,", ""),
+        documented_example().replace("\"schema_version\": 5,", "\"schema_version\": 5, \"schema_version\": 5,"),
         modified("/schema_version", json!("1")),
         modified("/schema_version", json!(1.0)),
     ] {
@@ -293,7 +310,7 @@ fn req_027_project_image_and_layer_names_hold_300_utf8_bytes_and_one_more_is_ref
         let before = editor.change_set();
         assert_eq!(editor.apply(0, Edit::Layer(0, LayerEdit::Rename(&long))), Err(EditorError::NameTooLong), "renaming");
         assert_eq!(editor.change_set(), before, "a refused name is not an edit");
-        for path in ["/name", "/images/0/name", "/images/0/layers/0/name"] {
+        for path in ["/name", "/images/0/name", "/images/0/layers/0/name", "/maps/0/name", "/maps/0/layers/0/name"] {
             assert_eq!(Project::from_json(modified(path, json!(long))), Err(EditorError::NameTooLong), "loading {path}");
         }
     }
@@ -366,7 +383,7 @@ fn req_010_pairs_each_layer_with_its_cel_by_id_instead_of_array_position() {
 fn req_006_json_bytes_are_checked_for_size_then_utf8_then_version() {
     let old = modified("/schema_version", json!(1));
     let broken = [old.as_bytes(), b"\xFF"].concat();
-    let unread = documented_example().replacen("\"schema_version\": 4,", "\"schema_version\": 1, \"note\": \"?\",", 1).into_bytes();
+    let unread = documented_example().replacen("\"schema_version\": 5,", "\"schema_version\": 1, \"note\": \"?\",", 1).into_bytes();
     let unread: Vec<u8> = unread.into_iter().map(|byte| if byte == b'?' { 0xFF } else { byte }).collect();
     let oversized = [broken.as_slice(), &vec![b' '; 16 * 1024 * 1024]].concat();
     for (bytes, error) in [
@@ -442,8 +459,17 @@ fn req_017_ranges_may_overlap_or_hold_one_frame_but_need_their_own_names_and_fra
 }
 
 #[test]
-fn req_006_a_v4_project_needs_the_names_palettes_durations_and_ranges() {
-    for (object, key) in [("/images/0/frames/0", "duration_ms"), ("/images/0", "ranges"), ("/images/0", "name"), ("/images/0", "palette")] {
+fn req_006_a_v5_project_needs_every_key() {
+    for (object, key) in [
+        ("/images/0/frames/0", "duration_ms"),
+        ("/images/0", "ranges"),
+        ("/images/0", "name"),
+        ("/images/0", "palette"),
+        ("/images/0", "tiles"),
+        ("", "maps"),
+        ("/maps/0", "tile_width"),
+        ("/maps/0/cells/0", "rows"),
+    ] {
         let mut document = parse(documented_example());
         document.pointer_mut(object).and_then(Value::as_object_mut).expect("an object").remove(key);
         assert_eq!(Project::from_json(document.to_string()), Err(EditorError::InvalidJson), "{key} is mandatory");
@@ -481,7 +507,9 @@ fn req_006_each_image_keeps_its_own_size_colors_and_pixels() {
 
 #[test]
 fn req_006_ids_repeated_in_another_image_are_refused() {
-    for (path, id) in [("/images/1/id", "image-1"), ("/images/1/layers/1/id", "layer-1"), ("/images/1/frames/0/id", "frame-1")] {
+    for (path, id) in
+        [("/images/1/id", "image-1"), ("/images/1/layers/1/id", "layer-1"), ("/images/1/frames/0/id", "frame-1"), ("/maps/0/layers/0/id", "layer-3")]
+    {
         let text = two_images().to_string();
         let taken = two_images().pointer(path).and_then(Value::as_str).expect("an ID").to_owned();
         assert!(Project::from_json(&text).is_ok(), "the IDs differ before the change");
@@ -581,5 +609,78 @@ fn req_006_and_req_024_a_new_project_names_its_image_and_an_imported_png_gives_i
     for (project, name, image) in [(Project::from_png("Moon", &png).expect("an imported PNG").0, "Moon", "Moon"), (project, "Star", "Image 1")] {
         let saved = parse(&project.to_json().expect("save"));
         assert_eq!((&saved["name"], &saved["images"][0]["name"]), (&name.into(), &image.into()));
+    }
+}
+
+#[test]
+fn req_020_loading_a_map_checks_its_size_rows_and_layers() {
+    let rows = |rows: Value| ("/maps/0/cells/0/rows", rows);
+    let long = vec![0; 1025];
+    for ((path, value), error) in [
+        (("/maps/0/width", json!(0)), EditorError::InvalidDimensions),
+        (("/maps/0/height", json!(1025)), EditorError::ResourceLimit),
+        (("/maps/0/tile_width", json!(0)), EditorError::InvalidDimensions),
+        (("/maps/0/tile_height", json!(1025)), EditorError::ResourceLimit),
+        (rows(json!([[1, 0, 3]])), EditorError::InvalidDimensions),
+        (rows(json!([[1, 0, 3], [2, 2]])), EditorError::InvalidDimensions),
+        (rows(json!([[1, 0, 3], [2, 2, 0], []])), EditorError::InvalidDimensions),
+        (rows(json!([long, [2, 2, 0]])), EditorError::InvalidDimensions),
+        (rows(json!([[1, 0, 3], [2, 2, -1]])), EditorError::InvalidJson),
+        (rows(json!([[1, 0, 3], [2, 2, null]])), EditorError::InvalidJson),
+        (("/maps/0/cells/0/layer_id", json!(known_ids("layer-1"))), EditorError::InvalidReference),
+        (("/maps/0/layers", json!(vec![parse(documented_example())["maps"][0]["layers"][0].clone(); 17])), EditorError::ResourceLimit),
+    ] {
+        assert_eq!(Project::from_json(modified(path, value.clone())), Err(error), "{path} = {value}");
+    }
+    let maps = |count: usize| {
+        let mut map = parse(documented_example())["maps"][0].take();
+        let numbered = |number: usize| {
+            let layer = json!(format!("00000000-0000-4000-9000-{number:012}"));
+            (map["id"], map["layers"][0]["id"], map["cells"][0]["layer_id"]) = (json!(format!("00000000-0000-4000-8000-{number:012}")), layer.clone(), layer);
+            map.clone()
+        };
+        modified("/maps", (0..count).map(numbered).collect())
+    };
+    for count in [0, 64] {
+        assert_eq!(parse(&Project::from_json(maps(count)).expect("a number of maps at the edge").to_json().expect("save")), parse(&maps(count)));
+    }
+    assert_eq!(Project::from_json(maps(65)), Err(EditorError::ResourceLimit), "one map too many");
+    let map = &parse(documented_example())["maps"][0];
+    assert_eq!(Project::from_json(modified("/maps", json!([map, map]))), Err(EditorError::InvalidJson), "a repeated ID");
+}
+
+#[test]
+fn req_019_a_cell_is_empty_or_holds_a_tile_of_the_size_of_the_map() {
+    let with = |tiles: [Value; 2], cell: u64, tile_size: [u32; 2]| {
+        let mut document = two_images();
+        let [first, second] = tiles;
+        (document["images"][0]["tiles"], document["images"][1]["tiles"]) = (first, second);
+        (document["maps"][0]["tile_width"], document["maps"][0]["tile_height"]) = (json!(tile_size[0]), json!(tile_size[1]));
+        document["maps"][0]["cells"][0]["rows"] = json!([[cell, 0, 0], [0, 0, 0]]);
+        Project::from_json(document.to_string())
+    };
+    let tiles = |first: u64, width: u32, height: u32| json!({"first": first, "width": width, "height": height});
+    let two_sets = || [tiles(5, 1, 2), tiles(1, 1, 2)];
+    for cell in [0, 1, 2, 5, 7] {
+        with(two_sets(), cell, [1, 2]).unwrap_or_else(|error| panic!("{cell}: {error}"));
+    }
+    for cell in [3, 4, 8, u64::from(u32::MAX)] {
+        assert_eq!(with(two_sets(), cell, [1, 2]), Err(EditorError::InvalidReference), "no image has the tile {cell}");
+    }
+    assert_eq!(with(two_sets(), u64::from(u32::MAX) + 1, [1, 2]), Err(EditorError::InvalidJson), "not a tile number");
+    assert_eq!(with(two_sets(), 1, [2, 1]), Err(EditorError::InvalidReference), "the tile has another size than the map");
+    with([tiles(1, 2, 2), Value::Null], 1, [2, 2]).expect("pixels left over at the right are not used");
+    assert_eq!(with([tiles(1, 2, 2), Value::Null], 2, [2, 2]), Err(EditorError::InvalidReference), "the rest is not a tile");
+    with([tiles((1 << 28) - 3, 1, 2), Value::Null], (1 << 28) - 1, [1, 2]).expect("the highest tile number");
+    for (tiles, error) in [
+        ([tiles(0, 1, 2), Value::Null], EditorError::InvalidReference),
+        ([tiles((1 << 28) - 2, 1, 2), Value::Null], EditorError::InvalidReference),
+        ([tiles(u64::from(u32::MAX), 1, 2), Value::Null], EditorError::InvalidReference),
+        ([tiles(1, 1, 2), tiles(3, 1, 2)], EditorError::InvalidReference),
+        ([tiles(1, 0, 2), Value::Null], EditorError::InvalidDimensions),
+        ([tiles(1, 1, 3), Value::Null], EditorError::InvalidDimensions),
+        ([json!([1, 1, 2]), Value::Null], EditorError::InvalidJson),
+    ] {
+        assert_eq!(with(tiles.clone(), 0, [1, 2]), Err(error), "{tiles:?}");
     }
 }

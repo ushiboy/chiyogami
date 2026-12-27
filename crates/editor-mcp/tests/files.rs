@@ -93,6 +93,11 @@ fn contents(folder: &Path) -> Vec<(String, Vec<u8>)> {
     names(folder).into_iter().map(|name| (name.clone(), fs::read(folder.join(name)).unwrap_or_default())).collect()
 }
 
+fn mapped() -> &'static str {
+    let block = include_str!("../../../docs/file-format.md").split("```json\n").nth(1).expect("the JSON example");
+    block.split_once("\n```").expect("the end of the example").0
+}
+
 fn stored(name: &str) -> String {
     known_project(&Project::new(name, 3, 2, &[[0; 4], [9, 9, 9, 255]]).expect("a project")).to_json().expect("JSON")
 }
@@ -158,6 +163,25 @@ async fn req_012_a_project_written_by_other_tools_opens() {
 }
 
 #[tokio::test]
+async fn req_019_a_project_with_a_map_opens_and_saves_with_it_and_an_image_in_use_is_not_deleted() {
+    let (folder, client) = folder_and_client().await;
+    let file = folder.path().join(STAR);
+    fs::write(&file, mapped()).expect("write");
+    let opened = success(&client, "open_project", &json!({"path": STAR})).await;
+    let maps = read_project(&file).expect("a project").maps().to_vec();
+    let image = first_image(&opened)["id"].clone();
+    let other = edit(&client, "add_image", json!({"name": "Moon", "width": 1, "height": 1, "palette": ["#00000000"]})).await;
+    save(&client, json!({})).await;
+    let error = refused(&client, "delete_image", json!({"image": image})).await;
+    assert_eq!(error["error"], "InvalidReference", "{error}");
+    assert!(message(&error).contains("is used on map Sky: 4 cells of layer Layer 1 (first at 0, 0)"), "{error}");
+    edit(&client, "delete_image", json!({"image": other["image_id"]})).await;
+    save(&client, json!({})).await;
+    let saved = read_project(&file).expect("a project");
+    assert_eq!((saved.maps(), saved.to_json().expect("JSON")), (&maps[..], fs::read_to_string(&file).expect("read")), "the map stays");
+}
+
+#[tokio::test]
 async fn req_012_saving_goes_on_in_the_file_saved_last() {
     let (folder, client) = folder_and_client().await;
     create(&client).await;
@@ -218,7 +242,7 @@ async fn req_028_a_file_that_cannot_be_opened_keeps_the_open_project() {
     draw(&client, 0).await;
     let at = |name: &str| folder.path().join(format!("{name}.chiyogami.json"));
     fs::write(at("broken"), "{").expect("write");
-    fs::write(at("newer"), r#"{"schema_version":5}"#).expect("write");
+    fs::write(at("newer"), r#"{"schema_version":6}"#).expect("write");
     fs::write(at("large"), vec![b' '; LIMIT + 1]).expect("write");
     fs::create_dir(at("folder")).expect("a folder");
     for (name, error) in

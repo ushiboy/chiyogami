@@ -271,7 +271,7 @@ it('REQ-004 rejects the whole paste even when the undone palette entry would be 
   expect(e.rgba(image, 0, 1, 0, 1, 1)).toEqual(new Uint8Array(4));
 });
 
-it('REQ-006 and REQ-027 reopen only valid UTF-8 JSON v4 without history and check size before reading', () => {
+it('REQ-006 and REQ-027 reopen only valid UTF-8 JSON v5 without history and check size before reading', () => {
   const e = releasing(new WasmEditor('空', 3, 1, PALETTE));
   const [image] = e.images();
   e.begin(image, 0, 0, 'pencil', [2, 0], 1);
@@ -286,7 +286,7 @@ it('REQ-006 and REQ-027 reopen only valid UTF-8 JSON v4 without history and chec
   ]);
   expect(reopened.json()).toEqual(bytes);
   expect(() => WasmEditor.openJson(new TextEncoder().encode('{"schema_version":3}'))).toThrow(
-    expect.objectContaining({ name: 'UnsupportedFormat', message: expect.stringContaining('schema_version 4') }),
+    expect.objectContaining({ name: 'UnsupportedFormat', message: expect.stringContaining('schema_version 5') }),
   );
   bytes[new TextDecoder().decode(bytes).indexOf('空')] = 255;
   expect(() => WasmEditor.openJson(bytes)).toThrow(expect.objectContaining({ name: 'InvalidJson' }));
