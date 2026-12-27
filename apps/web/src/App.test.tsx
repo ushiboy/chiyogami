@@ -33,7 +33,7 @@ const PROJECT_WITH_UUIDS = PROJECT_WITH_NUMBERED_IDS.replaceAll(
   /"(?:project|palette|image|layer|frame)-1"/gu,
   '"e3a8447a-d4c1-4dbb-bd57-2d0acce10ac4"',
 );
-const LONG_NAME_PROJECT = PROJECT_WITH_UUIDS.replace('Star', 'x'.repeat(301));
+const LONG_NAME_PROJECT = projectNamed('x'.repeat(301));
 
 const resizeObservers = new Set<() => void>();
 
@@ -66,6 +66,10 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
+
+function projectNamed(name: string) {
+  return PROJECT_WITH_UUIDS.replace('Star', name);
+}
 
 function Page() {
   return (
@@ -442,7 +446,7 @@ it('REQ-013 keeps reading the open project while another file is read, refused o
   choose('Project PNG', new File([], 'bad.png'));
   expect((await screen.findByText(/corrupt/)).textContent).toBeDefined();
   expect(everything()).toEqual(before);
-  choose('Project JSON', new File([LONG_NAME_PROJECT.replace('x'.repeat(301), 'Other')], 'good.json'));
+  choose('Project JSON', new File([projectNamed('Other')], 'good.json'));
   await screen.findByRole('button', { name: 'Replace' });
   expect(everything()).toEqual(before);
   fireEvent.click(button('Cancel'));
@@ -1204,6 +1208,19 @@ it('REQ-004 leaves Enter to the focused button while a selection floats', async 
   expect(screen.queryByLabelText('Selection')).toBeNull();
 });
 
+it.each(['← Images', 'chiyogami'])(
+  'REQ-033 leaves Enter to the focused %s link while a selection floats',
+  async (name) => {
+    await workspace();
+    fireEvent.keyDown(document, { key: 'a', ctrlKey: true });
+    fireEvent.click(button('Rotate'));
+    const link = screen.getByRole('link', { name });
+    link.focus();
+    expect(fireEvent.keyDown(link, { key: 'Enter' })).toBe(true);
+    expect(screen.getByLabelText('Selection')).toBeDefined();
+  },
+);
+
 it('REQ-004 and REQ-009 center an invisible paste in the visible image and preserve visible placement', async () => {
   const { canvas } = await viewport();
   const start = { pointerId: 1, button: 0, clientX: 125, clientY: 105 };
@@ -1265,6 +1282,12 @@ function dialogs() {
     },
   });
 }
+async function openProject(json: string) {
+  fireEvent.click(button('Open project'));
+  fireEvent.change(screen.getByLabelText('Project JSON'), { target: { files: [new File([json], 'opened.json')] } });
+  fireEvent.click(await screen.findByRole('button', { name: 'Replace' }));
+}
+
 function fillField(label: string, value: string) {
   fireEvent.change(screen.getByLabelText(label), { target: { value } });
 }
@@ -1300,8 +1323,11 @@ it('REQ-001 and REQ-009 create a rectangular image with the supplied palette aft
 
 it('REQ-006 and REQ-027 refuse oversized files before reading, retry invalid JSON and open a validated replacement', async () => {
   dialogs();
-  await workspace();
+  const { everything } = agent();
+  const { canvas } = await workspace();
+  dot(canvas, 0);
   manage();
+  const before = [cards(), everything()];
   const open = button('Open project');
   const input = screen.getByLabelText('Project JSON');
   const huge = new File([], 'big.json');
@@ -1321,6 +1347,7 @@ it('REQ-006 and REQ-027 refuse oversized files before reading, retry invalid JSO
     expect((await screen.findByRole('alert')).textContent).toMatch(/invalid/);
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(shownProject()).toBe('Untitled');
+    expect([cards(), everything()]).toEqual(before);
   }
   expect(reads).toHaveBeenCalledTimes(2);
   const source = new core.WasmEditor('Imported', 1, 1, new Uint8Array(4));
@@ -1371,18 +1398,22 @@ it('REQ-005 and REQ-006 release only the candidate on cancel and the old editor 
     freed.push(this.name());
     free.call(this);
   });
+  const { everything } = agent();
   const app = render(
     <StrictMode>
       <Page />
     </StrictMode>,
   );
-  await openImage();
+  const canvas = await openImage();
+  acceptPointers(canvas);
+  dot(canvas, 0);
   fireEvent.click(button('Add layer'));
   fireEvent.keyDown(document, { key: 'a', ctrlKey: true });
   fireEvent.click(button('Copy'));
   fireEvent.keyDown(document, { key: '1' });
   expect(screen.getByLabelText('Zoom').textContent).toBe('1×');
   manage();
+  const before = [cards(), everything()];
   const create = (name: string) => {
     fireEvent.click(button('New project'));
     fillField('Name', name);
@@ -1397,6 +1428,7 @@ it('REQ-005 and REQ-006 release only the candidate on cancel and the old editor 
   expect(freed).toEqual([]);
   fireEvent(screen.getByRole('dialog'), new Event('cancel', { cancelable: true }));
   expect(freed).toEqual(['Discard']);
+  expect([cards(), everything()]).toEqual(before);
   await openImage();
   expect(button('Layer 2')).toBeDefined();
   manage();
@@ -1411,6 +1443,32 @@ it('REQ-005 and REQ-006 release only the candidate on cancel and the old editor 
   create('Pending');
   app.unmount();
   expect(freed.toSorted()).toEqual(['Current', 'Discard', 'Pending', 'Untitled']);
+});
+
+it('REQ-006 and REQ-033 starts afresh when the project just edited is opened again', async () => {
+  dialogs();
+  const { create } = downloads();
+  const { call } = agent();
+  const { canvas } = await workspace();
+  dot(canvas, 0);
+  fireEvent.click(button('Add layer'));
+  fireEvent.click(button('Color 2'));
+  fireEvent.keyDown(document, { key: 'a', ctrlKey: true });
+  fireEvent.click(button('Copy'));
+  fireEvent.keyDown(document, { key: '1' });
+  manage();
+  const [[, address]] = cards();
+  fireEvent.click(button('Save project'));
+  await openProject((await create.mock.lastCall?.[0].text()) ?? '');
+  await openImage();
+  expect([location.pathname, revisionOf(call('get_project'))]).toEqual([address, expect.stringMatching(/-0$/)]);
+  expect(['Undo', 'Redo', 'Paste'].map((name) => button(name).matches(':disabled'))).toEqual([true, true, true]);
+  expect(['Layer 1', 'Color 1', 'Pencil'].map((name) => button(name).getAttribute('aria-pressed'))).toEqual([
+    'true',
+    'true',
+    'true',
+  ]);
+  expect([screen.queryByLabelText('Selection'), screen.getByLabelText('Zoom').textContent]).toEqual([null, '16×']);
 });
 
 it('REQ-006 ignores a file read or refused after cancellation or unmount', async () => {
@@ -1486,9 +1544,11 @@ it('REQ-008 blocks the export until a pointer stroke ends', async () => {
   const { canvas } = await workspace();
   const point = { button: 0, pointerId: 7, clientX: 15, clientY: 25 };
   fireEvent.pointerDown(canvas, point);
+  expect(button('Export PNG')).toHaveProperty('disabled', true);
   fireEvent.click(button('Export PNG'));
   expect(names).toEqual([]);
   fireEvent.pointerUp(canvas, point);
+  expect(button('Export PNG')).toHaveProperty('disabled', false);
   fireEvent.click(button('Export PNG'));
   expect(names).toEqual(['Untitled.png']);
 });
@@ -1551,9 +1611,7 @@ it('REQ-011 restores the last completed edit without undo history and saves an u
 
 it.each([
   new Uint8Array([255]),
-  new TextEncoder().encode(
-    LONG_NAME_PROJECT.replace('x'.repeat(301), 'Old').replace('"schema_version":3', '"schema_version":2'),
-  ),
+  new TextEncoder().encode(projectNamed('Old').replace('"schema_version":3', '"schema_version":2')),
   new Uint8Array(16 * 1024 * 1024 + 1),
   new TextEncoder().encode(LONG_NAME_PROJECT),
   new TextEncoder().encode(PROJECT_WITH_NUMBERED_IDS),
@@ -1622,19 +1680,6 @@ it('REQ-011 keeps editing after a read failure and never overwrites unknown data
   await saved();
   expect(put).toHaveBeenCalledTimes(2);
 });
-it('REQ-011 shows a failed write and allows retry without another edit', async () => {
-  await workspace();
-  vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementationOnce(() => {
-    throw new DOMException('Full storage', 'QuotaExceededError');
-  });
-  fireEvent.click(button('Add layer'));
-  fireEvent(window, new Event('pagehide'));
-  await screen.findByText('QuotaExceededError: Full storage');
-  expect(saveProblem()).toBe('Save failed QuotaExceededError: Full storage');
-  fireEvent.click(button('Retry'));
-  await saved();
-  expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
-});
 it('REQ-024 and REQ-027 preserve edits on refused or cancelled PNGs and autosave only the confirmed conversion', async () => {
   dialogs();
   const { everything } = agent();
@@ -1667,6 +1712,8 @@ it('REQ-024 and REQ-027 preserve edits on refused or cancelled PNGs and autosave
   expect(screen.getByText(/2 × 1 · 2 colors/)).toBeDefined();
   expect(screen.getByText(/first appearance/)).toBeDefined();
   expect(screen.getByLabelText('PNG preview')).toHaveProperty('width', 2);
+  expect(screen.getByLabelText('PNG preview').closest('[aria-hidden="true"]')).toBeNull();
+  expect(document.querySelectorAll('.cards canvas[aria-hidden="true"]')).toHaveLength(1);
   fireEvent.click(button('Cancel'));
   expect(document.activeElement).toBe(opener);
   expect(everything()).toEqual(before);
@@ -1758,6 +1805,12 @@ function thumbnailObservers() {
   return { observers, scroll };
 }
 
+function frameThumbnail(number: number) {
+  const found = button(`Frame ${number}`).querySelector('canvas');
+  if (!found) throw new Error(`No thumbnail for frame ${number}`);
+  return found;
+}
+
 async function openFrames(count: number, ranges: { name: string; first: number; last: number }[] = []) {
   const thumbnails = thumbnailObservers();
   dialogs();
@@ -1785,22 +1838,13 @@ async function openFrames(count: number, ranges: { name: string; first: number; 
   const ids = Array.from({ length: count }, (_, index) => `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`);
   image.frames = ids.map((id) => ({ ...image.frames[0], id }));
   image.ranges = ranges.map(({ name, first, last }) => ({ name, from: ids[first], to: ids[last] }));
-  fireEvent.click(button('Open project'));
-  fireEvent.change(screen.getByLabelText('Project JSON'), {
-    target: { files: [new File([JSON.stringify(project)], 'walk.json')] },
-  });
-  fireEvent.click(await screen.findByRole('button', { name: 'Replace' }));
+  await openProject(JSON.stringify(project));
   const canvas = await openImage();
   acceptPointers(canvas);
-  function thumbnail(number: number) {
-    const found = button(`Frame ${number}`).querySelector('canvas');
-    if (!found) throw new Error(`No thumbnail for frame ${number}`);
-    return found;
-  }
   function painted(target: HTMLCanvasElement) {
     return target.width ? [...pictureOf(target)].flatMap((alpha, index) => (alpha ? [index] : [])) : 'blank';
   }
-  return { ...thumbnails, canvas, ids, thumbnail, painted };
+  return { ...thumbnails, canvas, ids, thumbnail: frameThumbnail, painted };
 }
 
 function selectedFrame() {
@@ -2653,10 +2697,7 @@ describe('REQ-017 playback', () => {
     expect(waiting.size).toBe(1);
     manage();
     expect(waiting.size).toBe(0);
-    fireEvent.change(screen.getByLabelText('Project JSON'), {
-      target: { files: [new File([PROJECT_WITH_UUIDS], 'star.json')] },
-    });
-    fireEvent.click(await screen.findByRole('button', { name: 'Replace' }));
+    await openProject(PROJECT_WITH_UUIDS);
     await openImage();
     fireEvent.click(button('Add frame'));
     pressKey('p');
@@ -3001,6 +3042,26 @@ describe('REQ-033 pages', () => {
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
+  it.each([
+    ['back', '/?earlier', () => history.back()],
+    ['forward', '/?later', () => history.forward()],
+  ])('stops telling about a missing image once the browser goes %s to the images', async (_way, there, go) => {
+    canvasApi();
+    const address = '/images/00000000-0000-4000-8000-000000000000';
+    history.replaceState(null, '', '/?earlier');
+    history.pushState(null, '', address);
+    history.pushState(null, '', '/?later');
+    render(<Page />);
+    await screen.findByText('1 image');
+    act(() => history.back());
+    await vi.waitFor(() => expect(location.pathname + location.search).toBe('/'));
+    expect(screen.getByRole('alert').textContent).toBe('This project has no image at that address.');
+    act(go);
+    await vi.waitFor(() => expect(location.search).toBe(there.slice(1)));
+    await vi.waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+    expect(shownProject()).toBe('Untitled');
+  });
+
   it('opens a new project on its image, and stays with the images after a file is opened', async () => {
     dialogs();
     await workspace();
@@ -3013,11 +3074,7 @@ describe('REQ-033 pages', () => {
     expect(document.title).toBe('(unnamed) – chiyogami');
     manage();
     expect(shownProject()).toBe('(unnamed)');
-    fireEvent.click(button('Open project'));
-    fireEvent.change(screen.getByLabelText('Project JSON'), {
-      target: { files: [new File([PROJECT_WITH_UUIDS], 'star.json')] },
-    });
-    fireEvent.click(await screen.findByRole('button', { name: 'Replace' }));
+    await openProject(PROJECT_WITH_UUIDS);
     expect([shownProject(), location.pathname, document.title]).toEqual(['Star', '/', 'Star – chiyogami']);
     expect(cards()).toEqual([['Star1 × 1 px · 1 frame', '/images/e3a8447a-d4c1-4dbb-bd57-2d0acce10ac4']]);
   });
@@ -3035,12 +3092,43 @@ describe('REQ-033 pages', () => {
     manage();
     expect(thumbnail()).toEqual([32, [5]]);
     expect(cards()[0][0]).toBe('Walk32 × 32 px · 2 frames');
-    fireEvent.click(button('Open project'));
-    fireEvent.change(screen.getByLabelText('Project JSON'), {
-      target: { files: [new File([PROJECT_WITH_UUIDS], 'star.json')] },
-    });
-    fireEvent.click(await screen.findByRole('button', { name: 'Replace' }));
+    const sameSize = new core.WasmEditor('Blank', 32, 32, new Uint8Array([0, 0, 0, 0, 24, 24, 24, 255]));
+    sameSize.begin(0, 0, 'pencil', 7, 0, 1);
+    sameSize.commit();
+    await openProject(new TextDecoder().decode(sameSize.json()));
+    sameSize.free();
+    expect(thumbnail()).toEqual([32, [7]]);
+    await openProject(PROJECT_WITH_UUIDS);
     expect(thumbnail()).toEqual([1, []]);
+  });
+
+  it.each(['New project', 'Open project', 'Import PNG'])(
+    'drops the reason an unreadable file was refused when %s starts',
+    async (name) => {
+      dialogs();
+      await workspace();
+      manage();
+      fireEvent.change(screen.getByLabelText('Project JSON'), { target: { files: [new File(['{'], 'bad.json')] } });
+      await screen.findByRole('alert');
+      fireEvent.click(button(name));
+      expect(screen.queryByRole('alert')).toBeNull();
+    },
+  );
+
+  it.each([
+    ['Save project', 'json', 'Untitled.chiyogami.json'],
+    ['Export PNG', 'png', 'Untitled.png'],
+  ] as const)('drops the reason %s failed once it succeeds', async (name, output, file) => {
+    const { names } = downloads();
+    await workspace();
+    if (name === 'Save project') manage();
+    vi.spyOn(core.WasmEditor.prototype, output).mockImplementationOnce(() => {
+      throw new Error('Out of memory');
+    });
+    fireEvent.click(button(name));
+    expect([screen.getByRole('alert').textContent, names]).toEqual(['Out of memory', []]);
+    fireEvent.click(button(name));
+    expect([screen.queryByRole('alert'), names]).toEqual([null, [file]]);
   });
 
   it('drops the message of one page when the other opens', async () => {
@@ -3176,6 +3264,14 @@ describe('REQ-011 save notices', () => {
     expect([put.mock.calls.length, said()]).toEqual([1, nothing]);
     manage();
     expect(said()).toEqual(nothing);
+    await openImage();
+    fireEvent.click(button('Add layer'));
+    manage();
+    expect([warnsOnClose(), said()]).toEqual([true, nothing]);
+    fireEvent(window, new Event('pagehide'));
+    expect([warnsOnClose(), said()]).toEqual([true, nothing]);
+    await saved();
+    expect([put.mock.calls.length, said()]).toEqual([2, nothing]);
   });
 
   it('says that it is loading until the project opens or the core fails to start', async () => {

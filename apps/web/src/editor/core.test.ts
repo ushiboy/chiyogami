@@ -517,6 +517,13 @@ it('REQ-018 arranges every frame by the core and refuses columns with its reason
   expect(editor.revision()).toBe(revision);
 });
 
+it('REQ-033 forgets what was copied when the image is left', () => {
+  const editor = releasing(new WasmEditor('Test', 2, 1, PALETTE));
+  editor.selection(0, 0, 'copy', [0, 0, 1, 1]);
+  editor.leaveImage();
+  expect(() => editor.paste(0, 0, 1, 0)).toThrow(expect.objectContaining({ name: 'InvalidReference' }));
+});
+
 it('REQ-033 names the image by the ID it is saved with', () => {
   const editor = releasing(new WasmEditor('Test', 1, 1, PALETTE));
   const [image] = JSON.parse(new TextDecoder().decode(editor.json())).images;
@@ -543,8 +550,6 @@ it.each([
     editor.begin(0, 0, 'pencil', x, 0, 1);
     editor.commit();
   }
-  editor.undo();
-  editor.redo();
   editor.undo();
   const drawn = editor.revision();
   start(editor);

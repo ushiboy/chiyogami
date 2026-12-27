@@ -333,7 +333,7 @@ impl WasmEditor {
         self.floating = None;
     }
 
-    /// Ends the work on the image: applies what floats, drops an unfinished stroke, then forgets every undo and redo.
+    /// Ends the work on the image: applies what floats, drops an unfinished stroke, then forgets what was copied and every undo and redo.
     #[wasm_bindgen(js_name=leaveImage)]
     pub fn leave_image(&mut self) {
         if self.floating.is_some() {
@@ -341,6 +341,7 @@ impl WasmEditor {
         } else {
             self.cancel();
         }
+        self.clipboard = None;
         self.editor.clear_history();
     }
 

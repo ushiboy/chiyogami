@@ -298,6 +298,7 @@ export function Workspace({ onRevision, editor, onError }: Props) {
       (event.target instanceof HTMLButtonElement || document.activeElement instanceof HTMLButtonElement)
     )
       return;
+    if (event.key === 'Enter' && document.activeElement instanceof HTMLAnchorElement) return;
     const modifier = event.ctrlKey || event.metaKey;
     const shortcut = (event.shiftKey ? 'Shift+' : '') + event.key.toUpperCase();
     if (!modifier) {
@@ -916,17 +917,6 @@ export function Workspace({ onRevision, editor, onError }: Props) {
             </div>
           </>
         )}
-        <div className="count">
-          <button disabled={isDrawing} onClick={exportPng}>
-            Export PNG
-          </button>
-          {hasFrameList && (
-            <SheetDialog editor={editor} frameCount={frames.length} disabled={isDrawing} onOpen={prepareAction} />
-          )}
-          <span>
-            {frame + 1} of {frames.length}
-          </span>
-        </div>
         <fieldset disabled={isLocked}>
           <button onClick={() => change('addFrame')}>Add frame</button>
           <button onClick={() => change('duplicateFrame')}>Duplicate</button>
@@ -942,6 +932,17 @@ export function Workspace({ onRevision, editor, onError }: Props) {
             </>
           )}
         </fieldset>
+        <div className="count">
+          <button disabled={isDrawing} onClick={exportPng}>
+            Export PNG
+          </button>
+          {hasFrameList && (
+            <SheetDialog editor={editor} frameCount={frames.length} disabled={isDrawing} onOpen={prepareAction} />
+          )}
+          <span>
+            {frame + 1} of {frames.length}
+          </span>
+        </div>
       </section>
       <footer>
         {area?.floating && <span>Enter to apply · Esc to cancel</span>}

@@ -1,8 +1,8 @@
 import { useCallback, useRef, useLayoutEffect, useState } from 'react';
-import { Link, useMatch, useNavigate } from 'react-router';
+import { Link, matchPath, useLocation, useMatch, useNavigate } from 'react-router';
 
 import { BridgeConnection } from './bridge/BridgeConnection';
-import { Autosave, type SaveState } from './editor/autosave';
+import { Autosave, type SaveProblem } from './editor/autosave';
 import { loadCore, WasmEditor } from './editor/core';
 import { downloadBlob, Files, DEFAULTS, projectName, SaveProject } from './Files';
 import { IMAGE_ROUTE, imagePath, ImagesPage } from './ImagesPage';
@@ -18,7 +18,7 @@ const SAVE_PROBLEMS = {
 };
 
 export function App() {
-  const [status, setStatus] = useState<SaveState>();
+  const [saveProblem, setSaveProblem] = useState<SaveProblem>();
   const [session, setSession] = useState<{ editor: WasmEditor; id: number; save: Autosave }>();
   const editor = session?.editor;
   const pending = useRef<WasmEditor | null>(null);
@@ -32,7 +32,6 @@ export function App() {
   const editing = session && imageAddress?.params.id === session.editor.imageId() ? session : undefined;
   useLayoutEffect(
     () => () => {
-      setProblem('');
       editing?.editor.leaveImage();
       editing?.save.changed(editing.editor.revision());
     },
@@ -49,7 +48,7 @@ export function App() {
   }, [editor]);
   const [tools, setTools] = useState<ReturnType<typeof editorTools>>();
   useLayoutEffect(() => {
-    const save = new Autosave(setStatus);
+    const save = new Autosave((state) => setSaveProblem('reason' in state ? state : undefined));
     let disposed = false;
     let unregister: (() => void) | undefined;
     loadCore()
@@ -69,7 +68,7 @@ export function App() {
               Uint8Array.fromHex(DEFAULTS.colors.join('')),
             ),
           save,
-          restored ? 'saved' : 'empty',
+          'clean',
         );
         const pageTools = editorTools(() => (pending.current ? null : open.current));
         setTools(pageTools);
@@ -88,7 +87,13 @@ export function App() {
     };
   }, [install]);
   const navigate = useNavigate();
+  const location = useLocation();
   const isImagesAddress = useMatch('/') !== null;
+  const isMisplaced = session && !editing && !isImagesAddress;
+  useLayoutEffect(() => {
+    if (isMisplaced) void navigate('/', { replace: true });
+    return () => setProblem(isMisplaced && matchPath(IMAGE_ROUTE, location.pathname) ? MISSING_IMAGE : '');
+  }, [isMisplaced, location, navigate]);
   const name = session && projectName(session.editor);
   useLayoutEffect(() => {
     if (name) document.title = `${name} – chiyogami`;
@@ -123,19 +128,19 @@ export function App() {
           ))}
         {tools && <BridgeConnection tools={tools} />}
       </header>
-      {session && status && 'reason' in status && (
+      {session && saveProblem && (
         <div className="save-error">
           <p role="alert" tabIndex={0}>
-            <strong>{SAVE_PROBLEMS[status.kind]}</strong> <span>{status.reason}</span>
+            <strong>{SAVE_PROBLEMS[saveProblem.kind]}</strong> <span>{saveProblem.reason}</span>
           </p>
-          {status.kind !== 'recovery' ? (
+          {saveProblem.kind !== 'recovery' ? (
             <button onClick={() => void session.save.retry()}>Retry</button>
           ) : (
             <>
               <button
                 onClick={() => {
                   try {
-                    downloadBlob(recoveryBlob(status.raw), 'autosave.chiyogami.json');
+                    downloadBlob(recoveryBlob(saveProblem.raw), 'autosave.chiyogami.json');
                   } catch (error) {
                     setProblem(messageOf(error));
                   }
@@ -144,7 +149,7 @@ export function App() {
                 Download saved data
               </button>
               <button onClick={() => void session.save.discard()}>
-                {status.dirty ? 'Delete saved data and keep current edits' : 'Delete saved data and start fresh'}
+                {saveProblem.dirty ? 'Delete saved data and keep current edits' : 'Delete saved data and start fresh'}
               </button>
             </>
           )}
@@ -160,26 +165,10 @@ export function App() {
         <Workspace onRevision={editing.save.changed} key={editing.id} editor={editing.editor} onError={setProblem} />
       )}
       {session && !editing && (
-        <>
-          {!isImagesAddress && <ShowImages isMissing={imageAddress !== null} onError={setProblem} />}
-          <ImagesPage sessionId={session.id} editor={session.editor} replace={replace} onError={setProblem} />
-        </>
+        <ImagesPage sessionId={session.id} editor={session.editor} replace={replace} onError={setProblem} />
       )}
     </main>
   );
-}
-
-interface ShowImagesProps {
-  isMissing: boolean;
-  onError: (message: string) => void;
-}
-function ShowImages({ isMissing, onError }: ShowImagesProps) {
-  const navigate = useNavigate();
-  useLayoutEffect(() => {
-    if (isMissing) onError(MISSING_IMAGE);
-    void navigate('/', { replace: true });
-  }, [isMissing, onError, navigate]);
-  return null;
 }
 
 function recoveryBlob(raw: unknown) {

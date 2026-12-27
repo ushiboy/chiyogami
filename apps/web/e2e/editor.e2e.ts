@@ -67,6 +67,8 @@ test('REQ-008, REQ-011 and REQ-026 restore a saved stroke on reload, at index.ht
   await expect.poll(() => statuses).toEqual([404, 200, 404, 200]);
   expect(await pixel(page, 2, 3)).toEqual([24, 24, 24, 255]);
   expect(page.url()).toBe(deepUrl);
+  await page.goBack();
+  expect(page.url()).toBe('about:blank');
   await page.goto('index.html');
   await page.getByRole('link', { name: / px · / }).click();
   expect(await pixel(page, 2, 3)).toEqual([24, 24, 24, 255]);

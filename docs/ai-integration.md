@@ -153,7 +153,7 @@ MCPは `isError: true` で返し、知らないツール名だけをJSON-RPCの�
 
 ### ブリッジ（実装済み）
 
-ブリッジはchiyogami-mcpに内蔵する。`connect_browser` が返す接続コード（`ポート-トークン`）を人がページの接続欄に貼ると、ページが `ws://127.0.0.1:ポート/トークン` へ接続する。ページがつながっている間は、読み取り3つを同じ名前のままページへ転送し、つながっていなければchiyogami-mcpの中で実行する。ツール一覧の変更通知に応じないクライアント（Codex CLI）があるため、接続によって一覧を変えない。ページはWebMCPと同じツール一覧（`apps/web/src/webmcp/tools.ts` の `editorTools`）で実行し、`{ content, isError }` の結果をそのまま返す。接続コードはタブのsessionStorageに置き、再読み込み後につなぎ直す。chiyogami-mcpが終わるとコードは使えなくなる。
+ブリッジはchiyogami-mcpに内蔵する。`connect_browser` が返す接続コード（`ポート-トークン`）を人がページの接続欄に貼ると、ページが `ws://127.0.0.1:ポート/トークン` へ接続する。ページがつながっている間は、読み取り3つを同じ名前のままページへ転送し、つながっていなければchiyogami-mcpの中で実行する。ツール一覧の変更通知に応じないクライアント（Codex CLI）があるため、接続によって一覧を変えない。ページはWebMCPと同じツール一覧（`apps/web/src/webmcp/tools.ts` の `editorTools`）で実行し、`{ content, isError }` の結果をそのまま返す。接続コードはタブのsessionStorageに[配信先ごと](architecture.md#静的配信req-026)に置き、再読み込み後につなぎ直す。chiyogami-mcpが終わるとコードは使えなくなる。
 
 接続中、読み取り以外のツールは、ページへ送らずに `PageConnected` で拒否し、切断すれば続けられることを伝える。切断はページのボタンで人が行い、切断用のツールは設けない。ページを閉じたときも切れる。`connect_browser` だけは接続中もchiyogami-mcpが答える。成功の結果は接続コードの文だけで、JSONでなく、revisionも付かない。判断にはツールの種類（読み取り、編集など）を使い、ツール名の一覧を別に持たない。chiyogami-mcpが開いている作品は接続中も保ち、切断後にそのまま使える。
 

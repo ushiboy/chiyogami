@@ -6,10 +6,25 @@ body {
     14px system-ui,
     sans-serif;
 }
-.history {
+header,
+header > :is(form, p),
+.history,
+.frames,
+.playback,
+.count,
+.bar,
+.save-error {
   display: flex;
   align-items: center;
   gap: 8px;
+}
+header > strong,
+.layers button,
+.bar > h2,
+.cards :is(strong, small) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 header {
   overflow-x: auto;
@@ -129,9 +144,6 @@ aside input {
 }
 .layers button {
   padding: 6px 2px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .layers svg {
   display: block;
@@ -195,9 +207,6 @@ canvas {
   border-top: 1px solid #babdc3;
   padding-top: 10px;
   font-size: 13px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
 }
 .frame-list {
   flex-basis: 100%;
@@ -243,23 +252,12 @@ canvas {
 }
 .frames > fieldset {
   flex-direction: row;
-  margin-left: auto;
-}
-.frame-list ~ fieldset {
   flex: auto;
 }
-.frame-list ~ .count {
-  order: 1;
-}
-.count {
-  display: flex;
-  align-items: center;
-  gap: 8px;
+.frames > strong + fieldset + .count {
+  margin-left: auto;
 }
 .playback {
-  display: flex;
-  align-items: center;
-  gap: 8px;
   min-width: 0;
 }
 .frames button:not(dialog button) {
@@ -364,11 +362,8 @@ main {
   grid-template-rows: auto minmax(0, 1fr);
 }
 header,
-header > form {
-  display: flex;
-  align-items: center;
+.bar {
   white-space: nowrap;
-  gap: 8px;
 }
 header > form input {
   width: 6rem;
@@ -376,9 +371,6 @@ header > form input {
 header > p {
   margin: 0;
   flex: none;
-  display: flex;
-  align-items: center;
-  gap: 8px;
 }
 header > p > span {
   flex: none;
@@ -431,8 +423,6 @@ kbd {
 header > strong {
   min-width: 0;
   font-size: 16px;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 header > small,
 .images-page :is(.bar span, small) {
@@ -451,17 +441,11 @@ main:has(> .images-page) {
   grid-template-rows: auto auto minmax(0, 1fr);
 }
 .bar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
   margin-bottom: 20px;
-  white-space: nowrap;
 }
 .bar > h2 {
   margin: 0;
   font-size: 22px;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 .bar > span {
   margin-right: auto;
@@ -484,9 +468,6 @@ main:has(> .images-page) {
 }
 .cards :is(strong, small) {
   margin: 0 12px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .thumbnail {
   display: grid;
@@ -509,10 +490,7 @@ main:has(> .images-page) {
   right: calc(var(--layers-width) + 2 * var(--workspace-gap));
   max-height: 25%;
   z-index: 1;
-  display: flex;
-  align-items: center;
   flex-wrap: wrap;
-  gap: 8px;
   padding: 8px;
   overflow: auto;
   background: #fff0eb;

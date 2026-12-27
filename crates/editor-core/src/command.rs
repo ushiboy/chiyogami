@@ -821,6 +821,20 @@ mod tests {
     }
 
     #[test]
+    fn req_033_clearing_the_history_leaves_a_preview_in_progress_to_be_committed() {
+        let mut editor = blank_editor(3, 1);
+        editor.apply(Edit::Draw(CelPosition::FIRST, &[Command::point((0, 0), 1)])).expect("an edit to forget");
+        editor.begin(CelPosition::FIRST, Tool::Pencil, (1, 0), 1).expect("start");
+
+        editor.clear_history();
+
+        assert_eq!(editor.rgba(0, editor.project.rect()).expect("shown"), [[255; 4], [255; 4], [0; 4]].concat(), "still previewed");
+        editor.drag((1, 0)).expect("the stroke goes on");
+        assert!(editor.commit().can_undo, "the stroke is the only edit to undo");
+        assert_eq!(editor.project.pixels(CelPosition::FIRST).expect("layer"), [1, 1, 1], "committed whole");
+    }
+
+    #[test]
     fn drawing_a_point_changes_only_the_requested_pixel() {
         assert_drawing(3, 2, Command::point((1, 1), 1), &[0, 0, 0, 0, 1, 0]);
     }

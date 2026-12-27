@@ -10,7 +10,7 @@ vi.mock('./connectBridge', { spy: true });
 
 const TOOLS: readonly WebMCP.ModelContextTool[] = [{ name: 'echo', description: 'Echo', execute: (input) => input }];
 const CODE = '50123-f00d';
-const STORED_CODE_KEY = 'chiyogami.bridgeCode';
+const STORED_CODE_KEY = 'chiyogami.bridgeCode:';
 
 function connectedWith(code: string) {
   const disconnect = vi.fn();
@@ -35,6 +35,7 @@ function pasteAndConnect(code: string) {
 afterEach(() => {
   cleanup();
   sessionStorage.clear();
+  vi.unstubAllEnvs();
   vi.mocked(connectBridge).mockClear();
 });
 
@@ -99,6 +100,25 @@ describe('BridgeConnection', () => {
 
     expect(bridge.disconnect).toHaveBeenCalled();
     expect(sessionStorage.getItem(STORED_CODE_KEY)).toBe(CODE);
+  });
+
+  it('REQ-026 and REQ-028 connects again only in the deployment the code was pasted into', () => {
+    vi.stubEnv('BASE_URL', '/one/');
+    connectedWith(CODE);
+    const one = render(<BridgeConnection tools={TOOLS} />);
+    pasteAndConnect(CODE);
+    one.unmount();
+
+    vi.stubEnv('BASE_URL', '/two/');
+    const two = render(<BridgeConnection tools={TOOLS} />);
+    expect(screen.getByRole('button', { name: 'Connect' })).toBeDefined();
+    expect(connectBridge).toHaveBeenCalledOnce();
+    two.unmount();
+
+    vi.stubEnv('BASE_URL', '/one/');
+    connectedWith(CODE);
+    render(<BridgeConnection tools={TOOLS} />);
+    expect(connectBridge).toHaveBeenCalledTimes(2);
   });
 
   it('ignores a connection it already replaced when that one closes late, as after StrictMode or a hot update', () => {
