@@ -2,11 +2,12 @@ import { type ReactNode, useLayoutEffect, useRef, useState } from 'react';
 
 export interface Props {
   title: string;
-  disabled: boolean;
+  label?: string;
+  disabled?: boolean;
   onOpen: (open: () => void) => void;
   children: (close: () => void) => ReactNode;
 }
-export function DialogButton({ title, disabled, onOpen, children }: Props) {
+export function DialogButton({ title, label = title, disabled, onOpen, children }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [isOpen, setOpen] = useState(false);
   useLayoutEffect(() => {
@@ -19,7 +20,7 @@ export function DialogButton({ title, disabled, onOpen, children }: Props) {
   return (
     <>
       <button disabled={disabled} onClick={() => onOpen(() => setOpen(true))}>
-        {title}…
+        {label}…
       </button>
       <dialog
         ref={dialog}

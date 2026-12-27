@@ -5,8 +5,14 @@ export function imageCoordinate(client: number, start: number, extent: number, s
   return ((client - start) * size) / extent;
 }
 
-type Size = { width: number; height: number };
+export type Size = { width: number; height: number };
 type View = typeof INITIAL_VIEW;
+export function fittedSize({ width, height }: Size, box: Size) {
+  const ratio = Math.min(box.width / width, box.height / height);
+  const scale = ratio > 1 ? Math.floor(ratio) : ratio;
+  return { width: Math.max(1, width * scale), height: Math.max(1, height * scale) };
+}
+
 export function initialView(frame: Size, size: Size) {
   return fit(frame, size, INITIAL_VIEW.zoom);
 }

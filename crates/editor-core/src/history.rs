@@ -7,6 +7,7 @@ use crate::{
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct History {
+    image_index: usize,
     entries: VecDeque<Record>,
     cursor: usize,
     budget_bytes: usize,
@@ -15,7 +16,11 @@ pub(crate) struct History {
 
 impl History {
     pub(crate) const fn new(budget_bytes: usize) -> Self {
-        Self { entries: VecDeque::new(), cursor: 0, budget_bytes, used_bytes: 0 }
+        Self { image_index: 0, entries: VecDeque::new(), cursor: 0, budget_bytes, used_bytes: 0 }
+    }
+
+    pub(crate) const fn image_index(&self) -> usize {
+        self.image_index
     }
 
     pub(crate) fn clear(&mut self) {
@@ -30,7 +35,11 @@ impl History {
         self.cursor < self.entries.len()
     }
 
-    pub(crate) fn record(&mut self, changes: Record) {
+    pub(crate) fn record(&mut self, image_index: usize, changes: Record) {
+        if image_index != self.image_index {
+            self.clear();
+            self.image_index = image_index;
+        }
         if self.cursor == self.entries.len()
             && let Record::Structure { change: StructureChange::Layer { change, .. }, .. } = &changes
             && matches!(change.as_ref(), LayerChange::Visibility | LayerChange::Lock)

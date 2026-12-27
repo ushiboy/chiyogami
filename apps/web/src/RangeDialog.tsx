@@ -11,6 +11,7 @@ interface FormProps {
   range?: Band;
   frame: number;
   editor: WasmEditor;
+  image: string;
   frames: string[];
   onChange: (name: string) => void;
 }
@@ -29,6 +30,7 @@ function RangeForm({
   range,
   frame,
   editor,
+  image,
   frames,
   onChange,
   close,
@@ -79,7 +81,7 @@ function RangeForm({
       {issue && <p role="alert">{issue}</p>}
       <div className="dialog-actions">
         {range && (
-          <button type="button" onClick={() => attempt(() => editor.deleteRange(range.name), '')}>
+          <button type="button" onClick={() => attempt(() => editor.deleteRange(image, range.name), '')}>
             Delete range
           </button>
         )}

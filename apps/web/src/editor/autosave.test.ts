@@ -8,16 +8,15 @@ import { WasmEditor } from './core';
 const palette = new Uint8Array([0, 0, 0, 0, 1, 2, 3, 255]);
 let editor: WasmEditor;
 let save: Autosave;
-let status: SaveState;
-function notify(state: SaveState) {
-  status = state;
-}
+let status: SaveState = { kind: 'clean' };
+const quiet = { onState: (state: SaveState) => (status = state), onProject: () => {}, onNotice: () => {} };
 beforeEach(() => {
   vi.stubGlobal('indexedDB', new IDBFactory());
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
   editor = new WasmEditor('Test', 2, 1, palette);
-  save = new Autosave(notify);
-  save.attach(editor, 'clean');
+  status = { kind: 'clean' };
+  save = new Autosave(quiet);
+  save.attach(editor);
 });
 afterEach(() => {
   save?.dispose();
@@ -28,8 +27,13 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 function edit() {
-  editor.layer(0, 'lock');
-  save.changed(editor.revision());
+  const [image] = editor.images();
+  editor.layer(image, 0, 'lock');
+  save.changed(editor.revision(), image);
+}
+function countSaves() {
+  const puts = vi.spyOn(IDBObjectStore.prototype, 'put');
+  return () => puts.mock.calls.filter(([, key]) => key === 'latest').length;
 }
 async function savedJson() {
   const restored = await save.restore();
@@ -40,15 +44,14 @@ async function savedJson() {
   }
 }
 it('REQ-011 waits for 500 ms idle or 5 seconds of continuous commits and ignores unchanged revisions', async () => {
-  const json = vi.spyOn(editor, 'json');
-  save.changed(0n);
+  const saves = countSaves();
+  save.changed(0n, editor.images()[0]);
   vi.advanceTimersByTime(5000);
-  expect(json).not.toHaveBeenCalled();
+  expect(status.kind).toBe('clean');
   edit();
   vi.advanceTimersByTime(499);
-  expect(json).not.toHaveBeenCalled();
+  expect(status.kind).toBe('dirty');
   vi.advanceTimersByTime(1);
-  expect(json).toHaveBeenCalledOnce();
   expect(status.kind).toBe('saving');
   await vi.waitFor(() => expect(status.kind).toBe('clean'));
   for (let i = 0; i < 12; i++) {
@@ -57,18 +60,20 @@ it('REQ-011 waits for 500 ms idle or 5 seconds of continuous commits and ignores
   }
   edit();
   vi.advanceTimersByTime(199);
-  expect(json).toHaveBeenCalledOnce();
+  expect([status.kind, saves()]).toEqual(['dirty', 1]);
   vi.advanceTimersByTime(1);
-  expect(json).toHaveBeenCalledTimes(2);
+  expect(status.kind).toBe('saving');
   await vi.waitFor(() => expect([status, editor.revision()]).toEqual([{ kind: 'clean' }, 14n]));
+  expect(saves()).toBe(2);
   expect(await savedJson()).toEqual(editor.json());
 });
 
-it('REQ-011 serializes the next edit after transaction completion and ignores a replaced project’s late abort', async () => {
+it('REQ-011 serializes the next edit after transaction completion and replaces the project after a late abort', async () => {
   const events: string[] = [];
   const put = IDBObjectStore.prototype.put;
   vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (this: IDBObjectStore, ...args) {
     const request = put.apply(this, args);
+    if (args[1] !== 'latest') return request;
     events.push('put');
     const first = events.length === 1;
     this.transaction.addEventListener('complete', () => events.push('complete'));
@@ -80,8 +85,7 @@ it('REQ-011 serializes the next edit after transaction completion and ignores a 
       } else if (events.length === 4) {
         const old = editor;
         editor = new WasmEditor('Replacement', 1, 1, palette);
-        save.attach(editor, 'replace');
-        old.free();
+        void save.replace(editor).then(() => old.free());
         this.transaction.abort();
         events.push('abort');
       }
@@ -100,10 +104,8 @@ function warned() {
 }
 it('REQ-011 flushes hidden or pagehide edits, warns only while unsaved and retries an aborted put', async () => {
   const put = IDBObjectStore.prototype.put;
-  const calls = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementationOnce(function (
-    this: IDBObjectStore,
-    ...args
-  ) {
+  const saves = countSaves();
+  vi.mocked(IDBObjectStore.prototype.put).mockImplementationOnce(function (this: IDBObjectStore, ...args) {
     const request = put.apply(this, args);
     request.onsuccess = () => this.transaction.abort();
     return request;
@@ -117,7 +119,7 @@ it('REQ-011 flushes hidden or pagehide edits, warns only while unsaved and retri
   expect(warned()).toBe(true);
   await vi.waitFor(() => expect(status.kind).toBe('failed'));
   vi.advanceTimersByTime(60000);
-  expect(calls).toHaveBeenCalledOnce();
+  expect(saves()).toBe(1);
   expect(warned()).toBe(true);
   save.retry();
   await vi.waitFor(() => expect(status.kind).toBe('clean'));
@@ -130,7 +132,7 @@ it('REQ-011 flushes hidden or pagehide edits, warns only while unsaved and retri
   save.dispose();
   vi.advanceTimersByTime(5000);
   expect(warned()).toBe(false);
-  expect(calls).toHaveBeenCalledTimes(3);
+  expect(saves()).toBe(3);
 });
 
 it('REQ-011 and REQ-026 keep one save per deployment path whatever page is open', async () => {
@@ -162,7 +164,8 @@ it('REQ-011 and REQ-026 keep one save per deployment path whatever page is open'
 });
 
 it('REQ-011 rate limits further edits after quota failure and reopens after a database version change', async () => {
-  const calls = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementationOnce(() => {
+  const saves = countSaves();
+  vi.mocked(IDBObjectStore.prototype.put).mockImplementationOnce(() => {
     throw new Error('Quota');
   });
   edit();
@@ -171,7 +174,7 @@ it('REQ-011 rate limits further edits after quota failure and reopens after a da
   edit();
   expect(status).toEqual({ kind: 'failed', reason: 'Quota' });
   vi.advanceTimersByTime(4999);
-  expect(calls).toHaveBeenCalledOnce();
+  expect(saves()).toBe(1);
   vi.advanceTimersByTime(1);
   await vi.waitFor(() => expect(status.kind).toBe('clean'));
   const [db] = await indexedDB.databases();
@@ -187,7 +190,7 @@ it('REQ-011 rate limits further edits after quota failure and reopens after a da
   vi.advanceTimersByTime(500);
   await vi.waitFor(() => expect([status, editor.revision()]).toEqual([{ kind: 'clean' }, 3n]));
   expect(await savedJson()).toEqual(editor.json());
-  expect(calls).toHaveBeenCalledTimes(3);
+  expect(saves()).toBe(3);
 });
 
 it('REQ-011 saves a second replacement made while the first is being written', async () => {
@@ -197,13 +200,12 @@ it('REQ-011 saves a second replacement made while the first is being written', a
     request.addEventListener('success', () => {
       const previous = editor;
       editor = new WasmEditor('Later', 1, 1, palette);
-      save.attach(editor, 'replace');
-      previous.free();
+      void save.replace(editor).then(() => previous.free());
     });
     return request;
   });
-  save.attach(editor, 'replace');
-  await vi.waitFor(() => expect([status, editor.revision()]).toEqual([{ kind: 'clean' }, 0n]));
+  await save.replace(editor);
+  await vi.waitFor(() => expect([status, editor.name()]).toEqual([{ kind: 'clean' }, 'Later']));
   expect(await savedJson()).toEqual(editor.json());
 });
 
@@ -240,7 +242,7 @@ it.each(['edit', 'replacement'])(
     await vi.waitFor(() => expect(status.kind).toBe('unavailable'));
     expect(warned()).toBe(false);
     if (kind === 'edit') edit();
-    else save.attach(editor, 'replace');
+    else await save.replace(editor);
     expect(warned()).toBe(true);
     await save.retry();
     expect(status).toEqual({ kind: 'clean' });

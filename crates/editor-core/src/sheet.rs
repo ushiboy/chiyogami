@@ -1,19 +1,19 @@
 use serde::Serialize;
 
 use crate::{
-    EditorError, Project, Rejection,
+    EditorError, Image, Rejection,
     grid::{Corner, Grid, Size},
     model::LIMITS,
 };
 
 /// Every frame in cells of equal size without gaps, from left to right and then down.
 pub struct Sheet<'a> {
-    project: &'a Project,
+    image: &'a Image,
     grid: Grid,
 }
 
-impl Project {
-    /// Without `columns`, the sheet has as few rows as fit in the limit of its sides, which every project does.
+impl Image {
+    /// Without `columns`, the sheet has as few rows as fit in the limit of its sides, which every image does.
     pub fn sheet(&self, columns: Option<u32>) -> Result<Sheet<'_>, Rejection> {
         let count = self.frame_ids().len() as u32;
         let side = LIMITS.sheet_side_px;
@@ -31,7 +31,7 @@ impl Project {
             );
             return Err(Rejection::new(EditorError::ResourceLimit, message));
         }
-        Ok(Sheet { project: self, grid })
+        Ok(Sheet { image: self, grid })
     }
 }
 
@@ -42,18 +42,18 @@ impl Sheet<'_> {
     }
 
     pub fn to_png(&self) -> Result<Vec<u8>, EditorError> {
-        self.grid.to_png(|frame| self.project.rgba(frame))
+        self.grid.to_png(|frame| self.image.rgba(frame))
     }
 
     pub fn rgba(&self) -> Result<Vec<u8>, EditorError> {
-        self.grid.rgba(|frame| self.project.rgba(frame))
+        self.grid.rgba(|frame| self.image.rgba(frame))
     }
 
     /// Where each frame is, how long it is shown and the named ranges, in the array form of Aseprite. `image` is the file name of the PNG.
     pub fn to_json(&self, image: &str) -> Result<String, EditorError> {
         let source_size = self.grid.cell;
         let cell = |corner| Cell { corner, size: source_size };
-        let frames = self.grid.corners().zip(self.project.durations_ms()).enumerate().map(|(index, (corner, duration))| Entry {
+        let frames = self.grid.corners().zip(self.image.durations_ms()).enumerate().map(|(index, (corner, duration))| Entry {
             filename: index.to_string(),
             frame: cell(corner),
             rotated: false,
@@ -62,8 +62,8 @@ impl Sheet<'_> {
             source_size,
             duration,
         });
-        let ranges = self.project.ranges().iter().map(|range| {
-            let span = self.project.image.span(range);
+        let ranges = self.image.ranges().iter().map(|range| {
+            let span = self.image.span(range);
             Tag { name: &range.name, from: *span.start(), to: *span.end(), direction: "forward" }
         });
         let meta = Meta { image, format: "RGBA8888", size: self.grid.size(), scale: "1", frame_tags: ranges.collect() };

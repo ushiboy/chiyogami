@@ -1,42 +1,39 @@
-import { useCallback, useRef, useLayoutEffect, useState } from 'react';
+import { useRef, useLayoutEffect, useState } from 'react';
 import { Link, useLocation, useMatch, useNavigate } from 'react-router';
 
 import { BridgeConnection } from './bridge/BridgeConnection';
 import { Autosave, type SaveProblem } from './editor/autosave';
-import { loadCore, WasmEditor } from './editor/core';
+import { type ImageSummary, listImages, loadCore, WasmEditor } from './editor/core';
 import { downloadBlob, Files, DEFAULTS, projectName, SaveProject } from './Files';
 import { IMAGE_ROUTE, imagePath, ImagesPage } from './ImagesPage';
 import { messageOf } from './messageOf';
 import { editorTools, registerEditorTools } from './webmcp/tools';
 import { Workspace } from './Workspace';
 
-const MISSING_IMAGE = 'This project has no image at that address.';
+const WAITING = 'This image is open in another tab. It will open here when you leave it there.';
+const NOT_OPENED = {
+  missing: 'This project has no image at that address.',
+  behind: 'Another tab changed this project. Save your changes here with Retry before opening this image.',
+  unread: 'The saved project could not be read. Use Retry before opening this image.',
+};
 const SAVE_PROBLEMS = {
   failed: 'Save failed',
   unavailable: 'Storage unavailable',
   recovery: "Can't open saved data",
 };
 
+interface Session {
+  editor: WasmEditor;
+  save: Autosave;
+  images: ImageSummary[];
+}
+
 export function App() {
   const [saveProblem, setSaveProblem] = useState<SaveProblem>();
-  const [session, setSession] = useState<{ editor: WasmEditor; id: number; save: Autosave }>();
-  const editor = session?.editor;
-  const pending = useRef<WasmEditor | null>(null);
-  const install = useCallback((next: WasmEditor, save: Autosave, initial: Parameters<Autosave['attach']>[1]) => {
-    save.attach(next, initial);
-    pending.current = next;
-    setSession((previous) => ({ editor: next, save, id: (previous?.id ?? 0) + 1 }));
-  }, []);
+  const [session, setSession] = useState<Session>();
+  const { editor, save: openSave } = session ?? {};
   const [problem, setProblem] = useState('');
-  const imageAddress = useMatch(IMAGE_ROUTE);
-  const editing = session && imageAddress?.params.id === session.editor.imageId() ? session : undefined;
-  useLayoutEffect(
-    () => () => {
-      editing?.editor.leaveImage();
-      editing?.save.changed(editing.editor.revision());
-    },
-    [editing],
-  );
+  const pending = useRef<WasmEditor | null>(null);
   const open = useRef<WasmEditor | null>(null);
   useLayoutEffect(() => {
     pending.current = null;
@@ -48,7 +45,18 @@ export function App() {
   }, [editor]);
   const [tools, setTools] = useState<ReturnType<typeof editorTools>>();
   useLayoutEffect(() => {
-    const save = new Autosave((state) => setSaveProblem('reason' in state ? state : undefined));
+    const save = new Autosave({
+      onState: (state) => setSaveProblem('reason' in state ? state : undefined),
+      onProject: show,
+      onNotice: setProblem,
+    });
+    function show(next: WasmEditor) {
+      if (next !== open.current && next !== pending.current) {
+        pending.current?.free();
+        pending.current = next;
+      }
+      setSession({ editor: next, save, images: listImages(next) });
+    }
     let disposed = false;
     let unregister: (() => void) | undefined;
     loadCore()
@@ -59,17 +67,11 @@ export function App() {
           restored?.free();
           return;
         }
-        install(
+        const first =
           restored ??
-            new WasmEditor(
-              DEFAULTS.name,
-              DEFAULTS.width,
-              DEFAULTS.height,
-              Uint8Array.fromHex(DEFAULTS.colors.join('')),
-            ),
-          save,
-          'clean',
-        );
+          new WasmEditor(DEFAULTS.name, DEFAULTS.width, DEFAULTS.height, Uint8Array.fromHex(DEFAULTS.colors.join('')));
+        save.attach(first);
+        show(first);
         const pageTools = editorTools(() => (pending.current ? null : open.current));
         setTools(pageTools);
         if (document.modelContext) unregister = registerEditorTools(document.modelContext, pageTools);
@@ -85,23 +87,49 @@ export function App() {
       pending.current = null;
       unregister?.();
     };
-  }, [install]);
+  }, []);
   const navigate = useNavigate();
   const location = useLocation();
+  const imageId = useMatch(IMAGE_ROUTE)?.params.id;
+  const image = session?.images.find(({ id }) => id === imageId);
+  const [page, setPage] = useState<{ image: string; kind: 'waiting' | 'open' }>();
+  const arrivalNotice = useRef('');
   useLayoutEffect(() => {
-    if (!session) return;
-    const isMisplaced = !editing && location.pathname !== '/';
-    if (isMisplaced) void navigate('/', { replace: true });
-    return () => setProblem(isMisplaced && imageAddress ? MISSING_IMAGE : '');
-  }, [editing, imageAddress, location, navigate, session]);
-  const name = session && projectName(session.editor);
+    if (!openSave || !imageId) return;
+    void openSave
+      .open(imageId, () => setPage({ image: imageId, kind: 'waiting' }))
+      .then((outcome) => {
+        if (outcome === 'open') setPage({ image: imageId, kind: 'open' });
+        else if (outcome) {
+          arrivalNotice.current = NOT_OPENED[outcome];
+          void navigate('/', { replace: true });
+        }
+      });
+    return () => {
+      openSave.leave();
+      setPage(undefined);
+    };
+  }, [openSave, imageId, navigate]);
+  const isReady = editor !== undefined;
   useLayoutEffect(() => {
-    if (name) document.title = `${name} – chiyogami`;
-  }, [name]);
-  function replace(next: WasmEditor, opensImage: boolean) {
-    if (!session) return;
-    install(next, session.save, 'replace');
-    if (opensImage) void navigate(imagePath(next));
+    if (!isReady) return;
+    if (!imageId && location.pathname !== '/') void navigate('/', { replace: true });
+    return () => {
+      setProblem(arrivalNotice.current);
+      arrivalNotice.current = '';
+    };
+  }, [isReady, imageId, location, navigate]);
+  const title = editor && [image?.name, projectName(editor), 'chiyogami'].filter(Boolean).join(' – ');
+  useLayoutEffect(() => {
+    if (title) document.title = title;
+  }, [title]);
+  function openImage(id: string) {
+    void navigate(imagePath(id));
+  }
+  async function replace(next: WasmEditor, opensImage: boolean) {
+    const [first] = next.images();
+    await openSave?.replace(next);
+    if (opensImage) openImage(first);
   }
   return (
     <main>
@@ -110,19 +138,25 @@ export function App() {
           <Link to="/">chiyogami</Link>
         </h1>
         {session &&
-          (editing ? (
+          (image ? (
             <>
               <Link className="button" to="/">
                 ← Images
               </Link>
-              <strong title={name}>{name}</strong>
+              <strong title={image.name}>{image.name}</strong>
               <small>
-                {editing.editor.width()} × {editing.editor.height()} px
+                {image.width} × {image.height} px
               </small>
             </>
           ) : (
             <>
-              <Files actions={['new', 'JSON']} editor={session.editor} replace={replace} onError={setProblem} />
+              <Files
+                actions={['new', 'JSON']}
+                editor={session.editor}
+                replace={replace}
+                save={session.save}
+                onError={setProblem}
+              />
               <SaveProject editor={session.editor} onError={setProblem} />
             </>
           ))}
@@ -156,17 +190,32 @@ export function App() {
         </div>
       )}
       {problem && (
-        <p role="alert" className={problem === MISSING_IMAGE ? 'notice' : undefined}>
+        <p role="alert" className={Object.values(NOT_OPENED).includes(problem) ? 'notice' : undefined}>
           {problem}
         </p>
       )}
       {!session && !problem && <p role="status">Loading…</p>}
-      {editing && (
-        <Workspace onRevision={editing.save.changed} key={editing.id} editor={editing.editor} onError={setProblem} />
-      )}
-      {session && !editing && (
-        <ImagesPage sessionId={session.id} editor={session.editor} replace={replace} onError={setProblem} />
-      )}
+      {session &&
+        (!imageId ? (
+          <ImagesPage
+            editor={session.editor}
+            save={session.save}
+            images={session.images}
+            onAdd={openImage}
+            replace={replace}
+            onError={setProblem}
+          />
+        ) : page?.image === imageId && page.kind === 'open' ? (
+          <Workspace
+            onRevision={session.save.changed}
+            key={imageId}
+            editor={session.editor}
+            image={imageId}
+            onError={setProblem}
+          />
+        ) : (
+          <p role="status">{page?.image === imageId ? WAITING : 'Loading…'}</p>
+        ))}
     </main>
   );
 }

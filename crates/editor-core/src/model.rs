@@ -13,6 +13,7 @@ pub(crate) const LIMITS: Limits = Limits {
     sheet_side_px: 4096,
     pixels: (SIDE_PX * SIDE_PX) as usize,
     palette_entries: 256,
+    images: 64,
     layers: 16,
     frames: 256,
     ranges: 64,
@@ -29,10 +30,50 @@ pub(crate) const LIMITS: Limits = Limits {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Project {
-    id: ProjectId,
+    pub(crate) id: ProjectId,
     name: String,
-    palette: Palette,
-    pub(crate) image: Image,
+    pub(crate) images: Vec<Image>,
+}
+
+impl Project {
+    pub fn new(name: &str, width: u32, height: u32, colors: &[[u8; 4]]) -> Result<Self, EditorError> {
+        check_name_size(name)?;
+        let image = NewImage { name: "Image 1", width, height, colors, id: None, layer: None, frame: None };
+        Ok(Self { id: ProjectId(Uuid::new_v4()), name: name.to_owned(), images: vec![Image::new(image)?] })
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// Whether both are states of one project, whatever changed in between.
+    pub fn is_same(&self, other: &Self) -> bool {
+        self.id == other.id
+    }
+
+    pub fn images(&self) -> &[Image] {
+        &self.images
+    }
+
+    pub(crate) fn has_layer(&self, id: LayerId) -> bool {
+        self.images.iter().flat_map(Image::layers).any(|layer| layer.id == id)
+    }
+
+    pub(crate) fn has_frame(&self, id: FrameId) -> bool {
+        self.images.iter().flat_map(Image::frame_ids).any(|frame| frame == id)
+    }
+}
+
+/// An image to add, with one empty layer and one frame. The IDs are those of the image, its layer and its frame, or `None` for random ones.
+#[derive(Clone, Copy)]
+pub struct NewImage<'a> {
+    pub name: &'a str,
+    pub width: u32,
+    pub height: u32,
+    pub colors: &'a [[u8; 4]],
+    pub id: Option<ImageId>,
+    pub layer: Option<LayerId>,
+    pub frame: Option<FrameId>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,71 +86,6 @@ impl CelPosition {
     pub const FIRST: Self = Self { frame: 0, layer: 0 };
 }
 
-impl Project {
-    pub fn new(name: &str, width: u32, height: u32, colors: &[[u8; 4]]) -> Result<Self, EditorError> {
-        let pixels = pixel_count(width, height)?;
-        validate_project(name, colors)?;
-        let palette = Palette { id: PaletteId(Uuid::new_v4()), colors: colors.to_vec() };
-        let layers = vec![Layer::new(None, &[])];
-        let frames = vec![Frame::blank(&layers, pixels)];
-        let image = Image { id: ImageId(Uuid::new_v4()), width, height, palette_id: palette.id, layers, frames, ranges: Vec::new() };
-        Ok(Self { id: ProjectId(Uuid::new_v4()), name: name.to_owned(), palette, image })
-    }
-
-    pub fn name(&self) -> &str {
-        &self.name
-    }
-
-    pub fn image_id(&self) -> impl std::fmt::Display + use<> {
-        self.image.id.0
-    }
-
-    pub const fn width(&self) -> u32 {
-        self.image.width
-    }
-
-    pub const fn height(&self) -> u32 {
-        self.image.height
-    }
-
-    pub fn colors(&self) -> &[[u8; 4]] {
-        &self.palette.colors
-    }
-
-    pub fn frame_ids(&self) -> impl ExactSizeIterator<Item = FrameId> {
-        self.image.frames.iter().map(|frame| frame.id)
-    }
-
-    pub fn durations_ms(&self) -> impl ExactSizeIterator<Item = u32> {
-        self.image.frames.iter().map(|frame| frame.duration_ms)
-    }
-
-    pub fn layers(&self) -> &[Layer] {
-        &self.image.layers
-    }
-
-    pub fn ranges(&self) -> &[FrameRange] {
-        &self.image.ranges
-    }
-
-    pub fn pixels(&self, index: CelPosition) -> Option<&[u8]> {
-        self.image.frames.get(index.frame)?.cels.get(index.layer).map(|cel| cel.pixels.as_slice())
-    }
-
-    pub(crate) fn pixel(&self, index: CelPosition, point: (u32, u32)) -> Option<u8> {
-        let pixels = self.pixels(index)?;
-        self.contains(point).then(|| pixels[self.position(point) as usize])
-    }
-
-    pub(crate) fn contains(&self, (x, y): (u32, u32)) -> bool {
-        x < self.width() && y < self.height()
-    }
-
-    pub(crate) fn position(&self, (x, y): (u32, u32)) -> u32 {
-        y * self.width() + x
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub enum EditorError {
     LayerLocked,
@@ -118,6 +94,7 @@ pub enum EditorError {
     NameTooLong,
     LastLayer,
     LastFrame,
+    LastImage,
     InvalidDimensions,
     InvalidJson,
     InvalidReference,
@@ -144,10 +121,11 @@ impl std::fmt::Display for EditorError {
         f.write_str(match self {
             Self::LayerLocked => "the layer is locked",
             Self::LayerHidden => "the layer is hidden",
-            Self::InvalidLayerName => "a layer name needs non-whitespace text",
+            Self::InvalidLayerName => "a name needs non-whitespace text",
             Self::NameTooLong => return write!(f, "the name is too long (at most {} UTF-8 bytes)", LIMITS.name_bytes),
             Self::LastLayer => "the last layer cannot be removed",
             Self::LastFrame => "the only frame cannot be removed",
+            Self::LastImage => "the only image cannot be deleted; add another image first",
             Self::InvalidDimensions => "width and height must be positive and pixels must fill rows of the given width",
             Self::InvalidJson => "the project JSON is invalid",
             Self::InvalidReference => "a project reference is invalid",
@@ -181,6 +159,7 @@ pub(crate) struct Limits {
     pub(crate) sheet_side_px: u32,
     pub(crate) pixels: usize,
     pub(crate) palette_entries: usize,
+    pub(crate) images: usize,
     pub(crate) layers: usize,
     pub(crate) frames: usize,
     pub(crate) ranges: usize,
@@ -197,19 +176,13 @@ pub(crate) struct Limits {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Palette {
-    id: PaletteId,
-    #[serde(with = "json::colors")]
-    colors: Vec<[u8; 4]>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct Image {
+pub struct Image {
     id: ImageId,
+    name: String,
     width: u32,
     height: u32,
-    palette_id: PaletteId,
+    #[serde(with = "json::colors")]
+    palette: Vec<[u8; 4]>,
     #[serde(deserialize_with = "json::entries::<{ LIMITS.layers }, _, _>")]
     layers: Vec<Layer>,
     #[serde(deserialize_with = "json::entries::<{ LIMITS.frames }, _, _>")]
@@ -219,6 +192,69 @@ pub(crate) struct Image {
 }
 
 impl Image {
+    pub(crate) fn new(NewImage { name, width, height, colors, id, layer, frame }: NewImage<'_>) -> Result<Self, EditorError> {
+        let pixels = pixel_count(width, height)?;
+        Layer::validate_name(name)?;
+        validate_palette(colors)?;
+        let layers = vec![Layer::new(layer, &[])];
+        let frames = vec![Frame::blank(frame.unwrap_or_else(FrameId::random), &layers, pixels)];
+        let id = id.unwrap_or_else(|| ImageId(Uuid::new_v4()));
+        Ok(Self { id, name: name.to_owned(), width, height, palette: colors.to_vec(), layers, frames, ranges: Vec::new() })
+    }
+
+    pub const fn id(&self) -> ImageId {
+        self.id
+    }
+
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub const fn width(&self) -> u32 {
+        self.width
+    }
+
+    pub const fn height(&self) -> u32 {
+        self.height
+    }
+
+    pub fn colors(&self) -> &[[u8; 4]] {
+        &self.palette
+    }
+
+    pub fn frame_ids(&self) -> impl ExactSizeIterator<Item = FrameId> {
+        self.frames.iter().map(|frame| frame.id)
+    }
+
+    pub fn durations_ms(&self) -> impl ExactSizeIterator<Item = u32> {
+        self.frames.iter().map(|frame| frame.duration_ms)
+    }
+
+    pub fn layers(&self) -> &[Layer] {
+        &self.layers
+    }
+
+    pub fn ranges(&self) -> &[FrameRange] {
+        &self.ranges
+    }
+
+    pub fn pixels(&self, index: CelPosition) -> Option<&[u8]> {
+        self.frames.get(index.frame)?.cels.get(index.layer).map(|cel| cel.pixels.as_slice())
+    }
+
+    pub(crate) fn pixel(&self, index: CelPosition, point: (u32, u32)) -> Option<u8> {
+        let pixels = self.pixels(index)?;
+        self.contains(point).then(|| pixels[self.position(point) as usize])
+    }
+
+    pub(crate) fn contains(&self, (x, y): (u32, u32)) -> bool {
+        x < self.width && y < self.height
+    }
+
+    pub(crate) fn position(&self, (x, y): (u32, u32)) -> u32 {
+        y * self.width + x
+    }
+
     pub(crate) fn pixel_count(&self) -> usize {
         (self.width * self.height) as usize
     }
@@ -285,6 +321,10 @@ impl Image {
         Ok(self.layers.iter().zip(&frame.cels).enumerate().filter(|(_, (layer, _))| layer.visible).map(|(i, (_, cel))| (i, cel.pixels.as_slice())))
     }
 
+    pub(crate) fn rename(&mut self, name: String) -> String {
+        std::mem::replace(&mut self.name, name)
+    }
+
     fn remove(&mut self, index: usize) -> (Layer, Vec<Cel>) {
         (self.layers.remove(index), self.frames.iter_mut().map(|frame| frame.cels.remove(index)).collect())
     }
@@ -343,9 +383,9 @@ pub(crate) struct Frame {
 }
 
 impl Frame {
-    pub(crate) fn blank(layers: &[Layer], pixel_count: usize) -> Self {
+    pub(crate) fn blank(id: FrameId, layers: &[Layer], pixel_count: usize) -> Self {
         let cels = layers.iter().map(|layer| Cel { layer_id: layer.id, pixels: vec![0; pixel_count] }).collect();
-        Self { id: FrameId::random(), duration_ms: DEFAULT_DURATION_MS, cels }
+        Self { id, duration_ms: DEFAULT_DURATION_MS, cels }
     }
 
     pub(crate) fn payload(&self) -> usize {
@@ -370,11 +410,11 @@ pub(crate) struct Cel {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-struct ProjectId(Uuid);
+pub(crate) struct ProjectId(Uuid);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-struct PaletteId(Uuid);
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-struct ImageId(Uuid);
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schemars", schemars(description = "Image ID from get_project. Required for multiple images."))]
+pub struct ImageId(Uuid);
 /// Layer ID from get_project, a UUID such as 7c9e6679-7425-40de-944b-e07fc1f90ae7
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
@@ -383,6 +423,20 @@ pub struct LayerId(pub(crate) Uuid);
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[cfg_attr(feature = "schemars", schemars(description = "Frame ID from get_project. Required for multiple frames."))]
 pub struct FrameId(Uuid);
+
+impl std::fmt::Display for ImageId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl std::str::FromStr for ImageId {
+    type Err = uuid::Error;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        text.parse().map(Self)
+    }
+}
 
 impl FrameId {
     pub(crate) fn random() -> Self {
@@ -432,16 +486,7 @@ fn validate_palette(colors: &[[u8; 4]]) -> Result<(), EditorError> {
     if colors.len() > LIMITS.palette_entries {
         return Err(EditorError::ResourceLimit);
     }
-    if colors.is_empty() {
-        return Err(EditorError::InvalidPalette);
-    }
-    Ok(())
-}
-
-fn validate_project(name: &str, colors: &[[u8; 4]]) -> Result<(), EditorError> {
-    check_name_size(name)?;
-    validate_palette(colors)?;
-    if colors[0][3] != 0 {
+    if !matches!(colors, [[_, _, _, 0], ..]) {
         return Err(EditorError::InvalidPalette);
     }
     Ok(())
@@ -498,23 +543,29 @@ pub enum Added {
     LayerId(LayerId),
     FrameId(FrameId),
     ColorIndex(usize),
+    #[serde(untagged)]
+    Image {
+        image_id: ImageId,
+        layer_id: LayerId,
+        frame_id: FrameId,
+    },
 }
 
 impl StructureChange {
-    pub(crate) fn swap(&mut self, project: &mut Project) -> Option<Added> {
+    pub(crate) fn swap(&mut self, image: &mut Image) -> Option<Added> {
         match self {
             Self::Append(entry) => {
+                let colors = &mut image.palette;
                 if let Some(color) = entry.take() {
-                    let index = project.palette.colors.len();
-                    project.palette.colors.push(color);
-                    return Some(Added::ColorIndex(index));
+                    colors.push(color);
+                    return Some(Added::ColorIndex(colors.len() - 1));
                 }
-                *entry = project.palette.colors.pop();
+                *entry = colors.pop();
             }
-            Self::Color(index, color) => std::mem::swap(color, &mut project.palette.colors[usize::from(*index)]),
-            Self::Layer { index, change } => return change.swap(&mut project.image, index),
-            Self::Frame { index, change } => return change.swap(&mut project.image, index),
-            Self::Range { index, change } => change.swap(&mut project.image.ranges, *index),
+            Self::Color(index, color) => std::mem::swap(color, &mut image.palette[usize::from(*index)]),
+            Self::Layer { index, change } => return change.swap(image, index),
+            Self::Frame { index, change } => return change.swap(image, index),
+            Self::Range { index, change } => change.swap(&mut image.ranges, *index),
         }
         None
     }
@@ -603,7 +654,7 @@ mod tests {
             assert_eq!(Project::new("Star", width, height, &COLORS), Err(EditorError::ResourceLimit), "{width} by {height} exceeds the image limit");
         }
         let largest = Project::new("Star", 1024, 1024, &COLORS).expect("the maximum dimensions are inclusive");
-        assert_eq!(largest.pixels(CelPosition::FIRST).expect("first layer").len(), 1024 * 1024, "the entire image fits at the limit");
+        assert_eq!(largest.images[0].pixels(CelPosition::FIRST).expect("first layer").len(), 1024 * 1024, "the entire image fits at the limit");
     }
 
     #[test]
@@ -620,7 +671,7 @@ mod tests {
         }
         for count in [1, 256] {
             let project = Project::new("Star", 1, 1, &vec![[0; 4]; count]).expect("a valid palette length");
-            assert_eq!(project.colors().len(), count, "both palette limits are inclusive");
+            assert_eq!(project.images[0].colors().len(), count, "both palette limits are inclusive");
         }
     }
 
@@ -635,19 +686,18 @@ mod tests {
     #[test]
     fn creating_a_project_makes_an_empty_image_of_the_requested_size_and_palette() {
         let project = Project::new("Star", 3, 2, &COLORS).expect("a valid project");
-        let image = &project.image;
+        let image = &project.images[0];
 
         assert_eq!(project.name, "Star", "the project keeps its name");
-        assert_eq!((project.width(), project.height()), (3, 2), "the requested dimensions");
-        assert_eq!(project.colors(), COLORS, "all supplied RGBA values are preserved");
-        assert_eq!(project.pixels(CelPosition::FIRST).expect("first layer"), [0; 6], "the entire image is transparent");
-        assert_eq!(image.palette_id, project.palette.id, "the image refers to the project palette");
+        assert_eq!((project.images[0].width(), project.images[0].height()), (3, 2), "the requested dimensions");
+        assert_eq!(project.images[0].colors(), COLORS, "all supplied RGBA values are preserved");
+        assert_eq!(project.images[0].pixels(CelPosition::FIRST).expect("first layer"), [0; 6], "the entire image is transparent");
         assert_eq!(image.frames[0].cels[0].layer_id, image.layers[0].id, "the cel belongs to the image layer");
     }
 
     fn two_frames(side: u32, layers: usize) -> Project {
         let mut project = Project::new("Walk", side, side, &COLORS).expect("project");
-        let image = &mut project.image;
+        let image = &mut project.images[0];
         for i in 1..layers {
             image.insert(i, image.blank_layer(None));
         }
@@ -671,18 +721,18 @@ mod tests {
         ] {
             let mut editor = Editor::new(two_frames(1, 2));
             let check = |editor: &Editor, pixels: [&[u8]; 2]| {
-                let image = &editor.project().image;
+                let image = &editor.project().images[0];
                 assert_eq!(image.frames.len(), pixels.len());
                 for (frame, expected) in image.frames.iter().zip(pixels) {
                     assert_eq!(frame.cels.iter().map(|cel| cel.pixels[0]).collect::<Vec<_>>(), expected);
                     assert!(frame.cels.iter().map(|cel| cel.layer_id).eq(image.layers.iter().map(|layer| layer.id)));
                 }
             };
-            editor.apply(Edit::Layer(0, edit)).expect("edit");
+            editor.apply(0, Edit::Layer(0, edit)).expect("edit");
             check(&editor, expected);
-            assert_eq!(editor.step(Direction::Undo).expect("undo").1, None, "no single frame changed");
+            assert_eq!(editor.step(Direction::Undo).expect("undo").2, None, "no single frame changed");
             check(&editor, [&[1, 2], &[2, 1]]);
-            editor.redo().expect("redo");
+            editor.step(Direction::Redo).expect("redo");
             check(&editor, expected);
         }
     }
@@ -692,7 +742,7 @@ mod tests {
         let before = two_frames(LIMITS.side_px, 3);
         let mut editor = Editor::new(before.clone());
         let state = editor.change_set();
-        assert_eq!(editor.apply(Edit::Layer(0, LayerEdit::AddAbove(None))), Err(EditorError::ResourceLimit));
+        assert_eq!(editor.apply(0, Edit::Layer(0, LayerEdit::AddAbove(None))), Err(EditorError::ResourceLimit));
         assert_eq!(editor.project(), &before);
         assert_eq!(editor.change_set(), state);
     }
@@ -702,13 +752,13 @@ mod tests {
         let editor = Editor::new(two_frames(1, 1));
         let project = editor.project();
         let read = |frame: Option<FrameId>| {
-            let mut request = serde_json::json!({"op":"get_pixels","layer":project.layers()[0].id,"x":0,"y":0,"width":1,"height":1});
+            let mut request = serde_json::json!({"op":"get_pixels","layer":project.images[0].layers()[0].id,"x":0,"y":0,"width":1,"height":1});
             if let Some(id) = frame {
                 request["frame"] = serde_json::json!(id);
             }
             editor.read(serde_json::from_value(request).expect("get_pixels")).map(|value| serde_json::to_value(value).expect("rows")["rows"].clone())
         };
-        assert_eq!(read(Some(project.image.frames[1].id)), Ok(serde_json::json!(["02"])));
+        assert_eq!(read(Some(project.images[0].frames[1].id)), Ok(serde_json::json!(["02"])));
         let missing = read(None).expect_err("ambiguous");
         assert_eq!(missing.error, EditorError::InvalidInput);
         assert!(missing.message.contains("get_project"));
@@ -721,17 +771,17 @@ mod tests {
     #[test]
     fn req_017_edits_and_history_target_only_the_requested_cel() {
         let mut editor = Editor::new(two_frames(2, 1));
-        let layer = editor.project().layers()[0].id;
-        let [first, second] = [0, 1].map(|i| editor.project().image.frames[i].id);
+        let layer = editor.project().images[0].layers()[0].id;
+        let [first, second] = [0, 1].map(|i| editor.project().images[0].frames[i].id);
         let set = |editor: &mut Editor, frame, row| {
             let request = serde_json::json!({"op":"set_pixels","frame":frame,"layer":layer,"x":0,"y":0,"rows":[row]});
             serde_json::from_value::<crate::Operation>(request).expect("set_pixels").apply(editor)
         };
-        let pixels = |editor: &Editor| [0, 1].map(|frame| editor.project().pixels(CelPosition { frame, layer: 0 }).expect("cel").to_vec());
+        let pixels = |editor: &Editor| [0, 1].map(|frame| editor.project().images[0].pixels(CelPosition { frame, layer: 0 }).expect("cel").to_vec());
         set(&mut editor, Some(second), "00..").expect("paint second");
         assert_eq!(pixels(&editor), [[1, 1, 1, 1], [0, 2, 2, 2]]);
         set(&mut editor, Some(first), "..02").expect("paint first");
-        editor.undo().expect("undo first");
+        editor.step(Direction::Undo).expect("undo first");
         let before = editor.project().clone();
         let state = editor.change_set();
         for (frame, error) in [(None, EditorError::InvalidInput), (Some(FrameId(Uuid::nil())), EditorError::InvalidReference)] {
@@ -739,49 +789,49 @@ mod tests {
             assert_eq!(editor.project(), &before);
             assert_eq!(editor.change_set(), state);
         }
-        assert_eq!(editor.step(Direction::Undo).expect("undo second").1, Some(1));
+        assert_eq!(editor.step(Direction::Undo).expect("undo second").2, Some(1));
         assert_eq!(pixels(&editor), [[1, 1, 1, 1], [2, 2, 2, 2]]);
-        assert_eq!(editor.step(Direction::Redo).expect("redo second").1, Some(1));
+        assert_eq!(editor.step(Direction::Redo).expect("redo second").2, Some(1));
         assert_eq!(pixels(&editor), [[1, 1, 1, 1], [0, 2, 2, 2]]);
-        editor.redo().expect("redo first");
+        editor.step(Direction::Redo).expect("redo first");
         assert_eq!(pixels(&editor), [[1, 2, 1, 1], [0, 2, 2, 2]]);
     }
 
     #[test]
     fn req_017_copy_region_moves_pixels_within_one_frame() {
         let mut project = two_frames(2, 1);
-        project.image.frames[1].cels[0].pixels[1] = 0;
+        project.images[0].frames[1].cels[0].pixels[1] = 0;
         let request = serde_json::json!({
-            "op":"copy_region","frame":project.image.frames[1].id,"layer":project.layers()[0].id,
+            "op":"copy_region","frame":project.images[0].frames[1].id,"layer":project.images[0].layers()[0].id,
             "x":0,"y":0,"width":1,"height":1,"to":[1,0],"erase_source":true
         });
         let mut editor = Editor::new(project);
         serde_json::from_value::<crate::Operation>(request).expect("copy_region").apply(&mut editor).expect("move");
-        assert_eq!(editor.project().image.frames[0].cels[0].pixels, [1, 1, 1, 1]);
-        assert_eq!(editor.project().image.frames[1].cels[0].pixels, [0, 2, 2, 2]);
+        assert_eq!(editor.project().images[0].frames[0].cels[0].pixels, [1, 1, 1, 1]);
+        assert_eq!(editor.project().images[0].frames[1].cels[0].pixels, [0, 2, 2, 2]);
     }
 
     #[test]
     fn req_017_a_preview_only_overlays_its_frame_and_reads_stay_committed() {
         let mut editor = Editor::new(two_frames(1, 1));
-        let frame = editor.project().image.frames[1].id;
+        let frame = editor.project().images[0].frames[1].id;
         let preview = |editor: &Editor| {
             let request = serde_json::json!({"op":"preview_image","frame":frame,"scale":1});
             let crate::Reading::Image { png, .. } = editor.read(serde_json::from_value(request).expect("preview_image")).expect("image") else { panic!("PNG") };
             png
         };
         let before = preview(&editor);
-        let png = editor.project().to_png(1).expect("second frame");
-        assert_ne!(png, editor.project().to_png(0).expect("first frame"));
-        editor.begin(CelPosition { frame: 1, layer: 0 }, crate::Tool::Pencil, (0, 0), 0).expect("preview");
-        assert_eq!(editor.rgba(0, editor.project().rect()), Ok(COLORS[1].to_vec()));
-        assert_eq!(editor.rgba(1, editor.project().rect()), Ok(COLORS[0].to_vec()));
-        assert_eq!(editor.project().pick(1, (0, 0)), Ok(2));
+        let png = editor.project().images[0].to_png(1).expect("second frame");
+        assert_ne!(png, editor.project().images[0].to_png(0).expect("first frame"));
+        editor.begin(0, CelPosition { frame: 1, layer: 0 }, crate::Tool::Pencil, (0, 0), 0).expect("preview");
+        assert_eq!(editor.rgba(0, 0, editor.project().images[0].rect()), Ok(COLORS[1].to_vec()));
+        assert_eq!(editor.rgba(0, 1, editor.project().images[0].rect()), Ok(COLORS[0].to_vec()));
+        assert_eq!(editor.project().images[0].pick(1, (0, 0)), Ok(2));
         assert_eq!(preview(&editor), before);
-        assert_eq!(editor.project().to_png(1).expect("committed"), png);
-        assert_eq!(editor.project().pixels(CelPosition { frame: 1, layer: 0 }), Some(&[2][..]));
+        assert_eq!(editor.project().images[0].to_png(1).expect("committed"), png);
+        assert_eq!(editor.project().images[0].pixels(CelPosition { frame: 1, layer: 0 }), Some(&[2][..]));
         editor.commit();
         assert_ne!(preview(&editor), before);
-        assert_ne!(editor.project().to_png(1).expect("after commit"), png);
+        assert_ne!(editor.project().images[0].to_png(1).expect("after commit"), png);
     }
 }

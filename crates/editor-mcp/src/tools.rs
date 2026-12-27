@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use editor_core::{EditorError, Operation, READ_TOOLS, Read, Rejection, parse_call};
+use editor_core::{EditorError, ImageId, Operation, READ_TOOLS, Read, Rejection, parse_call};
 use rmcp::{
     model::{JsonObject, Tool, ToolAnnotations},
     schemars::{self, JsonSchema, generate::SchemaSettings},
@@ -12,11 +12,14 @@ const TAG: &str = "op";
 const REVISION: &str = "expected_revision";
 const REVISION_NOTE: &str = "The revision in the latest answer. If the project has changed since then, the call is refused, nothing changes and the refusal gives the current revision; look at the project again before you retry";
 const UNDO_NOTE: &str = "One call is at most one undo step, and none if nothing changes.";
+const DISCARD: &str = "discard_changes";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Read,
     Edit,
+    ImageList,
+    ImageDeletion,
     History,
     Save,
     Open,
@@ -24,19 +27,39 @@ pub enum Kind {
 }
 
 impl Kind {
+    fn of_operation(tool: &str) -> Self {
+        match tool {
+            "add_image" | "rename_image" => Self::ImageList,
+            "delete_image" => Self::ImageDeletion,
+            _ => Self::Edit,
+        }
+    }
+
     const fn needs_revision(self) -> bool {
-        matches!(self, Self::Edit | Self::History | Self::Save)
+        matches!(self, Self::Edit | Self::ImageList | Self::ImageDeletion | Self::History | Self::Save)
     }
 
     const fn can_lose_work(self) -> bool {
-        matches!(self, Self::Save | Self::Open)
+        matches!(self, Self::ImageDeletion | Self::Save | Self::Open)
+    }
+
+    const fn discard_note(self) -> Option<&'static str> {
+        match self {
+            Self::Open => {
+                Some("true throws away the unsaved changes of the open project; without it they make the call fail. Only when the user agrees to lose them")
+            }
+            Self::ImageDeletion => Some(
+                "true deletes the image even though the project has unsaved changes; without it they make the call fail. Only when the user agrees to lose what is not saved of this image",
+            ),
+            _ => None,
+        }
     }
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum HistoryTool {
-    /// Take back the latest step of the history. That is one edit call with everything it changed, or a run of update_layer calls on visible or locked of one layer.
+    /// Take back the latest step of the history. That is one edit call with everything it changed, or a run of update_layer calls on visible or locked of one layer. Only the image edited last has steps: editing another image, or adding, renaming or deleting an image, clears them. The answer gives the image that changed as image_id.
     Undo {},
     /// Make the step undone last again. Possible until the next edit.
     Redo {},
@@ -53,8 +76,9 @@ pub enum SaveTool {
         #[serde(default)]
         overwrite: bool,
     },
-    /// Write every frame at its original size, without gaps, as one PNG for a game, and beside it a JSON with the position and duration of each frame and the named ranges, in the form of Aseprite. Both go into the directory the server was started with (--dir). This does not save the project; the project, its history and the revision stay the same.
+    /// Write every frame of one image at its original size, without gaps, as one PNG for a game, and beside it a JSON with the position and duration of each frame and the named ranges, in the form of Aseprite. Both go into the directory the server was started with (--dir). This does not save the project; the project, its history and the revision stay the same.
     ExportSheet {
+        image: Option<ImageId>,
         /// File name or path of the PNG inside that directory, ending in .png. The JSON gets the same name ending in .json. Never replaces a project or a link
         path: String,
         /// Number of frames in a row, 1 to the number of frames. If omitted, one row, or as many in a row as fit; a sheet is at most 4096 pixels on each side
@@ -68,7 +92,7 @@ pub enum SaveTool {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum OpenTool {
-    /// Create a project with one empty layer and open it in place of the open one. Answers like get_project. Only one project is open at a time.
+    /// Create a project with one image, which has one empty layer, and open it in place of the open one. Answers like get_project. Only one project is open at a time.
     CreateProject {
         /// Name of the project, up to 300 bytes
         name: String,
@@ -80,17 +104,11 @@ pub enum OpenTool {
         #[serde(deserialize_with = "editor_core::deserialize_colors")]
         #[schemars(with = "Vec<String>")]
         palette: Vec<[u8; 4]>,
-        /// true throws away the unsaved changes of the open project; without it they make the call fail. Only when the user agrees to lose them
-        #[serde(default)]
-        discard_changes: bool,
     },
     /// Open a project file from the directory the server was started with (--dir), in place of the open project. Answers like get_project. Undo cannot go back to before opening.
     OpenProject {
         /// File name or path inside that directory, ending in .chiyogami.json
         path: String,
-        /// true throws away the unsaved changes of the open project; without it they make the call fail. Only when the user agrees to lose them
-        #[serde(default)]
-        discard_changes: bool,
     },
 }
 
@@ -104,40 +122,45 @@ pub enum PageTool {
 pub fn definitions() -> serde_json::Result<Vec<(Kind, Tool)>> {
     let reads = serde_json::from_str::<Vec<Tool>>(READ_TOOLS)?;
     let mut tools: Vec<_> = reads.into_iter().map(|tool| (Kind::Read, tool)).collect();
-    tools.extend(generated::<Operation>(Kind::Edit));
-    tools.extend(generated::<HistoryTool>(Kind::History));
-    tools.extend(generated::<SaveTool>(Kind::Save));
-    tools.extend(generated::<OpenTool>(Kind::Open));
-    tools.extend(generated::<PageTool>(Kind::Page));
+    tools.extend(generated::<Operation>(Kind::of_operation));
+    tools.extend(generated::<HistoryTool>(|_| Kind::History));
+    tools.extend(generated::<SaveTool>(|_| Kind::Save));
+    tools.extend(generated::<OpenTool>(|_| Kind::Open));
+    tools.extend(generated::<PageTool>(|_| Kind::Page));
     Ok(tools)
 }
 
 pub enum Request {
     Read(Read),
     Change { expected_revision: String, change: Change },
-    Open(OpenTool),
+    Open { tool: OpenTool, discard_changes: bool },
     Page(PageTool),
 }
 
 pub enum Change {
     Edit(Operation),
+    ImageDeletion { operation: Operation, discard_changes: bool },
     History(HistoryTool),
     Save(SaveTool),
 }
 
 impl Request {
-    pub fn parse(kind: Kind, tool: &str, arguments: JsonObject) -> Result<Self, Rejection> {
+    pub fn parse(kind: Kind, tool: &str, mut arguments: JsonObject) -> Result<Self, Rejection> {
         Ok(match kind {
             Kind::Read => Self::Read(parse_call(tool, arguments)?),
-            Kind::Edit => Self::change(tool, arguments, Change::Edit)?,
+            Kind::Edit | Kind::ImageList => Self::change(tool, arguments, Change::Edit)?,
+            Kind::ImageDeletion => {
+                let discard_changes = take_discard(&mut arguments)?;
+                Self::change(tool, arguments, |operation| Change::ImageDeletion { operation, discard_changes })?
+            }
             Kind::History => Self::change(tool, arguments, Change::History)?,
             Kind::Save => Self::change(tool, arguments, Change::Save)?,
-            Kind::Open => Self::Open(parse_call(tool, arguments)?),
+            Kind::Open => Self::Open { discard_changes: take_discard(&mut arguments)?, tool: parse_call(tool, arguments)? },
             Kind::Page => Self::Page(parse_call(tool, arguments)?),
         })
     }
 
-    fn change<T: DeserializeOwned>(tool: &str, mut arguments: JsonObject, change: fn(T) -> Change) -> Result<Self, Rejection> {
+    fn change<T: DeserializeOwned>(tool: &str, mut arguments: JsonObject, change: impl FnOnce(T) -> Change) -> Result<Self, Rejection> {
         Ok(Self::Change { expected_revision: take_revision(&mut arguments)?, change: change(parse_call(tool, arguments)?) })
     }
 }
@@ -149,15 +172,32 @@ fn take_revision(arguments: &mut JsonObject) -> Result<String, Rejection> {
     }
 }
 
-fn generated<T: JsonSchema>(kind: Kind) -> Vec<(Kind, Tool)> {
+fn take_discard(arguments: &mut JsonObject) -> Result<bool, Rejection> {
+    match arguments.remove(DISCARD) {
+        None => Ok(false),
+        Some(Value::Bool(discard)) => Ok(discard),
+        Some(_) => Err(Rejection::new(EditorError::InvalidInput, format!("{DISCARD} must be true or false"))),
+    }
+}
+
+fn generated<T: JsonSchema>(kind: fn(&str) -> Kind) -> Vec<(Kind, Tool)> {
     let generator = SchemaSettings::default().with(|settings| settings.inline_subschemas = true).into_generator();
     let mut schema = generator.into_root_schema_for::<T>().to_value();
     let Value::Array(variants) = schema["oneOf"].take() else { return Vec::new() };
-    variants.into_iter().filter_map(|variant| Some((kind, tool(kind, variant)?))).collect()
+    variants.into_iter().filter_map(|variant| tool(kind, variant)).collect()
 }
 
-fn tool(kind: Kind, variant: Value) -> Option<Tool> {
+fn tool(kind: fn(&str) -> Kind, variant: Value) -> Option<(Kind, Tool)> {
     let Value::Object(mut schema) = variant else { return None };
+    let properties = schema.get_mut("properties")?.as_object_mut()?;
+    let name = properties.remove(TAG)?["const"].as_str()?.to_owned();
+    let kind = kind(&name);
+    if kind.needs_revision() {
+        properties.insert(REVISION.into(), json!({"type": "string", "description": REVISION_NOTE}));
+    }
+    if let Some(note) = kind.discard_note() {
+        properties.insert(DISCARD.into(), json!({"type": "boolean", "default": false, "description": note}));
+    }
     let mut description = schema.remove("description")?.as_str()?.to_owned();
     if kind == Kind::Edit {
         description = format!("{description} {UNDO_NOTE}");
@@ -167,11 +207,6 @@ fn tool(kind: Kind, variant: Value) -> Option<Tool> {
     if kind.needs_revision() {
         required.push(REVISION.into());
     }
-    let properties = schema.get_mut("properties")?.as_object_mut()?;
-    let name = properties.remove(TAG)?["const"].as_str()?.to_owned();
-    if kind.needs_revision() {
-        properties.insert(REVISION.into(), json!({"type": "string", "description": REVISION_NOTE}));
-    }
     let hints = ToolAnnotations::new().read_only(false).destructive(kind.can_lose_work()).open_world(false);
-    Some(Tool::new(name, description, Arc::new(schema)).with_annotations(hints))
+    Some((kind, Tool::new(name, description, Arc::new(schema)).with_annotations(hints)))
 }

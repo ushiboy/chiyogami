@@ -1,27 +1,18 @@
 import { useEffectEvent, useLayoutEffect, useRef } from 'react';
 
 import { paint } from './editor/core';
+import { fittedSize, type Size } from './editor/viewport';
 import { messageOf } from './messageOf';
 
-const LARGEST_WIDTH_PX = 320;
-const LARGEST_HEIGHT_PX = 160;
+const LARGEST = { width: 320, height: 160 };
 
-interface Props {
-  label?: string;
-  width: number;
-  height: number;
-  scale?: number;
+interface Props extends Size {
+  label: string;
+  box?: Size;
   pixels: () => Uint8Array;
   onError: (message: string) => void;
 }
-export function PictureCanvas({
-  label,
-  width,
-  height,
-  scale = Math.min(LARGEST_WIDTH_PX / width, LARGEST_HEIGHT_PX / height),
-  pixels,
-  onError,
-}: Props) {
+export function PictureCanvas({ label, width, height, box = LARGEST, pixels, onError }: Props) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const draw = useEffectEvent(() => {
     try {
@@ -32,13 +23,6 @@ export function PictureCanvas({
   });
   useLayoutEffect(() => draw(), []);
   return (
-    <canvas
-      ref={canvas}
-      aria-label={label}
-      aria-hidden={!label}
-      style={{ width: Math.max(1, width * scale), height: Math.max(1, height * scale) }}
-      width={width}
-      height={height}
-    />
+    <canvas ref={canvas} aria-label={label} style={fittedSize({ width, height }, box)} width={width} height={height} />
   );
 }

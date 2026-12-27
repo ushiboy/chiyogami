@@ -3,7 +3,7 @@ use std::num::NonZeroU32;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Editor, EditorError, EditorState, FrameId, LayerId, ProjectSummary, Rect, Rejection,
+    Editor, EditorError, EditorState, FrameId, ImageId, LayerId, ProjectSummary, Rect, Rejection,
     grid::{Grid, Size},
     model::{LIMITS, json::pixels::hex},
 };
@@ -27,6 +27,7 @@ pub enum Read {
         height: NonZeroU32,
     },
     PreviewImage {
+        image: Option<ImageId>,
         #[cfg_attr(feature = "schemars", schemars(with = "Option<String>"))]
         frame: Option<FrameChoice>,
         x: Option<u32>,
@@ -100,9 +101,11 @@ impl Editor {
         match read {
             Read::GetProject {} => Ok(Reading::Project { state: self.state(), summary: self.summary() }),
             Read::GetPixels { frame, layer, x, y, width, height } => {
-                let layer = project.pixels(project.cel_position(frame, layer)?).ok_or(EditorError::InvalidReference)?;
+                let (image_index, cel) = project.cel_position(frame, layer)?;
+                let image = &project.images()[image_index];
+                let layer = image.pixels(cel).ok_or(EditorError::InvalidReference)?;
                 let rect = Rect { x, y, width: width.get(), height: height.get() };
-                match rect.area(project) {
+                match rect.area(image) {
                     Ok(pixels) if pixels <= LIMITS.batch_commands => {}
                     Ok(_) | Err(EditorError::ResourceLimit) => {
                         let message = format!(
@@ -114,21 +117,26 @@ impl Editor {
                     Err(error) => return Err(error.into()),
                 }
                 let columns = x as usize..(x + rect.width) as usize;
-                let rows = layer.chunks(project.width() as usize).skip(y as usize).take(rect.height as usize);
+                let rows = layer.chunks(image.width() as usize).skip(y as usize).take(rect.height as usize);
                 Ok(Reading::Pixels { revision, rows: rows.map(|row| hex(&row[columns.clone()])).collect() })
             }
-            Read::PreviewImage { frame, x, y, width, height, scale } => {
-                let one = |id| project.frame_position(id).map(|position| (position, 1, "preview a smaller area"));
-                let (first, count, ways_out) = match frame {
-                    Some(FrameChoice::All) => (0, project.frame_ids().len() as u32, "preview a smaller area, or one frame by its ID"),
+            Read::PreviewImage { image, frame, x, y, width, height, scale } => {
+                let one = |id| project.frame_position(image, id).map(|(image_index, frame)| (image_index, Some(frame)));
+                let (image_index, one) = match frame {
+                    Some(FrameChoice::All) => (project.image_position(image)?, None),
                     Some(FrameChoice::One(id)) => one(Some(id))?,
                     None => one(None)?,
                 };
+                let image = &project.images()[image_index];
+                let (first, count, ways_out) = match one {
+                    Some(position) => (position, 1, "preview a smaller area"),
+                    None => (0, image.frame_ids().len() as u32, "preview a smaller area, or one frame by its ID"),
+                };
                 let side = LIMITS.preview_side_px;
-                let (x, width) = span(x, width, project.width());
-                let (y, height) = span(y, height, project.height());
+                let (x, width) = span(x, width, image.width());
+                let (y, height) = span(y, height, image.height());
                 let rect = Rect { x, y, width, height };
-                rect.area(project).map_err(|error| match error {
+                rect.area(image).map_err(|error| match error {
                     EditorError::ResourceLimit => Rejection::new(error, format!("a preview is at most {side} pixels on each side; {ways_out}")),
                     _ => error.into(),
                 })?;
@@ -144,12 +152,12 @@ impl Editor {
                     return Err(Rejection::new(EditorError::ResourceLimit, message));
                 }
                 let grid = grid(scale);
-                let png = grid.to_png(|index| project.enlarge_over_checkerboard(first + index, rect, scale))?;
+                let png = grid.to_png(|index| image.enlarge_over_checkerboard(first + index, rect, scale))?;
                 let listed = || {
-                    let frames = project.frame_ids().zip(project.durations_ms()).zip(grid.corners()).enumerate();
+                    let frames = image.frame_ids().zip(image.durations_ms()).zip(grid.corners()).enumerate();
                     frames.map(|(position, ((id, duration_ms), corner))| ShownFrame { id, position, at: [corner.x, corner.y], duration_ms }).collect()
                 };
-                let frames = matches!(frame, Some(FrameChoice::All)).then(listed);
+                let frames = one.is_none().then(listed);
                 Ok(Reading::Image { png, revision, x, y, width, height, scale, frames })
             }
         }

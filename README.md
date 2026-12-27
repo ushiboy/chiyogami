@@ -2,7 +2,7 @@
 
 A 2D graphics editor for retro-style game assets (sprites, tilesets, animations, backgrounds and tilemaps), designed for people and external AI agents.
 
-The [Rust core (P1)](docs/roadmap.md#p1-コア基盤), the [web editor (P2)](docs/roadmap.md#p2-基本webエディタ) and the [AI integration (P3)](docs/roadmap.md#p3-ai連携) are complete. The browser app has a page to manage the project and a page to edit its image. You can draw with a shared palette, edit layers and selections, add and play animation frames, undo and redo, import and export PNGs, export sprite sheets as a ZIP, and save projects as JSON. The latest project is autosaved in the browser. The [UI design](docs/ui-design.md) (Japanese) describes the pages, shortcuts and file actions.
+The [Rust core (P1)](docs/roadmap.md#p1-コア基盤), the [web editor (P2)](docs/roadmap.md#p2-基本webエディタ) and the [AI integration (P3)](docs/roadmap.md#p3-ai連携) are complete. Of the [game asset features (P4)](docs/roadmap.md#p4-ゲーム素材機能), tilesets, tilemaps and console profiles are not built yet. The browser app has a page to manage the project and its images and a page to edit one image. A project holds several images, each with a palette of its own. You can draw, edit layers and selections, add and play animation frames, undo and redo, import and export PNGs, export sprite sheets as a ZIP, and save projects as JSON. The latest project is autosaved in the browser, and tabs can edit different images of it at once. The [UI design](docs/ui-design.md) (Japanese) describes the pages, shortcuts and file actions.
 
 The MCP server (stdio) creates, opens, edits, previews and saves projects, and exports sprite sheets. The page lets agents read and preview the open project through WebMCP or the server. The command-line tool checks projects, applies patches, and exports PNGs and sprite sheets.
 
@@ -37,7 +37,7 @@ pnpm install
 | `pnpm dev`      | Build the wasm and start the web app's dev server                                      |
 | `pnpm build`    | Build the wasm and the web app into `apps/web/dist` (`--base` sets the path to serve)  |
 | `pnpm test`     | Run the Rust tests and the web app's tests (`test:rust`, `test:web`)                   |
-| `pnpm test:e2e` | Run the four Chromium tests against the existing static build                          |
+| `pnpm test:e2e` | Run the five Chromium tests against the existing static build                          |
 | `pnpm fmt`      | Format with rustfmt and oxfmt (`fmt:check` only checks)                                |
 | `pnpm lint`     | clippy (also for `wasm32-unknown-unknown`), oxlint and `tsc` (`lint:rust`, `lint:web`) |
 
@@ -59,11 +59,12 @@ chiyogami validate hero.chiyogami.json
 chiyogami apply hero.chiyogami.json --patch patch.json --output edited.chiyogami.json
 chiyogami export edited.chiyogami.json --output hero.png
 chiyogami export-sheet edited.chiyogami.json --columns 4 --output walk.png
+chiyogami export-sheet game.chiyogami.json --image 5b0c1f0e-3f0a-4c59-9b1e-0d6c1a7f2e44 --output enemy.png
 ```
 
-`export-sheet` puts all frames in one PNG and writes their coordinates, durations and ranges beside it (`walk.json`), in the array form of Aseprite.
+`export-sheet` puts all frames of an image in one PNG and writes their coordinates, durations and ranges beside it (`walk.json`), in the array form of Aseprite.
 
-`validate` lists the frames and named frame ranges. Pass a frame ID to `export` with `--frame UUID` or to a pixel operation with `frame`; it is optional only while the project has one frame. `add_frame` adds an empty frame or a copy after another one, `delete_frame` deletes one, and `update_frame` moves one or changes how long it is shown. `set_range` names a run of frames or changes a named range, and `delete_range` deletes one. Project files use format version 3, and files from earlier versions cannot be opened.
+`validate` lists the images, each with its layers, frames and named frame ranges. Pass an image ID to `export` or `export-sheet` with `--image UUID`, or to `set_color`, `add_color` and `delete_range` with `image`; it is optional while the project has one image. A layer or frame ID decides the image by itself. Pass a frame ID to `export` with `--frame UUID` or to a pixel operation with `frame`; it is optional only while the image has one frame. `add_image` adds an image with a palette of its own, `rename_image` renames one, and `delete_image` deletes one. `add_frame` adds an empty frame or a copy after another one, `delete_frame` deletes one, and `update_frame` moves one or changes how long it is shown. `set_range` names a run of frames or changes a named range, and `delete_range` deletes one. Project files use format version 4, and files from earlier versions cannot be opened.
 
 For end-to-end tests, install Chromium once with `pnpm --filter web exec playwright install --only-shell chromium`. Run `pnpm build --base /some/path/` after source changes, then `pnpm test:e2e`. Playwright serves the existing build under that path on port 4173.
 

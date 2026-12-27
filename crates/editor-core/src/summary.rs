@@ -1,13 +1,20 @@
 use serde::Serialize;
 
 use crate::{
-    ChangeSet, Editor, FrameId, Layer,
+    ChangeSet, Editor, FrameId, Image, ImageId, Layer,
     model::{FrameRange, json::colors},
 };
 
-/// The layers run from the bottom up.
 #[derive(Debug, Serialize)]
 pub struct ProjectSummary {
+    name: String,
+    images: Vec<ImageSummary>,
+}
+
+/// The layers run from the bottom up.
+#[derive(Debug, Serialize)]
+struct ImageSummary {
+    id: ImageId,
     name: String,
     width: u32,
     height: u32,
@@ -16,6 +23,21 @@ pub struct ProjectSummary {
     layers: Vec<Layer>,
     frames: Vec<FrameSummary>,
     ranges: Vec<FrameRange>,
+}
+
+impl From<&Image> for ImageSummary {
+    fn from(image: &Image) -> Self {
+        Self {
+            id: image.id(),
+            name: image.name().to_owned(),
+            width: image.width(),
+            height: image.height(),
+            palette: image.colors().to_vec(),
+            layers: image.layers().to_vec(),
+            frames: image.frames.iter().map(|frame| FrameSummary { id: frame.id, duration_ms: frame.duration_ms }).collect(),
+            ranges: image.ranges().to_vec(),
+        }
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -40,14 +62,6 @@ impl Editor {
 
     pub fn summary(&self) -> ProjectSummary {
         let project = self.project();
-        ProjectSummary {
-            name: project.name().to_owned(),
-            width: project.width(),
-            height: project.height(),
-            palette: project.colors().to_vec(),
-            layers: project.layers().to_vec(),
-            frames: project.image.frames.iter().map(|frame| FrameSummary { id: frame.id, duration_ms: frame.duration_ms }).collect(),
-            ranges: project.image.ranges.clone(),
-        }
+        ProjectSummary { name: project.name().to_owned(), images: project.images().iter().map(ImageSummary::from).collect() }
     }
 }
