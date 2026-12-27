@@ -59,11 +59,12 @@ chiyogami validate hero.chiyogami.json
 chiyogami apply hero.chiyogami.json --patch patch.json --output edited.chiyogami.json
 chiyogami export edited.chiyogami.json --output hero.png
 chiyogami export-sheet edited.chiyogami.json --columns 4 --output walk.png
+chiyogami export-sheet game.chiyogami.json --image 5b0c1f0e-3f0a-4c59-9b1e-0d6c1a7f2e44 --output enemy.png
 ```
 
-`export-sheet` puts all frames in one PNG and writes their coordinates, durations and ranges beside it (`walk.json`), in the array form of Aseprite.
+`export-sheet` puts all frames of an image in one PNG and writes their coordinates, durations and ranges beside it (`walk.json`), in the array form of Aseprite.
 
-`validate` lists the frames and named frame ranges. Pass a frame ID to `export` with `--frame UUID` or to a pixel operation with `frame`; it is optional only while the project has one frame. `add_frame` adds an empty frame or a copy after another one, `delete_frame` deletes one, and `update_frame` moves one or changes how long it is shown. `set_range` names a run of frames or changes a named range, and `delete_range` deletes one. Project files use format version 4, and files from earlier versions cannot be opened.
+`validate` lists the images, each with its layers, frames and named frame ranges. Pass an image ID to `export` or `export-sheet` with `--image UUID`, or to `set_color`, `add_color` and `delete_range` with `image`; it is optional while the project has one image. A layer or frame ID decides the image by itself. Pass a frame ID to `export` with `--frame UUID` or to a pixel operation with `frame`; it is optional only while the image has one frame. `add_image` adds an image with a palette of its own, `rename_image` renames one, and `delete_image` deletes one. `add_frame` adds an empty frame or a copy after another one, `delete_frame` deletes one, and `update_frame` moves one or changes how long it is shown. `set_range` names a run of frames or changes a named range, and `delete_range` deletes one. Project files use format version 4, and files from earlier versions cannot be opened.
 
 For end-to-end tests, install Chromium once with `pnpm --filter web exec playwright install --only-shell chromium`. Run `pnpm build --base /some/path/` after source changes, then `pnpm test:e2e`. Playwright serves the existing build under that path on port 4173.
 

@@ -1,7 +1,8 @@
 #![cfg(test)]
 
 use editor_core::{
-    CelPosition, ChangeSet, Command, Direction, Edit, Editor, EditorError, FrameEdit, ImageId, LayerEdit, LayerId, NewImage, Project, RangeEdit, Rect, Tool,
+    CelPosition, ChangeSet, Command, Direction, Edit, Editor, EditorError, FrameEdit, ImageId, LayerEdit, LayerId, NewImage, Project, RangeEdit, Rect,
+    Rejection, Tool,
 };
 use serde::de::DeserializeOwned;
 
@@ -38,11 +39,11 @@ fn leave_an_undo_and_a_redo(editor: &mut Editor, image: usize) {
     editor.undo().expect("leave a redo");
 }
 
-fn assert_refused(editor: &mut Editor, error: EditorError, edit: impl FnOnce(&mut Editor) -> Result<ChangeSet, EditorError>) {
+fn assert_refused(editor: &mut Editor, error: EditorError, edit: impl FnOnce(&mut Editor) -> Result<ChangeSet, Rejection>) {
     let before = editor.project().clone();
     let state = editor.change_set();
     let shown: Vec<_> = (0..before.images().len()).map(|image| editor.rgba(image, 0, WHOLE)).collect();
-    assert_eq!(edit(editor), Err(error), "the edit is refused");
+    assert_eq!(edit(editor).map_err(|rejection| rejection.error), Err(error), "the edit is refused");
     assert_eq!(editor.project(), &before, "the project stays");
     assert_eq!(editor.change_set(), state, "the revision and both history directions stay");
     assert_eq!((0..before.images().len()).map(|image| editor.rgba(image, 0, WHOLE)).collect::<Vec<_>>(), shown, "the preview stays");

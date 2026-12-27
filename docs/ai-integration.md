@@ -16,7 +16,7 @@ P3で、CLI、MCPの独立編集、ページの読み取り、接続中の拒否
 |---|---|---|---|
 | `get_project` | なし | true | – |
 | `get_pixels` | frame?, layer, x, y, width, height | true | – |
-| `preview_image` | frame?, x?, y?, width?, height?, scale? | true | – |
+| `preview_image` | image?, frame?, x?, y?, width?, height?, scale? | true | – |
 | `set_pixels` | frame?, layer, x, y, rows | false | false |
 | `draw_line` | frame?, layer, from, to, color | false | false |
 | `draw_rectangle` | frame?, layer, from, to, color, filled? | false | false |
@@ -26,27 +26,31 @@ P3で、CLI、MCPの独立編集、ページの読み取り、接続中の拒否
 | `delete_frame` | frame | false | false |
 | `update_frame` | frame, change | false | false |
 | `set_range` | name, from, to, previous_name? | false | false |
-| `delete_range` | name | false | false |
+| `delete_range` | image?, name | false | false |
 | `add_layer` | above, id? | false | false |
 | `delete_layer` | layer | false | false |
 | `update_layer` | layer, change | false | false |
-| `set_color` | index, rgba | false | false |
-| `add_color` | rgba | false | false |
+| `set_color` | image?, index, rgba | false | false |
+| `add_color` | image?, rgba | false | false |
+| `add_image` | name, width, height, palette, id?, layer_id?, frame_id? | false | false |
+| `rename_image` | image, name | false | false |
+| `delete_image` | image, discard_changes? | false | true |
 | `undo`、`redo` | なし | false | false |
 | `create_project` | name, width, height, palette, discard_changes? | false | true |
 | `open_project` | path, discard_changes? | false | true |
 | `save_project` | path?, overwrite? | false | true |
-| `export_sheet` | path, columns?, overwrite? | false | true |
+| `export_sheet` | image?, path, columns?, overwrite? | false | true |
 | `connect_browser` | なし | false | false |
 
 - `set_pixels` から `redo` までと、`save_project`、`export_sheet` は、ほかに `expected_revision` を必須とする。
-- openWorldHintはすべてfalse。編集のdestructiveがfalseなのは、[履歴の上限](requirements.md#非機能要件)まではUndoで戻せるため。
+- openWorldHintはすべてfalse。編集のdestructiveがfalseなのは、[履歴の上限](requirements.md#非機能要件)まではUndoで戻せるため。`add_image` は `delete_image` で、`rename_image` は元の名前への改名で戻せる。`delete_image` だけは戻せないのでtrueにする。
 - 知らない引数は無視せず拒否する。引数の誤りは、作品を開いていなくても先に `InvalidInput` を返す。ただし、ページの接続中の拒否（`PageConnected`）は引数より先に決める。ページは、作品を開いていない切替中だけ、引数の誤りより先に `NoProject` を返す。
 - マップのツールは未決。
 
 ### 引数の形
 
-- `frame` は `get_project` の `frames` にあるコマのUUID。1コマなら省略できる。複数あるときの省略は `InvalidInput`、存在しないIDは `InvalidReference` とし、正しいIDの調べ方を返す。画面の選択には依存しない。層と色の編集は全コマに効く。`preview_image` だけは、`"all"`（小文字だけ）で[全コマ](#全コマの一覧)を指定できる。
+- 対象の画像は[層かコマ、または `image`](#対象の画像) で決まる。
+- `frame` は `get_project` の `frames` にあるコマのUUID。対象の画像が1コマなら省略できる。複数あるときの省略は `InvalidInput`、存在しないIDは `InvalidReference` とし、正しいIDの調べ方を返す。画面の選択には依存しない。層と色の編集は、その画像の全コマに効く。`preview_image` だけは、`"all"`（小文字だけ）で[全コマ](#全コマの一覧)を指定できる。
 - 層はID（`7c9e6679-7425-40de-944b-e07fc1f90ae7` のようなUUID）で指定する。順序が変わっても対象がずれない。
 - 点は `[x, y]` で、左上の画素を `[0, 0]` とし、xは右、yは下へ増える。色は[ファイル](file-format.md)と同じ `#RRGGBBAA`、描画色はパレット番号とする。
 - `rows` は1行を1つの文字列とし、1画素を16進2桁の番号で表す。`00` は消去、`..` はその画素を変えない。行の長さはすべて同じにする。`get_pixels` も同じ形で返す（`..` は使わない）。
@@ -57,17 +61,33 @@ P3で、CLI、MCPの独立編集、ページの読み取り、接続中の拒否
 - `add_layer` は、指定した層のすぐ上に空の層を足す。
 - `add_frame` は、`after` のコマの直後に空のコマを足し、`duplicate: true` ならそのコマを複製する。`id` を省くと自動で付く。`delete_frame` は `frame` を必ず指定する。拒否する場合は[コマの追加と削除](editor-core.md#コマの追加と削除req-017)にある。
 - `update_frame` は `frame` を必ず指定し、`change` に `position`（先頭を0とする移動後の位置）か `duration_ms` のちょうど一方を渡す。名前付き範囲の扱いと拒否する場合は[コマの並べ替えと表示時間](editor-core.md#コマの並べ替えと表示時間req-017)にある。
+- `add_image` は画像を末尾に足す。透明な層とコマを1つずつと、専用のパレットを持つ。`rename_image` と `delete_image` は `image` を必ず指定する。3つともUndoできず、成功すると[履歴が消える](editor-core.md#複数の画像と履歴)。
 - `set_range` は、両端のコマのID `from`、`to` を含む範囲に `name` を付ける。既存の範囲を直すときは `previous_name` に変更前の名前を渡し、名前と両端を一度に変える。`previous_name` を省くと追加になり、同じ名前があれば拒否する。拒否する場合は[名前付き範囲の編集](editor-core.md#名前付き範囲の編集req-017)にある。
+
+### 対象の画像
+
+層とコマのIDは[作品全体で重ならない](data-model.md)ので、どちらかを受け取る操作はそのIDだけで対象の画像が決まる。`image`（`get_project` の `images` にある画像のUUID）は、どちらも受け取らない `delete_range`・`set_color`・`add_color`・`export_sheet` と、コマを省ける `preview_image` だけに足す。画像が1件なら省略でき、複数あるのに省けば `InvalidInput` とする。先頭や最後に使った画像を代わりに選ぶことはしない。
+
+| `image` | `frame` | `preview_image` とCLIの `export` の対象 |
+|---|---|---|
+| あり | あり | コマがその画像にあれば、そのコマ。別の画像なら `InvalidReference` |
+| あり | なし | その画像が1コマなら、そのコマ。複数なら `InvalidInput` |
+| なし | あり | そのコマ |
+| なし | なし | 画像が1件で1コマなら、そのコマ。それ以外は `InvalidInput` |
+
+`preview_image` の `"all"` は画像だけを決める。層とコマ、または `set_range` の両端が別の画像のときも `InvalidReference` とする。拒否の `message` には、合わないIDとその画像のID、または足りない引数の名前と、正しいIDの調べ方（`get_project`、CLIでは `validate`）を書く。
 
 ### 操作の定義は1つ
 
-`set_pixels` から `add_color` までの15種類は、coreの1つの型 [`Operation`](editor-core.md#jsonの操作req-012015)（実装済み）で定義する。MCPのツールの名前・説明・引数の定義は、この型と型に付けた英語の説明から起動時に生成し、共通の `expected_revision` と、1回の呼び出しが最大で1回のUndoになることの説明だけを足す。`tools/list` のツール配列は空白なしのJSONで26,905バイト。最も大きい定義は `copy_region` の2,173バイトで（`preview_image` は1,630、`export_sheet` は1,471）、Codex CLIが削る5,000バイトに届かない（2026-12-26）。CLIのパッチも同じ型を読む。
+`set_pixels` から `delete_image` までの18種類は、coreの1つの型 [`Operation`](editor-core.md#jsonの操作req-012015)（実装済み）で定義する。MCPのツールの名前・説明・引数の定義は、この型と型に付けた英語の説明から起動時に生成し、共通の `expected_revision` と、1回の呼び出しが最大で1回のUndoになることの説明（画像の追加・改名・削除を除く）を足す。`delete_image` には、パッチにない `discard_changes` も足す。`tools/list` のツール配列は空白なしのJSONで31,346バイト。最も大きい定義は `copy_region` の2,173バイトで（`update_layer` は1,803、`preview_image` は1,802、`add_image` は1,664）、Codex CLIが削る5,000バイトに届かない（2026-12-27）。CLIのパッチも同じ型を読む。
 
 読み取り3つの名前・説明・引数の定義は、coreの1つのJSON（`crates/editor-core/src/read_tools.json`、実装済み）とする。MCPはそのまま使い、ページはWasmの `readTools()` から受け取るため、TypeScriptに同じ定義を書かない。引数を解釈する型 [`Read`](editor-core.md#作品の読み取りreq-016) とJSONが一致することはcoreのテストで確かめる。
 
 ### 1回の呼び出しとUndo
 
-編集の呼び出し1回が1回のUndoになる。点の多い絵は `set_pixels` でまとめて渡す。結果が変わらない呼び出しは成功するが、履歴もrevisionも増えない。同じ層の表示またはロックを続けて切り替えた場合だけは、画面と同じく[1回にまとまる](editor-core.md#確定と履歴)。切り替えて元に戻すと履歴は残らず、次のUndoはその前の編集を戻す。
+画像の中の編集は、呼び出し1回が1回のUndoになる。点の多い絵は `set_pixels` でまとめて渡す。結果が変わらない呼び出しは成功するが、履歴もrevisionも増えない。同じ層の表示またはロックを続けて切り替えた場合だけは、画面と同じく[1回にまとまる](editor-core.md#確定と履歴)。切り替えて元に戻すと履歴は残らず、次のUndoはその前の編集を戻す。
+
+`undo` と `redo` は、最後に編集した画像だけに行う。別の画像の編集と、画像の追加・改名・削除は[履歴を消す](editor-core.md#複数の画像と履歴)。`undo` の説明にこれを書き、結果の `image_id` で変わった画像を返す。履歴は作品に1組なので、Undo・Redoの可否も作品に1組とする。
 
 複数の操作を1回で渡すツールと、Undoの回数の指定は[設けない](decisions.md#p3の決定事項)。
 
@@ -79,10 +99,10 @@ revisionは `7f3a91c2-12` のような1つの文字列とし、作品を作成�
 
 | ツール | 成功の結果 |
 |---|---|
-| `get_project`、`create_project`、`open_project` | revision、保存先 `path`（`--dir` からの相対パス。まだなければnull）、未保存の有無 `unsaved_changes`、名前、寸法、パレット、下から順の層、コマ順の `frames`（各コマの `id` と `duration_ms`）、[名前付き範囲](data-model.md#コマと範囲req-017)の `ranges`（`name` と両端のコマのID `from`・`to`）、Undo・Redoの可否 |
+| `get_project`、`create_project`、`open_project` | revision、保存先 `path`（`--dir` からの相対パス。まだなければnull）、未保存の有無 `unsaved_changes`、作品の名前、画像の一覧 `images`、Undo・Redoの可否。`images` は1件でも配列で、画像ごとに `id`、名前、寸法、パレット、下から順の層、コマ順の `frames`（各コマの `id` と `duration_ms`）、[名前付き範囲](data-model.md#コマと範囲req-017)の `ranges`（`name` と両端のコマのID `from`・`to`）を持つ |
 | `get_pixels` | revisionと `rows` |
 | `preview_image` | PNG画像と、revision・範囲・倍率。`"all"` なら[全コマの位置](#全コマの一覧)の `frames` も返す |
-| 編集、`undo`、`redo` | revisionとUndo・Redoの可否。[coreの適用結果](editor-core.md#p1の編集単位req-001003005027)に追加があれば、`add_layer` は新しい層のID `layer_id`、`add_frame` は新しいコマのID `frame_id`、`add_color` は新しい番号 `color_index` も返す |
+| 編集、`undo`、`redo` | revisionとUndo・Redoの可否。[coreの適用結果](editor-core.md#p1の編集単位req-001003005027)に追加があれば、`add_layer` は新しい層のID `layer_id`、`add_frame` は新しいコマのID `frame_id`、`add_color` は新しい番号 `color_index`、`add_image` は `image_id`・`layer_id`・`frame_id` も返す。`undo` と `redo` は変わった画像の `image_id` も返す |
 | `save_project` | revision（保存では変わらない）と保存先 `path` |
 | `export_sheet` | revision（変わらない）、PNGとJSONのパス `path`・`json_path`、寸法 `width`・`height`、`columns`、`rows`、コマ数 `frame_count` |
 
@@ -101,7 +121,7 @@ revisionは `7f3a91c2-12` のような1つの文字列とし、作品を作成�
 | 種別 | 返す条件 |
 |---|---|
 | `NoProject` | 作品を開いていない |
-| `UnsavedChanges` | 未保存の作品があるのに作成・開くを求めた |
+| `UnsavedChanges` | 未保存の作品があるのに、作成・開く・画像の削除を求めた |
 | `PageConnected` | ページの接続中に、読み取りと `connect_browser` 以外を求めた |
 | `FileAccess` | 許可されていない場所・名前、ディレクトリなど通常のファイルでない保存先、シートで置き換えられない作品やリンク、または読み書きの失敗 |
 | `FileExists`、`FileChanged` | 指定なしの上書き、開いた後に外で変わったファイルへの保存 |
@@ -114,15 +134,15 @@ MCPは `isError: true` で返し、知らないツール名だけをJSON-RPCの�
 
 ### 作品とファイル
 
-同時に開く作品は1つ。最後の保存または開いた時から編集していれば未保存とみなし（Undoで元に戻しても未保存のまま）、`create_project` と `open_project` を拒否する。`discard_changes: true` で捨てる。この指定と `overwrite: true` は、利用者が失ってよいと認めたときだけ使うよう、ツールの説明と拒否の文に書く。開くことに失敗したら今の作品を残す。複数の案は、別の名前で保存してファイルに分ける。作品を選ぶ引数は設けず、必要になったら省略可能な引数として足す。
+同時に開く作品は1つ。最後の保存または開いた時から編集していれば未保存とみなし（Undoで元に戻しても未保存のまま）、`create_project`、`open_project`、`delete_image` を拒否する。`discard_changes: true` で通す。画像の削除はUndoできず、取り戻せるのは保存したファイルだけなので、同じ検査をする。この指定と `overwrite: true` は、利用者が失ってよいと認めたときだけ使うよう、ツールの説明と拒否の文に書く。開くことに失敗したら今の作品を残す。複数の案は、別の名前で保存してファイルに分ける。作品を選ぶ引数は設けず、必要になったら省略可能な引数として足す。
 
 開く・保存する場所は、`chiyogami-mcp --dir <ディレクトリ>` で1つだけ許可する。起動時に、ないディレクトリ、ディレクトリでないもの、2回以上の指定は、理由を標準エラーに出して起動しない。指定がなければ開く・保存を拒否し、作成・編集・プレビューだけを使える。保存の規則は[ファイル形式](file-format.md#mcpとcliの保存)に置く。
 
 ### シートの書き出し（REQ-018・028）
 
-独立MCPの `export_sheet` は、全コマを1枚のPNGに並べ、座標のJSONを隣に書く。確定済みの作品を読むだけなので、成否によらず作品、履歴、revision、保存先、未保存の状態は変わらない。同じ列数なら、2つのファイルはCLIの `export-sheet` と1バイトも違わない。
+独立MCPの `export_sheet` は、[対象の画像](#対象の画像)の全コマを1枚のPNGに並べ、座標のJSONを隣に書く。確定済みの作品を読むだけなので、成否によらず作品、履歴、revision、保存先、未保存の状態は変わらない。同じ列数なら、2つのファイルはCLIの `export-sheet` と1バイトも違わない。
 
-- 検査は、revision、`--dir` の指定、書き出し先の場所、列数、名前と既存のファイルの順に行う。
+- 検査は、revision、`--dir` の指定、書き出し先の場所、対象の画像、列数、名前と既存のファイルの順に行う。
 - 書き出し先は `--dir` の中だけ。[場所の検査](file-format.md#mcpの保存)は作品の保存と共用する。ただし、ファイル自体がリンクならたどらず、行き先によらず拒否する。[名前の検査と保存](file-format.md#cliとmcpのシート保存)はCLIと共通。
 - どちらか片方でも既にあれば、その呼び出しの `overwrite: true` がない限り両方とも書かない。`save_project` に渡した許可は引き継がない。
 - 書き出しはパッチに含めない。ページにも渡さない。
@@ -189,8 +209,8 @@ WebMCPが使えなくても、画面の編集と独立編集は動く。
 ```text
 chiyogami validate <PROJECT>
 chiyogami apply    <PROJECT> --patch <FILE|-> --output <FILE> [--force]
-chiyogami export   <PROJECT> [--frame UUID] --output <FILE.png> [--force]
-chiyogami export-sheet <PROJECT> [--columns N] --output <FILE.png> [--force]
+chiyogami export   <PROJECT> [--image UUID] [--frame UUID] --output <FILE.png> [--force]
+chiyogami export-sheet <PROJECT> [--image UUID] [--columns N] --output <FILE.png> [--force]
 ```
 
 - `--version`（`-V`）は `chiyogami 0.0.1` の形で版を、`--help` は使い方を標準出力に出す。この2つだけはJSONにしない。
@@ -200,9 +220,9 @@ chiyogami export-sheet <PROJECT> [--columns N] --output <FILE.png> [--force]
 - 標準出力に書けなければ（パイプの相手が先に閉じた場合など）、理由を標準エラーに出して1で終わる。呼び出し側に結果が届いていないため。出力ファイルは、このとき既に書かれている。
 - 作品名やパスに含まれる制御文字（C0、DEL、C1）は、標準出力でも標準エラーでも `\u001b` の形で書く。端末でそのまま表示しても、文字の消去やタイトルの変更などの命令として働かないようにするため。JSONとしての値は変わらない。
 - 既存の出力先は `--force` がなければ拒否する。入力と同じファイルでも同じ。書き方は[保存の規則](file-format.md#mcpとcliの保存)に従う。
-- `validate` は作品の名前、寸法、パレット、下から順の層、コマ順の `frames`、`ranges` を返す。`get_project` と同じcoreの型 [`ProjectSummary`](editor-core.md#作品の要約req-015) を使う。
-- `export` の `--frame` には `validate` が返したコマのIDを指定する。省略の規則は[ツール](#引数の形)と同じ。
-- `export-sheet` は全コマを1枚のPNGに並べ、座標のJSONを隣に書く。1コマの作品でも使える。`--columns` を省くと[自動で配置](file-format.md#シートの配置と座標json)する。[出力先の検査と保存](file-format.md#cliとmcpのシート保存)では、どちらか片方でも既にあれば `--force` がない限り両方とも書かない。
+- `validate` は作品の名前と、画像ごとの内容を並べた `images` を返す。`get_project` と同じcoreの型 [`ProjectSummary`](editor-core.md#作品の要約req-015) を使う。
+- `--image` と `--frame` には `validate` が返したIDを指定する。省略の規則は[ツール](#対象の画像)と同じ。
+- `export-sheet` は1つの画像の全コマを1枚のPNGに並べ、座標のJSONを隣に書く。1コマの作品でも使える。`--columns` を省くと[自動で配置](file-format.md#シートの配置と座標json)する。[出力先の検査と保存](file-format.md#cliとmcpのシート保存)では、どちらか片方でも既にあれば `--force` がない限り両方とも書かない。
 - 触れる場所は呼び出した人の権限に従い、`--dir` は設けない。1コマのPNGを書き出せるのは画面とCLIだけで、独立MCPはシートだけを書き出す。
 
 `--patch -` は標準入力から読む。上限を超えても、入力が閉じるか次の塊が届くまでは拒否を返さずに待つ（既知の制限）。パッチは[1つの定義](#操作の定義は1つ)の操作を並べ、`op` にツールと同じ名前を書く。
@@ -211,15 +231,9 @@ chiyogami export-sheet <PROJECT> [--columns N] --output <FILE.png> [--force]
 {"operations":[{"op":"add_layer","above":"e3a8447a-d4c1-4dbb-bd57-2d0acce10ac4","id":"84a3ed87-a6c9-4b91-991f-aa967e1946c8"},{"op":"flood_fill","layer":"84a3ed87-a6c9-4b91-991f-aa967e1946c8","at":[0,0],"color":1}]}
 ```
 
-操作は順に適用し、後の操作は前の結果を使える。足した層やコマに続けて描くときは、パッチを書く側がUUIDを決めて `id` に渡し、後の操作で使う。`id` を省くと自動で付く。1つでも失敗したら出力ファイルを書かず、エラーに0から数えた番号 `operation` を加える。途中までの変更は、履歴で戻すのではなく、使い捨ての `Editor` ごと捨てる。
+操作は順に適用し、後の操作は前の結果を使える。足した層、コマ、画像に続けて描くときは、パッチを書く側がUUIDを決めて `id`（`add_image` では `layer_id`・`frame_id` も）に渡し、後の操作で使う。`id` を省くと自動で付く。`delete_image` に `discard_changes` は渡せない。結果は別のファイルに書き、上書きには `--force` が要るため。1つでも失敗したら出力ファイルを書かず、エラーに0から数えた番号 `operation` を加える。途中までの変更は、履歴で戻すのではなく、使い捨ての `Editor` ごと捨てる。
 
-読み取りと適用は[core](editor-core.md#パッチreq-015)が行う。[パッチ全体の上限](requirements.md#p3の受入条件と上限)は、適用しながら訪問数を足して検査する。線・矩形・塗りつぶしは[描画の推定訪問数](editor-core.md#描画)、`set_pixels` は画素数、塗った矩形は面積、`copy_region` は元と先の面積の和、`add_frame` は作った全層の画素数とする。コマの削除・移動・表示時間、層とパレットの操作は件数だけを数える。
-
-## 複数画像（未実装）
-
-作品の要約では、画像が複数になったときに初めて画像ごとの情報を `images` にまとめる。
-
-`delete_range`、`set_color`、`add_color`、`export_sheet` と、`preview_image` の `"all"` は、層やコマのIDを受け取らず、対象の画像を引数から決められない。画像が複数のときの指定方法は未決。
+読み取りと適用は[core](editor-core.md#パッチreq-015)が行う。[パッチ全体の上限](requirements.md#p3の受入条件と上限)は、適用しながら訪問数を足して検査する。線・矩形・塗りつぶしは[描画の推定訪問数](editor-core.md#描画)、`set_pixels` は画素数、塗った矩形は面積、`copy_region` は元と先の面積の和、`add_frame` は作った全層の画素数、`add_image` は画像の画素数とする。コマの削除・移動・表示時間、範囲、層とパレットの操作、画像の改名・削除は件数だけを数える。
 
 ## 共同編集（P5）
 

@@ -319,7 +319,11 @@ it('REQ-008 displays Canvas errors while keeping the bridge available', async ()
   expect((await screen.findByRole('alert')).textContent).toContain('Canvas rendering is unavailable');
   expect(screen.getByRole('textbox', { name: 'Connection code' })).toBeDefined();
 });
-type Reply = { isError: boolean; image?: string; answer: { layers?: { id: string }[] } & Record<string, unknown> };
+type Reply = {
+  isError: boolean;
+  image?: string;
+  answer: { images?: { layers: { id: string }[] }[] } & Record<string, unknown>;
+};
 
 function agent() {
   const tools = new Map<string, WebMCP.ModelContextTool>();
@@ -339,7 +343,7 @@ function agent() {
     };
     return { isError, image: content.at(-2)?.data, answer: JSON.parse(content.at(-1)?.text ?? '') };
   };
-  const bottomLayer = () => call('get_project').answer.layers?.[0].id;
+  const bottomLayer = () => call('get_project').answer.images?.[0]?.layers[0]?.id;
   const everything = () => [
     call('get_project'),
     call('get_pixels', { layer: bottomLayer(), x: 0, y: 0, width: 32, height: 32 }),
@@ -3011,8 +3015,8 @@ describe('REQ-033 pages', () => {
     fireEvent.click(button('Connect'));
     act(() => connect.mock.calls[0]?.[2].onOpen());
     const facts = () => {
-      const { name, revision, layers, frames } = call('get_project').answer;
-      return { name, revision, layers, frames, pixels: call('preview_image').image };
+      const { name, revision, images } = call('get_project').answer;
+      return { name, revision, images, pixels: call('preview_image').image };
     };
     const before = facts();
     const address = location.pathname;

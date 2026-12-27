@@ -301,7 +301,7 @@ fn req_012_an_unknown_layer_id_is_named_in_the_message() {
         assert_eq!((rejection.operation, rejection.error), (None, EditorError::InvalidReference), "a single operation has no number");
         assert_eq!(
             rejection.message,
-            known_ids(r#"no layer has the ID "layer-9"; use an ID from the project's layer list"#),
+            known_ids(r#"no layer has the ID "layer-9"; use a layer ID from get_project or validate"#),
             "the caller learns which argument to fix"
         );
     }

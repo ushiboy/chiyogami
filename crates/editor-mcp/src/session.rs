@@ -3,7 +3,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use editor_core::{Added, Editor, EditorError, EditorState, Project, Read, Reading, Refusal, Rejection, SheetLayout};
+use editor_core::{Added, Direction, Editor, EditorError, EditorState, ImageId, Project, Read, Reading, Refusal, Rejection, SheetLayout};
 use editor_files::{Existing, Failure, FileErrorKind, Place, parse_project, read_file, write, write_sheet};
 use serde::Serialize;
 
@@ -28,32 +28,43 @@ impl Session {
 
     pub fn change(&mut self, revision: &str, change: Change) -> Result<Answer, Reason> {
         let opened = opened(&mut self.opened)?;
+        opened.editor.expect_revision(revision)?;
+        if matches!(change, Change::ImageDeletion { discard_changes: false, .. }) && opened.has_unsaved_changes() {
+            return Err(Reason::unsaved_changes(
+                "the project has unsaved changes, and only a saved file brings a deleted image back; save them with save_project first, or pass discard_changes: true only if the user agrees to lose what is not saved of this image",
+            ));
+        }
         let editor = &mut opened.editor;
-        editor.expect_revision(revision)?;
-        let result = match change {
-            Change::Edit(operation) => operation.apply(editor)?,
-            Change::History(HistoryTool::Undo {}) => editor.undo()?,
-            Change::History(HistoryTool::Redo {}) => editor.redo()?,
-            Change::Save(SaveTool::SaveProject { path, overwrite }) => return opened.save(allowed(self.folder.as_ref())?, path, overwrite),
-            Change::Save(SaveTool::ExportSheet { path, columns, overwrite }) => {
-                return opened.export_sheet(allowed(self.folder.as_ref())?, &path, columns, overwrite);
+        match change {
+            Change::Edit(operation) | Change::ImageDeletion { operation, .. } => {
+                let added = operation.apply(editor)?.added;
+                Ok(Answer::Changed { state: editor.state(), added })
             }
-        };
-        Ok(Answer::Changed { state: editor.state(), added: result.added })
+            Change::History(tool) => {
+                let direction = match tool {
+                    HistoryTool::Undo {} => Direction::Undo,
+                    HistoryTool::Redo {} => Direction::Redo,
+                };
+                let (_, image_id, _) = editor.step(direction)?;
+                Ok(Answer::Stepped { state: editor.state(), image_id })
+            }
+            Change::Save(SaveTool::SaveProject { path, overwrite }) => opened.save(allowed(self.folder.as_ref())?, path, overwrite),
+            Change::Save(SaveTool::ExportSheet { image, path, columns, overwrite }) => {
+                opened.export_sheet(allowed(self.folder.as_ref())?, image, &path, columns, overwrite)
+            }
+        }
     }
 
     /// `session_number` is a new random number that tells the revisions of the opened project from those of every other one.
-    pub fn open(&mut self, tool: OpenTool, session_number: u32) -> Result<Answer, Reason> {
-        let (OpenTool::CreateProject { discard_changes, .. } | OpenTool::OpenProject { discard_changes, .. }) = tool;
+    pub fn open(&mut self, tool: OpenTool, discard_changes: bool, session_number: u32) -> Result<Answer, Reason> {
         if !discard_changes && self.opened.as_ref().is_some_and(Opened::has_unsaved_changes) {
-            return Err(Reason::Session {
-                error: SessionError::UnsavedChanges,
-                message: "the open project has unsaved changes; save them with save_project, or pass discard_changes: true only if the user agrees to lose them",
-            });
+            return Err(Reason::unsaved_changes(
+                "the open project has unsaved changes; save them with save_project, or pass discard_changes: true only if the user agrees to lose them",
+            ));
         }
         let (project, file) = match tool {
-            OpenTool::CreateProject { name, width, height, palette, .. } => (Project::new(&name, width, height, &palette)?, None),
-            OpenTool::OpenProject { path, .. } => {
+            OpenTool::CreateProject { name, width, height, palette } => (Project::new(&name, width, height, &palette)?, None),
+            OpenTool::OpenProject { path } => {
                 let place = allowed(self.folder.as_ref())?.find_project(Path::new(&path))?;
                 if !place.path.exists() {
                     return Err(Failure::refused(path, "does not exist; use the path of an existing file").into());
@@ -117,9 +128,10 @@ impl Opened {
         Ok(Answer::Saved { revision: self.editor.revision_token(), path })
     }
 
-    fn export_sheet(&self, folder: &Folder, path: &str, columns: Option<u32>, overwrite: bool) -> Result<Answer, Reason> {
+    fn export_sheet(&self, folder: &Folder, image: Option<ImageId>, path: &str, columns: Option<u32>, overwrite: bool) -> Result<Answer, Reason> {
         let place = folder.find(Path::new(path))?;
-        let sheet = self.editor.project().image().sheet(columns)?;
+        let project = self.editor.project();
+        let sheet = project.images()[project.image_position(image)?].sheet(columns)?;
         let existing = if overwrite { Existing::Replace } else { Existing::Refuse };
         let json = write_sheet(&place, &sheet, existing).map_err(suggest_overwrite)?;
         Ok(Answer::Exported { revision: self.editor.revision_token(), path: shown(&place.name), json_path: shown(&json), layout: sheet.layout() })
@@ -157,6 +169,11 @@ pub enum Answer {
         #[serde(flatten)]
         added: Option<Added>,
     },
+    Stepped {
+        #[serde(flatten)]
+        state: EditorState,
+        image_id: ImageId,
+    },
     Saved {
         revision: String,
         path: String,
@@ -191,6 +208,10 @@ impl Reason {
         error: SessionError::PageConnected,
         message: "a chiyogami page is connected, so only the project in that page can be read and nothing can be changed, saved or exported; to go on here, ask the user to press Disconnect in the page, then call get_project",
     };
+
+    const fn unsaved_changes(message: &'static str) -> Self {
+        Self::Session { error: SessionError::UnsavedChanges, message }
+    }
 }
 
 impl From<Failure> for Reason {

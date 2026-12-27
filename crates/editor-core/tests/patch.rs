@@ -123,6 +123,16 @@ fn req_028_an_added_frame_counts_the_pixels_of_all_its_layers_toward_a_patch() {
 }
 
 #[test]
+fn req_028_an_added_image_counts_its_pixels_toward_a_patch() {
+    let add = r##"{"op":"add_image","name":"Sky","width":1024,"height":1024,"palette":["#00000000"],"id":"image-2"}"##;
+    let delete = r#"{"op":"delete_image","image":"image-2"}"#;
+    let mut operations = [add, delete].repeat(8);
+    assert!(blank(1, 1).apply_patch(patch(&operations)).is_ok(), "exactly 8,388,608 visits, none of them for the deletions");
+    operations.push(POINT);
+    assert_eq!(refusal(blank(1, 1).apply_patch(patch(&operations))), (Some(16), EditorError::ResourceLimit), "one more visit is refused");
+}
+
+#[test]
 fn req_015_a_patch_at_the_visit_limit_reports_the_next_edits_error_before_counting_it() {
     let mut operations = vec![FILL; 8];
     operations.push(r#"{"op":"flood_fill","layer":"layer-1","at":[0,0],"color":2}"#);

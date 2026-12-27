@@ -8,6 +8,7 @@ mod read;
 mod render;
 mod sheet;
 mod summary;
+mod target;
 
 pub use codec::PngPalette;
 pub use command::{Block, ChangeSet, Command, Edit, Editor, FrameEdit, LayerEdit, RangeEdit, Rect, Region, Tool, Transform};

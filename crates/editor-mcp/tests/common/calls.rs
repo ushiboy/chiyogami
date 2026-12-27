@@ -7,8 +7,12 @@ pub fn new_project() -> Value {
     json!({"name": "Star", "width": 3, "height": 2, "palette": ["#00000000", "#334455FF"]})
 }
 
+pub fn first_image(project: &Value) -> &Value {
+    &project["images"][0]
+}
+
 pub fn bottom(project: &Value) -> &Value {
-    &project["layers"][0]["id"]
+    &first_image(project)["layers"][0]["id"]
 }
 
 pub async fn call(client: &Client, tool: &str, arguments: &Value) -> CallToolResult {

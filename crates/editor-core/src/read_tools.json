@@ -1,7 +1,7 @@
 [
   {
     "name": "get_project",
-    "description": "Read the open project: revision, name, size, palette, layers from bottom to top, frames in playing order with durations, named frame ranges, and whether undo and redo are possible. Call it first, and again when a revision is refused.",
+    "description": "Read the open project: revision, name, whether undo and redo are possible, and images, each with its id, name, size, palette, layers from bottom to top, frames in playing order with durations and named frame ranges. IDs of layers and frames also tell the other tools which image is meant. Call it first, and again when a revision is refused.",
     "annotations": { "readOnlyHint": true, "openWorldHint": false, "untrustedContentHint": true },
     "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false }
   },
@@ -38,9 +38,14 @@
     "inputSchema": {
       "type": "object",
       "properties": {
+        "image": {
+          "type": ["string", "null"],
+          "format": "uuid",
+          "description": "Image ID from get_project. Required for multiple images, unless frame is the ID of a frame."
+        },
         "frame": {
           "type": ["string", "null"],
-          "description": "Frame ID from get_project, or \"all\" to see every frame in one picture. Required for multiple frames."
+          "description": "Frame ID from get_project, or \"all\" to see every frame of the image in one picture. Required for multiple frames."
         },
         "x": {
           "type": ["integer", "null"],

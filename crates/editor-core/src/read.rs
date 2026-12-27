@@ -3,7 +3,7 @@ use std::num::NonZeroU32;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Editor, EditorError, EditorState, FrameId, LayerId, ProjectSummary, Rect, Rejection,
+    Editor, EditorError, EditorState, FrameId, ImageId, LayerId, ProjectSummary, Rect, Rejection,
     grid::{Grid, Size},
     model::{LIMITS, json::pixels::hex},
 };
@@ -27,6 +27,7 @@ pub enum Read {
         height: NonZeroU32,
     },
     PreviewImage {
+        image: Option<ImageId>,
         #[cfg_attr(feature = "schemars", schemars(with = "Option<String>"))]
         frame: Option<FrameChoice>,
         x: Option<u32>,
@@ -95,12 +96,14 @@ pub struct ShownFrame {
 
 impl Editor {
     pub fn read(&self, read: Read) -> Result<Reading, Rejection> {
-        let image = self.project().image();
+        let project = self.project();
         let revision = self.revision_token();
         match read {
             Read::GetProject {} => Ok(Reading::Project { state: self.state(), summary: self.summary() }),
             Read::GetPixels { frame, layer, x, y, width, height } => {
-                let layer = image.pixels(image.cel_position(frame, layer)?).ok_or(EditorError::InvalidReference)?;
+                let (image_index, cel) = project.cel_position(frame, layer)?;
+                let image = &project.images()[image_index];
+                let layer = image.pixels(cel).ok_or(EditorError::InvalidReference)?;
                 let rect = Rect { x, y, width: width.get(), height: height.get() };
                 match rect.area(image) {
                     Ok(pixels) if pixels <= LIMITS.batch_commands => {}
@@ -117,12 +120,17 @@ impl Editor {
                 let rows = layer.chunks(image.width() as usize).skip(y as usize).take(rect.height as usize);
                 Ok(Reading::Pixels { revision, rows: rows.map(|row| hex(&row[columns.clone()])).collect() })
             }
-            Read::PreviewImage { frame, x, y, width, height, scale } => {
-                let one = |id| image.frame_position(id).map(|position| (position, 1, "preview a smaller area"));
-                let (first, count, ways_out) = match frame {
-                    Some(FrameChoice::All) => (0, image.frame_ids().len() as u32, "preview a smaller area, or one frame by its ID"),
+            Read::PreviewImage { image, frame, x, y, width, height, scale } => {
+                let one = |id| project.frame_position(image, id).map(|(image_index, frame)| (image_index, Some(frame)));
+                let (image_index, one) = match frame {
+                    Some(FrameChoice::All) => (project.image_position(image)?, None),
                     Some(FrameChoice::One(id)) => one(Some(id))?,
                     None => one(None)?,
+                };
+                let image = &project.images()[image_index];
+                let (first, count, ways_out) = match one {
+                    Some(position) => (position, 1, "preview a smaller area"),
+                    None => (0, image.frame_ids().len() as u32, "preview a smaller area, or one frame by its ID"),
                 };
                 let side = LIMITS.preview_side_px;
                 let (x, width) = span(x, width, image.width());
@@ -149,7 +157,7 @@ impl Editor {
                     let frames = image.frame_ids().zip(image.durations_ms()).zip(grid.corners()).enumerate();
                     frames.map(|(position, ((id, duration_ms), corner))| ShownFrame { id, position, at: [corner.x, corner.y], duration_ms }).collect()
                 };
-                let frames = matches!(frame, Some(FrameChoice::All)).then(listed);
+                let frames = one.is_none().then(listed);
                 Ok(Reading::Image { png, revision, x, y, width, height, scale, frames })
             }
         }

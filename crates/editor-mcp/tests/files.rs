@@ -12,7 +12,7 @@ use std::{
     process::{Command, Stdio},
 };
 
-use calls::{at_revision, bottom, edit, failure, new_project, success};
+use calls::{at_revision, bottom, edit, failure, first_image, new_project, success};
 use common::{Client, connect};
 use editor_core::Project;
 use editor_files::{Existing, Place, read_project, write_sheet};
@@ -56,7 +56,7 @@ async fn save(client: &Client, arguments: Value) -> Value {
 async fn create_walk(client: &Client) {
     create(client).await;
     draw(client, 0).await;
-    let mut last = project(client).await["frames"][0]["id"].clone();
+    let mut last = first_image(&project(client).await)["frames"][0]["id"].clone();
     for duration_ms in [120, 80] {
         last = edit(client, "add_frame", json!({"after": last})).await["frame_id"].clone();
         edit(client, "update_frame", json!({"frame": last, "change": {"duration_ms": duration_ms}})).await;
@@ -282,7 +282,7 @@ async fn req_018_an_export_writes_the_sheet_of_the_command_line_and_leaves_the_s
     assert_eq!(save(&client, json!({})).await["path"], STAR, "saving goes on in the project file");
     edit(&client, "undo", json!({})).await;
     edit(&client, "undo", json!({})).await;
-    assert_eq!(project(&client).await["ranges"], json!([]), "the step before the export can still be taken back");
+    assert_eq!(first_image(&project(&client).await)["ranges"], json!([]), "the step before the export can still be taken back");
     save(&client, json!({})).await;
     assert_eq!(names(folder.path()), ["early.json", "early.png", STAR, "walk.json", WALK, "wide.json", "wide.png"], "no other files");
 }
@@ -363,7 +363,7 @@ async fn req_018_a_sheet_keeps_the_limit_in_its_description() {
     let (folder, client) = folder_and_client().await;
     let created = success(&client, "create_project", &json!({"name": "Wide", "width": 1024, "height": 1, "palette": ["#00000000"]})).await;
     for _ in 0..4 {
-        edit(&client, "add_frame", json!({"after": created["frames"][0]["id"]})).await;
+        edit(&client, "add_frame", json!({"after": first_image(&created)["frames"][0]["id"]})).await;
     }
     assert_eq!(export(&client, json!({"path": WALK, "columns": 4})).await["width"], 4096, "exactly the limit");
     let before = contents(folder.path());

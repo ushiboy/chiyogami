@@ -205,6 +205,10 @@ impl Image {
         self.id
     }
 
+    pub(crate) fn name(&self) -> &str {
+        &self.name
+    }
+
     pub const fn width(&self) -> u32 {
         self.width
     }
@@ -407,6 +411,8 @@ pub(crate) struct Cel {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct ProjectId(Uuid);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schemars", schemars(description = "Image ID from get_project. Required for multiple images."))]
 pub struct ImageId(Uuid);
 /// Layer ID from get_project, a UUID such as 7c9e6679-7425-40de-944b-e07fc1f90ae7
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -420,6 +426,14 @@ pub struct FrameId(Uuid);
 impl std::fmt::Display for ImageId {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         self.0.fmt(f)
+    }
+}
+
+impl std::str::FromStr for ImageId {
+    type Err = uuid::Error;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        text.parse().map(Self)
     }
 }
 
@@ -528,6 +542,12 @@ pub enum Added {
     LayerId(LayerId),
     FrameId(FrameId),
     ColorIndex(usize),
+    #[serde(untagged)]
+    Image {
+        image_id: ImageId,
+        layer_id: LayerId,
+        frame_id: FrameId,
+    },
 }
 
 impl StructureChange {

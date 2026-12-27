@@ -37,6 +37,11 @@ async function call(name: string, input: object = {}) {
   return JSON.parse(await modelContext().executeTool(tool, input));
 }
 
+async function answer(name: string, input: object) {
+  const { content, isError } = await call(name, input);
+  return { isError, image: content.at(-2)?.data, ...JSON.parse(content.at(-1).text) };
+}
+
 function install() {
   vi.stubGlobal('isSecureContext', true);
   installWebMCP();
@@ -112,6 +117,42 @@ describe('editorTools', () => {
     expect(
       (await call('get_pixels', { layer: bottomLayer(), x: 0, y: 0, width: 1, height: 1, frame: 'all' })).isError,
     ).toBe(true);
+  });
+
+  it('REQ-016 answers about each image of a project as the server does', async () => {
+    const file = JSON.parse(new TextDecoder().decode(open?.json()));
+    const star = file.images[0];
+    const [image, layer, frame] = [ABSENT_LAYER, crypto.randomUUID(), crypto.randomUUID()];
+    const tree = {
+      ...star,
+      id: image,
+      name: 'Tree',
+      layers: [{ ...star.layers[0], id: layer }],
+      frames: [{ ...star.frames[0], id: frame, cels: [{ layer_id: layer, pixels: '0001' }] }],
+    };
+    const blank = { ...star.frames[0], cels: [{ layer_id: star.layers[0].id, pixels: '00' }] };
+    file.images = [{ ...star, width: 1, frames: [blank] }, tree];
+    const editor = WasmEditor.openJson(new TextEncoder().encode(JSON.stringify(file)));
+    onTestFinished(() => editor.free());
+    open = editor;
+
+    const { images } = await answer('get_project', {});
+    expect(images.map(({ id, name, width }: Record<string, unknown>) => [id, name, width])).toEqual([
+      [star.id, 'Image 1', 1],
+      [image, 'Tree', 2],
+    ]);
+    for (const chosen of [{ image }, { frame }, { image, frame }]) {
+      expect((await answer('preview_image', { ...chosen, scale: 4 })).image).toBe(PNG_FROM_THE_SERVER);
+    }
+    expect((await answer('get_pixels', { layer, x: 0, y: 0, width: 2, height: 1 })).rows).toEqual(['0001']);
+    expect(await answer('preview_image', {})).toMatchObject({
+      error: 'InvalidInput',
+      message: 'the project has 2 images; pass image, an ID from get_project or validate',
+    });
+    expect(await answer('preview_image', { image: star.id, frame })).toMatchObject({
+      error: 'InvalidReference',
+      message: expect.stringContaining(`"${star.id}"`),
+    });
   });
 
   it('REQ-013 answers calls through WebMCP and through the bridge alike', async () => {

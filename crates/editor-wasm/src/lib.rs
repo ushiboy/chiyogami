@@ -247,7 +247,7 @@ impl WasmEditor {
 
     pub fn frame(&mut self, id: &str, action: &str) -> Result<(), Error> {
         let frame = frame_id(id)?;
-        let position = self.editor.project().image().frame_position(Some(frame)).map_err(error)?;
+        let (_, position) = self.editor.project().frame_position(None, Some(frame)).map_err(error)?;
         let reorder = |position| Operation::UpdateFrame { frame, change: FrameProperty::Position(position) };
         let operation = match action {
             "addFrame" => Operation::AddFrame { after: frame, duplicate: false, id: None },
@@ -275,7 +275,8 @@ impl WasmEditor {
 
     #[wasm_bindgen(js_name=deleteRange)]
     pub fn delete_range(&mut self, name: &str) -> Result<(), Error> {
-        Operation::DeleteRange { name: name.into() }.apply(&mut self.editor).map(|_| ()).map_err(error)
+        let image = Some(self.editor.project().image().id());
+        Operation::DeleteRange { image, name: name.into() }.apply(&mut self.editor).map(|_| ()).map_err(error)
     }
 
     pub fn begin(&mut self, frame: f64, layer: f64, tool: &str, x: f64, y: f64, color: f64) -> Result<(), Error> {

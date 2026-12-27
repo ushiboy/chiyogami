@@ -89,10 +89,13 @@ fn req_015_validate_prints_the_project_as_json() {
     assert_eq!(
         success(&output),
         json!({
-            "name": "Hero", "width": 2, "height": 1, "palette": ["#00000000", "#1D2B53FF"],
-            "frames": [{"id": known_ids("frame-1"), "duration_ms": 100}],
-            "ranges": [],
-            "layers": [{"id": known_ids("layer-1"), "name": "Layer 1", "visible": true, "locked": false}]
+            "name": "Hero",
+            "images": [{
+                "id": known_ids("image-1"), "name": "Image 1", "width": 2, "height": 1, "palette": ["#00000000", "#1D2B53FF"],
+                "frames": [{"id": known_ids("frame-1"), "duration_ms": 100}],
+                "ranges": [],
+                "layers": [{"id": known_ids("layer-1"), "name": "Layer 1", "visible": true, "locked": false}]
+            }]
         }),
         "the summary"
     );
@@ -198,7 +201,7 @@ fn req_017_export_writes_the_listed_frame_and_refuses_an_unknown_or_missing_id_b
     let (directory, project) = sheet_workspace();
     let export = |frame: &[&str]| run(directory.path(), &[&["export", PROJECT, "--force", "--output", "hero.png"], frame].concat());
     let unknown = known_ids("layer-1");
-    for (frame, code, reason) in [(&["--frame", &unknown][..], "InvalidReference", unknown.as_str()), (&[], "InvalidInput", "frame ID")] {
+    for (frame, code, reason) in [(&["--frame", &unknown][..], "InvalidReference", unknown.as_str()), (&[], "InvalidInput", "pass frame")] {
         let error = failure(&export(frame));
         assert_eq!(error["error"], code);
         assert!(error["message"].as_str().expect("message").contains(reason));
@@ -234,6 +237,52 @@ fn req_018_export_sheet_writes_the_png_and_its_coordinates_with_or_without_colum
         assert_eq!(fs::read_to_string(directory.path().join("walk.json")).expect("read"), sheet.to_json("walk.png").expect("JSON"), "{columns:?}");
     }
     assert_eq!(names(&directory), [PROJECT, "walk.json", "walk.png"]);
+}
+
+#[test]
+fn req_015_images_are_added_renamed_and_deleted_by_a_patch_and_exported_by_id() {
+    let directory = workspace();
+    let operations = patch(&[
+        r##"{"op":"add_image","name":"Tree","width":3,"height":1,"palette":["#00000000","#00FF00FF"],"id":"image-2","layer_id":"layer-2","frame_id":"frame-2"}"##,
+        r#"{"op":"flood_fill","layer":"layer-2","at":[0,0],"color":1}"#,
+        r#"{"op":"rename_image","image":"image-2","name":"Oak"}"#,
+    ]);
+    let apply = |project: &str, operations: &[u8]| run_with_input(directory.path(), &["apply", project, "--patch", "-", "--output", "town"], operations);
+    success(&apply(PROJECT, &operations));
+    let images = success(&run(directory.path(), &["validate", "town"]))["images"].clone();
+    assert_eq!(json!([images[0]["name"], images[1]["name"], images[1]["id"]]), json!(["Image 1", "Oak", known_ids("image-2")]));
+
+    let project = project(2, 1).apply_patch(&operations).expect("a valid patch");
+    let oak = &project.images()[1];
+    let [first, second, frame] = ["image-1", "image-2", "frame-2"].map(known_ids);
+    let export = |tool: &str, arguments: &[&str]| run(directory.path(), &[&[tool, "town", "--force", "--output", "oak.png"], arguments].concat());
+    for arguments in [&["--image", &second][..], &["--frame", &frame], &["--image", &second, "--frame", &frame]] {
+        success(&export("export", arguments));
+        assert_eq!(fs::read(directory.path().join("oak.png")).expect("read"), oak.to_png(0).expect("encode"), "{arguments:?}");
+    }
+    success(&export("export-sheet", &["--image", &second]));
+    let sheet = oak.sheet(None).expect("a sheet");
+    assert_eq!(fs::read(directory.path().join("oak.png")).expect("read"), sheet.to_png().expect("PNG"));
+    assert_eq!(fs::read_to_string(directory.path().join("oak.json")).expect("read"), sheet.to_json("oak.png").expect("JSON"));
+
+    for name in ["oak.png", "oak.json"] {
+        fs::remove_file(directory.path().join(name)).expect("remove");
+    }
+    for (tool, arguments, code, reason) in [
+        ("export", &[][..], "InvalidInput", "pass image"),
+        ("export-sheet", &[], "InvalidInput", "validate"),
+        ("export", &["--image", &first, "--frame", &frame], "InvalidReference", &second),
+        ("export-sheet", &["--image", &frame], "InvalidReference", "no image has the ID"),
+    ] {
+        let error = failure(&export(tool, arguments));
+        assert_eq!(error["error"], code, "{tool} {arguments:?}");
+        assert!(error["message"].as_str().expect("message").contains(reason), "{error}");
+    }
+    assert_eq!(names(&directory), [PROJECT, "town"], "nothing is written");
+    let discard = patch(&[r#"{"op":"delete_image","image":"image-2","discard_changes":true}"#]);
+    assert_eq!(failure(&apply("town", &discard))["error"], "InvalidInput", "only the server keeps unsaved changes");
+    success(&run_with_input(directory.path(), &["apply", "town", "--patch", "-", "--output", "one"], &patch(&[r#"{"op":"delete_image","image":"image-1"}"#])));
+    assert_eq!(success(&run(directory.path(), &["validate", "one"]))["images"].as_array().map(Vec::len), Some(1));
 }
 
 #[test]

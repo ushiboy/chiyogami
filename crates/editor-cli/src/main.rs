@@ -5,7 +5,7 @@ use std::{
 };
 
 use clap::{Args, Parser};
-use editor_core::{Editor, FrameId, ProjectSummary, Sheet};
+use editor_core::{Editor, FrameId, ImageId, ProjectSummary, Sheet};
 use editor_files::{Existing, Failure, FileErrorKind, Place, read, read_file, read_project, write, write_sheet};
 use serde::Serialize;
 
@@ -15,7 +15,7 @@ const STANDARD_INPUT: &str = "-";
 #[derive(Parser)]
 #[command(name = "chiyogami", version)]
 enum Command {
-    /// Check a project and print its size, palette, layers and frames
+    /// Check a project and print its images with their size, palette, layers and frames
     Validate { project: PathBuf },
     /// Apply every operation of a patch, or none, and write the result as a project
     Apply {
@@ -26,18 +26,24 @@ enum Command {
         #[command(flatten)]
         destination: Destination,
     },
-    /// Write the visible layers as a PNG at their original size
+    /// Write the visible layers of one frame as a PNG at their original size
     Export {
         project: PathBuf,
+        /// Image ID from validate, required for multiple images unless --frame is given
+        #[arg(long, value_name = "UUID")]
+        image: Option<ImageId>,
         /// Frame ID from validate, required for multiple frames
         #[arg(long, value_name = "UUID")]
         frame: Option<FrameId>,
         #[command(flatten)]
         destination: Destination,
     },
-    /// Write all frames as one PNG, and where each is as JSON beside it (walk.png and walk.json)
+    /// Write all frames of an image as one PNG, and where each is as JSON beside it (walk.png and walk.json)
     ExportSheet {
         project: PathBuf,
+        /// Image ID from validate, required for multiple images
+        #[arg(long, value_name = "UUID")]
+        image: Option<ImageId>,
         /// Frames in a row, chosen to fit when left out
         #[arg(long, value_name = "N")]
         columns: Option<u32>,
@@ -55,12 +61,15 @@ impl Command {
                 let patch = if patch == Path::new(STANDARD_INPUT) { read(io::stdin().lock(), "standard input") } else { read_file(&patch, patch.display()) }?;
                 destination.write(project.apply_patch(patch)?.to_json()?.as_bytes())
             }
-            Self::Export { project, frame, destination } => {
+            Self::Export { project, image, frame, destination } => {
                 let project = read_project(&project)?;
-                let image = project.image();
-                destination.write(&image.to_png(image.frame_position(frame)?)?)
+                let (image, frame) = project.frame_position(image, frame)?;
+                destination.write(&project.images()[image].to_png(frame)?)
             }
-            Self::ExportSheet { project, columns, destination } => destination.write_sheet(&read_project(&project)?.image().sheet(columns)?),
+            Self::ExportSheet { project, image, columns, destination } => {
+                let project = read_project(&project)?;
+                destination.write_sheet(&project.images()[project.image_position(image)?].sheet(columns)?)
+            }
         }
     }
 }
