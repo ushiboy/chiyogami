@@ -1,8 +1,9 @@
 import { deploymentKey } from '../deploymentKey';
 
 const PROJECT = deploymentKey('chiyogami');
-const EDITING = 'editing';
-const REPLACING = 'replacing';
+export const EDITING = 'editing';
+export const REPLACING = 'replacing';
+const SHARED_PROJECT: Lock = { slot: EDITING, name: PROJECT, mode: 'shared' };
 
 /**
  * Keeps other tabs from editing the same image, and from deleting or replacing what is edited in this one. The browser lets go of the locks of a tab that
@@ -15,10 +16,8 @@ export class TabLocks {
 
   /** Waits until no other tab edits the image or replaces the project. Answers false once `signal` is aborted. */
   async waitForImage(id: string, signal: AbortSignal, onWait: () => void) {
-    const image = { slot: id, name: nameOf(id) };
-    const project = { slot: EDITING, name: PROJECT, mode: 'shared' } as const;
-    for (const lock of [image, project]) {
-      if (lock === project && this.held.has(REPLACING)) {
+    for (const lock of [SHARED_PROJECT, { slot: id, name: nameOf(id) }]) {
+      if (lock === SHARED_PROJECT && this.held.has(REPLACING)) {
         void this.request(lock, { signal });
         continue;
       }
@@ -34,12 +33,17 @@ export class TabLocks {
     return this.try({ slot: id, name: nameOf(id) });
   }
 
+  /** Keeps other tabs from replacing the project. */
+  async tryEditing() {
+    return this.held.has(REPLACING) || this.try(SHARED_PROJECT);
+  }
+
   /** Reserves the project for its replacement, which no tab may be editing. */
   async tryProject() {
     const wasEditing = this.held.has(EDITING);
     this.release(EDITING);
     const isReserved = await this.try({ slot: REPLACING, name: PROJECT });
-    if (!isReserved && wasEditing) void this.request({ slot: EDITING, name: PROJECT, mode: 'shared' }, {});
+    if (!isReserved && wasEditing) void this.request(SHARED_PROJECT, {});
     return isReserved;
   }
 
@@ -51,11 +55,9 @@ export class TabLocks {
     return this.isElsewhere(PROJECT, [EDITING, REPLACING]);
   }
 
-  keepOnly(images: ReadonlySet<string>, isReplacing: boolean) {
-    for (const slot of this.held.keys()) {
-      const isKept = slot === REPLACING ? isReplacing : slot === EDITING ? images.size > 0 : images.has(slot);
-      if (!isKept) this.release(slot);
-    }
+  /** Gives back every other lock. `kept` holds IDs of images, {@link EDITING} for the shared lock of the project and {@link REPLACING} for the exclusive one. */
+  keepOnly(kept: ReadonlySet<string>) {
+    for (const slot of this.held.keys()) if (!kept.has(slot)) this.release(slot);
   }
 
   /** The browser takes a lock back only some time after it is let go, and until then refuses it to this tab as well. */

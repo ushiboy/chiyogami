@@ -46,6 +46,11 @@ impl Project {
         &self.name
     }
 
+    /// Whether both are states of one project, whatever changed in between.
+    pub fn is_same(&self, other: &Self) -> bool {
+        self.id == other.id
+    }
+
     pub fn images(&self) -> &[Image] {
         &self.images
     }

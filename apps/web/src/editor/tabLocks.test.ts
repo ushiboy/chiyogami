@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { TabLocks } from './tabLocks';
 
-const NOTHING_KEPT = [new Set<string>(), false] as const;
+const NOTHING_KEPT = new Set<string>();
 
 const tabs: TabLocks[] = [];
 
@@ -14,7 +14,7 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
-  for (const tab of tabs.splice(0)) tab.keepOnly(...NOTHING_KEPT);
+  for (const tab of tabs.splice(0)) tab.keepOnly(NOTHING_KEPT);
   await vi.waitFor(async () => expect((await locks.query()).held).toEqual([]));
   Reflect.deleteProperty(navigator, 'locks');
 });
@@ -53,7 +53,7 @@ describe('REQ-011 a tab is not refused by a lock it had itself', () => {
     ['opens another image without waiting', (tab: TabLocks) => opens(tab, 'tree')],
   ])('%s right after it gave the image back', async (_what, act) => {
     const tab = await editing('hero');
-    tab.keepOnly(...NOTHING_KEPT);
+    tab.keepOnly(NOTHING_KEPT);
     expect(await act(tab)).toBe(true);
   });
 
@@ -61,9 +61,9 @@ describe('REQ-011 a tab is not refused by a lock it had itself', () => {
     const tab = openTab();
     for (const act of [() => opens(tab, 'hero'), () => tab.tryProject()]) {
       expect(await tab.tryProject()).toBe(true);
-      tab.keepOnly(...NOTHING_KEPT);
+      tab.keepOnly(NOTHING_KEPT);
       expect(await act()).toBe(true);
-      tab.keepOnly(...NOTHING_KEPT);
+      tab.keepOnly(NOTHING_KEPT);
     }
   });
 });
@@ -79,4 +79,15 @@ it('REQ-011 a tab that begins to edit in between refuses the replacement, which 
   await other;
   expect(await openTab().tryProject(), 'this tab still edits').toBe(false);
   expect(await tab.tryProject(), 'nobody else edits any more').toBe(true);
+});
+
+it('REQ-011 a tab that waits for a replacement to end leaves the image to the tab that replaces', async () => {
+  const [replacing, waiting] = [openTab(), openTab()];
+  expect(await replacing.tryProject()).toBe(true);
+  const onWait = vi.fn();
+  const waited = waiting.waitForImage('hero', new AbortController().signal, onWait);
+  await vi.waitFor(() => expect(onWait).toHaveBeenCalledOnce());
+  expect(await replacing.tryImage('hero')).toBe(true);
+  replacing.keepOnly(NOTHING_KEPT);
+  expect(await waited).toBe(true);
 });

@@ -39,7 +39,11 @@ New project で作った後と Add image… の後は、その編集ページへ
 | ほかのタブが保存した | 管理ページの一覧と縮小画に出る。編集ページには取り込まない |
 | 消えた画像を改名・削除する | 理由をページに出し、一覧を最新にする |
 | 保存に失敗したまま、ほかのタブが変えた作品の画像を開く | 開かずに「Another tab changed this project. Save your changes here with Retry before opening this image.」と知らせる |
-| 保存に失敗した追加・改名・削除より先に、ほかのタブが保存した | その操作だけを取り消し、「Another tab saved this project first, so your last change was not saved. Make it again.」と知らせる。編集ページでは Save failed の理由に出し、画像の中身は保存する |
+| 前に読めた保存先を、画像を開くときに読めない | 開かずに管理ページへ戻り、「The saved project could not be read. Use Retry before opening this image.」と知らせる。保存していない中身が手元にある画像は開ける |
+| ほかのタブが作品を置き換えている間に、画像を追加・改名・削除する | 何も変えずに「An image of this project is open in another tab. Leave it there first.」と断る。置き換えの保存が終わった後なら、下と同じ文で断り、一覧を新しい作品にする |
+| ほかのタブで編集中に、復旧の画面で Delete saved data… を押す | 復旧の画面を残し、理由を「An image of this project is open in another tab. Leave it there first.」に替える |
+| 保存に失敗した画像の追加（PNGも）より先に、ほかのタブが保存した | 取り消さない。次の保存で、描いた内容ごと一覧の最後に加わる。画像の数か容量の上限を超えるとき、別の作品に置き換わっていたときは Save failed に理由を出し、画像は手元に残る |
+| 保存に失敗した改名・削除より先に、ほかのタブが保存した | その操作だけを取り消し、「Another tab saved this project first, so your last change was not saved. Make it again.」と知らせる。編集ページでは Save failed の理由に出し、画像の中身は保存する |
 
 ### PNGの取り込み（REQ-024）
 
@@ -48,7 +52,7 @@ Import PNG は2画面に分ける。
 1. ファイルを選ぶと、変換後の見本、名前、寸法、色数、番号の変更、除いた色の番号・見本・16進RGBAを示す。最初の選択は Add to this project で、ほかに Open as new project… と Cancel がある。
 2. Open as new project… だけが、[置き換えの確認](#p2の画面)へ進む。見本と色の知らせは繰り返さない。
 
-Add to this project は今の作品の末尾に画像を足し、管理ページに残る。断られたら同じ画面に理由を示す。今の作品は変わらず、読み込んだPNGも残るので、そのまま Open as new project… も選べる。
+Add to this project は今の作品の末尾に画像を足し、管理ページに残る。断られたら同じ画面に理由を示す。今の作品は変わらず、読み込んだPNGも残るので、そのまま Open as new project… も選べる。追加の途中でほかのページへ移っても最後まで追加し、断られたら移った先のページに理由を出す。
 
 画像の名前は、拡張子 .png を大文字小文字を区別せずに除いたファイル名（空なら Untitled）。新しい作品として開くときは、作品と画像の両方に付ける。長すぎる名前と空白だけの名前は、切り詰めも置き換えもせず、coreの理由を示して読み込みを断る。
 

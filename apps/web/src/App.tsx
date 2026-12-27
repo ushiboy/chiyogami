@@ -14,6 +14,7 @@ const WAITING = 'This image is open in another tab. It will open here when you l
 const NOT_OPENED = {
   missing: 'This project has no image at that address.',
   behind: 'Another tab changed this project. Save your changes here with Retry before opening this image.',
+  unread: 'The saved project could not be read. Use Retry before opening this image.',
 };
 const SAVE_PROBLEMS = {
   failed: 'Save failed',

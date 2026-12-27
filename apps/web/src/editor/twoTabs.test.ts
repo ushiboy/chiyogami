@@ -114,6 +114,28 @@ async function editTheTownInTwoTabs() {
   return { one, two };
 }
 
+async function savedNames(): Promise<string[]> {
+  return (await record()).images.map(({ name }: { name: string }) => name);
+}
+
+function addMoon(editor: WasmEditor) {
+  editor.addImage('Moon', 1, 1, PALETTE);
+}
+
+async function addUnsaved() {
+  const [one, two] = [await savedTown(), await openTab()];
+  const writes = failWrites();
+  const png = new WasmEditor('House', 2, 1, new Uint8Array([0, 0, 0, 0, 9, 9, 9, 255]));
+  const [house] = png.images();
+  png.renameImage(house, 'House');
+  png.begin(house, 0, 0, 'pencil', [0, 0], 1);
+  png.commit();
+  await one.save.change((editor) => editor.addFirstImageOf(png));
+  png.free();
+  expect(one.state.kind).toBe('failed');
+  return { one, two, writes, house };
+}
+
 function warned() {
   return !window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
 }
@@ -276,67 +298,123 @@ describe('REQ-011 two tabs', () => {
   });
 });
 
+describe('REQ-011 a change to the list while another tab replaces the project', () => {
+  const CHANGES = [
+    ['adds', (tab) => tab.save.change((editor) => editor.addImage('House', 1, 1, PALETTE))],
+    ['renames', (tab) => tab.save.change((editor) => editor.renameImage(HERO, 'Knight'))],
+    ['deletes', (tab) => tab.save.deleteImage(HERO)],
+  ] satisfies [string, (tab: Awaited<ReturnType<typeof openTab>>) => Promise<unknown>][];
+
+  it.each(CHANGES)('%s nothing in a project that took its place, and shows that one', async (_what, act) => {
+    vi.stubGlobal('BroadcastChannel', undefined);
+    const [one, two] = [await savedTown(), await openTab()];
+    const copy = { ...JSON.parse(TOWN_PROJECT), name: 'Copy', id: '00000000-0000-4000-8000-000000000009' };
+    await one.save.replace(WasmEditor.openJson(new TextEncoder().encode(JSON.stringify(copy))));
+    await one.settled('clean');
+    const before = await record();
+    await expect(act(two)).rejects.toThrow(LOST);
+    expect([await record(), two.editor.name(), two.state.kind]).toEqual([before, 'Copy', 'clean']);
+    await act(two);
+    await two.settled('clean');
+    expect((await record()).images).not.toEqual(before.images);
+  });
+
+  it.each(CHANGES)('%s nothing until the replacement is saved, except in the tab that replaces', async (_what, act) => {
+    const [one, two] = [await savedTown(), await openTab()];
+    failWrites();
+    await one.save.replace(WasmEditor.openJson(new TextEncoder().encode(TOWN_PROJECT)));
+    await one.settled('failed');
+    const before = two.editor.json();
+    await expect(act(two)).rejects.toThrow(PROJECT_IS_OPEN);
+    expect([two.editor.json(), two.state.kind]).toEqual([before, 'clean']);
+    await act(one);
+    expect(one.editor.json()).not.toEqual(before);
+  });
+
+  it.each(CHANGES)('%s without keeping others from replacing the project when it is not saved', async (_what, act) => {
+    const [one, two] = [await savedTown(), await openTab()];
+    const writes = failWrites();
+    await act(one);
+    expect(one.state.kind).toBe('failed');
+    writes.mockRestore();
+    await vi.waitFor(() => two.save.checkReplaceable());
+    await two.save.replace(new WasmEditor('Next', 1, 1, PALETTE));
+    await two.settled('clean');
+  });
+});
+
 describe('REQ-011 any mix of edits, page moves and failed saves in two tabs', () => {
-  it.each([1, 2, 3, 4, 5, 6])('ends with what was drawn last on each image (seed %i)', async (seed) => {
-    let state = seed;
-    const pick = (count: number) => {
-      state = (state * 48271) % 2147483647;
-      return state % count;
-    };
-    const tabs = [await savedTown(), await openTab()];
-    const shown: (string | undefined)[] = [undefined, undefined];
-    const drawn = new Map([
-      [HERO, [1, 0]],
-      [TREE, [0, 2]],
-    ]);
-    const { put } = IDBObjectStore.prototype;
-    let failures = 0;
-    vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (this: IDBObjectStore, ...args) {
-      if (failures > 0) {
-        failures--;
-        throw new DOMException('Full storage', 'QuotaExceededError');
-      }
-      return put.apply(this, args);
-    });
-    let strokes = 0;
-    for (let step = 0; step < 120; step++) {
-      const at = pick(2);
-      const [tab, image] = [tabs[at], shown[at]];
-      const action = pick(6);
-      if (action === 0) failures = pick(3);
-      else if (action === 1) window.dispatchEvent(new Event('pagehide'));
-      else if (action === 2) await tab.save.retry();
-      else if (image && action === 3) {
-        tab.save.leave();
-        shown[at] = undefined;
-      } else if (image) {
-        const [x, color] = [pick(2), pick(2)];
-        tab.draw(image, x, color);
-        strokes++;
-        const pixels = drawn.get(image);
-        if (pixels) pixels[x] = color;
-      } else {
-        const next = [HERO, TREE][pick(2)];
-        const outcome = await Promise.race([
-          tab.open(next),
-          new Promise((resolve) => setTimeout(resolve, 20, 'waits')),
-        ]);
-        if (outcome === 'open') shown[at] = next;
-        else tab.save.leave();
-        if (outcome === 'open') {
-          const pixels = drawn.get(next) ?? [];
-          expect([0, 1].map((x) => tab.editor.pick(next, 0, x, 0) ?? 0)).toEqual(pixels);
+  it.each([1, 2, 3, 4, 5, 6])(
+    'ends with what was drawn last on each image and every image added once (seed %i)',
+    async (seed) => {
+      let state = seed;
+      const pick = (count: number) => {
+        state = (state * 48271) % 2147483647;
+        return state % count;
+      };
+      const tabs = [await savedTown(), await openTab()];
+      const shown: (string | undefined)[] = [undefined, undefined];
+      const drawn = new Map([
+        [HERO, [1, 0]],
+        [TREE, [0, 2]],
+      ]);
+      const { put } = IDBObjectStore.prototype;
+      let failures = 0;
+      vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (this: IDBObjectStore, ...args) {
+        if (failures > 0) {
+          failures--;
+          throw new DOMException('Full storage', 'QuotaExceededError');
+        }
+        return put.apply(this, args);
+      });
+      let strokes = 0;
+      const added: string[] = [];
+      for (let step = 0; step < 120; step++) {
+        const at = pick(2);
+        const [tab, image] = [tabs[at], shown[at]];
+        const action = pick(7);
+        if (action === 0) failures = pick(3);
+        else if (action === 1) window.dispatchEvent(new Event('pagehide'));
+        else if (action === 2) await tab.save.retry();
+        else if (image && action === 3) {
+          tab.save.leave();
+          shown[at] = undefined;
+        } else if (!image && action === 4) {
+          added.push(`Added ${step}`);
+          await tab.save.change((editor) => editor.addImage(`Added ${step}`, 1, 1, PALETTE));
+        } else if (image) {
+          const [x, color] = [pick(2), pick(2)];
+          tab.draw(image, x, color);
+          strokes++;
+          const pixels = drawn.get(image);
+          if (pixels) pixels[x] = color;
+        } else {
+          const next = [HERO, TREE][pick(2)];
+          const outcome = await Promise.race([
+            tab.open(next),
+            new Promise((resolve) => setTimeout(resolve, 20, 'waits')),
+          ]);
+          if (outcome === 'open') shown[at] = next;
+          else tab.save.leave();
+          if (outcome === 'open') {
+            const pixels = drawn.get(next) ?? [];
+            expect([0, 1].map((x) => tab.editor.pick(next, 0, x, 0) ?? 0)).toEqual(pixels);
+          }
         }
       }
-    }
-    failures = 0;
-    for (const tab of tabs) tab.save.leave();
-    for (const tab of tabs) await tab.save.retry();
-    await Promise.all(tabs.map((tab) => tab.settled('clean')));
-    expect(strokes).toBeGreaterThan(5);
-    const rows = [await row(0), await row(1)].map((pixels) => [Number(pixels.slice(1, 2)), Number(pixels.slice(3, 4))]);
-    expect(rows).toEqual([drawn.get(HERO), drawn.get(TREE)]);
-  });
+      failures = 0;
+      for (const tab of tabs) tab.save.leave();
+      for (const tab of tabs) await tab.save.retry();
+      await Promise.all(tabs.map((tab) => tab.settled('clean')));
+      expect(strokes).toBeGreaterThan(5);
+      const rows = [await row(0), await row(1)].map((pixels) => [
+        Number(pixels.slice(1, 2)),
+        Number(pixels.slice(3, 4)),
+      ]);
+      expect(rows).toEqual([drawn.get(HERO), drawn.get(TREE)]);
+      expect((await savedNames()).toSorted()).toEqual(['Hero', 'Tree', ...added].toSorted());
+    },
+  );
 });
 
 describe('REQ-011 a save that does not fit or fails', () => {
@@ -436,30 +514,67 @@ describe('REQ-011 a save that does not fit or fails', () => {
     await vi.waitFor(async () => expect(await row(0)).toBe('0001'));
   });
 
-  it('reads what the other tab saved, and offers no deletion, once storage that failed for a while works again', async () => {
+  it('opens no image while the project it had read cannot be read, until Retry reads what the other tab saved', async () => {
     vi.stubGlobal('BroadcastChannel', undefined);
     const [one, two] = [await savedTown(), await openTab()];
     await two.save.change((editor) => editor.renameImage(TREE, 'Oak'));
-    vi.spyOn(indexedDB, 'open').mockImplementationOnce(() => {
+    const fails = vi.spyOn(indexedDB, 'open').mockImplementation(() => {
       throw new Error('Storage is busy');
     });
-    await one.open(HERO);
+    expect(await one.open(HERO)).toBe('unread');
     expect(one.state).toEqual({ kind: 'unavailable', reason: 'Storage is busy', dirty: false });
-    one.draw(HERO, 1);
+    fails.mockRestore();
+    expect(await one.open(HERO), 'nothing was read since').toBe('unread');
+    one.save.leave();
     await one.save.retry();
-    await one.settled('clean');
-    expect([await row(0), (await record()).images[1].name]).toEqual(['0101', 'Oak']);
+    expect([one.state.kind, one.names]).toEqual(['clean', ['Hero', 'Oak']]);
+    expect(await one.open(HERO)).toBe('open');
   });
 
-  it('shares the project that starts afresh after unreadable data was deleted', async () => {
+  it('opens no image either when only bringing what the other tab saved fails', async () => {
+    vi.stubGlobal('BroadcastChannel', undefined);
+    const [one, two] = [await savedTown(), await openTab()];
+    await two.save.change((editor) => editor.renameImage(TREE, 'Oak'));
+    const { get } = IDBObjectStore.prototype;
+    vi.spyOn(IDBObjectStore.prototype, 'get').mockImplementation(function (this: IDBObjectStore, key) {
+      if (key === 'latest') throw new Error('Storage is busy');
+      return get.call(this, key);
+    });
+    expect(await one.open(HERO)).toBe('unread');
+  });
+
+  it('opens the image whose latest state is only here while storage cannot be read, and no other', async () => {
+    const one = await savedTown();
+    await one.open(HERO);
+    one.draw(HERO, 1);
+    failWrites();
+    one.save.leave();
+    await one.settled('failed');
+    vi.spyOn(indexedDB, 'open').mockImplementation(() => {
+      throw new Error('Storage is busy');
+    });
+    expect(await one.open(TREE)).toBe('unread');
+    expect(await one.open(HERO)).toBe('open');
+  });
+
+  it('shares the project that starts afresh after unreadable data was deleted, which waits until no other tab edits', async () => {
     const [one] = [await openTab()];
     vi.spyOn(WasmEditor.prototype, 'json').mockReturnValueOnce(new Uint8Array([123]));
     await one.open(one.editor.images()[0]);
     const [two, three] = [await openTab(), await openTab()];
-    expect(two.state.kind).toBe('recovery');
+    const { state } = two;
+    expect(state.kind).toBe('recovery');
     await two.save.discard();
+    expect(two.state).toEqual({ ...state, reason: PROJECT_IS_OPEN });
+    expect((await openTab()).state, 'the saved data is still there').toEqual(state);
+    one.save.leave();
+    await vi.waitFor(() => two.save.checkReplaceable());
+    await two.save.discard();
+    expect(two.state.kind).toBe('clean');
     await two.open(two.editor.images()[0]);
     await two.settled('clean');
+    two.save.leave();
+    await vi.waitFor(() => three.save.checkReplaceable());
     await three.save.discard();
     expect((await record())?.name).toBe('Untitled');
   });
@@ -551,6 +666,109 @@ describe('REQ-011 a save that does not fit or fails', () => {
     expect(await opening).toBe('missing');
     expect((await record()).name).toBe('Next');
     await expect(two.save.checkReplaceable()).rejects.toThrow(PROJECT_IS_OPEN);
+  });
+
+  it('opens its own image although its replacement is not saved and another tab waits for that image', async () => {
+    const [one, two] = [await savedTown(), await openTab()];
+    const writes = failWrites();
+    await one.save.replace(WasmEditor.openJson(new TextEncoder().encode(TOWN_PROJECT)));
+    await one.settled('failed');
+    const onWait = vi.fn();
+    const opening = two.open(HERO, onWait);
+    await vi.waitFor(() => expect(onWait).toHaveBeenCalledOnce());
+    let outcome: unknown;
+    void one.open(HERO).then((answer) => (outcome = answer));
+    await vi.waitFor(() => expect(outcome).toBe('open'));
+    one.draw(HERO, 1);
+    writes.mockRestore();
+    await one.save.retry();
+    one.save.leave();
+    expect(await opening).toBe('open');
+    expect(two.editor.pick(HERO, 0, 1, 0)).toBe(1);
+  });
+});
+
+describe('REQ-011 an image added here that could not be saved before another tab saved', () => {
+  it.each([
+    ['the images page is shown', undefined, '0100'],
+    ['another image is edited', HERO, '0100'],
+    ['it is edited itself', 'house', '0101'],
+  ])('is saved after the images saved there while %s', async (_where, opened, pixels) => {
+    const { one, two, writes, house } = await addUnsaved();
+    const image = opened === 'house' ? house : opened;
+    if (image) expect(await one.open(image)).toBe('open');
+    if (image) one.draw(image, 1);
+    writes.mockRestore();
+    await two.save.change(addMoon);
+    await one.save.retry();
+    await one.settled('clean');
+    expect([await savedNames(), await row(3)]).toEqual([['Hero', 'Tree', 'Moon', 'House'], pixels]);
+    expect(await row(0)).toBe(image === HERO ? '0101' : '0100');
+    one.save.leave();
+    await vi.waitFor(() => expect(one.names).toEqual(['Hero', 'Tree', 'Moon', 'House']));
+    expect(one.notices).toEqual([]);
+  });
+
+  it.each(['images', 'image'])(
+    'stays while only a new name and a deletion are undone, on the %s page',
+    async (page) => {
+      const { one, two, writes } = await addUnsaved();
+      await one.save.change((editor) => editor.renameImage(HERO, 'Knight'));
+      await one.save.deleteImage(TREE);
+      if (page === 'image') await one.open(HERO);
+      writes.mockRestore();
+      await two.save.change(addMoon);
+      await one.save.retry();
+      expect(await savedNames()).toEqual(['Hero', 'Tree', 'Moon', 'House']);
+      if (page === 'image') expect(one.state).toEqual({ kind: 'failed', reason: LOST });
+      one.save.leave();
+      await one.save.retry();
+      expect([one.state.kind, one.names, one.notices]).toEqual(['clean', ['Hero', 'Tree', 'Moon', 'House'], [LOST]]);
+    },
+  );
+
+  it('is saved with the name given since, and asks for nothing to be made again', async () => {
+    const { one, two, writes, house } = await addUnsaved();
+    await one.save.change((editor) => editor.renameImage(house, 'Hut'));
+    writes.mockRestore();
+    await two.save.change(addMoon);
+    await one.save.retry();
+    expect([one.state.kind, await savedNames(), one.notices]).toEqual(['clean', ['Hero', 'Tree', 'Moon', 'Hut'], []]);
+  });
+
+  it('is not written again once it was saved and another tab deleted it', async () => {
+    const { one, two, writes, house } = await addUnsaved();
+    writes.mockRestore();
+    await one.save.retry();
+    await vi.waitFor(() => expect(two.names).toContain('House'));
+    Reflect.deleteProperty(navigator, 'locks');
+    await one.open(house);
+    await two.save.deleteImage(house);
+    one.draw(house, 1);
+    await one.save.retry();
+    expect(one.state).toMatchObject({ kind: 'failed', reason: 'the saved project no longer has this image' });
+    expect(await savedNames()).toEqual(['Hero', 'Tree']);
+  });
+
+  it('stays here with a failed save when the project is full', async () => {
+    const { one, two, writes, house } = await addUnsaved();
+    writes.mockRestore();
+    await two.save.change((editor) => {
+      while (editor.images().length < 64) addMoon(editor);
+    });
+    await one.save.retry();
+    expect(one.state).toMatchObject({ kind: 'failed', reason: expect.stringMatching(/at most 64 images/) });
+    expect([one.editor.pick(house, 0, 0, 0), (await savedNames()).includes('House')]).toEqual([1, false]);
+  });
+
+  it('stays here and does not go into another project that took the place of this one', async () => {
+    const { one, two, writes, house } = await addUnsaved();
+    writes.mockRestore();
+    await two.save.replace(new WasmEditor('Next', 1, 1, PALETTE));
+    await two.settled('clean');
+    await one.save.retry();
+    expect(one.state).toMatchObject({ kind: 'failed', reason: expect.stringMatching(/another project/) });
+    expect([await savedNames(), one.editor.pick(house, 0, 0, 0)]).toEqual([['Image 1'], 1]);
   });
 });
 

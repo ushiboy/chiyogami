@@ -3629,6 +3629,31 @@ describe('REQ-032 and REQ-033 managing the images', () => {
     expect(cardNames()).toEqual(['Hero', 'Tree', 'village']);
   });
 
+  it.each(['added', 'refused'])('REQ-024 leaves the page while a PNG is %s, and loses no memory', async (how) => {
+    const read = vi.spyOn(core.WasmEditor, 'importPng');
+    await openTown();
+    await saved();
+    const free = vi.spyOn(core.WasmEditor.prototype, 'free');
+    importPng('village.png');
+    await screen.findByRole('button', { name: 'Add to this project' });
+    const { addFirstImageOf } = core.WasmEditor.prototype;
+    let png: core.WasmEditor | undefined;
+    vi.spyOn(core.WasmEditor.prototype, 'addFirstImageOf').mockImplementation(function (this: core.WasmEditor, other) {
+      png = other;
+      if (how === 'refused') throw new Error('No room');
+      addFirstImageOf.call(this, other);
+    });
+    fireEvent.click(button('Add to this project'));
+    fireEvent.click(card('Hero').getByRole('link'));
+    await shownCanvas(2);
+    expect(free.mock.contexts.filter((freed) => freed === png)).toHaveLength(1);
+    if (how === 'refused') await screen.findByText('No room');
+    manage();
+    await screen.findByText(how === 'added' ? '3 images' : '2 images');
+    expect(cardNames()).toEqual(how === 'added' ? ['Hero', 'Tree', 'village'] : ['Hero', 'Tree']);
+    expect(read).toHaveBeenCalledOnce();
+  });
+
   it('REQ-024 tells why a PNG cannot be added, keeps the project, and can still open that PNG as a new one', async () => {
     const { everything } = agent();
     await core.loadCore();
@@ -4106,6 +4131,21 @@ describe('REQ-011 another tab', () => {
     fireEvent.click(card('Tree').getByRole('link'));
     await shownCanvas(3);
     expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('goes back to the images and says so when what was saved cannot be read before opening one', async () => {
+    await townInTwoTabs();
+    const fails = vi.spyOn(indexedDB, 'open').mockImplementation(() => {
+      throw new Error('Storage is busy');
+    });
+    fireEvent.click(card('Hero').getByRole('link'));
+    await screen.findByText('The saved project could not be read. Use Retry before opening this image.');
+    expect([location.pathname, saveProblem()]).toEqual(['/', 'Storage unavailable Storage is busy']);
+    fails.mockRestore();
+    fireEvent.click(button('Retry'));
+    await vi.waitFor(() => expect(saveProblem()).toBeUndefined());
+    fireEvent.click(card('Hero').getByRole('link'));
+    await shownCanvas(2);
   });
 
   it('asks to make a change to the list again when the other saved before it', async () => {

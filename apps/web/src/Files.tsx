@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useLayoutEffect, type FormEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, useLayoutEffect, type FormEvent, type ReactNode } from 'react';
 
 import type { Autosave } from './editor/autosave';
 import { listImages, WasmEditor } from './editor/core';
@@ -55,18 +55,14 @@ export function Files({ actions, editor, save, onError, replace }: Props) {
   useLayoutEffect(() => {
     if (mode !== 'new') cancel.current?.focus();
   }, [mode]);
-  useLayoutEffect(
-    () => () => {
-      request.current++;
-      candidate.current?.free();
-      candidate.current = null;
-    },
-    [],
-  );
-  function close() {
+  const drop = useCallback(() => {
     request.current++;
     candidate.current?.free();
     candidate.current = null;
+  }, []);
+  useLayoutEffect(() => drop, [drop]);
+  function close() {
+    drop();
     dialog.current?.close();
     setMode(undefined);
     setIssue('');
@@ -113,15 +109,15 @@ export function Files({ actions, editor, save, onError, replace }: Props) {
   }
   async function add(png: WasmEditor) {
     await save.change((project) => project.addFirstImageOf(png));
-    close();
+    png.free();
   }
-  async function replaceCurrent(opensImage: boolean) {
+  async function handOver(take: (next: WasmEditor) => Promise<void>) {
     const id = request.current;
     const next = candidate.current;
     if (!next) return;
     candidate.current = null;
     try {
-      await replace(next, opensImage);
+      await take(next);
     } catch (error) {
       if (id === request.current) candidate.current = next;
       else next.free();
@@ -201,7 +197,7 @@ export function Files({ actions, editor, save, onError, replace }: Props) {
                 Open as new project…
               </button>
               <button onClick={cancelUnlessBusy}>Cancel</button>
-              <button autoFocus onClick={() => void attempt(() => add(mode.png), setIssue)}>
+              <button autoFocus onClick={() => void attempt(() => handOver(add), setIssue)}>
                 Add to this project
               </button>
             </div>
@@ -212,7 +208,7 @@ export function Files({ actions, editor, save, onError, replace }: Props) {
             question="Replace current project?"
             action="Replace"
             editor={editor}
-            onConfirm={() => void attempt(() => replaceCurrent(mode.opensImage), setIssue)}
+            onConfirm={() => void attempt(() => handOver((next) => replace(next, mode.opensImage)), setIssue)}
             onCancel={cancelUnlessBusy}
           >
             <dl>
