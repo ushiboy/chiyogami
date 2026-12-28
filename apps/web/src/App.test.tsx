@@ -208,6 +208,29 @@ function selectionTools() {
   );
 }
 
+function currentColor() {
+  return screen.getByRole('group', { name: 'Current color' }).textContent;
+}
+
+function openColor(title: 'Add color' | 'Edit color', fields: { RGB?: string; Alpha?: string } = {}) {
+  fireEvent.click(button(`${title}…`));
+  const dialog = within(screen.getByRole('dialog', { name: title }));
+  for (const [label, value] of Object.entries(fields))
+    fireEvent.input(dialog.getByLabelText(label), { target: { value } });
+  return {
+    values: () => ['RGB', 'Alpha'].map((label) => dialog.getByLabelText<HTMLInputElement>(label).value),
+    issue: () => dialog.queryByRole('alert')?.textContent,
+    cancel: () => fireEvent.click(dialog.getByRole('button', { name: 'Cancel' })),
+    save: () =>
+      fireEvent.click(dialog.getByRole('button', { name: title === 'Add color' ? 'Add color' : 'Save changes' })),
+  };
+}
+
+async function saveColor(...args: Parameters<typeof openColor>) {
+  openColor(...args).save();
+  await vi.waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+}
+
 function zoomEnds() {
   return ['Zoom out', 'Zoom in'].map((name) => button(name).matches(':disabled'));
 }
@@ -973,31 +996,27 @@ it('REQ-031 applies one RGBA decision to the canvas as one undoable edit', async
   const { canvas, draw } = await workspace();
   fireEvent.pointerDown(canvas, { pointerId: 1, clientX: 15, clientY: 25, button: 0 });
   fireEvent.pointerUp(canvas, { pointerId: 1, clientX: 15, clientY: 25 });
-  const rgb = screen.getByLabelText('RGB');
-  fireEvent.input(rgb, { target: { value: '#ff0000' } });
-  fireEvent.input(rgb, { target: { value: '#abcdef' } });
-  fireEvent.input(screen.getByLabelText('Alpha'), { target: { value: '128' } });
-  fireEvent.click(button('Apply color'));
+  expect(currentColor()).toBe('1#181818FF');
+  await saveColor('Edit color', { RGB: '#abcdef', Alpha: '128' });
   const pixels = new Uint8ClampedArray(4096);
   pixels.set([171, 205, 239, 128]);
   expect(draw).toHaveBeenLastCalledWith(expect.objectContaining({ data: pixels }), 0, 0);
   fireEvent.click(button('Undo'));
   pixels.set([24, 24, 24, 255]);
   expect(draw).toHaveBeenLastCalledWith(expect.objectContaining({ data: pixels }), 0, 0);
-  expect(screen.getByLabelText('RGB')).toHaveProperty('value', '#181818');
+  expect(currentColor()).toBe('1#181818FF');
+  expect(button('Undo')).toHaveProperty('disabled', false);
   fireEvent.click(button('Redo'));
-  expect(screen.getByLabelText('Alpha')).toHaveProperty('value', '128');
+  expect(currentColor()).toBe('1#ABCDEF80');
   fireEvent.click(button('Color 0'));
-  expect(button('Apply color')).toHaveProperty('disabled', true);
-  expect(screen.getByText(/transparent.*fixed/i)).toBeDefined();
+  expect(button('Edit color…')).toHaveProperty('disabled', true);
+  expect(currentColor()).toBe('0Transparent · fixed');
 });
 
 it('REQ-031 selects an appended color and keeps a usable color when undo removes it', async () => {
   const { canvas, draw } = await workspace();
   fireEvent.click(button('Color 0'));
-  fireEvent.input(screen.getByLabelText('RGB'), { target: { value: '#010203' } });
-  fireEvent.input(screen.getByLabelText('Alpha'), { target: { value: '254' } });
-  fireEvent.click(button('Add color'));
+  await saveColor('Add color', { RGB: '#010203', Alpha: '254' });
   expect(button('Color 16').getAttribute('aria-pressed')).toBe('true');
   fireEvent.click(button('Undo'));
   expect(screen.queryByRole('button', { name: 'Color 16' })).toBeNull();
@@ -1013,11 +1032,11 @@ it('REQ-010 and REQ-031 disable layer and palette controls until the stroke ends
   fireEvent.pointerDown(canvas, { pointerId: 2, clientX: 15, clientY: 25, button: 0 });
   const controls = [
     button('Color 2'),
-    button('Add color'),
+    button('Add color…'),
+    button('Edit color…'),
     button('Add layer'),
     button('Locked — Layer 1'),
     screen.getByLabelText('Layer name'),
-    screen.getByLabelText('Alpha'),
   ];
   expect(controls.every((control) => control.matches(':disabled'))).toBe(true);
   fireEvent.pointerCancel(canvas, { pointerId: 2 });
@@ -1037,15 +1056,50 @@ it('REQ-010 explains the layer limit and keeps the selected layer and undo histo
   expect(button('Layer 15').getAttribute('aria-pressed')).toBe('true');
 });
 
-it('REQ-031 keeps the selected color and history on invalid alpha input', async () => {
+it.each([
+  ['Add color', '256'],
+  ['Add color', ''],
+  ['Edit color', '1.5'],
+] as const)('REQ-031 refuses in the dialog to %s with the alpha "%s" and keeps the input', async (title, alpha) => {
   await workspace();
   fireEvent.click(button('Color 3'));
-  fireEvent.input(screen.getByLabelText('Alpha'), { target: { value: '256' } });
-  fireEvent.click(button('Add color'));
-  expect(screen.getByRole('alert').textContent).toMatch(/alpha.*integer in range/i);
+  const dialog = openColor(title, { RGB: '#010203', Alpha: alpha });
+  dialog.save();
+  await vi.waitFor(() => expect(dialog.issue()).toMatch(/alpha.*integer in range/i));
+  expect(dialog.values()).toEqual(['#010203', alpha]);
+  dialog.cancel();
   expect(button('Undo')).toHaveProperty('disabled', true);
   expect(button('Color 3').getAttribute('aria-pressed')).toBe('true');
   expect(screen.queryByRole('button', { name: 'Color 16' })).toBeNull();
+});
+
+it('REQ-031 starts from the current color and changes nothing when canceled', async () => {
+  await workspace();
+  fireEvent.click(button('Color 4'));
+  const before = currentColor();
+  for (const title of ['Add color', 'Edit color'] as const) {
+    const dialog = openColor(title);
+    const [rgb, alpha] = dialog.values();
+    expect(before).toBe(`4${rgb.toUpperCase()}${Number(alpha).toString(16).toUpperCase()}`);
+    fireEvent.input(screen.getByLabelText('RGB'), { target: { value: '#010203' } });
+    dialog.cancel();
+    expect([screen.queryByRole('dialog'), currentColor()]).toEqual([null, before]);
+  }
+  expect(button('Undo')).toHaveProperty('disabled', true);
+  expect(screen.queryByRole('button', { name: 'Color 16' })).toBeNull();
+});
+
+it('REQ-031 explains the limit of colors in the dialog that would pass it', async () => {
+  const colors = Array.from({ length: 256 }, (_, index) => `#0000${index.toString(16).padStart(2, '0')}FF`);
+  const project = JSON.parse(PROJECT_WITH_UUIDS);
+  project.images[0].palette = ['#00000000', ...colors.slice(1)];
+  await workspace();
+  manage();
+  await openProject(JSON.stringify(project));
+  await openImage();
+  const dialog = openColor('Add color');
+  dialog.save();
+  await vi.waitFor(() => expect(dialog.issue()).toMatch(/^Cannot add another color \(256 present\) — /));
 });
 
 it('REQ-010 toggles visibility and lock on an unselected row without changing selection', async () => {
@@ -1076,7 +1130,7 @@ it('REQ-010 and REQ-031 scroll only the affected list to reveal a selection beyo
     if (this.parentElement === layers && this.textContent === 'Layer 1') return new DOMRect(0, 60, 130, 30);
     return measure.call(this);
   });
-  fireEvent.click(button('Add color'));
+  await saveColor('Add color');
   expect(palette.scrollTop).toBe(60);
   fireEvent.click(button('Add layer'));
   layers.scrollTop = 90;
@@ -1250,8 +1304,8 @@ it.each([
   'Pencil',
   'Color 2',
   'Visible — Layer 2',
-  'Apply color',
-  'Add color',
+  'Edit color…',
+  'Add color…',
   'Add layer',
   'Rename',
   'Paste',
@@ -4676,15 +4730,9 @@ describe('REQ-032 editing the second image', () => {
     expect(button('Color 2').getAttribute('aria-pressed')).toBe('true');
     fireEvent.click(button('Pencil'));
 
-    for (const name of [
-      'Add color',
-      'Hide — Trunk',
-      'Add layer',
-      'Move down',
-      'Duplicate',
-      'Move right',
-      'Delete frame',
-    ])
+    edit(() => openColor('Add color').save());
+    await vi.waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    for (const name of ['Hide — Trunk', 'Add layer', 'Move down', 'Duplicate', 'Move right', 'Delete frame'])
       edit(() => fireEvent.click(name.startsWith('Hide') ? button('Visible — Trunk') : button(name)));
     edit(() => {
       fillField('Layer name', 'Fog');
@@ -5274,8 +5322,7 @@ describe('REQ-022 Console check', () => {
       'M16 8h4v2h-4z',
     ]);
     fireEvent.click(button('Color 3'));
-    fireEvent.change(screen.getByLabelText('RGB'), { target: { value: '#ffffff' } });
-    fireEvent.click(button('Apply color'));
+    await saveColor('Edit color', { RGB: '#ffffff' });
     expect([notices(), marks()]).toEqual([['1 color not on this console'], undefined]);
   });
 

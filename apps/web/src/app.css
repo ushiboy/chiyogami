@@ -84,26 +84,6 @@ aside input:focus-visible {
   outline: 3px solid var(--color-highlight);
   outline-offset: 3px;
 }
-.palette {
-  overflow: auto;
-  max-height: 27vh;
-  padding: 6px;
-  display: grid;
-  grid-template-columns: repeat(8, 1fr);
-  gap: 6px;
-}
-.palette button {
-  aspect-ratio: 1;
-  padding: 0;
-}
-.palette [aria-pressed='true'] {
-  box-shadow:
-    0 0 0 2px white,
-    0 0 0 4px var(--color-accent);
-}
-.palette button:first-child {
-  background: linear-gradient(135deg, white 47%, #c44 48% 52%, white 53%);
-}
 fieldset {
   overflow: visible;
   border: 0;
@@ -119,13 +99,13 @@ legend {
 legend small {
   font-weight: normal;
 }
-aside label {
+aside > fieldset > label {
   display: flex;
   align-items: center;
   gap: 8px;
   margin: 6px;
 }
-aside input {
+aside > fieldset > label > input {
   flex: 1;
   min-width: 0;
   font: inherit;

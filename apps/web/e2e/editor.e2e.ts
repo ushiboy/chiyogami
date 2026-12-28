@@ -168,6 +168,29 @@ test('REQ-009 shows the position, the hint and the zoom in one line under the im
   expect(await canvas.boundingBox()).toEqual(before);
 });
 
+test('REQ-031 scrolls only the colors when there are 256, and gives the focus back to the button of the dialog', async ({
+  page,
+}) => {
+  await page.goto('./');
+  await page.getByRole('button', { name: 'Add image…' }).click();
+  const colors = Array.from({ length: 255 }, (_, index) => `0000${index.toString(16).padStart(2, '0')}ff`);
+  await page.getByLabel('Palette (RRGGBBAA)').fill(['00000000', ...colors].join(' '));
+  await page.getByRole('dialog').getByRole('button', { name: 'Add image' }).click();
+  const current = page.getByRole('group', { name: 'Current color' });
+  const before = await current.boundingBox();
+  await page.getByRole('button', { name: 'Color 255', exact: true }).click();
+  await expect(current).toHaveText('255#0000FEFF');
+  expect(await current.boundingBox()).toEqual(before);
+  expect(await page.evaluate(() => [window.scrollY, document.querySelector('aside')?.scrollTop])).toEqual([0, 0]);
+  const edit = page.getByRole('button', { name: 'Edit color…' });
+  await edit.focus();
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('l');
+  await page.keyboard.press('Escape');
+  await expect(edit).toBeFocused();
+  await expect(page.getByRole('button', { name: 'Pencil' })).toHaveAttribute('aria-pressed', 'true');
+});
+
 test('REQ-011 keeps what two tabs draw on different images, while a tab waits for an image open in the other', async ({
   page,
   context,

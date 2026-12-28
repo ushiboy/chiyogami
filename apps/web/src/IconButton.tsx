@@ -2,29 +2,34 @@ import type { IconType } from 'react-icons';
 import { tv } from 'tailwind-variants/lite';
 
 const iconButton = tv({
-  base: 'grid size-8 shrink-0 place-items-center border-transparent p-0 *:size-4.5 disabled:opacity-35',
+  base: 'grid shrink-0 place-items-center border-transparent p-0 disabled:opacity-35',
   variants: {
+    size: {
+      bar: 'size-8 *:size-4.5',
+      swatch: 'aspect-square *:size-4',
+    },
     isPressed: {
       true: 'bg-accent text-white',
       false: 'bg-transparent enabled:hover:bg-page',
     },
   },
-  defaultVariants: { isPressed: false },
+  defaultVariants: { size: 'bar', isPressed: false },
 });
 
 export interface ButtonState {
   isPressed?: boolean;
-  disabled: boolean;
+  disabled?: boolean;
   refusal?: string;
   onClick: () => void;
 }
 
-interface Props extends ButtonState {
+export interface Props extends ButtonState {
   label: string;
-  shortcut: string;
+  shortcut?: string;
   icon: IconType;
+  size?: 'bar' | 'swatch';
 }
-export function IconButton({ label, shortcut, icon: Icon, isPressed, disabled, refusal, onClick }: Props) {
+export function IconButton({ label, shortcut, icon: Icon, size, isPressed, disabled, refusal, onClick }: Props) {
   const title = shortcut ? `${label} (${shortcut})` : label;
   return (
     <button
@@ -32,7 +37,7 @@ export function IconButton({ label, shortcut, icon: Icon, isPressed, disabled, r
       aria-pressed={isPressed}
       title={refusal ? `${title} — ${refusal}` : title}
       disabled={disabled}
-      className={iconButton({ isPressed })}
+      className={iconButton({ size, isPressed })}
       onClick={onClick}
     >
       <Icon />

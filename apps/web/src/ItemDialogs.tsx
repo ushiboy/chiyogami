@@ -200,7 +200,7 @@ interface FormProps {
   title: string;
   action: string;
   disabled?: boolean;
-  onSubmit: (form: FormData) => Promise<void>;
+  onSubmit: (form: FormData) => Promise<void> | void;
   close: () => void;
   onError: (message: string) => void;
   children: ReactNode;

@@ -1,0 +1,113 @@
+import { type ReactNode, useLayoutEffect, useRef } from 'react';
+import { LuPencil, LuPlus } from 'react-icons/lu';
+import { tv } from 'tailwind-variants/lite';
+
+import { DialogButton, type Props as DialogProps } from './DialogButton';
+import { ItemForm } from './ItemDialogs';
+import { additionIssue, messageOf } from './messageOf';
+import { reveal } from './reveal';
+
+const swatch = tv({
+  base: 'box-border aspect-square rounded-[4px] border border-line p-0',
+  variants: {
+    isTransparent: { true: 'bg-[linear-gradient(135deg,white_47%,#c44_48%_52%,white_53%)]' },
+    isPressed: { true: 'shadow-[0_0_0_2px_white,0_0_0_4px_var(--color-accent)]' },
+  },
+});
+
+type Channels = [r: number, g: number, b: number, a: number];
+
+interface Props extends Pick<DialogProps, 'onOpen'> {
+  colors: string[];
+  color: number;
+  note: ReactNode;
+  disabled: boolean;
+  onSelect: (index: number) => void;
+  onAdd: (...channels: Channels) => void;
+  onEdit: (...channels: Channels) => void;
+  onError: (message: string) => void;
+}
+export function Palette({ colors, color, note, disabled, onOpen, onSelect, onAdd, onEdit, onError }: Props) {
+  const list = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => reveal(list.current, list.current?.children[color]), [color]);
+  const value = colors[color];
+  const form = { value, onError };
+  return (
+    <fieldset disabled={disabled} className="min-h-32 flex-initial">
+      <legend>
+        Palette
+        {note}
+      </legend>
+      <div role="group" aria-label="Current color" className="flex h-8 shrink-0 items-center gap-2 px-1.5 leading-4">
+        <span
+          className={swatch({ isTransparent: color === 0, class: 'w-7' })}
+          style={{ backgroundColor: '#' + value }}
+        />
+        <strong>{color}</strong>
+        <span className="mr-auto">{color === 0 ? 'Transparent · fixed' : `#${value.toUpperCase()}`}</span>
+        <DialogButton title="Edit color" icon={LuPencil} disabled={color === 0} onOpen={onOpen}>
+          {(close) => <ColorForm {...form} title="Edit color" action="Save changes" onSubmit={onEdit} close={close} />}
+        </DialogButton>
+      </div>
+      <div ref={list} className="grid min-h-0 grid-cols-8 content-start gap-1.5 overflow-auto p-1.5">
+        {colors.map((entry, index) => (
+          <button
+            key={index}
+            aria-label={`Color ${index}`}
+            aria-pressed={color === index}
+            className={swatch({ isTransparent: index === 0, isPressed: color === index })}
+            style={{ backgroundColor: '#' + entry }}
+            onClick={() => onSelect(index)}
+          />
+        ))}
+        <DialogButton title="Add color" icon={LuPlus} size="swatch" onOpen={onOpen}>
+          {(close) => (
+            <ColorForm
+              {...form}
+              title="Add color"
+              action="Add color"
+              onSubmit={onAdd}
+              issueOf={(error) => additionIssue('color', colors.length, error)}
+              close={close}
+            />
+          )}
+        </DialogButton>
+      </div>
+    </fieldset>
+  );
+}
+
+interface FormProps {
+  title: string;
+  action: string;
+  value: string;
+  onSubmit: (...channels: Channels) => void;
+  issueOf?: (error: unknown) => string;
+  close: () => void;
+  onError: (message: string) => void;
+}
+function ColorForm({ title, action, value, onSubmit, issueOf = messageOf, close, onError }: FormProps) {
+  function submit(form: FormData) {
+    const [r, g, b] = Uint8Array.fromHex(String(form.get('rgb')).slice(1));
+    try {
+      onSubmit(r, g, b, parseFloat(String(form.get('alpha'))));
+    } catch (error) {
+      const isAlpha = error instanceof Error && error.name === 'InvalidNumber';
+      throw new Error(isAlpha ? `Alpha (0–255) — ${messageOf(error)}` : issueOf(error), { cause: error });
+    }
+  }
+  return (
+    <ItemForm title={title} action={action} onSubmit={submit} close={close} onError={onError}>
+      <div className="pair">
+        <label>
+          RGB
+          <input autoFocus type="color" name="rgb" className="h-9" defaultValue={'#' + value.slice(0, 6)} />
+        </label>
+        <label>
+          Alpha
+          <input type="number" step="any" name="alpha" defaultValue={parseInt(value.slice(6), 16)} />
+        </label>
+      </div>
+    </ItemForm>
+  );
+}

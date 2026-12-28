@@ -18,6 +18,7 @@ import { areaBetween, ARROWS, clampTo, pasteOrigin, type Point, type Size } from
 import { downloadBlob, exportStem } from './Files';
 import { changeLayer, type LayerAction, layerAfter, Layers } from './Layers';
 import { additionIssue, messageOf } from './messageOf';
+import { Palette } from './Palette';
 import { RangeDialog } from './RangeDialog';
 import { reveal } from './reveal';
 import { SheetDialog } from './SheetDialog';
@@ -48,7 +49,7 @@ type Tool = (typeof TOOLS)[number][number][0];
 type Area = Point & Size & { floating?: true };
 
 type FrameAction = (typeof FRAME_ACTIONS)[number];
-type Change = Step | LayerAction | FrameAction | 'duration' | 'set' | 'append';
+type Change = Step | LayerAction | FrameAction | 'duration';
 
 interface Props {
   onRevision: (revision: bigint, image: string) => void;
@@ -77,16 +78,6 @@ export function Workspace({ onRevision, editor, image, chosenConsole, onChooseCo
   const [frameId, setFrameId] = useState(frames[0]);
   const frame = frames.indexOf(frameId);
   const [color, setColor] = useState(colors.length > 1 ? 1 : 0);
-  const rgb = useRef<HTMLInputElement>(null);
-  const alpha = useRef<HTMLInputElement>(null);
-  function applyColor(action: 'set' | 'append') {
-    if (!rgb.current || !alpha.current) return;
-    const [r, g, b] = Uint8Array.fromHex(rgb.current.value.slice(1));
-    const a = alpha.current.valueAsNumber;
-    if (action === 'append') editor.appendColor(image, r, g, b, a);
-    else editor.setColor(image, color, r, g, b, a);
-  }
-  const palette = useRef<HTMLDivElement>(null);
   const frameList = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => reveal(frameList.current, frameList.current?.children[frame]), [frame]);
   const pictureOfFrame = useCallback(
@@ -94,7 +85,6 @@ export function Workspace({ onRevision, editor, image, chosenConsole, onChooseCo
     [editor, image, state, size],
   );
   useVisiblePictures(frameList, pictureOfFrame, onError);
-  useLayoutEffect(() => reveal(palette.current, palette.current?.children[color]), [color]);
   const durationInput = useRef<HTMLInputElement>(null);
   const durationMs = durationsMs[frame];
   useLayoutEffect(() => {
@@ -337,8 +327,7 @@ export function Workspace({ onRevision, editor, image, chosenConsole, onChooseCo
       settle();
       let shown: number | undefined;
       if ((action === 'rename' || action === 'duration') && composing.current) return;
-      if (action === 'set' || action === 'append') applyColor(action);
-      else if (action === 'duration') {
+      if (action === 'duration') {
         if (!durationInput.current) return;
         editor.setDuration(frameId, durationInput.current.valueAsNumber);
       } else if (action === 'undo' || action === 'redo') {
@@ -362,7 +351,7 @@ export function Workspace({ onRevision, editor, image, chosenConsole, onChooseCo
         next.ranges.length === ranges.length ? next.ranges[ranges.findIndex(isChosen)] : next.ranges.find(isChosen);
       setChosenRange(kept?.name ?? '');
       setLayer(layerAfter(action, layer, layers, next.layers));
-      setColor(action === 'append' ? colors.length : Math.min(color, next.colors.length - 1));
+      setColor(Math.min(color, next.colors.length - 1));
       setState(next);
       if (next.frames[frame] === nextId) refresh();
       else editor.takeDirty(image);
@@ -370,15 +359,18 @@ export function Workspace({ onRevision, editor, image, chosenConsole, onChooseCo
     } catch (error) {
       const additions: Partial<Record<Change, [noun: string, count: number]>> = {
         add: ['layer', layers.length],
-        append: ['color', colors.length],
         addFrame: ['frame', frames.length],
         duplicateFrame: ['frame', frames.length],
       };
       const addition = additions[action];
-      if ((action === 'set' || action === 'append') && error instanceof Error && error.name === 'InvalidNumber') {
-        onError(`Alpha (0–255) — ${messageOf(error)}`);
-      } else onError(addition ? additionIssue(...addition, error) : messageOf(error));
+      onError(addition ? additionIssue(...addition, error) : messageOf(error));
     }
+  }
+  function colorChanged(index: number) {
+    setColor(index);
+    setState(snapshot(editor, image));
+    refresh();
+    onError('');
   }
 
   function pointer(event: PointerEvent<HTMLElement>, point: Point) {
@@ -431,41 +423,26 @@ export function Workspace({ onRevision, editor, image, chosenConsole, onChooseCo
         )}
       </Tools>
       <aside>
-        <fieldset disabled={isLocked}>
-          <legend>
-            Palette
-            {sharedNote}
-          </legend>
-          <div className="palette" ref={palette}>
-            {colors.map((entry, index) => (
-              <button
-                key={index}
-                aria-label={`Color ${index}`}
-                aria-pressed={color === index}
-                style={{ backgroundColor: '#' + entry }}
-                onClick={() => {
-                  settle();
-                  setColor(index);
-                }}
-              />
-            ))}
-          </div>
-          {color === 0 && <span>Transparent · fixed</span>}
-          <div key={color + ':' + colors[color]}>
-            <label>
-              RGB
-              <input type="color" ref={rgb} defaultValue={'#' + colors[color].slice(0, 6)} />
-            </label>
-            <label>
-              Alpha
-              <input type="number" ref={alpha} defaultValue={parseInt(colors[color].slice(6), 16)} />
-            </label>
-          </div>
-          <button disabled={color === 0} onClick={() => change('set')}>
-            Apply color
-          </button>
-          <button onClick={() => change('append')}>Add color</button>
-        </fieldset>
+        <Palette
+          colors={colors}
+          color={color}
+          note={sharedNote}
+          disabled={isLocked}
+          onOpen={prepareAction}
+          onSelect={(index) => {
+            settle();
+            setColor(index);
+          }}
+          onAdd={(...channels) => {
+            editor.appendColor(image, ...channels);
+            colorChanged(colors.length);
+          }}
+          onEdit={(...channels) => {
+            editor.setColor(image, color, ...channels);
+            colorChanged(color);
+          }}
+          onError={onError}
+        />
       </aside>
       <Viewport {...surface}>
         {check?.outline && !isPlaying && <TileMarks outline={check.outline} size={size} placement={placement} />}
