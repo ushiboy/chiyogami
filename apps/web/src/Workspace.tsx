@@ -5,7 +5,6 @@ import {
   LuCopy,
   LuFlipHorizontal2,
   LuFlipVertical2,
-  LuPipette,
   LuRotateCw,
   LuScissors,
   LuSquareDashed,
@@ -22,16 +21,12 @@ import { additionIssue, messageOf } from './messageOf';
 import { RangeDialog } from './RangeDialog';
 import { reveal } from './reveal';
 import { SheetDialog } from './SheetDialog';
-import { DRAWING_TOOLS, nameOf, pressToolKey, SelectionTools, shortcutOf, type Step, Tools } from './Tools';
+import { DRAWING_TOOLS, nameOf, pickerTool, pressToolKey, SelectionTools, shortcutOf, type Step, Tools } from './Tools';
 import { useStroke } from './useStroke';
 import { useVisiblePictures } from './useVisiblePictures';
 import { useViewport, Viewport, ViewportSelect } from './Viewport';
 
-const TOOLS = [
-  ...DRAWING_TOOLS,
-  [['picker', 'Color picker', 'O', LuPipette]],
-  [['select', 'Select', 'R', LuSquareDashed]],
-] as const;
+const TOOLS = [...DRAWING_TOOLS, [pickerTool('Color picker')], [['select', 'Select', 'R', LuSquareDashed]]] as const;
 
 const ACTIONS = [
   [

@@ -1,6 +1,15 @@
 import type { ReactNode } from 'react';
 import type { IconType } from 'react-icons';
-import { LuEraser, LuPaintBucket, LuPencil, LuRectangleHorizontal, LuRedo2, LuSlash, LuUndo2 } from 'react-icons/lu';
+import {
+  LuEraser,
+  LuPaintBucket,
+  LuPencil,
+  LuPipette,
+  LuRectangleHorizontal,
+  LuRedo2,
+  LuSlash,
+  LuUndo2,
+} from 'react-icons/lu';
 import { tv } from 'tailwind-variants/lite';
 
 export const DRAWING_TOOLS = [
@@ -27,7 +36,7 @@ const groupRow = tv({
   },
 });
 const iconButton = tv({
-  base: 'grid size-8 shrink-0 place-items-center border-transparent p-0 text-lg disabled:opacity-35',
+  base: 'grid size-8 shrink-0 place-items-center border-transparent p-0 *:size-4.5 disabled:opacity-35',
   variants: {
     isPressed: {
       true: 'bg-accent text-white',
@@ -58,29 +67,13 @@ interface Props<Tool extends string> {
   children?: ReactNode;
 }
 export function Tools<Tool extends string>(props: Props<Tool>) {
-  const { tools, tool, disabled, refusalOf, canUndo, canRedo, onSelect, onStep, children } = props;
   return (
     <div role="group" aria-label="Tools" className={groupRow({ isBar: true })}>
-      <ToolGroup
-        group={STEPS}
-        stateOf={(step) => ({ disabled: !(step === 'undo' ? canUndo : canRedo), onClick: () => onStep(step) })}
-      />
-      {tools.map((group) => (
-        <ToolGroup
-          key={group[0][0]}
-          group={group}
-          stateOf={(name) => {
-            const refusal = refusalOf?.(name);
-            return {
-              isPressed: name === tool,
-              disabled: disabled || !!refusal,
-              refusal,
-              onClick: () => onSelect(name),
-            };
-          }}
-        />
+      <ToolGroup group={STEPS} stateOf={(step) => stepState(step, props)} />
+      {props.tools.map((group) => (
+        <ToolGroup key={group[0][0]} group={group} stateOf={(name) => toolState(name, props)} />
       ))}
-      {children}
+      {props.children}
     </div>
   );
 }
@@ -100,18 +93,13 @@ export function SelectionTools<Action extends string>({ actions, stateOf }: Sele
 }
 
 export function pressToolKey<Tool extends string>(event: KeyboardEvent, props: Props<Tool>) {
-  const { tools, disabled, refusalOf, canUndo, canRedo, onSelect, onStep } = props;
   const shortcut = shortcutOf(event);
   const step = shortcut === 'Ctrl+Shift+Z' ? 'redo' : nameOf(STEPS, shortcut);
-  if (step) {
-    event.preventDefault();
-    if (step === 'undo' ? canUndo : canRedo) onStep(step);
-    return;
-  }
-  const name = nameOf(tools.flat(), shortcut);
-  if (!name) return;
+  const name = nameOf(props.tools.flat(), shortcut);
+  const state = step ? stepState(step, props) : name && toolState(name, props);
+  if (!state) return;
   event.preventDefault();
-  if (!disabled && !refusalOf?.(name)) onSelect(name);
+  if (!state.disabled) state.onClick();
 }
 
 export function shortcutOf({ ctrlKey, metaKey, shiftKey, key }: KeyboardEvent) {
@@ -121,6 +109,19 @@ export function shortcutOf({ ctrlKey, metaKey, shiftKey, key }: KeyboardEvent) {
 
 export function nameOf<Name extends string>(group: Group<Name>, shortcut: string) {
   return group.find(([, , key]) => key === shortcut)?.[0];
+}
+
+export function pickerTool(label: string) {
+  return ['picker', label, 'O', LuPipette] as const;
+}
+
+function stepState<Tool extends string>(step: Step, { canUndo, canRedo, onStep }: Props<Tool>): ButtonState {
+  return { disabled: !(step === 'undo' ? canUndo : canRedo), onClick: () => onStep(step) };
+}
+
+function toolState<Tool extends string>(name: Tool, { tool, disabled, refusalOf, onSelect }: Props<Tool>): ButtonState {
+  const refusal = refusalOf?.(name);
+  return { isPressed: name === tool, disabled: disabled || !!refusal, refusal, onClick: () => onSelect(name) };
 }
 
 interface ToolGroupProps<Name extends string> {

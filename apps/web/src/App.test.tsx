@@ -68,6 +68,7 @@ const EMPTY_ROWS = [
   [0, 0, 0],
   [0, 0, 0],
 ];
+const SELECTION_TOOLS = ['Cut', 'Copy', 'Paste', 'Delete', 'Flip horizontal', 'Flip vertical', 'Rotate'];
 const LONG_NAME_PROJECT = projectNamed('x'.repeat(301));
 
 const resizeObservers = new Set<() => void>();
@@ -200,11 +201,11 @@ function toolbarTitles() {
 
 function selectionTools() {
   const group = screen.queryByRole('group', { name: 'Selection tools' });
-  return group
-    ? within(group)
-        .getAllByRole('button')
-        .map((entry) => entry.getAttribute('aria-label') + (entry.matches(':disabled') ? ' off' : ''))
-    : [];
+  if (!group) return [];
+  expect(within(group).getAllByRole('button')).toHaveLength(SELECTION_TOOLS.length);
+  return SELECTION_TOOLS.map(
+    (name) => name + (within(group).getByRole('button', { name }).matches(':disabled') ? ' off' : ''),
+  );
 }
 
 function layerOrder() {
@@ -4255,9 +4256,8 @@ function layerNames() {
 
 function toolStates() {
   return ['Pencil', 'Eraser', 'Line', 'Rectangle', 'Fill', 'Tile picker']
-    .map((name) => button(name))
-    .filter((entry) => !entry.matches(':disabled'))
-    .map((entry) => entry.getAttribute('aria-label') + (entry.getAttribute('aria-pressed') === 'true' ? '*' : ''));
+    .filter((name) => !button(name).matches(':disabled'))
+    .map((name) => name + (button(name).getAttribute('aria-pressed') === 'true' ? '*' : ''));
 }
 
 function cellsToChange() {

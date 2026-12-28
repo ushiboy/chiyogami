@@ -13,5 +13,6 @@
   --color-backdrop: #17243966;
   --color-problem: #832011;
   --color-problem-surface: #fff0eb;
+  --spacing: 4px;
   --text-small: 13px;
 }
