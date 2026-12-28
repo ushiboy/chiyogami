@@ -10,7 +10,7 @@ P3で、CLI、MCPの独立編集、ページの読み取り、接続中の拒否
 
 ## ツール
 
-すべてchiyogami-mcpに実装済み。ページは読み取り4つだけを持つ。
+すべてchiyogami-mcpに実装済み。ページは読み取り5つだけを持つ。
 
 | ツール | 引数（`?` は省略可） | readOnly | destructive |
 |---|---|---|---|
@@ -18,6 +18,7 @@ P3で、CLI、MCPの独立編集、ページの読み取り、接続中の拒否
 | `get_pixels` | frame?, layer, x, y, width, height | true | – |
 | `get_tiles` | layer, x, y, width, height | true | – |
 | `preview_image` | image?, frame?, map?, x?, y?, width?, height?, scale? | true | – |
+| `check_console` | console, image?, frame? | true | – |
 | `set_pixels` | frame?, layer, x, y, rows | false | false |
 | `draw_line` | frame?, layer, from, to, color | false | false |
 | `draw_rectangle` | frame?, layer, from, to, color, filled? | false | false |
@@ -72,10 +73,11 @@ P3で、CLI、MCPの独立編集、ページの読み取り、接続中の拒否
 - `set_tiles` は、マップの1つの層に、左上を `x`・`y` とするタイルの並びを置く。単位はマス。`rows` は行ごとの番号の配列で、`[[1, 2], [5, null]]` のように書く。0は消し、`null` は今のタイルを残す。行の長さはすべて同じにする。`width`・`height` を渡すと、その範囲に `rows` を左上から繰り返し、余りは切る。省けば `rows` の大きさになる。範囲がマップの外に出れば全体を断る。1回に1万マスまで。`get_tiles` の `rows` はそのまま渡せる。
 - 置ける番号は、画像の `tiles` の `first` から `count` 個。左から `c` 列、上から `r` 行（どちらも0から）のタイルは `first + c + r × columns`。マスと違う大きさのタイルや、ない番号が混じれば、最初に合わないマスの位置と番号を示して全体を断る。
 - `set_range` は、両端のコマのID `from`、`to` を含む範囲に `name` を付ける。既存の範囲を直すときは `previous_name` に変更前の名前を渡し、名前と両端を一度に変える。`previous_name` を省くと追加になり、同じ名前があれば拒否する。拒否する場合は[名前付き範囲の編集](editor-core.md#名前付き範囲の編集req-017)にある。
+- `check_console` の `console` は `game_boy`、`game_boy_color`、`nes`、`snes` のどれか。毎回指定し、作品には保存しない。`frame` を省くと全コマを調べる。
 
 ### 対象の画像
 
-層とコマのIDは[作品全体で重ならない](data-model.md)ので、どちらかを受け取る操作はそのIDだけで対象の画像またはマップが決まる。画素のツールにマップの層を、マスのツールに画像の層を渡すと `InvalidReference` で断り、合うツールの名前を示す。`image`（`get_project` の `images` にある画像のUUID）は、どちらも受け取らない `delete_range`・`set_color`・`add_color`・`export_sheet` と、コマを省ける `preview_image` だけに足す。画像が1件なら省略でき、複数あるのに省けば `InvalidInput` とする。先頭や最後に使った画像を代わりに選ぶことはしない。`export_map` の `map` も同じ決まりで、マップが1つなら省略できる。
+層とコマのIDは[作品全体で重ならない](data-model.md)ので、どちらかを受け取る操作はそのIDだけで対象の画像またはマップが決まる。画素のツールにマップの層を、マスのツールに画像の層を渡すと `InvalidReference` で断り、合うツールの名前を示す。`image`（`get_project` の `images` にある画像のUUID）は、どちらも受け取らない `delete_range`・`set_color`・`add_color`・`export_sheet` と、コマを省ける `preview_image`・`check_console` だけに足す。画像が1件なら省略でき、複数あるのに省けば `InvalidInput` とする。先頭や最後に使った画像を代わりに選ぶことはしない。`export_map` の `map` も同じ決まりで、マップが1つなら省略できる。
 
 | `image` | `frame` | `preview_image` とCLIの `export` の対象 |
 |---|---|---|
@@ -84,13 +86,13 @@ P3で、CLI、MCPの独立編集、ページの読み取り、接続中の拒否
 | なし | あり | そのコマ |
 | なし | なし | 画像が1件で1コマなら、そのコマ。それ以外は `InvalidInput` |
 
-`preview_image` の `"all"` は画像だけを決める。`map` はマップを決め、`image`・`frame` と一緒に渡すと `InvalidInput` とする。層とコマ、または `set_range` の両端が別の画像のときも `InvalidReference` とする。拒否の `message` には、合わないIDとその画像のID、または足りない引数の名前と、正しいIDの調べ方（`get_project`、CLIでは `validate`）を書く。
+`preview_image` の `"all"` と、`frame` を省いた `check_console` は、画像だけを決める。`map` はマップを決め、`image`・`frame` と一緒に渡すと `InvalidInput` とする。層とコマ、または `set_range` の両端が別の画像のときも `InvalidReference` とする。拒否の `message` には、合わないIDとその画像のID、または足りない引数の名前と、正しいIDの調べ方（`get_project`、CLIでは `validate`）を書く。
 
 ### 操作の定義は1つ
 
-`set_pixels` から `set_tiles` までの23種類は、coreの1つの型 [`Operation`](editor-core.md#jsonの操作req-012015)（実装済み）で定義する。MCPのツールの名前・説明・引数の定義は、この型と型に付けた英語の説明から起動時に生成し、共通の `expected_revision` と、1回の呼び出しが最大で1回のUndoになることの説明（画像とマップの追加・改名・削除とタイルの大きさを除く）を足す。`delete_image` と `delete_map` には、パッチにない `discard_changes` も足す。`tools/list` のツール配列は空白なしのJSONで、35個・40,594バイト。最も大きい定義は `copy_region` の2,173バイトで（`preview_image` は2,067、`set_tiles` は1,849、`update_layer` は1,824、`add_image` は1,664）、Codex CLIが削る5,000バイトに届かない（2026-12-28）。CLIのパッチも同じ型を読む。
+`set_pixels` から `set_tiles` までの23種類は、coreの1つの型 [`Operation`](editor-core.md#jsonの操作req-012015)（実装済み）で定義する。MCPのツールの名前・説明・引数の定義は、この型と型に付けた英語の説明から起動時に生成し、共通の `expected_revision` と、1回の呼び出しが最大で1回のUndoになることの説明（画像とマップの追加・改名・削除とタイルの大きさを除く）を足す。`delete_image` と `delete_map` には、パッチにない `discard_changes` も足す。`tools/list` のツール配列は空白なしのJSONで、36個・41,872バイト。最も大きい定義は `copy_region` の2,173バイトで（`preview_image` は2,067、`set_tiles` は1,849、`update_layer` は1,824、`add_image` は1,664）、Codex CLIが削る5,000バイトに届かない（2026-12-28）。CLIのパッチも同じ型を読む。
 
-読み取り4つの名前・説明・引数の定義は、coreの1つのJSON（`crates/editor-core/src/read_tools.json`、実装済み）とする。MCPはそのまま使い、ページはWasmの `readTools()` から受け取るため、TypeScriptに同じ定義を書かない。引数を解釈する型 [`Read`](editor-core.md#作品の読み取りreq-016) とJSONが一致することはcoreのテストで確かめる。
+読み取り5つの名前・説明・引数の定義は、coreの1つのJSON（`crates/editor-core/src/read_tools.json`、実装済み）とする。MCPはそのまま使い、ページはWasmの `readTools()` から受け取るため、TypeScriptに同じ定義を書かない。引数を解釈する型 [`Read`](editor-core.md#作品の読み取りreq-016) とJSONが一致することはcoreのテストで確かめる。
 
 ### 1回の呼び出しとUndo
 
@@ -111,6 +113,7 @@ revisionは `7f3a91c2-12` のような1つの文字列とし、作品を作成�
 | `get_project`、`create_project`、`open_project` | revision、保存先 `path`（`--dir` からの相対パス。まだなければnull）、未保存の有無 `unsaved_changes`、作品の名前、画像の一覧 `images`、Undo・Redoの可否。`images` は1件でも配列で、画像ごとに `id`、名前、寸法、パレット、下から順の層、コマ順の `frames`（各コマの `id` と `duration_ms`）、[名前付き範囲](data-model.md#コマと範囲req-017)の `ranges`（`name` と両端のコマのID `from`・`to`）を持つ。タイルに切った画像だけが `tiles`（`first`、`columns`、`count`、`tile_size`）を持つ。マップのある作品だけが `maps` を持ち、マップごとに `id`、名前、マスの数 `width`・`height`、`tile_size`、下から順の層を並べる。マスは含めない |
 | `get_pixels`、`get_tiles` | revisionと `rows` |
 | `preview_image` | PNG画像と、revision・範囲（マップではマス単位）・倍率。`"all"` なら[全コマの位置](#全コマの一覧)の `frames` も返す |
+| `check_console` | revisionと、[機種のチェック](#機種のチェックreq-022)の結果 |
 | 編集、`undo`、`redo` | revisionとUndo・Redoの可否。[coreの適用結果](editor-core.md#p1の編集単位req-001003005027)に追加があれば、`add_layer` は新しい層のID `layer_id`、`add_frame` は新しいコマのID `frame_id`、`add_color` は新しい番号 `color_index`、`add_image` は `image_id`・`layer_id`・`frame_id`、`add_map` は `map_id`・`layer_id` も返す。`undo` と `redo` は、変わった画像の `image_id` かマップの `map_id` も返す |
 | `save_project` | revision（保存では変わらない）と保存先 `path` |
 | `export_sheet` | revision（変わらない）、PNGとJSONのパス `path`・`json_path`、寸法 `width`・`height`、`columns`、`rows`、コマ数 `frame_count` |
@@ -185,11 +188,25 @@ MCPは `isError: true` で返し、知らないツール名だけをJSON-RPCの�
 
 1倍でも入らなければ `ResourceLimit` で拒否し、範囲を狭めるか1つのコマを選ぶよう促す。大き過ぎる倍率を指定したときは、使える最大の倍率も示す。256コマでは文が約24 KBになる（[計測](testing.md#aiからの書き出しと一覧)）。
 
+## 機種のチェック（REQ-022）
+
+`check_console` とCLIの `check` は、[画像の色](editor-core.md#ゲーム機のチェックreq-022)を機種の決まりと比べ、同じ形で答える。独立編集、ブリッジ、WebMCP、CLIで、`revision` のほかは同じ結果になる。
+
+```json
+{"revision":"7f3a91c2-4","tile_limit":4,"image_colors":{"used":5,"limit":4},"wrong_colors":[{"color":"#00000050","nearest":"#000000FF"}],"more_colors":0,"crowded_tiles":[{"frame":"8ae226ed-b6a8-4695-adfa-cba293d36485","tiles":[[64,0,5],[80,16,6]]}],"more_tiles":0}
+```
+
+- `wrong_colors` は、その機種にない色と、代わりに使う近い色。AIは `set_color` で替える。
+- `crowded_tiles` は、色が `tile_limit` より多い8×8ピクセルの区切りをコマごとに `[左, 上, 色数]` で並べる。注意のないコマは出さない。AIは `get_pixels` で読んで描き直す。
+- `image_colors` は、GBで絵全体の色数が超えた時だけ付く。
+- 並べる件数には[上限](requirements.md#p4の受入条件と上限)があり、残りは `more_colors` と `more_tiles` に件数で出す。
+- 答えの大きさは、[試用の作品](testing.md#ゲーム機のチェックの検証2026-12-28)の128×64の画像で約1 KB、32×32・32コマの歩行素材で約3 KB。
+
 ## ページとの接続
 
 ### ブリッジ（実装済み）
 
-ブリッジはchiyogami-mcpに内蔵する。`connect_browser` が返す接続コード（`ポート-トークン`）を人がページの接続欄に貼ると、ページが `ws://127.0.0.1:ポート/トークン` へ接続する。ページがつながっている間は、読み取り4つを同じ名前のままページへ転送し、つながっていなければchiyogami-mcpの中で実行する。ツール一覧の変更通知に応じないクライアント（Codex CLI）があるため、接続によって一覧を変えない。ページはWebMCPと同じツール一覧（`apps/web/src/webmcp/tools.ts` の `editorTools`）で実行し、`{ content, isError }` の結果をそのまま返す。接続コードはタブのsessionStorageに[配信先ごと](architecture.md#静的配信req-026)に置き、再読み込み後につなぎ直す。chiyogami-mcpが終わるとコードは使えなくなる。
+ブリッジはchiyogami-mcpに内蔵する。`connect_browser` が返す接続コード（`ポート-トークン`）を人がページの接続欄に貼ると、ページが `ws://127.0.0.1:ポート/トークン` へ接続する。ページがつながっている間は、読み取り5つを同じ名前のままページへ転送し、つながっていなければchiyogami-mcpの中で実行する。ツール一覧の変更通知に応じないクライアント（Codex CLI）があるため、接続によって一覧を変えない。ページはWebMCPと同じツール一覧（`apps/web/src/webmcp/tools.ts` の `editorTools`）で実行し、`{ content, isError }` の結果をそのまま返す。接続コードはタブのsessionStorageに[配信先ごと](architecture.md#静的配信req-026)に置き、再読み込み後につなぎ直す。chiyogami-mcpが終わるとコードは使えなくなる。
 
 接続中、読み取り以外のツールは、ページへ送らずに `PageConnected` で拒否し、切断すれば続けられることを伝える。切断はページのボタンで人が行い、切断用のツールは設けない。ページを閉じたときも切れる。`connect_browser` だけは接続中もchiyogami-mcpが答える。成功の結果は接続コードの文だけで、JSONでなく、revisionも付かない。判断にはツールの種類（読み取り、編集など）を使い、ツール名の一覧を別に持たない。chiyogami-mcpが開いている作品は接続中も保ち、切断後にそのまま使える。
 
@@ -197,7 +214,7 @@ MCPは `isError: true` で返し、知らないツール名だけをJSON-RPCの�
 
 ### WebMCP（実装済み）
 
-`document.modelContext.registerTool` で、読み取り4つだけを登録する。ツールは呼び出し時に開いている作品を読む。ファイルの読み込み中や、置き換えの確認中は、まだ開いている元の作品を読む。Replaceを押してから新しい作品が表示されるまでの切替中は `NoProject` を返す。仕様の草案は `window.toolManager` へ移りつつあるが、Chrome 159にはまだない（2026-12-25に確認）。安定版に入ってから対応する。Chrome 159の `document.modelContext` も既定では無効で、機能フラグが要る（[実機確認](testing.md#webmcpの実機確認2026-12-26)）。ブラウザのエージェントが返した画像を画像として扱うかは未確認。
+`document.modelContext.registerTool` で、読み取り5つだけを登録する。ツールは呼び出し時に開いている作品を読む。ファイルの読み込み中や、置き換えの確認中は、まだ開いている元の作品を読む。Replaceを押してから新しい作品が表示されるまでの切替中は `NoProject` を返す。仕様の草案は `window.toolManager` へ移りつつあるが、Chrome 159にはまだない（2026-12-25に確認）。安定版に入ってから対応する。Chrome 159の `document.modelContext` も既定では無効で、機能フラグが要る（[実機確認](testing.md#webmcpの実機確認2026-12-26)）。ブラウザのエージェントが返した画像を画像として扱うかは未確認。
 
 WebMCPが使えなくても、画面の編集と独立編集は動く。
 
@@ -224,6 +241,7 @@ WebMCPが使えなくても、画面の編集と独立編集は動く。
 
 ```text
 chiyogami validate <PROJECT>
+chiyogami check    <PROJECT> --console <game_boy|game_boy_color|nes|snes> [--image UUID] [--frame UUID]
 chiyogami apply    <PROJECT> --patch <FILE|-> --output <FILE> [--force]
 chiyogami export   <PROJECT> [--image UUID] [--frame UUID] --output <FILE.png> [--force]
 chiyogami export-sheet <PROJECT> [--image UUID] [--columns N] --output <FILE.png> [--force]
@@ -232,7 +250,7 @@ chiyogami export-map <PROJECT> [--map UUID] --output <FILE.tmj> [--force]
 
 - `--version`（`-V`）は `chiyogami 0.0.1` の形で版を、`--help` は使い方を標準出力に出す。この2つだけはJSONにしない。
 - 終了コードは0が成功、1が処理の失敗、2が使い方の誤り。
-- 標準出力は成功でも失敗でも1行のJSON 1件。`apply` と `export` の成功は、書いたファイルを `{"output":"hero.png"}` で、`export-sheet` の成功は `{"output":"walk.png","json":"walk.json"}` で、`export-map` の成功は `{"output":"town.tmj","images":["town.png","town-tiles-1.png"]}` で返す。失敗は[共通のエラー](#結果とエラー)で、`revision` は付かない。
+- 標準出力は成功でも失敗でも1行のJSON 1件。`apply` と `export` の成功は、書いたファイルを `{"output":"hero.png"}` で、`export-sheet` の成功は `{"output":"walk.png","json":"walk.json"}` で、`export-map` の成功は `{"output":"town.tmj","images":["town.png","town-tiles-1.png"]}` で返す。`check` の成功は[機種のチェック](#機種のチェックreq-022)の結果で、注意があっても終了コードは0になる。失敗は[共通のエラー](#結果とエラー)で、`revision` は付かない。
 - 人向けの文は標準エラーに出し、成功なら何も出さない。使い方の誤りはclapの表示に従い、標準出力は空になる。
 - 標準出力に書けなければ（パイプの相手が先に閉じた場合など）、理由を標準エラーに出して1で終わる。呼び出し側に結果が届いていないため。出力ファイルは、このとき既に書かれている。
 - 作品名やパスに含まれる制御文字（C0、DEL、C1）は、標準出力でも標準エラーでも `\u001b` の形で書く。端末でそのまま表示しても、文字の消去やタイトルの変更などの命令として働かないようにするため。JSONとしての値は変わらない。

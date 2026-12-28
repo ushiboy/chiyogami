@@ -44,6 +44,7 @@ fn example(tool: &str, project: &Value) -> Value {
         "get_pixels" => json!({"frame": frame, "layer": layer, "x": 0, "y": 0, "width": 3, "height": 2}),
         "get_tiles" => json!({"layer": map_layer, "x": 0, "y": 0, "width": 2, "height": 1}),
         "preview_image" => json!({"image": image, "frame": frame, "scale": 2}),
+        "check_console" => json!({"console": "nes", "image": image, "frame": frame}),
         "create_project" => new_project(),
         "open_project" | "save_project" => json!({"path": "star.chiyogami.json"}),
         "export_sheet" => json!({"image": image, "path": "star.png", "columns": 1}),
@@ -332,7 +333,7 @@ async fn req_028_of_two_edits_sent_with_one_revision_only_one_is_made() {
 async fn req_012_every_project_tool_says_when_no_project_is_open() {
     let client = connect(&[]).await;
     let tools: Vec<_> = tools(&client).await.into_iter().filter(|tool| !WITHOUT_PROJECT.contains(&tool.name.as_ref())).collect();
-    assert_eq!(tools.len(), 32, "four reads, twenty-three edits, undo, redo, save and two exports");
+    assert_eq!(tools.len(), 33, "five reads, twenty-three edits, undo, redo, save and two exports");
     for tool in &tools {
         let id = json!("5b0f7a52-3c1e-4f0a-9a57-0c5d1f0e6b11");
         let mut arguments =
@@ -495,7 +496,7 @@ async fn req_012_the_tool_list_states_what_each_tool_changes_and_stays_small() {
         (tool.name.to_string(), hints.read_only_hint, hints.destructive_hint, hints.open_world_hint)
     };
     let mut expected: Vec<_> =
-        ["get_project", "get_pixels", "get_tiles", "preview_image"].map(|name| (name.to_owned(), Some(true), None, Some(false))).to_vec();
+        ["get_project", "get_pixels", "get_tiles", "preview_image", "check_console"].map(|name| (name.to_owned(), Some(true), None, Some(false))).to_vec();
     let edits = [
         "set_pixels",
         "draw_line",

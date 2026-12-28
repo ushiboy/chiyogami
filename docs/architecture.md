@@ -45,7 +45,7 @@ docs/
 | wasm | wasm-bindgen、型変換、エラー変換 |
 | mcp | ツール定義、stdio、独立編集、任意のセッション転送 |
 | files | 作品ファイルの読み込み、上限の検査、作品・シート・マップの壊れにくい保存 |
-| cli | 引数の解析、検証・パッチ適用・PNGとシートとマップの出力、結果のJSONと終了コード |
+| cli | 引数の解析、検証・ゲーム機のチェック・パッチ適用・PNGとシートとマップの出力、結果のJSONと終了コード |
 | web | React、Canvas 2D、入力、IndexedDB、WebMCP登録 |
 
 `editor-files` は、作品ファイルの読み込みと[壊れにくい保存](file-format.md#mcpとcliの保存)、[シートとマップの保存](file-format.md#cliとmcpの書き出し)を担い、coreに依存する。cliとmcpが使う。coreはOSのファイルを扱わず、mcpとcliに同じ処理を書かないために分ける。`--dir` の中かどうかの判断と、開いている作品の保持は、mcpが担う。

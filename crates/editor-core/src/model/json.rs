@@ -365,7 +365,11 @@ pub(crate) mod colors {
     use super::{Entries, LIMITS, PhantomData};
 
     pub fn serialize<S: Serializer>(colors: &[[u8; 4]], serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_seq(colors.iter().map(|&rgba| format!("#{:08X}", u32::from_be_bytes(rgba))))
+        serializer.collect_seq(colors.iter().map(hex))
+    }
+
+    pub(crate) fn serialize_one<S: Serializer>(color: &[u8; 4], serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&hex(color))
     }
 
     pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<[u8; 4]>, D::Error> {
@@ -374,6 +378,10 @@ pub(crate) mod colors {
 
     pub(crate) fn deserialize_one<'de, D: Deserializer<'de>>(deserializer: D) -> Result<[u8; 4], D::Error> {
         parse(&String::deserialize(deserializer)?)
+    }
+
+    fn hex(&rgba: &[u8; 4]) -> String {
+        format!("#{:08X}", u32::from_be_bytes(rgba))
     }
 
     fn parse<E: Error>(color: &str) -> Result<[u8; 4], E> {

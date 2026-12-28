@@ -533,9 +533,9 @@ it('REQ-013 answers NoProject while one project takes the place of another and a
   const refused = { isError: true, answer: { error: 'NoProject', message: expect.any(String) } };
   expect(during).toEqual([refused, refused, refused, refused]);
   expect(call('get_project').answer.name).toBe('Next');
-  expect(signals.map((signal) => signal.aborted)).toEqual([false, false, false, false]);
+  expect(signals.map((signal) => signal.aborted)).toEqual([false, false, false, false, false]);
   cleanup();
-  expect(signals.map((signal) => signal.aborted)).toEqual([true, true, true, true]);
+  expect(signals.map((signal) => signal.aborted)).toEqual([true, true, true, true, true]);
   expect(call('get_project')).toEqual(refused);
 });
 
@@ -546,7 +546,7 @@ it('REQ-016 lends the page tools to chiyogami-mcp as they are registered with We
   fireEvent.change(screen.getByLabelText('Connection code'), { target: { value: '1-f00d' } });
   fireEvent.click(button('Connect'));
   expect(connect.mock.calls[0]?.[1]).toEqual([...tools.values()]);
-  expect([...tools.keys()]).toEqual(['get_project', 'get_pixels', 'get_tiles', 'preview_image']);
+  expect([...tools.keys()]).toEqual(['get_project', 'get_pixels', 'get_tiles', 'preview_image', 'check_console']);
 });
 
 it('REQ-028 keeps drawing and its history while a connection opens, fails and is tried again', async () => {
@@ -1613,7 +1613,7 @@ it('REQ-008 frees an editor if the page closes before its first canvas mounts', 
   });
   Object.defineProperty(document, 'modelContext', { configurable: true, value: { registerTool } });
   try {
-    await vi.waitFor(() => expect(registerTool).toHaveBeenCalledTimes(4));
+    await vi.waitFor(() => expect(registerTool).toHaveBeenCalledTimes(5));
     expect(free).toHaveBeenCalledOnce();
     for (const [, { signal }] of registerTool.mock.calls) expect(signal.aborted).toBe(true);
   } finally {
@@ -3103,7 +3103,7 @@ describe('REQ-033 pages', () => {
       expect(button('Disconnect')).toBeDefined();
     }
     expect([connect.mock.calls.length, disconnect.mock.calls.length, free.mock.calls.length]).toEqual([1, 0, 0]);
-    expect(signals.map((signal) => signal.aborted)).toEqual([false, false, false, false]);
+    expect(signals.map((signal) => signal.aborted)).toEqual([false, false, false, false, false]);
     await saved();
   });
 
