@@ -204,6 +204,49 @@ canvas {
 .workspace > aside:last-of-type {
   grid-column: 3;
 }
+.console-check {
+  margin-top: 10px;
+}
+.console-check select {
+  min-width: 0;
+  font: inherit;
+  padding: 6px 4px;
+}
+.console-check p {
+  margin: 4px 0;
+  line-height: 1.35;
+}
+.console-check summary {
+  cursor: pointer;
+}
+.console-check ul {
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+  line-height: 1.7;
+}
+.console-check .mark {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border: 2px solid #b94700;
+  outline: 1px solid white;
+  vertical-align: -1px;
+}
+.tile-marks {
+  pointer-events: none;
+  overflow: visible;
+  fill: none;
+}
+.tile-marks path {
+  stroke: #b94700;
+  stroke-width: 2px;
+  vector-effect: non-scaling-stroke;
+}
+.tile-marks path:first-child {
+  stroke: white;
+  stroke-width: 4px;
+}
 .frames {
   grid-column: 2;
   flex-wrap: wrap;

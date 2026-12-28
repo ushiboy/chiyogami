@@ -112,10 +112,7 @@ export function useViewport<Kind extends string>(size: Size, page: Page) {
   });
   const keyDown = useEffectEvent((event: KeyboardEvent) => {
     if (event.altKey || event.isComposing || typing(event.target)) return;
-    if (
-      (event.key === 'Enter' || event.key === ' ') &&
-      (event.target instanceof HTMLButtonElement || document.activeElement instanceof HTMLButtonElement)
-    )
+    if ((event.key === 'Enter' || event.key === ' ') && (pressable(event.target) || pressable(document.activeElement)))
       return;
     if (event.key === 'Enter' && document.activeElement instanceof HTMLAnchorElement) return;
     if (!event.ctrlKey && !event.metaKey) {
@@ -217,7 +214,7 @@ export function useViewport<Kind extends string>(size: Size, page: Page) {
     letGo,
     focus,
     focusAfterClick(event: MouseEvent) {
-      if (event.detail > 0 && event.target instanceof Element && event.target.closest('button')) focus();
+      if (event.detail > 0 && pressable(event.target)) focus();
     },
     handlers: {
       onPointerLeave: () => locate(NaN, NaN),
@@ -275,6 +272,10 @@ export function ViewportSelect({ onChoose, focusViewport, ...select }: SelectPro
       }}
     />
   );
+}
+
+function pressable(target: EventTarget | null) {
+  return target instanceof Element && target.closest('button, summary');
 }
 
 function isInput(target: EventTarget | null) {

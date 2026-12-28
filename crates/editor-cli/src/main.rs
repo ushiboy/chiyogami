@@ -7,10 +7,7 @@ use std::{
 use clap::{Args, Parser};
 use editor_core::{Console, Editor, FrameId, ImageId, MapExport, ProjectSummary, Read, Reading, Sheet, TilemapId};
 use editor_files::{Existing, Failure, FileErrorKind, Place, read, read_file, read_project, write, write_map, write_sheet};
-use serde::{
-    Deserialize, Serialize,
-    de::{IntoDeserializer, value::Error},
-};
+use serde::Serialize;
 
 const STANDARD_INPUT: &str = "-";
 
@@ -24,7 +21,7 @@ enum Command {
     Check {
         project: PathBuf,
         /// game_boy, game_boy_color, nes or snes
-        #[arg(long, value_parser = console)]
+        #[arg(long)]
         console: Console,
         /// Image ID from validate, required for multiple images unless --frame is given
         #[arg(long, value_name = "UUID")]
@@ -104,10 +101,6 @@ impl Command {
             }
         }
     }
-}
-
-fn console(name: &str) -> Result<Console, Error> {
-    Console::deserialize(name.into_deserializer())
 }
 
 #[derive(Args)]

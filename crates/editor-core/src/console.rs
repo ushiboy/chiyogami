@@ -1,6 +1,6 @@
-use std::{collections::HashSet, ops::Range};
+use std::{collections::HashSet, ops::Range, str::FromStr};
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::IntoDeserializer};
 
 use crate::{EditorError, FrameId, Image, Rect, model::json::colors};
 
@@ -43,11 +43,21 @@ impl Console {
     }
 }
 
-pub(crate) struct Notices {
-    pub tile_limit: usize,
-    pub image_colors: Option<ImageColors>,
-    pub wrong_colors: Vec<WrongColor>,
-    pub crowded_tiles: Vec<CrowdedTile>,
+impl FromStr for Console {
+    type Err = serde_json::Error;
+
+    fn from_str(name: &str) -> Result<Self, Self::Err> {
+        Self::deserialize(name.into_deserializer())
+    }
+}
+
+#[derive(Serialize)]
+pub struct Notices {
+    pub(crate) tile_limit: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) image_colors: Option<ImageColors>,
+    pub(crate) wrong_colors: Vec<WrongColor>,
+    pub(crate) crowded_tiles: Vec<CrowdedTile>,
 }
 
 #[derive(Debug, Serialize)]
@@ -64,15 +74,18 @@ pub struct WrongColor {
     nearest: [u8; 4],
 }
 
+#[derive(Serialize)]
 pub(crate) struct CrowdedTile {
+    #[serde(skip)]
     pub frame: FrameId,
-    pub x: u32,
-    pub y: u32,
+    #[serde(flatten)]
+    pub area: Rect,
     pub colors: usize,
 }
 
 impl Image {
-    pub(crate) fn check_console(&self, console: Console, frames: Range<usize>) -> Result<Notices, EditorError> {
+    /// Checks the frames at these positions in the order of [`Image::frame_ids`].
+    pub fn check_console(&self, console: Console, frames: Range<usize>) -> Result<Notices, EditorError> {
         let profile = console.profile();
         let mut crowded_tiles = Vec::new();
         let mut met = HashSet::new();
@@ -80,9 +93,9 @@ impl Image {
         for index in frames {
             let rgba = self.rgba(index)?;
             let pixels = rgba.as_chunks().0;
-            for tile in tiles(self.rect()) {
+            for area in tiles(self.rect()) {
                 let mut colors = Vec::new();
-                for position in tile.positions(self.rect()) {
+                for position in area.positions(self.rect()) {
                     let pixel: [u8; 4] = pixels[position as usize];
                     let color = if pixel[3] == 0 { TRANSPARENT } else { pixel };
                     if !colors.contains(&color) {
@@ -90,7 +103,7 @@ impl Image {
                     }
                 }
                 if colors.len() > profile.tile_colors {
-                    crowded_tiles.push(CrowdedTile { frame: self.frames[index].id, x: tile.x, y: tile.y, colors: colors.len() });
+                    crowded_tiles.push(CrowdedTile { frame: self.frames[index].id, area, colors: colors.len() });
                 }
                 used.extend(colors.into_iter().filter(|&color| color != TRANSPARENT && met.insert(color)));
             }

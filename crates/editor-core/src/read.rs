@@ -227,7 +227,7 @@ impl Editor {
                 let more_tiles = cut(&mut crowded_tiles);
                 let of_frame = |tiles: &[CrowdedTile]| CrowdedTiles {
                     frame: tiles[0].frame,
-                    tiles: tiles.iter().map(|&CrowdedTile { x, y, colors, .. }| (x, y, colors)).collect(),
+                    tiles: tiles.iter().map(|&CrowdedTile { area: Rect { x, y, .. }, colors, .. }| (x, y, colors)).collect(),
                 };
                 let crowded_tiles = crowded_tiles.chunk_by(|one, next| one.frame == next.frame).map(of_frame).collect();
                 Ok(Reading::Console { revision, tile_limit, image_colors, wrong_colors, more_colors, crowded_tiles, more_tiles })

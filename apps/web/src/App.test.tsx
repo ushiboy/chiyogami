@@ -4968,3 +4968,205 @@ describe('REQ-011 another tab', () => {
     await shownCanvas(2);
   });
 });
+
+function pixelsOf(drawn: [x: number, y: number, colors: string][]) {
+  const pixels = Array.from({ length: 20 * 10 }, () => '00');
+  for (const [x, y, colors] of drawn) pixels.splice(y * 20 + x, colors.length / 2, ...(colors.match(/../g) ?? []));
+  return pixels.join('');
+}
+
+function consoleChoice() {
+  return screen.getByRole<HTMLSelectElement>('combobox', { name: 'Console' });
+}
+
+function chooseConsole(name: string) {
+  const { value } = within(consoleChoice()).getByRole<HTMLOptionElement>('option', { name });
+  fireEvent.change(consoleChoice(), { target: { value } });
+}
+
+function notices() {
+  const panel = within(screen.getByRole('group', { name: 'Console check' }));
+  return panel.queryAllByText(/tile|color|Nothing/).map((line) => line.textContent.trim());
+}
+
+function marks() {
+  return document.querySelector('.tile-marks path')?.getAttribute('d') ?? undefined;
+}
+
+function pressBlock(canvas: HTMLElement, x: number, y: number) {
+  const point = { pointerId: 1, button: 0, clientX: 10 + (x + 0.5) * 16, clientY: 20 + (y + 0.5) * 32 };
+  fireEvent.pointerDown(canvas, point);
+  return () => fireEvent.pointerUp(canvas, point);
+}
+
+describe('REQ-022 Console check', () => {
+  const blocks = {
+    ...TOWN[1],
+    name: 'Blocks',
+    width: 20,
+    height: 10,
+    palette: ['#00000000', '#000000FF', '#FFFFFFFF', '#FF0000FF', '#00FF00FF', '#0000FFFF'],
+    frames: TOWN[1].frames.map((frame, index) => ({
+      ...frame,
+      cels: [
+        {
+          ...frame.cels[0],
+          pixels: pixelsOf(
+            index
+              ? [[0, 0, '01']]
+              : [
+                  [0, 0, '010203'],
+                  [16, 8, '01020304'],
+                ],
+          ),
+        },
+        { ...frame.cels[1], pixels: pixelsOf(index ? [] : [[3, 0, '0405']]) },
+      ],
+    })),
+  };
+  const town = JSON.parse(TOWN_WITH_MAP);
+  const project = JSON.stringify({
+    ...town,
+    images: [...town.images, JSON.parse(JSON.stringify(blocks).replaceAll('-0000000', '-9000000'))],
+  });
+  const BLOCKS = TREE.replace('-0000000', '-9000000');
+  const BOTH = 'M0 0h8v8h-8zM16 8h4v2h-4z';
+
+  async function openBlocks() {
+    await openTown(project);
+    const check = vi.spyOn(core.WasmEditor.prototype, 'checkConsole');
+    visit(BLOCKS);
+    return { canvas: await shownCanvas(20), check };
+  }
+
+  it('shows what the chosen console could not, with an outline on each tile, until No check is chosen', async () => {
+    const { check } = await openBlocks();
+    const options = within(consoleChoice()).getAllByRole('option');
+    expect(options.map(({ textContent }) => textContent)).toEqual([
+      'No check',
+      'Game Boy',
+      'Game Boy Color',
+      'NES / Famicom',
+      'SNES / SFC',
+    ]);
+    expect([notices(), marks(), check.mock.calls.length]).toEqual([[], undefined, 0]);
+    chooseConsole('NES / Famicom');
+    expect([notices(), marks()]).toEqual([['2 tiles have more than 4 colors', '3 colors not on this console'], BOTH]);
+    chooseConsole('Game Boy');
+    expect(notices()).toEqual(['2 tiles have more than 4 colors', '5 colors in this frame, 4 at most']);
+    chooseConsole('Game Boy Color');
+    expect(notices()).toEqual(['2 tiles have more than 4 colors']);
+    chooseConsole('SNES / SFC');
+    expect([notices(), marks()]).toEqual([['Nothing to point out'], undefined]);
+    check.mockClear();
+    chooseConsole('No check');
+    expect([notices(), marks(), check.mock.calls.length]).toEqual([[], undefined, 0]);
+  });
+
+  it('lists each missing color with the nearest one the console has, folded at first', async () => {
+    await openBlocks();
+    chooseConsole('NES / Famicom');
+    const list = screen.getByText('3 colors not on this console').closest('details');
+    expect(list?.open).toBe(false);
+    const rows = within(list ?? document.body).getAllByRole('listitem', { hidden: true });
+    const pairs = rows.map((row) => [
+      within(row).getByRole('img', { hidden: true }).getAttribute('aria-label'),
+      row.textContent,
+    ]);
+    expect(pairs).toEqual([
+      ['#FF0000FF', expect.stringMatching(/→ *#[0-9A-F]{6}$/)],
+      ['#00FF00FF', expect.stringMatching(/→ *#[0-9A-F]{6}$/)],
+      ['#0000FFFF', expect.stringMatching(/→ *#[0-9A-F]{6}$/)],
+    ]);
+  });
+
+  it('opens the list with the space key and leaves the keys to the canvas after a click', async () => {
+    await openBlocks();
+    chooseConsole('NES / Famicom');
+    const summary = screen.getByText('3 colors not on this console');
+    summary.focus();
+    expect(pressKey(' ')).toBe(true);
+    fireEvent.click(summary, { detail: 1 });
+    expect(document.activeElement).toBe(screen.getByRole('region', { name: 'Viewport' }));
+  });
+
+  it('changes when a stroke ends, not while it is drawn, and follows undo and redo', async () => {
+    const { canvas, check } = await openBlocks();
+    chooseConsole('Game Boy Color');
+    fireEvent.click(button('Color 1'));
+    check.mockClear();
+    const release = pressBlock(canvas, 19, 8);
+    expect([marks(), check.mock.calls.length]).toEqual([BOTH, 0]);
+    release();
+    expect([notices(), marks()]).toEqual([['1 tile has more than 4 colors'], 'M0 0h8v8h-8z']);
+    fireEvent.click(button('Undo'));
+    expect(marks()).toBe(BOTH);
+    fireEvent.click(button('Redo'));
+    expect([marks(), check.mock.calls.length]).toEqual(['M0 0h8v8h-8z', 3]);
+  });
+
+  it('checks the visible layers and the colors as they are changed', async () => {
+    await openBlocks();
+    chooseConsole('NES / Famicom');
+    fireEvent.click(button('Visible — Leaves'));
+    expect([notices(), marks()]).toEqual([
+      ['1 tile has more than 4 colors', '2 colors not on this console'],
+      'M16 8h4v2h-4z',
+    ]);
+    fireEvent.click(button('Color 3'));
+    fireEvent.change(screen.getByLabelText('RGB'), { target: { value: '#ffffff' } });
+    fireEvent.click(button('Apply color'));
+    expect([notices(), marks()]).toEqual([['1 color not on this console'], undefined]);
+  });
+
+  it('follows the frame being edited and takes the outlines off during playback', async () => {
+    const { check } = await openBlocks();
+    chooseConsole('Game Boy Color');
+    fireEvent.click(button('Frame 2'));
+    expect([notices(), marks()]).toEqual([['Nothing to point out'], undefined]);
+    fireEvent.click(button('Frame 1'));
+    expect(marks()).toBe(BOTH);
+    check.mockClear();
+    const { pass } = animationFrames();
+    fireEvent.click(button('Play'));
+    pass(0);
+    pass(60);
+    expect([played(), marks(), notices()]).toEqual(['Playing 2 / 2', undefined, ['2 tiles have more than 4 colors']]);
+    fireEvent.click(button('Stop'));
+    expect([marks(), check.mock.calls.length]).toEqual([BOTH, 0]);
+  });
+
+  it('does not check again for a zoom, a tool, a copy or pixels that float', async () => {
+    const { check } = await openBlocks();
+    chooseConsole('Game Boy Color');
+    check.mockClear();
+    pressKey('+');
+    fireEvent.click(button('Select'));
+    pressKey('a', { ctrlKey: true });
+    fireEvent.click(button('Copy'));
+    fireEvent.click(button('Paste'));
+    expect(screen.getByText('Enter to apply · Esc to cancel')).toBeDefined();
+    expect([marks(), check.mock.calls.length]).toEqual([BOTH, 0]);
+  });
+
+  it('keeps the console on the way to the other pages, not on a map, and forgets it with the page', async () => {
+    await openBlocks();
+    chooseConsole('NES / Famicom');
+    visit(TREE);
+    await shownCanvas(3);
+    expect([consoleChoice().value, notices()]).toEqual(['nes', ['1 color not on this console']]);
+    manage();
+    fireEvent.click(card('Village').getByRole('link'));
+    await screen.findByLabelText('Canvas');
+    expect(screen.queryByRole('combobox', { name: 'Console' })).toBeNull();
+    manage();
+    visit(BLOCKS);
+    await shownCanvas(20);
+    expect([consoleChoice().value, marks()]).toEqual(['nes', BOTH]);
+    await saved();
+    cleanup();
+    render(<Page />);
+    await shownCanvas(20);
+    expect([consoleChoice().value, notices(), marks()]).toEqual(['', [], undefined]);
+  });
+});
