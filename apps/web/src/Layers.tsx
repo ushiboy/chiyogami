@@ -1,91 +1,103 @@
 import { useLayoutEffect, useRef, type ReactNode } from 'react';
+import { LuArrowDown, LuArrowUp, LuEye, LuEyeOff, LuLock, LuLockOpen, LuPencil, LuPlus } from 'react-icons/lu';
 
+import { DialogButton, type Props as DialogProps } from './DialogButton';
 import type { Layer, WasmEditor } from './editor/core';
+import { IconButton } from './IconButton';
+import { ItemForm } from './ItemDialogs';
 import { reveal } from './reveal';
 
 export type LayerAction = 'add' | 'delete' | 'up' | 'down' | 'visibility' | 'lock' | 'rename';
 
-interface Props {
+interface Props extends Pick<DialogProps, 'onOpen'> {
   layers: Layer[];
   layer: number;
   note?: ReactNode;
   disabled: boolean;
   onSelect: (index: number) => void;
-  onChange: (action: LayerAction, index?: number, name?: string) => void;
+  onChange: (action: LayerAction, index?: number) => void;
+  onEdit: (action: LayerAction, index: number, name?: string) => void;
+  onError: (message: string) => void;
 }
-export function Layers({ layers, layer, note, disabled, onSelect, onChange }: Props) {
-  const selected = layers[layer];
+export function Layers({ layers, layer, note, disabled, onOpen, onSelect, onChange, onEdit, onError }: Props) {
   const list = useRef<HTMLDivElement>(null);
   useLayoutEffect(
     () => reveal(list.current, list.current?.children[layers.length - 1 - layer]),
     [layer, layers.length],
   );
-  const nameInput = useRef<HTMLInputElement>(null);
-  useLayoutEffect(() => {
-    if (nameInput.current) nameInput.current.value = selected.name;
-  }, [selected.name]);
-  function rename() {
-    onChange('rename', layer, nameInput.current?.value);
-  }
   return (
     <fieldset disabled={disabled}>
       <legend>
         Layers
         {note}
       </legend>
-      <div className="layers" ref={list}>
+      <div ref={list} className="flex max-h-[32vh] flex-col gap-1.5 overflow-auto px-0.5 py-1">
         {layers
           .map((entry, index) => (
-            <div key={entry.id}>
-              <button aria-pressed={layer === index} onClick={() => onSelect(index)} title={entry.name}>
+            <div key={entry.id} className="grid shrink-0 grid-cols-[minmax(0,1fr)_auto_auto_auto] items-center gap-px">
+              <button
+                aria-pressed={layer === index}
+                className="truncate px-0.5 py-1.5"
+                onClick={() => onSelect(index)}
+                title={entry.name}
+              >
                 {entry.name}
               </button>
-              <button
-                aria-label={`Visible — ${entry.name}`}
+              <IconButton
+                size="row"
+                label={`Visible — ${entry.name}`}
                 title={entry.visible ? 'Hide' : 'Show'}
-                aria-pressed={entry.visible}
+                icon={entry.visible ? LuEye : LuEyeOff}
+                isPressed={entry.visible}
                 onClick={() => onChange('visibility', index)}
-              >
-                <svg aria-hidden="true" viewBox="0 0 24 24">
-                  <path d="M2 12Q12 -3 22 12Q12 27 2 12Z" />
-                  {entry.visible ? <circle cx="12" cy="12" r="3" /> : <path d="M3 3L21 21" />}
-                </svg>
-              </button>
-              <button
-                aria-label={`Locked — ${entry.name}`}
+              />
+              <IconButton
+                size="row"
+                label={`Locked — ${entry.name}`}
                 title={entry.locked ? 'Unlock' : 'Lock'}
-                aria-pressed={entry.locked}
+                icon={entry.locked ? LuLock : LuLockOpen}
+                isPressed={entry.locked}
                 onClick={() => onChange('lock', index)}
+              />
+              <DialogButton
+                title="Edit layer"
+                label={`Edit — ${entry.name}`}
+                icon={LuPencil}
+                size="row"
+                onOpen={onOpen}
               >
-                <svg aria-hidden="true" viewBox="0 0 24 24">
-                  <rect x="5" y="10" width="14" height="11" rx="2" />
-                  <path d={entry.locked ? 'M8 10V7a4 4 0 0 1 8 0V10' : 'M8 10V7a4 4 0 0 1 8 0'} />
-                </svg>
-              </button>
+                {(close) => (
+                  <ItemForm
+                    title="Edit layer"
+                    action="Save changes"
+                    onSubmit={(form) => onEdit('rename', index, String(form.get('name')))}
+                    deletion={{ action: 'Delete layer', onDelete: () => onEdit('delete', index) }}
+                    close={close}
+                    onError={onError}
+                  >
+                    <label>
+                      Name
+                      <input autoFocus name="name" defaultValue={entry.name} />
+                    </label>
+                  </ItemForm>
+                )}
+              </DialogButton>
             </div>
           ))
           .toReversed()}
       </div>
-      <label>
-        Layer name
-        <input
-          key={selected.id}
-          defaultValue={selected.name}
-          ref={nameInput}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter' && !event.nativeEvent.isComposing && event.keyCode !== 229) rename();
-          }}
-        />
-      </label>
-      <button onClick={rename}>Rename</button>
-      <button disabled={layer === layers.length - 1} onClick={() => onChange('up')}>
-        Move up
-      </button>
-      <button disabled={layer === 0} onClick={() => onChange('down')}>
-        Move down
-      </button>
-      <button onClick={() => onChange('add')}>Add layer</button>
-      <button onClick={() => onChange('delete')}>Delete layer</button>
+      <div className="flex shrink-0 justify-between">
+        <IconButton label="Add layer" icon={LuPlus} onClick={() => onChange('add')} />
+        <div className="flex">
+          <IconButton
+            label="Move up"
+            icon={LuArrowUp}
+            disabled={layer === layers.length - 1}
+            onClick={() => onChange('up')}
+          />
+          <IconButton label="Move down" icon={LuArrowDown} disabled={layer === 0} onClick={() => onChange('down')} />
+        </div>
+      </div>
     </fieldset>
   );
 }

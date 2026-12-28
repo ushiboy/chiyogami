@@ -221,6 +221,21 @@ test('REQ-031 scrolls only the colors when there are 256, and gives the focus ba
   await expect(page.getByRole('button', { name: 'Pencil' })).toHaveAttribute('aria-pressed', 'true');
 });
 
+test('REQ-010 renames a layer from the keyboard and gives the focus back to the button of its row', async ({
+  page,
+}) => {
+  await openImage(page);
+  await page.getByRole('button', { name: 'Add layer' }).click();
+  await page.getByRole('button', { name: 'Edit — Layer 1…' }).focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('dialog').getByLabel('Name')).toBeFocused();
+  await page.keyboard.press('ControlOrMeta+a');
+  await page.keyboard.type('Sky');
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('button', { name: 'Edit — Sky…' })).toBeFocused();
+  await expect(page.getByRole('button', { name: 'Layer 2', exact: true })).toHaveAttribute('aria-pressed', 'true');
+});
+
 test('REQ-011 keeps what two tabs draw on different images, while a tab waits for an image open in the other', async ({
   page,
   context,

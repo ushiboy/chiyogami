@@ -3,6 +3,7 @@ import { Link } from 'react-router';
 
 import { counted, type Item, itemSnapshot, paint, type WasmEditor } from './editor/core';
 import { areaBetween, clampTo, type Point, type Size } from './editor/viewport';
+import { clearing } from './ItemDialogs';
 import { pathOf } from './ItemList';
 import { changeLayer, type LayerAction, layerAfter, Layers } from './Layers';
 import { MapExportDialog } from './MapExportDialog';
@@ -50,7 +51,7 @@ export function MapWorkspace({ onRevision, editor, items, item, onError }: Props
     onInterrupt: () => drop(),
     onKeyDown: keyDown,
   });
-  const { zoom, placement, canvas, active, composing } = surface;
+  const { zoom, placement, canvas, active } = surface;
   const { isDrawing, drop, draw } = useStroke(surface, { editor, refresh, commit, onError });
   const toolbar = {
     tools: TOOLS,
@@ -99,21 +100,22 @@ export function MapWorkspace({ onRevision, editor, items, item, onError }: Props
     refresh();
     onError('');
   }
-  function change(action: Step | LayerAction, targetLayer = layer, layerName = '') {
-    const isStep = action === 'undo' || action === 'redo';
+  function apply(action: Step | LayerAction, targetLayer = layer, layerName = '') {
+    if (action === 'undo' || action === 'redo') editor[action]();
+    else changeLayer(editor, map, action, targetLayer, layerName);
+    const next = itemSnapshot(editor, map);
+    setLayer(layerAfter(action, layer, layers, next.layers));
+    setState(next);
+    refresh();
+    onError('');
+  }
+  function change(action: Step | LayerAction, targetLayer?: number) {
     if (active.current) {
-      if (isStep) drop();
+      if (action === 'undo' || action === 'redo') drop();
       return;
     }
-    if (action === 'rename' && composing.current) return;
     try {
-      if (isStep) editor[action]();
-      else changeLayer(editor, map, action, targetLayer, layerName);
-      const next = itemSnapshot(editor, map);
-      setLayer(layerAfter(action, layer, layers, next.layers));
-      setState(next);
-      refresh();
-      onError('');
+      apply(action, targetLayer);
     } catch (error) {
       onError(action === 'add' ? additionIssue('layer', layers.length, error) : messageOf(error));
     }
@@ -194,7 +196,16 @@ export function MapWorkspace({ onRevision, editor, items, item, onError }: Props
       </Viewport>
       <ViewportStatus {...surface} positionLabel="Cell" />
       <aside>
-        <Layers layers={layers} layer={layer} disabled={isDrawing} onSelect={setLayer} onChange={change} />
+        <Layers
+          layers={layers}
+          layer={layer}
+          disabled={isDrawing}
+          onOpen={clearing(onError)}
+          onSelect={setLayer}
+          onChange={change}
+          onEdit={apply}
+          onError={onError}
+        />
       </aside>
       <section className="frames" aria-label="Tiles">
         <strong>Tiles</strong>
@@ -218,16 +229,7 @@ export function MapWorkspace({ onRevision, editor, items, item, onError }: Props
           <p>{`No image is cut into ${tile.width} × ${tile.height} px tiles.`}</p>
         )}
         <div className="count">
-          <MapExportDialog
-            editor={editor}
-            item={item}
-            state={state}
-            disabled={isDrawing}
-            onOpen={(open) => {
-              onError('');
-              open();
-            }}
-          />
+          <MapExportDialog editor={editor} item={item} state={state} disabled={isDrawing} onOpen={clearing(onError)} />
         </div>
         {chosen && <TileSheet editor={editor} chosen={chosen} tile={tile} onChoose={choose} onError={onError} />}
       </section>

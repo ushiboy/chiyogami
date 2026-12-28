@@ -228,7 +228,34 @@ function openColor(title: 'Add color' | 'Edit color', fields: { RGB?: string; Al
 
 async function saveColor(...args: Parameters<typeof openColor>) {
   openColor(...args).save();
+  await dialogClosed();
+}
+
+function openLayer(layer: string) {
+  fireEvent.click(button(`Edit — ${layer}…`));
+  const dialog = within(screen.getByRole('dialog', { name: 'Edit layer' }));
+  const name = dialog.getByRole<HTMLInputElement>('textbox', { name: 'Name' });
+  return {
+    name,
+    issue: () => dialog.queryByRole('alert')?.textContent,
+    type: (value: string) => fireEvent.change(name, { target: { value } }),
+    press: (action: 'Save changes' | 'Delete layer' | 'Cancel') =>
+      fireEvent.click(dialog.getByRole('button', { name: action })),
+  };
+}
+
+async function dialogClosed() {
   await vi.waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+}
+
+async function deleteLayer(layer: string) {
+  openLayer(layer).press('Delete layer');
+  await dialogClosed();
+}
+
+function layerButtons() {
+  const group = within(screen.getByRole('group', { name: /^Layers/ }));
+  return group.getAllByRole('button').filter((entry) => entry.ariaPressed && !entry.ariaLabel);
 }
 
 function zoomEnds() {
@@ -236,7 +263,7 @@ function zoomEnds() {
 }
 
 function layerOrder() {
-  return screen.getAllByRole('button', { name: /^Layer \d/ }).map((entry) => entry.textContent);
+  return layerButtons().map((entry) => entry.textContent);
 }
 
 describe('App', () => {
@@ -930,6 +957,7 @@ it('REQ-010 draws on the newly selected layer and hides only its pixels', async 
 it('REQ-010 keeps selection through reordering and picks the nearest lower surviving layer after deletion', async () => {
   await workspace();
   const selected = (name: string) => expect(button(name).getAttribute('aria-pressed')).toBe('true');
+  const moves = () => ['Move up', 'Move down'].map((name) => !button(name).matches(':disabled'));
   fireEvent.click(button('Add layer'));
   fireEvent.click(button('Layer 1'));
   fireEvent.click(button('Add layer'));
@@ -941,40 +969,69 @@ it('REQ-010 keeps selection through reordering and picks the nearest lower survi
   selected('Layer 3');
   fireEvent.click(button('Redo'));
   selected('Layer 3');
+  expect(moves()).toEqual([false, true]);
   fireEvent.click(button('Move down'));
-  fireEvent.click(button('Delete layer'));
+  expect(moves()).toEqual([true, true]);
+  await deleteLayer('Layer 3');
   selected('Layer 1');
-  fireEvent.click(button('Delete layer'));
+  expect(moves()).toEqual([true, false]);
+  await deleteLayer('Layer 1');
   selected('Layer 2');
-  fireEvent.click(button('Delete layer'));
-  expect(screen.getByRole('alert').textContent).toMatch(/last layer/);
-  selected('Layer 2');
+  expect(moves()).toEqual([false, false]);
   fireEvent.click(button('Undo'));
   fireEvent.click(button('Layer 1'));
   fireEvent.click(button('Redo'));
   selected('Layer 2');
 });
 
-it('REQ-010 and REQ-009 rename only on confirmation outside IME composition and keep shortcuts out of the field', async () => {
+it('REQ-010 and REQ-009 rename a layer only when the dialog is confirmed and keep shortcuts out of it', async () => {
   await workspace();
-  const name = screen.getByRole('textbox', { name: 'Layer name' });
-  name.focus();
-  fireEvent.change(name, { target: { value: '空' } });
-  fireEvent.compositionStart(name);
-  fireEvent.keyDown(name, { key: 'Enter' });
-  fireEvent.compositionEnd(name);
-  fireEvent.keyDown(name, { key: 'Enter', isComposing: true });
-  expect(button('Layer 1')).toBeDefined();
-  fireEvent.keyDown(name, { key: 'l' });
+  const canceled = openLayer('Layer 1');
+  expect(canceled.name.value).toBe('Layer 1');
+  canceled.type('Sky');
+  fireEvent.keyDown(canceled.name, { key: 'l' });
+  canceled.press('Cancel');
+  expect([layerOrder(), button('Undo').matches(':disabled')]).toEqual([['Layer 1'], true]);
   expect(button('Pencil').getAttribute('aria-pressed')).toBe('true');
-  fireEvent.keyDown(name, { key: 'Enter' });
-  expect(button('空').getAttribute('aria-pressed')).toBe('true');
-  fireEvent.change(screen.getByRole('textbox', { name: 'Layer name' }), { target: { value: '  ' } });
-  fireEvent.click(button('Rename'));
-  expect(screen.getByRole('alert').textContent).toMatch(/non-whitespace/);
+  const { type, press, issue, name } = openLayer('Layer 1');
+  type('  ');
+  press('Save changes');
+  await vi.waitFor(() => expect(issue()).toMatch(/non-whitespace/));
+  expect(name.value).toBe('  ');
+  type('空');
+  press('Save changes');
+  await dialogClosed();
   expect(button('空').getAttribute('aria-pressed')).toBe('true');
   fireEvent.click(button('Undo'));
-  expect(button('Layer 1')).toBeDefined();
+  expect(layerOrder()).toEqual(['Layer 1']);
+});
+
+it('REQ-010 edits the layer of the row, not the selected one, and leaves the selection as it is', async () => {
+  await workspace();
+  for (let count = 0; count < 2; count++) fireEvent.click(button('Add layer'));
+  const isSelected = () => expect(button('Layer 3').getAttribute('aria-pressed')).toBe('true');
+  const { type, press } = openLayer('Layer 1');
+  isSelected();
+  type('Ground');
+  press('Save changes');
+  await dialogClosed();
+  isSelected();
+  expect(layerOrder()).toEqual(['Layer 3', 'Layer 2', 'Ground']);
+  await deleteLayer('Layer 2');
+  isSelected();
+  expect(layerOrder()).toEqual(['Layer 3', 'Ground']);
+  fireEvent.click(button('Undo'));
+  isSelected();
+  expect(layerOrder()).toEqual(['Layer 3', 'Layer 2', 'Ground']);
+});
+
+it('REQ-010 tells in the dialog why the last layer stays and keeps the name typed there', async () => {
+  await workspace();
+  const { type, press, issue, name } = openLayer('Layer 1');
+  type('Sky');
+  press('Delete layer');
+  await vi.waitFor(() => expect(issue()).toMatch(/last layer/));
+  expect([name.value, layerOrder(), button('Undo').matches(':disabled')]).toEqual(['Sky', ['Layer 1'], true]);
 });
 
 it('REQ-010 reports locked drawing and deletion without adding a history entry', async () => {
@@ -983,8 +1040,10 @@ it('REQ-010 reports locked drawing and deletion without adding a history entry',
   fireEvent.click(button('Locked — Layer 2'));
   fireEvent.pointerDown(canvas, { pointerId: 2, clientX: 15, clientY: 25, button: 0 });
   expect(screen.getByRole('alert').textContent).toMatch(/locked/);
-  fireEvent.click(button('Delete layer'));
-  expect(screen.getByRole('alert').textContent).toMatch(/locked/);
+  const { press, issue } = openLayer('Layer 2');
+  press('Delete layer');
+  await vi.waitFor(() => expect(issue()).toMatch(/locked/));
+  press('Cancel');
   expect(button('Layer 2').getAttribute('aria-pressed')).toBe('true');
   fireEvent.click(button('Undo'));
   expect(button('Locked — Layer 2').getAttribute('aria-pressed')).toBe('false');
@@ -1036,7 +1095,7 @@ it('REQ-010 and REQ-031 disable layer and palette controls until the stroke ends
     button('Edit color…'),
     button('Add layer'),
     button('Locked — Layer 1'),
-    screen.getByLabelText('Layer name'),
+    button('Edit — Layer 1…'),
   ];
   expect(controls.every((control) => control.matches(':disabled'))).toBe(true);
   fireEvent.pointerCancel(canvas, { pointerId: 2 });
@@ -1138,20 +1197,6 @@ it('REQ-010 and REQ-031 scroll only the affected list to reveal a selection beyo
   expect(layers.scrollTop).toBe(50);
   expect(palette.scrollTop).toBe(60);
   expect([document.documentElement, frame, canvas].map((node) => node.scrollTop)).toEqual([0, 0, 0]);
-});
-
-it('REQ-010 keeps focus after Enter renames a layer and follows undo and redo in the same field', async () => {
-  await workspace();
-  const field = screen.getByLabelText('Layer name');
-  field.focus();
-  fireEvent.change(field, { target: { value: 'Sky' } });
-  fireEvent.keyDown(field, { key: 'Enter' });
-  expect(button('Sky')).toBeDefined();
-  expect(document.activeElement).toBe(field);
-  fireEvent.click(button('Undo'));
-  expect(field).toHaveProperty('value', 'Layer 1');
-  fireEvent.click(button('Redo'));
-  expect(field).toHaveProperty('value', 'Sky');
 });
 
 it('REQ-007 picks a visible pixel on a locked layer without adding history', async () => {
@@ -1307,7 +1352,7 @@ it.each([
   'Edit color…',
   'Add color…',
   'Add layer',
-  'Rename',
+  'Edit — Layer 2…',
   'Paste',
 ])('REQ-004 commits a floating edit before %s', async (next) => {
   const { canvas } = await workspace();
@@ -1373,7 +1418,7 @@ it('REQ-004 keeps the selection across layers and clears it on Undo or another t
 it('REQ-004 keeps native editing, page copy and IME shortcuts out of region actions', async () => {
   const { canvas } = await workspace();
   fireEvent.keyDown(document, { key: 'a', ctrlKey: true });
-  const name = screen.getByLabelText('Layer name');
+  const name = screen.getByLabelText('Connection code');
   name.focus();
   for (const key of ['a', 'c', 'v', 'x', 'Delete'])
     expect(fireEvent.keyDown(name, { key, ctrlKey: key !== 'Delete' })).toBe(true);
@@ -2250,7 +2295,7 @@ it('REQ-017 moves, copies, cuts, clears and picks pixels of the selected frame',
 
 it('REQ-017 comma and period stop at the ends and never interrupt typing or a drag', async () => {
   const { canvas } = await openFrames(2);
-  fireEvent.keyDown(screen.getByLabelText('Layer name'), { key: '.' });
+  fireEvent.keyDown(screen.getByLabelText('Connection code'), { key: '.' });
   fireEvent.keyDown(document, { key: '.', isComposing: true });
   expect(selectedFrame()).toBe('1');
   const point = { pointerId: 1, clientX: 15, clientY: 25, button: 0 };
@@ -3464,9 +3509,10 @@ describe('REQ-033 pages', () => {
   });
 
   it('drops the message of one page when the other opens', async () => {
-    await workspace();
-    fireEvent.click(button('Delete layer'));
-    expect(screen.getByRole('alert').textContent).toMatch(/last layer/);
+    const { canvas } = await workspace();
+    fireEvent.click(button('Locked — Layer 1'));
+    dot(canvas, 0);
+    expect(screen.getByRole('alert').textContent).toMatch(/locked/);
     manage();
     expect(screen.queryByRole('alert')).toBeNull();
   });
@@ -4344,10 +4390,6 @@ function chosen() {
   return [link.textContent, link.getAttribute('href'), screen.getByRole('status').textContent];
 }
 
-function layerNames() {
-  return [...document.querySelectorAll('.layers > div > button:first-child')].map(({ textContent }) => textContent);
-}
-
 function toolStates() {
   return ['Pencil', 'Eraser', 'Line', 'Rectangle', 'Fill', 'Tile picker']
     .filter((name) => !button(name).matches(':disabled'))
@@ -4380,7 +4422,7 @@ describe('REQ-020 the page of a map', () => {
     expect(screen.getAllByRole('option').map(({ textContent }) => textContent)).toEqual(['Tree']);
     expect(chosen()).toEqual(['Tree', `/images/${TREE}`, '1 tile, column 1, row 1']);
     expect(toolStates()).toEqual(['Pencil*', 'Eraser', 'Line', 'Rectangle', 'Fill', 'Tile picker']);
-    expect(layerNames()).toEqual(['Ground']);
+    expect(layerOrder()).toEqual(['Ground']);
   });
 
   it('zooms by the buttons beside the zoom', async () => {
@@ -4519,11 +4561,29 @@ describe('REQ-020 the page of a map', () => {
     expect(cellsToChange()).toBeNull();
   });
 
+  it('REQ-010 renames and deletes a layer of the map in its dialog, which tells why one stays', async () => {
+    await openVillage();
+    fireEvent.click(button('Add layer'));
+    const { type, press } = openLayer('Ground');
+    type('Sea');
+    press('Save changes');
+    await dialogClosed();
+    expect(layerOrder()).toEqual(['Layer 2', 'Sea']);
+    await deleteLayer('Layer 2');
+    expect(button('Sea').getAttribute('aria-pressed')).toBe('true');
+    const last = openLayer('Sea');
+    last.press('Delete layer');
+    await vi.waitFor(() => expect(last.issue()).toMatch(/last layer/));
+    last.press('Cancel');
+    fireEvent.click(button('Undo'));
+    expect(layerOrder()).toEqual(['Layer 2', 'Sea']);
+  });
+
   it('edits the layers of the map, and draws on the chosen one', async () => {
     const { create } = downloads();
     const { canvas } = await openVillage();
     fireEvent.click(button('Add layer'));
-    expect(layerNames()).toEqual(['Layer 2', 'Ground']);
+    expect(layerOrder()).toEqual(['Layer 2', 'Ground']);
     expect(button('Layer 2').getAttribute('aria-pressed')).toBe('true');
     click(canvas, 0, 1);
     fireEvent.click(button('Visible — Layer 2'));
@@ -4733,13 +4793,15 @@ describe('REQ-032 editing the second image', () => {
     fireEvent.click(button('Pencil'));
 
     edit(() => openColor('Add color').save());
-    await vi.waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await dialogClosed();
     for (const name of ['Hide — Trunk', 'Add layer', 'Move down', 'Duplicate', 'Move right', 'Delete frame'])
       edit(() => fireEvent.click(name.startsWith('Hide') ? button('Visible — Trunk') : button(name)));
     edit(() => {
-      fillField('Layer name', 'Fog');
-      fireEvent.click(button('Rename'));
+      const { type, press } = openLayer('Trunk');
+      type('Fog');
+      press('Save changes');
     });
+    await dialogClosed();
     edit(() => {
       durationInput().valueAsNumber = 90;
       fireEvent.click(button('Apply'));
@@ -4946,7 +5008,7 @@ function mapChoices() {
     toolStates(),
     chosen().slice(1),
     screen.getByLabelText('Zoom').textContent,
-    document.querySelector('.layers [aria-pressed="true"]')?.textContent,
+    layerButtons().find(({ ariaPressed }) => ariaPressed === 'true')?.textContent,
   ];
 }
 

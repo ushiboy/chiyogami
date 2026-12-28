@@ -6,6 +6,7 @@ const iconButton = tv({
   variants: {
     size: {
       bar: 'size-8 *:size-4.5',
+      row: 'size-6 *:size-4',
       swatch: 'aspect-square *:size-4',
     },
     isPressed: {
@@ -26,11 +27,21 @@ export interface ButtonState {
 export interface Props extends ButtonState {
   label: string;
   shortcut?: string;
+  title?: string;
   icon: IconType;
-  size?: 'bar' | 'swatch';
+  size?: 'bar' | 'row' | 'swatch';
 }
-export function IconButton({ label, shortcut, icon: Icon, size, isPressed, disabled, refusal, onClick }: Props) {
-  const title = shortcut ? `${label} (${shortcut})` : label;
+export function IconButton({
+  label,
+  shortcut,
+  title = shortcut ? `${label} (${shortcut})` : label,
+  icon: Icon,
+  size,
+  isPressed,
+  disabled,
+  refusal,
+  onClick,
+}: Props) {
   return (
     <button
       aria-label={label}

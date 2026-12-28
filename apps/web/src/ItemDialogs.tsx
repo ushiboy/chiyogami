@@ -201,20 +201,24 @@ interface FormProps {
   action: string;
   disabled?: boolean;
   onSubmit: (form: FormData) => Promise<void> | void;
+  deletion?: { action: string; onDelete: () => void };
   close: () => void;
   onError: (message: string) => void;
   children: ReactNode;
 }
-export function ItemForm({ title, action, disabled, onSubmit, close, onError, children }: FormProps) {
+export function ItemForm({ title, action, disabled, onSubmit, deletion, close, onError, children }: FormProps) {
   const [issue, setIssue] = useState('');
   const { attempt } = useAttempt(onError);
+  function closeAfter(change: () => Promise<void> | void) {
+    void attempt(async () => {
+      await change();
+      close();
+    }, setIssue);
+  }
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
-    void attempt(async () => {
-      await onSubmit(form);
-      close();
-    }, setIssue);
+    closeAfter(() => onSubmit(form));
   }
   return (
     <form onSubmit={submit}>
@@ -222,6 +226,11 @@ export function ItemForm({ title, action, disabled, onSubmit, close, onError, ch
       {children}
       {issue && <p role="alert">{issue}</p>}
       <div className="dialog-actions">
+        {deletion && (
+          <button type="button" onClick={() => closeAfter(deletion.onDelete)}>
+            {deletion.action}
+          </button>
+        )}
         <button type="button" onClick={close}>
           Cancel
         </button>

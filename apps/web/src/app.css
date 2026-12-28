@@ -19,7 +19,6 @@ header > :is(form, p),
 }
 .project-name,
 .image-name,
-.layers button,
 .bar > h2,
 :is(.cards, .rows) a > :is(strong, small) {
   overflow: hidden;
@@ -53,8 +52,7 @@ a {
   padding: var(--workspace-gap);
 }
 aside,
-fieldset,
-.layers {
+fieldset {
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -79,8 +77,7 @@ button[aria-pressed='true'],
   color: white;
 }
 a:focus-visible,
-button:focus-visible,
-aside input:focus-visible {
+button:focus-visible {
   outline: 3px solid var(--color-highlight);
   outline-offset: 3px;
 }
@@ -98,37 +95,6 @@ legend {
 }
 legend small {
   font-weight: normal;
-}
-aside > fieldset > label {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 6px;
-}
-aside > fieldset > label > input {
-  flex: 1;
-  min-width: 0;
-  font: inherit;
-}
-.layers {
-  max-height: 32vh;
-}
-.layers > div {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 28px 28px;
-  gap: 4px;
-}
-.layers button {
-  padding: 6px 2px;
-}
-.layers svg {
-  display: block;
-  margin: auto;
-  width: 18px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 2;
-  stroke-linecap: round;
 }
 .viewport {
   outline: none;

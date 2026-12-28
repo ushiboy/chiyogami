@@ -74,7 +74,8 @@ export function Workspace({ onRevision, editor, image, chosenConsole, onChooseCo
   const rows = bandRows(bands);
   const frameRow = Math.max(0, ...rows) + 1;
   const [chosenRange, setChosenRange] = useState('');
-  const chosenBand = bands.find(({ name }) => name === chosenRange);
+  const isChosen = ({ name }: { name: string }) => name === chosenRange;
+  const chosenBand = bands.find(isChosen);
   const [frameId, setFrameId] = useState(frames[0]);
   const frame = frames.indexOf(frameId);
   const [color, setColor] = useState(colors.length > 1 ? 1 : 0);
@@ -317,7 +318,38 @@ export function Workspace({ onRevision, editor, image, chosenConsole, onChooseCo
     onError('');
   }
 
-  function change(action: Change, targetLayer = layer, layerName = '') {
+  function apply(action: Change, targetLayer = layer, layerName = '') {
+    let shown: number | undefined;
+    if (action === 'duration') {
+      if (composing.current || !durationInput.current) return;
+      editor.setDuration(frameId, durationInput.current.valueAsNumber);
+    } else if (action === 'undo' || action === 'redo') {
+      shown = editor[action]();
+      setArea(undefined);
+    } else if (isFrameAction(action)) {
+      editor.frame(frameId, action);
+      if (action === 'addFrame' || action === 'duplicateFrame') shown = frame + 1;
+    } else changeLayer(editor, image, action, targetLayer, layerName);
+    const next = snapshot(editor, image);
+    const nextId =
+      shown === undefined
+        ? (frames.findLast((id, index) => index <= frame && next.frames.includes(id)) ?? next.frames[0])
+        : next.frames[shown];
+    if (nextId !== frameId) {
+      setFrameId(nextId);
+      setArea(undefined);
+    }
+    const kept =
+      next.ranges.length === ranges.length ? next.ranges[ranges.findIndex(isChosen)] : next.ranges.find(isChosen);
+    setChosenRange(kept?.name ?? '');
+    setLayer(layerAfter(action, layer, layers, next.layers));
+    setColor(Math.min(color, next.colors.length - 1));
+    setState(next);
+    if (next.frames[frame] === nextId) refresh();
+    else editor.takeDirty(image);
+    onError('');
+  }
+  function change(action: Change, targetLayer?: number) {
     if (action === 'undo' && area?.floating) return cancel();
     if (active.current) {
       if (action === 'undo' || action === 'redo') cancel();
@@ -325,37 +357,7 @@ export function Workspace({ onRevision, editor, image, chosenConsole, onChooseCo
     }
     try {
       settle();
-      let shown: number | undefined;
-      if ((action === 'rename' || action === 'duration') && composing.current) return;
-      if (action === 'duration') {
-        if (!durationInput.current) return;
-        editor.setDuration(frameId, durationInput.current.valueAsNumber);
-      } else if (action === 'undo' || action === 'redo') {
-        shown = editor[action]();
-        setArea(undefined);
-      } else if (isFrameAction(action)) {
-        editor.frame(frameId, action);
-        if (action === 'addFrame' || action === 'duplicateFrame') shown = frame + 1;
-      } else changeLayer(editor, image, action, targetLayer, layerName);
-      const next = snapshot(editor, image);
-      const nextId =
-        shown === undefined
-          ? (frames.findLast((id, index) => index <= frame && next.frames.includes(id)) ?? next.frames[0])
-          : next.frames[shown];
-      if (nextId !== frameId) {
-        setFrameId(nextId);
-        setArea(undefined);
-      }
-      const isChosen = ({ name }: { name: string }) => name === chosenRange;
-      const kept =
-        next.ranges.length === ranges.length ? next.ranges[ranges.findIndex(isChosen)] : next.ranges.find(isChosen);
-      setChosenRange(kept?.name ?? '');
-      setLayer(layerAfter(action, layer, layers, next.layers));
-      setColor(Math.min(color, next.colors.length - 1));
-      setState(next);
-      if (next.frames[frame] === nextId) refresh();
-      else editor.takeDirty(image);
-      onError('');
+      apply(action, targetLayer);
     } catch (error) {
       const additions: Partial<Record<Change, [noun: string, count: number]>> = {
         add: ['layer', layers.length],
@@ -471,7 +473,10 @@ export function Workspace({ onRevision, editor, image, chosenConsole, onChooseCo
             settle();
             setLayer(index);
           }}
+          onOpen={prepareAction}
           onChange={change}
+          onEdit={apply}
+          onError={onError}
         />
         <ConsoleCheck
           chosenConsole={chosenConsole}
