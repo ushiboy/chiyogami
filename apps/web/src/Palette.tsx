@@ -31,7 +31,7 @@ export function Palette({ colors, color, note, disabled, onOpen, onSelect, onAdd
   const list = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => reveal(list.current, list.current?.children[color]), [color]);
   const value = colors[color];
-  const form = { value, onError };
+  const dialog = { value, onOpen, onError };
   return (
     <fieldset disabled={disabled} className="min-h-32 flex-initial">
       <legend>
@@ -45,9 +45,14 @@ export function Palette({ colors, color, note, disabled, onOpen, onSelect, onAdd
         />
         <strong>{color}</strong>
         <span className="mr-auto">{color === 0 ? 'Transparent · fixed' : `#${value.toUpperCase()}`}</span>
-        <DialogButton title="Edit color" icon={LuPencil} disabled={color === 0} onOpen={onOpen}>
-          {(close) => <ColorForm {...form} title="Edit color" action="Save changes" onSubmit={onEdit} close={close} />}
-        </DialogButton>
+        <ColorDialog
+          {...dialog}
+          title="Edit color"
+          icon={LuPencil}
+          disabled={color === 0}
+          action="Save changes"
+          onSubmit={onEdit}
+        />
       </div>
       <div ref={list} className="grid min-h-0 grid-cols-8 content-start gap-1.5 overflow-auto p-1.5">
         {colors.map((entry, index) => (
@@ -60,33 +65,28 @@ export function Palette({ colors, color, note, disabled, onOpen, onSelect, onAdd
             onClick={() => onSelect(index)}
           />
         ))}
-        <DialogButton title="Add color" icon={LuPlus} size="swatch" onOpen={onOpen}>
-          {(close) => (
-            <ColorForm
-              {...form}
-              title="Add color"
-              action="Add color"
-              onSubmit={onAdd}
-              issueOf={(error) => additionIssue('color', colors.length, error)}
-              close={close}
-            />
-          )}
-        </DialogButton>
+        <ColorDialog
+          {...dialog}
+          title="Add color"
+          icon={LuPlus}
+          size="swatch"
+          action="Add color"
+          onSubmit={onAdd}
+          issueOf={(error) => additionIssue('color', colors.length, error)}
+        />
       </div>
     </fieldset>
   );
 }
 
-interface FormProps {
-  title: string;
+interface ColorDialogProps extends Omit<DialogProps, 'children'> {
   action: string;
   value: string;
   onSubmit: (...channels: Channels) => void;
   issueOf?: (error: unknown) => string;
-  close: () => void;
   onError: (message: string) => void;
 }
-function ColorForm({ title, action, value, onSubmit, issueOf = messageOf, close, onError }: FormProps) {
+function ColorDialog({ action, value, onSubmit, issueOf = messageOf, onError, ...opener }: ColorDialogProps) {
   function submit(form: FormData) {
     const [r, g, b] = Uint8Array.fromHex(String(form.get('rgb')).slice(1));
     try {
@@ -97,17 +97,21 @@ function ColorForm({ title, action, value, onSubmit, issueOf = messageOf, close,
     }
   }
   return (
-    <ItemForm title={title} action={action} onSubmit={submit} close={close} onError={onError}>
-      <div className="pair">
-        <label>
-          RGB
-          <input autoFocus type="color" name="rgb" className="h-9" defaultValue={'#' + value.slice(0, 6)} />
-        </label>
-        <label>
-          Alpha
-          <input type="number" step="any" name="alpha" defaultValue={parseInt(value.slice(6), 16)} />
-        </label>
-      </div>
-    </ItemForm>
+    <DialogButton {...opener}>
+      {(close) => (
+        <ItemForm title={opener.title} action={action} onSubmit={submit} close={close} onError={onError}>
+          <div className="pair">
+            <label>
+              RGB
+              <input autoFocus type="color" name="rgb" className="h-9" defaultValue={'#' + value.slice(0, 6)} />
+            </label>
+            <label>
+              Alpha
+              <input type="number" step="any" name="alpha" defaultValue={parseInt(value.slice(6), 16)} />
+            </label>
+          </div>
+        </ItemForm>
+      )}
+    </DialogButton>
   );
 }

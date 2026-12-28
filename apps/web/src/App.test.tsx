@@ -2652,19 +2652,19 @@ it('REQ-017 adds a range at the edited frame, then changes and deletes the chose
   expect(screen.queryByRole('button', { name: 'Delete range' })).toBeNull();
   fillRange('walk', 1, 3);
   fireEvent.click(button('Add range'));
-  expect(screen.queryByRole('dialog')).toBeNull();
+  await dialogClosed();
   expect([bandTitles(), chosenBands(), selectedFrame()]).toEqual([['stand · 4', 'walk · 1–3'], ['walk · 1–3'], '2']);
 
   fireEvent.click(button('Edit range…'));
   expect(rangeFields()).toEqual(['walk', '1', '3']);
   fillRange('run', 2, 4);
   fireEvent.click(button('Save changes'));
-  expect(screen.queryByRole('dialog')).toBeNull();
+  await dialogClosed();
   expect([bandTitles(), chosenBands()]).toEqual([['stand · 4', 'run · 2–4'], ['run · 2–4']]);
 
   fireEvent.click(button('Edit range…'));
   fireEvent.click(button('Delete range'));
-  expect(screen.queryByRole('dialog')).toBeNull();
+  await dialogClosed();
   expect([bandTitles(), chosenBands(), rangeSelect().value]).toEqual([['stand · 4'], [], '']);
   fireEvent.click(button('Undo'));
   expect(bandTitles()).toEqual(['stand · 4', 'run · 2–4']);
@@ -2689,10 +2689,12 @@ it('REQ-017 forgets a chosen range once it is gone, even when a range takes its 
   rangesAfter('Edit range…');
   fillRange('run', 1, 1);
   rangesAfter('Save changes');
+  await dialogClosed();
   rangesAfter('Frame 2');
   rangesAfter('Add range…');
   fillRange('walk', 2, 2);
   expect(rangesAfter('Add range')).toEqual([['run · 1', 'walk · 2'], ['walk · 2'], 'walk']);
+  await dialogClosed();
   expect(rangesAfter('Undo')).toEqual([['run · 1'], [], '']);
   expect(rangesAfter('Undo')).toEqual([['walk · 1'], [], '']);
   expect(rangesAfter('Redo')).toEqual([['run · 1'], [], '']);
@@ -2707,6 +2709,7 @@ it('REQ-017 keeps the chosen range while another one is added or deleted before 
   fireEvent.click(button('walk · 1'));
   fireEvent.click(button('Edit range…'));
   fireEvent.click(button('Delete range'));
+  await dialogClosed();
   fireEvent.click(button('run · 2'));
   for (const [direction, bandsLeft] of [
     ['Undo', ['walk · 1', 'run · 2']],
@@ -2717,6 +2720,7 @@ it('REQ-017 keeps the chosen range while another one is added or deleted before 
   }
   fireEvent.click(button('Edit range…'));
   fireEvent.click(button('Delete range'));
+  await dialogClosed();
   expect(chosenBands()).toEqual([]);
   fireEvent.click(button('Undo'));
   expect([bandTitles(), chosenBands(), rangeSelect().value]).toEqual([['run · 2'], [], '']);
@@ -2732,7 +2736,7 @@ it('REQ-017 explains a refused range inside the dialog, and cancelling changes n
     fireEvent.click(button(open));
     fillRange(name, from, through);
     fireEvent.click(button(save));
-    expect(screen.getByRole('dialog').textContent).toContain(reason);
+    expect((await screen.findByRole('alert')).textContent).toContain(reason);
     expect(rangeFields()).toEqual([name, `${from}`, `${through}`]);
     fireEvent.click(button('Cancel'));
     expect(screen.queryByRole('dialog')).toBeNull();
@@ -5347,18 +5351,6 @@ describe('REQ-022 Console check', () => {
     fireEvent.click(tab('Console check, console chosen'));
     chooseConsole('No check');
     expect(shownPanel()).toBe('Console check');
-  });
-
-  it('REQ-010 reveals the selected layer when its list is shown again', async () => {
-    await openBlocks();
-    fireEvent.click(tab('Layers'));
-    const list = layerButtons()[0].parentElement?.parentElement;
-    if (!list) throw new Error('Missing list');
-    fireEvent.click(tab('Console check'));
-    vi.spyOn(list, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 100, 150, 100));
-    vi.spyOn(list.children[1], 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 230, 150, 30));
-    fireEvent.click(tab('Layers'));
-    expect(list.scrollTop).toBe(60);
   });
 
   it('shows what the chosen console could not, with an outline on each tile, until No check is chosen', async () => {

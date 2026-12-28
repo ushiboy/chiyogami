@@ -221,6 +221,53 @@ test('REQ-031 scrolls only the colors when there are 256, and gives the focus ba
   await expect(page.getByRole('button', { name: 'Pencil' })).toHaveAttribute('aria-pressed', 'true');
 });
 
+test('REQ-009 and REQ-031 leave the keys to the canvas after a dialog opened with the mouse closes', async ({
+  page,
+}) => {
+  await openImage(page);
+  const canvas = page.getByLabel('Canvas');
+  await page.getByRole('button', { name: 'Edit color…' }).click();
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toBeHidden();
+  await page.keyboard.press('l');
+  await expect(page.getByRole('button', { name: 'Line' })).toHaveAttribute('aria-pressed', 'true');
+  const before = await canvas.boundingBox();
+  await canvas.hover();
+  await page.keyboard.down('Space');
+  await page.mouse.down();
+  await page.mouse.move((before?.x ?? 0) + (before?.width ?? 0) / 2 + 40, (before?.y ?? 0) + (before?.height ?? 0) / 2);
+  await page.mouse.up();
+  await page.keyboard.up('Space');
+  expect((await canvas.boundingBox())?.x).toBe((before?.x ?? 0) + 40);
+  await expect(page.getByRole('dialog')).toBeHidden();
+  await expect(page.getByRole('button', { name: 'Undo' })).toBeDisabled();
+});
+
+test('REQ-010 focuses the selected layer after a deletion from the keyboard, and the canvas after one with the mouse', async ({
+  page,
+}) => {
+  await openImage(page);
+  for (let count = 0; count < 3; count++) await page.getByRole('button', { name: 'Add layer' }).click();
+  const remove = page.getByRole('dialog').getByRole('button', { name: 'Delete layer' });
+  for (const [deleted, selected] of [
+    ['Layer 1', 'Layer 4'],
+    ['Layer 4', 'Layer 3'],
+  ]) {
+    await page.getByRole('button', { name: `Edit — ${deleted}…` }).focus();
+    await page.keyboard.press('Enter');
+    await remove.focus();
+    await page.keyboard.press('Enter');
+    const next = page.getByRole('button', { name: selected, exact: true });
+    await expect(next).toBeFocused();
+    await expect(next).toHaveAttribute('aria-pressed', 'true');
+  }
+  await page.getByRole('button', { name: 'Edit — Layer 3…' }).click();
+  await remove.click();
+  await expect(page.getByRole('button', { name: 'Layer 3', exact: true })).toBeHidden();
+  await expect(page.getByRole('region', { name: 'Viewport' })).toBeFocused();
+});
+
 test('REQ-010 renames a layer from the keyboard and gives the focus back to the button of its row', async ({
   page,
 }) => {
@@ -250,11 +297,13 @@ test('REQ-010 scrolls only the list of layers, which takes the free height, and 
   await expect(add).toBeInViewport({ ratio: 1 });
   const last = await page.getByRole('button', { name: 'Delete frame' }).boundingBox();
   expect(frames && last && last.x + last.width).toBeLessThanOrEqual((frames?.x ?? 0) + (frames?.width ?? 0));
+  const first = page.getByRole('button', { name: 'Layer 1', exact: true });
+  await expect(first).not.toBeInViewport();
   await page.getByRole('tab', { name: 'Console check' }).click();
   for (let count = 0; count < 15; count++) await page.keyboard.press('ControlOrMeta+z');
   for (let count = 0; count < 15; count++) await page.keyboard.press('ControlOrMeta+y');
   await page.getByRole('tab', { name: 'Layers' }).click();
-  await expect(page.getByRole('button', { name: 'Layer 1', exact: true })).toBeInViewport({ ratio: 1 });
+  await expect(first).toBeInViewport({ ratio: 1 });
   expect(await page.evaluate(() => window.scrollY)).toBe(0);
   expect(await add.boundingBox()).toEqual(bottom);
 });

@@ -408,7 +408,7 @@ export function Workspace({ onRevision, editor, image, chosenConsole, onChooseCo
       onError(messageOf(error));
     }
   }
-  const rangeDialog = { editor, image, frame, frames, onChange: rangeChanged, onOpen: prepareAction };
+  const rangeDialog = { editor, image, frame, frames, onChange: rangeChanged, onOpen: prepareAction, onError };
   return (
     <div className={isPlaying ? 'workspace playing' : 'workspace'} onClickCapture={surface.focusAfterClick}>
       <Tools {...toolbar}>

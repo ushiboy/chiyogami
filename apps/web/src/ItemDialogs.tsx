@@ -1,4 +1,4 @@
-import { type FormEvent, type ReactNode, useState } from 'react';
+import { type FormEvent, type MouseEvent, type ReactNode, useState } from 'react';
 
 import { DialogButton } from './DialogButton';
 import type { Autosave } from './editor/autosave';
@@ -201,7 +201,7 @@ interface FormProps {
   action: string;
   disabled?: boolean;
   onSubmit: (form: FormData) => Promise<void> | void;
-  deletion?: { action: string; onDelete: () => void };
+  deletion?: { action: string; onDelete: (event: MouseEvent) => void };
   close: () => void;
   onError: (message: string) => void;
   children: ReactNode;
@@ -227,7 +227,7 @@ export function ItemForm({ title, action, disabled, onSubmit, deletion, close, o
       {issue && <p role="alert">{issue}</p>}
       <div className="dialog-actions">
         {deletion && (
-          <button type="button" onClick={() => closeAfter(deletion.onDelete)}>
+          <button type="button" onClick={(event) => closeAfter(() => deletion.onDelete(event))}>
             {deletion.action}
           </button>
         )}

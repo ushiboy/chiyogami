@@ -25,6 +25,13 @@ export function Layers({ layers, layer, legend, disabled, onOpen, onSelect, onCh
     () => reveal(list.current, list.current?.children[layers.length - 1 - layer]),
     [layer, layers.length],
   );
+  const losesFocus = useRef(false);
+  useLayoutEffect(() => {
+    if (!losesFocus.current) return;
+    losesFocus.current = false;
+    list.current?.children[layers.length - 1 - layer].querySelector('button')?.focus({ preventScroll: true });
+  }, [layers, layer]);
+  const editing = 'Edit layer';
   return (
     <fieldset disabled={disabled} className="min-h-32 flex-initial">
       <legend>{legend}</legend>
@@ -56,19 +63,19 @@ export function Layers({ layers, layer, legend, disabled, onOpen, onSelect, onCh
                 isPressed={entry.locked}
                 onClick={() => onChange('lock', index)}
               />
-              <DialogButton
-                title="Edit layer"
-                label={`Edit — ${entry.name}`}
-                icon={LuPencil}
-                size="row"
-                onOpen={onOpen}
-              >
+              <DialogButton title={editing} label={`Edit — ${entry.name}`} icon={LuPencil} size="row" onOpen={onOpen}>
                 {(close) => (
                   <ItemForm
-                    title="Edit layer"
+                    title={editing}
                     action="Save changes"
                     onSubmit={(form) => onEdit('rename', index, String(form.get('name')))}
-                    deletion={{ action: 'Delete layer', onDelete: () => onEdit('delete', index) }}
+                    deletion={{
+                      action: 'Delete layer',
+                      onDelete(event) {
+                        onEdit('delete', index);
+                        losesFocus.current = event.detail === 0;
+                      },
+                    }}
                     close={close}
                     onError={onError}
                   >
