@@ -197,15 +197,22 @@ fn req_020_an_added_map_has_one_empty_layer_and_leaves_the_rest_as_it_was() {
 }
 
 #[test]
-fn req_020_a_side_of_a_map_is_at_most_4096_pixels_and_the_refusal_tells_its_size_and_the_tiles_that_fit() {
+fn req_020_a_side_of_a_map_is_at_most_4096_pixels_and_1024_tiles_and_the_refusal_tells_its_size_and_the_tiles_that_fit() {
     let mut editor = town();
     leave_an_undo_and_a_redo(&mut editor);
-    for (width, height, tile_size, message) in [
-        (257, 256, (16, 16), "the map would be 4112 × 4096 pixels, and a side is at most 4096; at most 256 × 256 tiles of 16 × 16 pixels fit"),
-        (1, 513, (3, 8), "the map would be 3 × 4104 pixels, and a side is at most 4096; at most 1024 × 512 tiles of 3 × 8 pixels fit"),
+    for (width, height, tile_size, asked, fitting) in [
+        (1025, 1, (16, 16), "16400 × 16", "256 × 256"),
+        (257, 256, (16, 16), "4112 × 4096", "256 × 256"),
+        (1, 513, (3, 8), "3 × 4104", "1024 × 512"),
+        (1, 1025, (1, 1), "1 × 1025", "1024 × 1024"),
+        (u32::MAX, u32::MAX, (1024, 1024), "4398046510080 × 4398046510080", "4 × 4"),
     ] {
         let added = NewMap { width, height, tile_size, ..FOREST };
-        assert_eq!(assert_refused(&mut editor, EditorError::ResourceLimit, |editor| editor.add_map(added)), message);
+        let (tile_width, tile_height) = tile_size;
+        let expected = format!(
+            "the map would be {asked} pixels; a side is at most 1024 tiles and 4096 pixels, so at most {fitting} tiles of {tile_width} × {tile_height} pixels fit"
+        );
+        assert_eq!(assert_refused(&mut editor, EditorError::ResourceLimit, |editor| editor.add_map(added)), expected);
     }
     for (width, height, tile_size) in [(256, 256, (16, 16)), (512, 1, (8, 8)), (1, 4, (1024, 1024))] {
         editor.add_map(NewMap { width, height, tile_size, ..FOREST }).expect("exactly 4096 pixels");
@@ -220,7 +227,7 @@ fn req_020_a_map_beyond_the_limits_or_with_an_id_of_the_project_is_not_added() {
     let long = "x".repeat(301);
     for (added, error, reason) in [
         (NewMap { width: 0, ..FOREST }, EditorError::InvalidDimensions, "from 1 to 1024 tiles"),
-        (NewMap { height: 1025, ..FOREST }, EditorError::ResourceLimit, "from 1 to 1024 tiles"),
+        (NewMap { width: 0, height: 1025, ..FOREST }, EditorError::ResourceLimit, "from 1 to 1024 tiles"),
         (NewMap { tile_size: (0, 2), ..FOREST }, EditorError::InvalidDimensions, "from 1 to 1024 pixels"),
         (NewMap { tile_size: (2, 1025), ..FOREST }, EditorError::ResourceLimit, "from 1 to 1024 pixels"),
         (NewMap { name: "　", ..FOREST }, EditorError::InvalidLayerName, "a map name needs"),

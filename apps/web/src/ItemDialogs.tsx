@@ -71,7 +71,8 @@ interface AddMapFormProps extends AddProps {
   tiles: [label: string, size: readonly [width: number, height: number]][];
   close: () => void;
 }
-function AddMapForm({ editor, save, onError, onAdd, tiles, close }: AddMapFormProps) {
+function AddMapForm({ editor, save, onError, onAdd, tiles: offered, close }: AddMapFormProps) {
+  const [tiles] = useState(offered);
   const [width, setWidth] = useState(String(DEFAULTS.width));
   const [height, setHeight] = useState(String(DEFAULTS.height));
   const [tile, setTile] = useState(0);

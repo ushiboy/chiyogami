@@ -26,20 +26,20 @@ impl Tilemap {
     /// Whether a map can have a size in tiles with tiles of a size in pixels.
     pub fn check_size((width, height): (u32, u32), (tile_width, tile_height): (u32, u32)) -> Result<(), Rejection> {
         let Limits { map_side_tiles, side_px, picture_side_px: side, .. } = LIMITS;
-        check_sides(width, height, map_side_tiles).and_then(|()| check_sides(tile_width, tile_height, side_px)).map_err(|error| {
-            Rejection::new(error, format!("the width and the height must be from 1 to {map_side_tiles} tiles, and those of a tile from 1 to {side_px} pixels"))
-        })?;
-        let (width_px, height_px) = (width * tile_width, height * tile_height);
-        if width_px.max(height_px) <= side {
-            return Ok(());
-        }
-        let fitting = |tile: u32| map_side_tiles.min(side / tile);
-        let message = format!(
-            "the map would be {width_px} × {height_px} pixels, and a side is at most {side}; at most {} × {} tiles of {tile_width} × {tile_height} pixels fit",
-            fitting(tile_width),
-            fitting(tile_height)
-        );
-        Err(Rejection::new(EditorError::ResourceLimit, message))
+        let tile = check_sides(tile_width, tile_height, side_px);
+        let checked = check_sides(width, height, map_side_tiles).and(tile).and_then(|()| check_sides(width * tile_width, height * tile_height, side));
+        checked.map_err(|error| {
+            let message = if width.min(height) == 0 || tile.is_err() {
+                format!("the width and the height must be from 1 to {map_side_tiles} tiles, and those of a tile from 1 to {side_px} pixels")
+            } else {
+                let [(width_px, columns), (height_px, rows)] =
+                    [(width, tile_width), (height, tile_height)].map(|(count, px)| (u64::from(count) * u64::from(px), map_side_tiles.min(side / px)));
+                format!(
+                    "the map would be {width_px} × {height_px} pixels; a side is at most {map_side_tiles} tiles and {side} pixels, so at most {columns} × {rows} tiles of {tile_width} × {tile_height} pixels fit"
+                )
+            };
+            Rejection::new(error, message)
+        })
     }
 
     pub(crate) fn new(NewMap { name, width, height, tile_size: (tile_width, tile_height), id, layer }: NewMap<'_>) -> Result<Self, Rejection> {

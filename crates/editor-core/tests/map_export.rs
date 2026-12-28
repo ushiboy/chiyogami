@@ -170,6 +170,19 @@ fn req_021_the_file_has_the_map_in_the_form_of_tiled_with_numbers_packed_from_on
 }
 
 #[test]
+fn req_020_and_021_a_map_of_exactly_4096_pixels_is_drawn_and_exported() {
+    let mut editor = Editor::new(Project::new("Road", 4, 1, &COLORS).expect("a project"));
+    editor.apply(0, Edit::Draw(CelPosition::FIRST, &[Command::point((1, 0), 1)])).expect("draw");
+    editor.set_tile_size(0, Some((4, 1))).expect("one tile");
+    editor.add_map(NewMap { name: "Road", width: 1024, height: 1, tile_size: (4, 1), id: None, layer: None }).expect("a map");
+    editor.apply_to_map(0, MapEdit::Draw(0, &[Command::fill((0, 0), 1)])).expect("place the tile everywhere");
+    let picture = [COLORS[0], COLORS[1], COLORS[0], COLORS[0]].repeat(1024);
+    assert_eq!(editor.map_rgba(0, editor.project().maps()[0].rect()).expect("the picture"), picture.concat());
+    let (_, files) = exported(editor.project());
+    assert_eq!(decode(&files[0].1), (4096, 1, picture));
+}
+
+#[test]
 fn req_021_an_empty_map_has_no_tileset_and_a_transparent_picture() {
     let mut editor = Editor::new(Project::new("Town", 2, 3, &COLORS).expect("a project"));
     editor.set_tile_size(0, Some(TILE)).expect("tiles");

@@ -4030,13 +4030,9 @@ describe('REQ-032 and REQ-033 managing the images', () => {
         .getAllByRole('option')
         .map(({ textContent }) => textContent),
     ).toEqual(['2 × 1 px', '1 × 1 px']);
-    const refusal = () => [
-      openDialog().queryByRole('alert')?.textContent,
-      openDialog().getByRole<HTMLButtonElement>('button', { name: 'Add map' }).disabled,
-    ];
-    expect(refusal()).toEqual([undefined, false]);
+    expect(addMapRefusal()).toEqual([undefined, false]);
     fillField('Width in tiles', '0');
-    expect(refusal()).toEqual([expect.stringMatching(/from 1 to 1024 tiles/), true]);
+    expect(addMapRefusal()).toEqual([expect.stringMatching(/from 1 to 1024 tiles/), true]);
     fillField('Name', 'Town');
     fillField('Width in tiles', '3');
     fillField('Height in tiles', '2');
@@ -4052,6 +4048,26 @@ describe('REQ-032 and REQ-033 managing the images', () => {
     expect(map).toMatchObject({ name: 'Town', width: 3, height: 2, tile_width: 2, tile_height: 1 });
     expect(warnsOnClose()).toBe(false);
   });
+
+  it.each(['Width in tiles', 'Height in tiles'])(
+    'REQ-020 takes 256 tiles of 16 pixels, and no more, as %s',
+    async (side) => {
+      const town = JSON.parse(TOWN_PROJECT);
+      Object.assign(town.images[1], { width: 16, height: 16, tiles: { first: 1, width: 16, height: 16 } });
+      for (const { cels } of town.images[1].frames) for (const cel of cels) cel.pixels = '00'.repeat(256);
+      await openTown(JSON.stringify(town));
+      fireEvent.click(button('Add map…'));
+      fillField(side, '256');
+      expect(addMapRefusal()).toEqual([undefined, false]);
+      fillField(side, '257');
+      expect(addMapRefusal()).toEqual([
+        expect.stringMatching(/4112.* at most 256 × 256 tiles of 16 × 16 pixels fit/),
+        true,
+      ]);
+      fillField(side, '256');
+      expect(addMapRefusal()).toEqual([undefined, false]);
+    },
+  );
 
   it('REQ-020 says how to get tiles instead of asking for a map without them', async () => {
     await openTown();
@@ -4096,6 +4112,13 @@ it.each([
   for (const name of images.slice(1)) editor.addImage(name, 1, 1, new Uint8Array(4));
   expect(exportStem(editor, first)).toBe(stem);
 });
+
+function addMapRefusal() {
+  return [
+    openDialog().queryByRole('alert')?.textContent,
+    openDialog().getByRole<HTMLButtonElement>('button', { name: 'Add map' }).disabled,
+  ];
+}
 
 async function openVillage(json = TOWN_WITH_MAP, width = 3) {
   const { painted } = await openTown(json);
@@ -4790,6 +4813,28 @@ describe('REQ-011 another tab', () => {
     fireEvent.keyDown(document, { key: 'o' });
     click(canvas, 2, 0);
     expect(chosen()[0]).toBe('Tree');
+  });
+
+  it('REQ-020 adds a map of the tile size chosen in the open dialog, though the other used no image as tiles meanwhile', async () => {
+    const town = JSON.parse(TOWN_WITH_MAP);
+    town.images[0].tiles = { first: 7, width: 2, height: 1 };
+    town.maps = [];
+    const other = await townInTwoTabs(JSON.stringify(town));
+    fireEvent.click(button('Add map…'));
+    const { value } = openDialog().getByRole<HTMLOptionElement>('option', { name: '1 × 1 px' });
+    fireEvent.change(openDialog().getByLabelText('Tile size'), { target: { value } });
+    fillField('Width in tiles', '3');
+    await other.save.change((editor) => {
+      for (const image of [HERO, TREE]) editor.setTileSize(image);
+      editor.renameItem(TREE, 'Oak');
+    });
+    await vi.waitFor(() => expect(cardNames()).toEqual(['Hero', 'Oak']));
+    await confirm('Add map');
+    await shownCanvas(3);
+    const { create } = downloads();
+    manage();
+    expect(await savedMaps(create)).toMatchObject([{ width: 3, height: 32, tile_width: 1, tile_height: 1 }]);
+    expect((await savedImages(create)).map(({ tiles }: { tiles: unknown }) => tiles)).toEqual([null, null]);
   });
 
   it('shows on the open map what the other drew and renamed, with the tool, the tile, the layer and the zoom as they were', async () => {
