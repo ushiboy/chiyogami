@@ -56,6 +56,14 @@ coreはDOM、OSファイルI/O、ネットワークに依存せず、MCPの通�
 
 serde（MCPの引数とcoreのプロジェクトのJSON）、serde_json（JSONの読み書き）、png 0.18.1（coreのPNG入出力）、base64 0.23.1（MCPの画像コンテンツ）。webのTypeScriptは `Uint8Array` の `toBase64`・`fromHex`・`toHex` を使うため lib を ES2026 にしている。`toBase64` はページのツール（WebMCPとブリッジ）の中だけで使うが、`fromHex` と `toHex` はパレットの作成と表示に使い、起動時にも必要になる。P2の対象ブラウザは[要件](requirements.md#非機能要件)を参照。Vite、pnpm、Vitestはリポジトリ作成時から使用。WebMCPの型は webmcp-types 0.2.1。ルーティングには react-router 8.5.5（MIT、版を固定、推移的な依存は2つ）の `BrowserRouter` だけを使い、データルーターとloaderは使わない。ZIPの作成は fflate 0.8.4（MIT、推移的な依存なし、版を固定）で、使う部分は約13 KB（gzip後 約5 KB）なので遅延読込にしない。IndexedDBのテストには開発用依存の fake-indexeddb 6.2.9 を使う。テストでは @w3c/webmcp-polyfill 0.2.2 を jsdom 上で使う（本番には含めない。happy-dom はポリフィルが前提とする `Document.prototype.defaultView` がないため使えない）。MCPはrmcp 3.16.0（既定featureを外し `server`・`transport-io` のみ。chronoはRUSTSEC-2026-0543のため入れない）とtokioのシングルスレッドランタイム。テストはrmcpのクライアント（`client`・`transport-child-process`）でビルド済みバイナリを子プロセスとして起動する。cliはclap 4.6.10（既定featureを外し `std`・`derive`・`help`・`usage`・`error-context` のみ）、editor-filesはtempfile 3.27.0（既定featureなし）。ブリッジはtokio-tungstenite 0.30.0（WebSocket）、futures-util 0.3.34、getrandom 0.4.4（トークン）。webのブリッジのテストは ws 8 を偽のchiyogami-mcpとしてnode環境で使い、画面のテストは @testing-library/react 16 を使う（jsdom 31 のWebSocketは内部のundiciとjsdomのEventが合わず動かないため、画面のテストでは接続をモックする）。
 
+### 画面のスタイル
+
+Tailwind CSS 4.3.5（MIT、開発用依存）を公式のViteプラグイン @tailwindcss/vite 4.3.5 で組み込み、部品の見た目の違い（variants）は tailwind-variants 4.2.1（MIT、推移的な依存なし）で書く。どれも版を固定する。
+
+- 入口は `apps/web/src/main.css`。くり返し使う色と文字の大きさを `@theme` に1回だけ書き、クラス名と `app.css` の両方から使う。
+- `app.css` は従来のCSS。画面を作り直すときに、その部分をTailwindのクラスへ移して消す。レイヤーの外のCSSはTailwindのクラスにいつも勝つので、`app.css` は `components` レイヤーに入れ、クラスで上書きできるようにする。
+- TailwindのPreflight（ブラウザの初期スタイルの打ち消し）は読み込まない。余白と枠の初期値を前提にした `app.css` の見た目が変わるため。
+
 ## P2の実装方針（編集セッション・描画・レイヤー・パレット・ファイル操作は実装済み）
 
 `App` が `WasmEditor` を1つ所有し、URLから管理ページ（`ImagesPage`）、画像の編集ページ（`Workspace`）、マップの編集ページ（`MapWorkspace`）のどれを出すかを決める。プロジェクト、Autosave、WebMCPの登録、ブリッジ接続はページの外にあり、移っても作り直さない。初期化が完了する前に破棄した場合は生成せず、生成後は画面破棄時にWebMCPの登録を解除して `free()` する。`App` は画像とマップの一覧（種類、ID、名前、寸法など）を持ち、Autosaveがプロジェクトか画像の変化を知らせるたびに読み直す。編集ページは、Autosaveが画像かマップを[このタブのものにしてから](file-format.md#複数のタブ)出す。開く、待つ、ないIDを知らせる、離れる処理は、画像でもマップでも同じ1本を通る。URLのIDを編集ページに渡し、移るか離れるたびに作り直す。`Workspace` はツールと選択中のコマ・層・色を持ち、描画中のポインターIDと始点をrefに置く。

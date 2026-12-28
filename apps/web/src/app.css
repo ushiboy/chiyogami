@@ -1,6 +1,6 @@
 body {
   margin: 0;
-  background: #e8e8e4;
+  background: var(--color-page);
   color: #202433;
   font:
     14px system-ui,
@@ -65,7 +65,7 @@ fieldset,
 button,
 .button {
   font: inherit;
-  border: 1px solid #babdc3;
+  border: 1px solid var(--color-line);
   background: white;
   padding: 7px 10px;
   border-radius: 4px;
@@ -76,13 +76,13 @@ button:disabled {
 }
 button[aria-pressed='true'],
 .playing .play {
-  background: #1d3557;
+  background: var(--color-accent);
   color: white;
 }
 a:focus-visible,
 button:focus-visible,
 aside input:focus-visible {
-  outline: 3px solid #b94700;
+  outline: 3px solid var(--color-highlight);
   outline-offset: 3px;
 }
 .history {
@@ -106,7 +106,7 @@ aside input:focus-visible {
 .palette [aria-pressed='true'] {
   box-shadow:
     0 0 0 2px white,
-    0 0 0 4px #1d3557;
+    0 0 0 4px var(--color-accent);
 }
 .palette button:first-child {
   background: linear-gradient(135deg, white 47%, #c44 48% 52%, white 53%);
@@ -174,8 +174,8 @@ canvas {
   box-shadow: 0 0 0 1px #999;
 }
 [role='alert'] {
-  color: #832011;
-  background: #fff0eb;
+  color: var(--color-problem);
+  background: var(--color-problem-surface);
   position: fixed;
   bottom: 0;
   left: 50%;
@@ -229,7 +229,7 @@ canvas {
   display: inline-block;
   width: 9px;
   height: 9px;
-  border: 2px solid #b94700;
+  border: 2px solid var(--color-highlight);
   outline: 1px solid white;
   vertical-align: -1px;
 }
@@ -239,7 +239,7 @@ canvas {
   fill: none;
 }
 .tile-marks path {
-  stroke: #b94700;
+  stroke: var(--color-highlight);
   stroke-width: 2px;
   vector-effect: non-scaling-stroke;
 }
@@ -250,9 +250,9 @@ canvas {
 .frames {
   grid-column: 2;
   flex-wrap: wrap;
-  border-top: 1px solid #babdc3;
+  border-top: 1px solid var(--color-line);
   padding-top: 10px;
-  font-size: 13px;
+  font-size: var(--text-small);
 }
 .frame-list {
   flex-basis: 100%;
@@ -285,7 +285,7 @@ canvas {
   background: #dfcdea;
 }
 .frame-list > .band[aria-pressed='true'] {
-  box-shadow: inset 0 0 0 2px #1d3557;
+  box-shadow: inset 0 0 0 2px var(--color-accent);
 }
 .frame-list > .band:focus-visible {
   outline-offset: -3px;
@@ -357,7 +357,7 @@ canvas {
   z-index: 1;
   bottom: 0;
   margin-top: 2px;
-  box-shadow: 0 2px 0 4px #e8e8e4;
+  box-shadow: 0 2px 0 4px var(--color-page);
   min-width: 58px;
   padding: 4px 1px;
   font-size: 10px;
@@ -366,8 +366,8 @@ canvas {
 }
 .frame-list [data-playing] {
   box-shadow:
-    inset 0 0 0 3px #b94700,
-    0 2px 0 4px #e8e8e4;
+    inset 0 0 0 3px var(--color-highlight),
+    0 2px 0 4px var(--color-page);
   -webkit-text-stroke: 0.4px;
 }
 .frame-list [data-playing]:not([aria-pressed='true']) {
@@ -395,7 +395,7 @@ main > [role='alert'] {
 }
 main > .notice {
   color: white;
-  background: #1d3557;
+  background: var(--color-accent);
 }
 #root {
   --header-height: 61px;
@@ -430,7 +430,7 @@ header > p > span {
 }
 .tools button {
   padding: 4px;
-  font-size: 13px;
+  font-size: var(--text-small);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -468,7 +468,7 @@ kbd {
 }
 .region-tools button {
   padding: 4px 1px;
-  font-size: 13px;
+  font-size: var(--text-small);
 }
 .tools button:last-child:nth-child(odd),
 .region-tools button:last-child {
@@ -510,7 +510,7 @@ kbd {
   touch-action: none;
 }
 .tile-sheet > div:focus-visible {
-  outline: 3px solid #b94700;
+  outline: 3px solid var(--color-highlight);
   outline-offset: 3px;
 }
 .tile-sheet canvas {
@@ -522,7 +522,7 @@ kbd {
 }
 .chosen-tiles,
 .selection-plane > .chosen-tiles {
-  outline: 3px solid #b94700;
+  outline: 3px solid var(--color-highlight);
   box-shadow: 0 0 0 4px white;
 }
 
@@ -539,7 +539,7 @@ kbd {
 }
 header > small,
 .images-page :is(.bar span, small) {
-  font-size: 13px;
+  font-size: var(--text-small);
   color: #555a66;
 }
 main > [role='status'] {
@@ -591,7 +591,7 @@ main > [role='status'] {
 }
 .cards [role='group'] > button {
   padding: 4px 8px;
-  font-size: 13px;
+  font-size: var(--text-small);
 }
 .thumbnail {
   display: grid;
@@ -600,7 +600,7 @@ main > [role='status'] {
   margin-bottom: 8px;
   border-bottom: 1px solid #e0e0dc;
   border-radius: 8px 8px 0 0;
-  background: #f1f1ee;
+  background: var(--color-panel);
 }
 .thumbnail canvas {
   cursor: inherit;
@@ -617,8 +617,8 @@ main > [role='status'] {
   flex-wrap: wrap;
   padding: 8px;
   overflow: auto;
-  background: #fff0eb;
-  color: #832011;
+  background: var(--color-problem-surface);
+  color: var(--color-problem);
 }
 .save-error:has(~ .images-page) {
   position: static;
@@ -642,7 +642,7 @@ dialog {
   white-space: normal;
   width: 360px;
   padding: 24px;
-  border: 1px solid #babdc3;
+  border: 1px solid var(--color-line);
   border-radius: 8px;
   color: inherit;
   overflow-wrap: anywhere;
@@ -660,7 +660,7 @@ dialog canvas {
   vertical-align: middle;
 }
 dialog::backdrop {
-  background: #17243966;
+  background: var(--color-backdrop);
 }
 dialog h2 {
   font-size: 18px;
@@ -720,7 +720,7 @@ dialog.wide {
 }
 .drawer::backdrop {
   top: var(--header-height);
-  background: #17243966;
+  background: var(--color-backdrop);
 }
 .drawer h2 {
   font-size: 18px;
@@ -766,13 +766,13 @@ dialog.wide {
   border-radius: 6px;
 }
 .rows a:hover {
-  background: #e8e8e4;
+  background: var(--color-page);
 }
 .rows a:focus-visible {
   outline-offset: 0;
 }
 .rows [aria-current] {
-  background: #1d3557;
+  background: var(--color-accent);
   color: white;
 }
 .rows .thumbnail {
@@ -817,7 +817,7 @@ dialog .check {
 }
 .dialog-actions > :last-child,
 .bar > button:last-of-type {
-  background: #1d3557;
+  background: var(--color-accent);
   color: white;
 }
 .dialog-actions > :disabled {
@@ -841,7 +841,7 @@ dialog:has(.png-preview) {
 .tiles-preview,
 .map-preview {
   padding: 12px;
-  background: #f1f1ee;
+  background: var(--color-panel);
 }
 .map-preview ~ ul {
   padding-left: 20px;
