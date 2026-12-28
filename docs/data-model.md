@@ -6,14 +6,17 @@
 
 | 型 | 保持する属性 |
 |---|---|
-| Project | id, name, images |
-| Image | id, name, width, height, palette (RGBAの列), layers, frames, ranges |
+| Project | id, name, images, maps |
+| Image | id, name, width, height, palette (RGBAの列), layers, frames, ranges, tiles |
 | Layer | id, name, visible, locked |
 | Frame | id, duration_ms, cels |
 | FrameRange | name, from, to |
 | Cel | layer_id, pixels (u8配列) |
+| Tileset | first, width, height |
+| Tilemap | id, name, width, height, tile_width, tile_height, layers, cells |
+| LayerCells | layer_id, rows (u32の行の列) |
 
-RustではIDを種類ごとに別の型にする。中身はどれもUUIDで、形の検査は `uuid` クレートに任せる。新規作成と層の追加では、coreが版4（乱数）のUUIDを付ける。coreの `uuid` は乱数をOSから、Wasmでは `editor-wasm` が有効にする `js` 機能でブラウザから得る。読み込みではUUIDの版を問わない。読み込みや並べ替えでIDを振り直さない。画像・層・コマのIDは、それぞれ作品全体で重ならない。重複と、同じ画像の中にない参照先は拒否する。最初の画像の名前は、新規作成では `Image 1`、PNGの読み込みでは作品名と同じ（[ファイル名](ui-design.md#pngの取り込みreq-024)）。画像名の決まりは層名と同じで、同じ名前があってもよい。[JSON](file-format.md) では形式を識別する `schema_version` も保存する。
+RustではIDを種類ごとに別の型にする。中身はどれもUUIDで、形の検査は `uuid` クレートに任せる。新規作成と層の追加では、coreが版4（乱数）のUUIDを付ける。coreの `uuid` は乱数をOSから、Wasmでは `editor-wasm` が有効にする `js` 機能でブラウザから得る。読み込みではUUIDの版を問わない。読み込みや並べ替えでIDを振り直さない。IDは、画像とマップ、画像とマップの層、コマの3組のそれぞれの中で、作品全体で重ならない。重複と、同じ画像の中にない参照先は拒否する。最初の画像の名前は、新規作成では `Image 1`、PNGの読み込みでは作品名と同じ（[ファイル名](ui-design.md#pngの取り込みreq-024)）。画像名とマップ名の決まりは層名と同じで、同じ名前があってもよい。[JSON](file-format.md) では形式を識別する `schema_version` も保存する。
 
 ### 色と座標
 
@@ -54,23 +57,28 @@ Imageの `ranges` は名前付き範囲の列。各範囲は画像内で一意�
 | 端のコマを、範囲の外へ | 拒否する。1コマだけの範囲なら、コマに付いていく |
 | 外のコマを、両端の間へ | 両端は変えず、そのコマが範囲に加わる |
 
-## 複数画像とマップ（一部実装）
+## 複数画像とマップ
 
-キャラクター、タイルの元絵とマップを同じProjectに収める。複数の画像の読み書きと、MCPとCLIでの[追加・改名・削除](editor-core.md#複数の画像と履歴)、[対象の画像の指定](ai-integration.md#対象の画像)、画面での[一覧・追加・改名・削除](ui-design.md#画像の追加改名削除req-032)、[PNGの追加](ui-design.md#pngの取り込みreq-024)と各画像の編集は実装済み。マップはこれから。各画像が専用のパレットを持つ。画像を切り替えるとクリップボードを空にし、別の画像への貼り付けは扱わない。
+キャラクター、タイルの元絵とマップを同じProjectに収める。複数の画像の読み書きと、MCPとCLIでの[追加・改名・削除](editor-core.md#複数の画像と履歴)、[対象の画像の指定](ai-integration.md#対象の画像)、画面での[一覧・追加・改名・削除](ui-design.md#画像の追加改名削除req-032)、[PNGの追加](ui-design.md#pngの取り込みreq-024)と各画像の編集は実装済み。タイルとマップは、[coreの操作](editor-core.md#タイルとマップreq-019020)と保存、coreの[マスへの描画と合成](editor-core.md#マップへの描画req-020)、[MCPとCLIのツール](ai-integration.md#ツール)、画面、[書き出し](file-format.md#マップの書き出しreq-021)まで実装済み。各画像が専用のパレットを持つ。画像を切り替えるとクリップボードを空にし、別の画像への貼り付けは扱わない。
+
+### タイル（REQ-019）
+
+Imageの `tiles` は、画像を同じ大きさのタイルに切る指定（`Tileset`）。タイルにしない画像では持たない。タイルの一覧や絵の写しは持たない。
+
+- 左上から右へ、次に下へ並べ、右と下の余りは使わない。1枚も取れない大きさは拒否する。
+- 番号は、画像の `first` に並び順を足したもの。`first` は、必要な枚数が続けて入る最初の空きを1から探して決める。画像どうしの番号は重ならない。
+- 番号は2^28未満とする。書き出す先のTiledが、上位4ビットを反転と回転の印に使うため。
+- 画像の寸法は変えられないので、番号が動くのはタイルの大きさを変えた時だけ。使用中は[変更も解除も断る](editor-core.md#タイルとマップreq-019020)。描き直しは番号を変えない。
+
+### マップ（REQ-020）
+
+`Tilemap` はタイル単位の幅と高さ、ピクセル単位のマスの大きさを持つ。層は画像と同じ `Layer` で、上限も同じ。層ごとに、`rows` が全部のマスの番号を持つ。
+
+- マスは0（空）か、マスと同じ大きさのタイルの番号。違う画像のタイルも、同じ層に置ける。反転と回転は持たない。
+- マップは0件でもよい。
+- 絵の写しを持たないので、タイルの絵を描き直せば、置いた所すべてに出る。
 
 ## P4以降の拡張案
-
-| 型 | 主な属性 |
-|---|---|
-| Tileset | id, image_id, tile_width, tile_height, tiles |
-| Tile | id, source_rect |
-| Tilemap | id, width, height, tile_width, tile_height, layers |
-| MapLayer | id, name, visible, locked, cells |
-| TileRef | tileset_id, tile_id, flip_x, flip_y, rotation |
-
-- マップの空セルはnullとし、タイルID 0と区別する。
-- タイル参照は存在するタイルを指す。参照中の削除は拒否または明示的置換。
-- マップのタイルサイズは参照先と一致させる。90度回転は正方形タイルに限定する初期案。
 
 ### プロファイル
 | プロファイル | 初期制約の目安 |

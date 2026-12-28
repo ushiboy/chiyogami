@@ -1,19 +1,28 @@
 pub(crate) mod json;
+mod tilemap;
 
 use std::ops::RangeInclusive;
 
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+pub(crate) use tilemap::{LayerCells, TileUse, numbers_in_order};
+pub use tilemap::{NewMap, Tilemap, TilemapId, Tileset};
+
+use crate::Rect;
+
 const SIDE_PX: u32 = 1024;
 const DEFAULT_DURATION_MS: u32 = 100;
 pub(crate) const LIMITS: Limits = Limits {
     side_px: SIDE_PX,
     preview_side_px: 1024,
-    sheet_side_px: 4096,
+    picture_side_px: 4096,
     pixels: (SIDE_PX * SIDE_PX) as usize,
     palette_entries: 256,
     images: 64,
+    maps: 64,
+    map_side_tiles: 1024,
+    tile_number: (1 << 28) - 1,
     layers: 16,
     frames: 256,
     ranges: 64,
@@ -33,22 +42,18 @@ pub struct Project {
     pub(crate) id: ProjectId,
     name: String,
     pub(crate) images: Vec<Image>,
+    pub(crate) maps: Vec<Tilemap>,
 }
 
 impl Project {
     pub fn new(name: &str, width: u32, height: u32, colors: &[[u8; 4]]) -> Result<Self, EditorError> {
         check_name_size(name)?;
         let image = NewImage { name: "Image 1", width, height, colors, id: None, layer: None, frame: None };
-        Ok(Self { id: ProjectId(Uuid::new_v4()), name: name.to_owned(), images: vec![Image::new(image)?] })
+        Ok(Self { id: ProjectId(Uuid::new_v4()), name: name.to_owned(), images: vec![Image::new(image)?], maps: Vec::new() })
     }
 
     pub fn name(&self) -> &str {
         &self.name
-    }
-
-    /// Whether both are states of one project, whatever changed in between.
-    pub fn is_same(&self, other: &Self) -> bool {
-        self.id == other.id
     }
 
     pub fn images(&self) -> &[Image] {
@@ -56,7 +61,7 @@ impl Project {
     }
 
     pub(crate) fn has_layer(&self, id: LayerId) -> bool {
-        self.images.iter().flat_map(Image::layers).any(|layer| layer.id == id)
+        self.images.iter().flat_map(Image::layers).chain(self.maps.iter().flat_map(Tilemap::layers)).any(|layer| layer.id == id)
     }
 
     pub(crate) fn has_frame(&self, id: FrameId) -> bool {
@@ -156,10 +161,13 @@ impl std::error::Error for EditorError {}
 pub(crate) struct Limits {
     pub(crate) side_px: u32,
     pub(crate) preview_side_px: u32,
-    pub(crate) sheet_side_px: u32,
+    pub(crate) picture_side_px: u32,
     pub(crate) pixels: usize,
     pub(crate) palette_entries: usize,
     pub(crate) images: usize,
+    pub(crate) maps: usize,
+    pub(crate) map_side_tiles: u32,
+    tile_number: u32,
     pub(crate) layers: usize,
     pub(crate) frames: usize,
     pub(crate) ranges: usize,
@@ -178,7 +186,7 @@ pub(crate) struct Limits {
 #[serde(deny_unknown_fields)]
 pub struct Image {
     id: ImageId,
-    name: String,
+    pub(crate) name: String,
     width: u32,
     height: u32,
     #[serde(with = "json::colors")]
@@ -189,6 +197,8 @@ pub struct Image {
     pub(crate) frames: Vec<Frame>,
     #[serde(deserialize_with = "json::entries::<{ LIMITS.ranges }, _, _>")]
     pub(crate) ranges: Vec<FrameRange>,
+    #[serde(deserialize_with = "json::tiles")]
+    pub(crate) tiles: Option<Tileset>,
 }
 
 impl Image {
@@ -199,7 +209,7 @@ impl Image {
         let layers = vec![Layer::new(layer, &[])];
         let frames = vec![Frame::blank(frame.unwrap_or_else(FrameId::random), &layers, pixels)];
         let id = id.unwrap_or_else(|| ImageId(Uuid::new_v4()));
-        Ok(Self { id, name: name.to_owned(), width, height, palette: colors.to_vec(), layers, frames, ranges: Vec::new() })
+        Ok(Self { id, name: name.to_owned(), width, height, palette: colors.to_vec(), layers, frames, ranges: Vec::new(), tiles: None })
     }
 
     pub const fn id(&self) -> ImageId {
@@ -244,33 +254,15 @@ impl Image {
 
     pub(crate) fn pixel(&self, index: CelPosition, point: (u32, u32)) -> Option<u8> {
         let pixels = self.pixels(index)?;
-        self.contains(point).then(|| pixels[self.position(point) as usize])
+        self.rect().contains(point).then(|| pixels[self.rect().position(point) as usize])
     }
 
-    pub(crate) fn contains(&self, (x, y): (u32, u32)) -> bool {
-        x < self.width && y < self.height
-    }
-
-    pub(crate) fn position(&self, (x, y): (u32, u32)) -> u32 {
-        y * self.width + x
+    pub(crate) const fn rect(&self) -> Rect {
+        Rect::whole(self.width, self.height)
     }
 
     pub(crate) fn pixel_count(&self) -> usize {
         (self.width * self.height) as usize
-    }
-
-    pub(crate) fn blank_layer(&self, id: Option<LayerId>) -> (Layer, Vec<Cel>) {
-        let layer = Layer::new(id, &self.layers);
-        let cel = Cel { layer_id: layer.id, pixels: vec![0; self.pixel_count()] };
-        (layer, vec![cel; self.frames.len()])
-    }
-
-    pub(crate) fn layer_payload(&self, layer: &Layer) -> usize {
-        layer.name.len() + self.frames.len() * self.pixel_count() + (self.frames.len() - 1) * size_of::<Cel>()
-    }
-
-    pub(crate) fn locked_layers(&self) -> impl Iterator<Item = &Layer> {
-        self.layers.iter().filter(|layer| layer.locked)
     }
 
     pub(crate) fn check_range_at(&self, index: usize, range: &FrameRange) -> Result<(), EditorError> {
@@ -320,13 +312,27 @@ impl Image {
         let frame = self.frames.get(frame).ok_or(EditorError::InvalidReference)?;
         Ok(self.layers.iter().zip(&frame.cels).enumerate().filter(|(_, (layer, _))| layer.visible).map(|(i, (_, cel))| (i, cel.pixels.as_slice())))
     }
+}
 
-    pub(crate) fn rename(&mut self, name: String) -> String {
-        std::mem::replace(&mut self.name, name)
+impl LayerStack for Image {
+    type Contents = Vec<Cel>;
+
+    fn layers(&self) -> &[Layer] {
+        &self.layers
     }
 
-    fn remove(&mut self, index: usize) -> (Layer, Vec<Cel>) {
-        (self.layers.remove(index), self.frames.iter_mut().map(|frame| frame.cels.remove(index)).collect())
+    fn layer_mut(&mut self, index: usize) -> &mut Layer {
+        &mut self.layers[index]
+    }
+
+    fn blank_layer(&self, id: Option<LayerId>) -> (Layer, Vec<Cel>) {
+        let layer = Layer::new(id, &self.layers);
+        let cel = Cel { layer_id: layer.id, pixels: vec![0; self.pixel_count()] };
+        (layer, vec![cel; self.frames.len()])
+    }
+
+    fn layer_payload(&self, layer: &Layer) -> usize {
+        layer.name.len() + self.frames.len() * self.pixel_count() + (self.frames.len() - 1) * size_of::<Cel>()
     }
 
     fn insert(&mut self, index: usize, (layer, cels): (Layer, Vec<Cel>)) {
@@ -335,6 +341,21 @@ impl Image {
             frame.cels.insert(index, cel);
         }
     }
+
+    fn remove(&mut self, index: usize) -> (Layer, Vec<Cel>) {
+        (self.layers.remove(index), self.frames.iter_mut().map(|frame| frame.cels.remove(index)).collect())
+    }
+}
+
+pub(crate) trait LayerStack {
+    type Contents;
+
+    fn layers(&self) -> &[Layer];
+    fn layer_mut(&mut self, index: usize) -> &mut Layer;
+    fn blank_layer(&self, id: Option<LayerId>) -> (Layer, Self::Contents);
+    fn layer_payload(&self, layer: &Layer) -> usize;
+    fn insert(&mut self, index: usize, layer: (Layer, Self::Contents));
+    fn remove(&mut self, index: usize) -> (Layer, Self::Contents);
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -414,7 +435,7 @@ pub(crate) struct ProjectId(Uuid);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[cfg_attr(feature = "schemars", schemars(description = "Image ID from get_project. Required for multiple images."))]
-pub struct ImageId(Uuid);
+pub struct ImageId(pub(crate) Uuid);
 /// Layer ID from get_project, a UUID such as 7c9e6679-7425-40de-944b-e07fc1f90ae7
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
@@ -424,52 +445,49 @@ pub struct LayerId(pub(crate) Uuid);
 #[cfg_attr(feature = "schemars", schemars(description = "Frame ID from get_project. Required for multiple frames."))]
 pub struct FrameId(Uuid);
 
-impl std::fmt::Display for ImageId {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        self.0.fmt(f)
-    }
-}
-
-impl std::str::FromStr for ImageId {
-    type Err = uuid::Error;
-
-    fn from_str(text: &str) -> Result<Self, Self::Err> {
-        text.parse().map(Self)
-    }
-}
-
 impl FrameId {
     pub(crate) fn random() -> Self {
         Self(Uuid::new_v4())
     }
 }
 
-impl std::fmt::Display for FrameId {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        self.0.fmt(f)
-    }
+macro_rules! written_as_uuid {
+    ($($id:ty),+) => {$(
+        impl std::fmt::Display for $id {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                self.0.fmt(f)
+            }
+        }
+
+        impl std::str::FromStr for $id {
+            type Err = uuid::Error;
+
+            fn from_str(text: &str) -> Result<Self, Self::Err> {
+                text.parse().map(Self)
+            }
+        }
+    )+};
 }
 
-impl std::str::FromStr for FrameId {
-    type Err = uuid::Error;
-
-    fn from_str(text: &str) -> Result<Self, Self::Err> {
-        text.parse().map(Self)
-    }
-}
+written_as_uuid!(ImageId, FrameId, TilemapId);
 
 pub(crate) fn palette_entry(colors: &[[u8; 4]], index: u8) -> Result<[u8; 4], EditorError> {
     colors.get(usize::from(index)).copied().ok_or(EditorError::IndexOutsidePalette)
 }
 
 pub(crate) fn pixel_count(width: u32, height: u32) -> Result<usize, EditorError> {
-    if width > LIMITS.side_px || height > LIMITS.side_px {
+    check_sides(width, height, LIMITS.side_px)?;
+    Ok((width * height) as usize)
+}
+
+fn check_sides(width: u32, height: u32, limit: u32) -> Result<(), EditorError> {
+    if width > limit || height > limit {
         return Err(EditorError::ResourceLimit);
     }
     if width == 0 || height == 0 {
         return Err(EditorError::InvalidDimensions);
     }
-    Ok((width * height) as usize)
+    Ok(())
 }
 
 pub(crate) fn validate_pixels(width: u32, height: u32, pixels: &[u8]) -> Result<(), EditorError> {
@@ -501,7 +519,7 @@ fn check_name_size(name: &str) -> Result<(), EditorError> {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum StructureChange {
-    Layer { index: usize, change: Box<LayerChange> },
+    Layer { index: usize, change: Box<LayerChange<Vec<Cel>>> },
     Frame { index: usize, change: FrameChange },
     Range { index: usize, change: RangeChange },
     Color(u8, [u8; 4]),
@@ -509,12 +527,12 @@ pub(crate) enum StructureChange {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) enum LayerChange {
+pub(crate) enum LayerChange<C> {
     Visibility,
     Lock,
     Rename(String),
     Move(usize),
-    Presence(Option<(Layer, Vec<Cel>)>),
+    Presence(Option<(Layer, C)>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -548,6 +566,11 @@ pub enum Added {
         image_id: ImageId,
         layer_id: LayerId,
         frame_id: FrameId,
+    },
+    #[serde(untagged)]
+    Map {
+        map_id: TilemapId,
+        layer_id: LayerId,
     },
 }
 
@@ -611,30 +634,34 @@ impl RangeChange {
     }
 }
 
-impl LayerChange {
-    fn swap(&mut self, image: &mut Image, index: &mut usize) -> Option<Added> {
+impl<C> LayerChange<C> {
+    pub(crate) const fn is_toggle(&self) -> bool {
+        matches!(self, Self::Visibility | Self::Lock)
+    }
+
+    pub(crate) fn swap(&mut self, stack: &mut impl LayerStack<Contents = C>, index: &mut usize) -> Option<Added> {
         match self {
             Self::Visibility => {
-                let layer = &mut image.layers[*index];
+                let layer = stack.layer_mut(*index);
                 layer.visible = !layer.visible;
             }
             Self::Lock => {
-                let layer = &mut image.layers[*index];
+                let layer = stack.layer_mut(*index);
                 layer.locked = !layer.locked;
             }
-            Self::Rename(name) => std::mem::swap(name, &mut image.layers[*index].name),
+            Self::Rename(name) => std::mem::swap(name, &mut stack.layer_mut(*index).name),
             Self::Move(to) => {
-                let pair = image.remove(*index);
-                image.insert(*to, pair);
+                let pair = stack.remove(*index);
+                stack.insert(*to, pair);
                 std::mem::swap(index, to);
             }
             Self::Presence(stored) => {
                 if let Some(pair) = stored.take() {
                     let id = pair.0.id;
-                    image.insert(*index, pair);
+                    stack.insert(*index, pair);
                     return Some(Added::LayerId(id));
                 }
-                *stored = Some(image.remove(*index));
+                *stored = Some(stack.remove(*index));
             }
         }
         None
@@ -830,7 +857,7 @@ mod tests {
         assert_eq!(preview(&editor), before);
         assert_eq!(editor.project().images[0].to_png(1).expect("committed"), png);
         assert_eq!(editor.project().images[0].pixels(CelPosition { frame: 1, layer: 0 }), Some(&[2][..]));
-        editor.commit();
+        editor.commit().expect("commit");
         assert_ne!(preview(&editor), before);
         assert_ne!(editor.project().images[0].to_png(1).expect("after commit"), png);
     }

@@ -1,0 +1,101 @@
+use std::collections::HashMap;
+
+use super::{Block, ImageCel, MapLayer, Point, Rect, Surface, Target, Tool, bounds, remaining_visits, union};
+use crate::{EditorError, Project, history::Change, model::LIMITS};
+
+const FIRST_BLOCK: Point = (0, 0);
+
+pub(crate) enum Preview {
+    Pixels(Overlay<ImageCel>),
+    Cells(Overlay<MapLayer>),
+}
+
+impl Preview {
+    pub(super) fn target(&self) -> Target {
+        match self {
+            Self::Pixels(overlay) => overlay.surface.target(),
+            Self::Cells(overlay) => overlay.surface.target(),
+        }
+    }
+
+    pub(super) fn area(&self, project: &Project) -> Option<Rect> {
+        match self {
+            Self::Pixels(overlay) => overlay.area(project),
+            Self::Cells(overlay) => overlay.area(project),
+        }
+    }
+
+    pub(super) fn drag(&mut self, project: &Project, offset: (i32, i32)) -> Result<Option<Rect>, EditorError> {
+        match self {
+            Self::Pixels(overlay) => overlay.drag(project, offset),
+            Self::Cells(overlay) => overlay.drag(project, offset),
+        }
+    }
+}
+
+pub(crate) struct Overlay<S: Surface> {
+    pub(crate) surface: S,
+    pub(crate) values: HashMap<u32, S::Value>,
+    stroke: Option<Stroke<S::Value>>,
+}
+
+impl<S: Surface> Overlay<S> {
+    pub(super) fn floating(surface: S, changes: &[Change<S::Value>]) -> Self {
+        Self { surface, values: changes.iter().map(|change| (change.position, change.after)).collect(), stroke: None }
+    }
+
+    pub(super) fn begin(project: &Project, surface: S, tool: Tool, origin: Point, block: Block<S::Value>) -> Result<(Self, Option<Rect>), EditorError> {
+        let stroke = Stroke { tool, origin, last_block: FIRST_BLOCK, block, remaining: LIMITS.batch_pixel_visits };
+        let mut overlay = Self { surface, values: HashMap::new(), stroke: Some(stroke) };
+        let dirty = overlay.reach(project, FIRST_BLOCK)?;
+        Ok((overlay, dirty))
+    }
+
+    fn area(&self, project: &Project) -> Option<Rect> {
+        bounds(self.surface.target().rect(project).width, self.values.keys().copied())
+    }
+
+    fn drag(&mut self, project: &Project, (x, y): (i32, i32)) -> Result<Option<Rect>, EditorError> {
+        let Stroke { last_block, block, .. } = self.stroke.as_ref().ok_or(EditorError::InvalidReference)?;
+        let to = (i64::from(x).div_euclid(block.width().into()), i64::from(y).div_euclid(block.height().into()));
+        if *last_block == to { Ok(None) } else { self.reach(project, to) }
+    }
+
+    fn reach(&mut self, project: &Project, to: Point) -> Result<Option<Rect>, EditorError> {
+        let stroke = self.stroke.as_mut().ok_or(EditorError::InvalidReference)?;
+        let (_, below) = self.surface.layer(project).ok_or(EditorError::InvalidReference)?;
+        let whole = self.surface.target().rect(project);
+        let (width, height) = (i64::from(stroke.block.width()), i64::from(stroke.block.height()));
+        let mut dirty = None;
+        let appends = stroke.tool == Tool::Pencil;
+        let from = if appends { stroke.last_block } else { FIRST_BLOCK };
+        let blocks = usize::try_from(stroke.tool.visits(from, to)).map_err(|_| EditorError::ResourceLimit)?;
+        let visits = blocks.saturating_mul(stroke.block.values().len());
+        if appends {
+            stroke.remaining = remaining_visits(stroke.remaining, visits)?;
+        } else {
+            remaining_visits(LIMITS.batch_pixel_visits, visits)?;
+            dirty = bounds(whole.width, self.values.keys().copied());
+            self.values.clear();
+        }
+        stroke.tool.visit(from, to, |(x, y)| {
+            for ((x, y), value) in stroke.block.placed((stroke.origin.0 + x * width, stroke.origin.1 + y * height), whole) {
+                let position = whole.position((x, y));
+                if below[position as usize] != value && self.values.insert(position, value).is_none() {
+                    let point = Rect { x, y, width: 1, height: 1 };
+                    dirty = Some(dirty.map_or(point, |area| union(area, point)));
+                }
+            }
+        });
+        stroke.last_block = to;
+        Ok(dirty)
+    }
+}
+
+struct Stroke<V> {
+    tool: Tool,
+    origin: Point,
+    last_block: Point,
+    block: Block<V>,
+    remaining: usize,
+}

@@ -1,4 +1,4 @@
-use std::marker::PhantomData;
+use std::{marker::PhantomData, num::NonZeroU32};
 
 use serde::{
     Deserialize, Deserializer, Serialize,
@@ -7,18 +7,18 @@ use serde::{
 use serde_json::{Map, Value, value::RawValue};
 
 use crate::{
-    ChangeSet, Command, Edit, Editor, EditorError, FrameEdit, FrameId, Image, ImageId, LayerEdit, LayerId, NewImage, Project, RangeEdit, Rect, Region,
-    Transform,
-    command::remaining_visits,
+    ChangeSet, Command, Edit, Editor, EditorError, FrameEdit, FrameId, Image, ImageId, Layer, LayerEdit, LayerId, MapEdit, NewImage, NewMap, Project,
+    RangeEdit, Rect, Region, TilemapId, Transform,
+    command::{MapLayer, Target, remaining_visits},
     model::{
         FrameRange, LIMITS,
         json::{Entries, Object, colors, pixels::index},
     },
 };
 
-/// One edit received as JSON. Applying it makes at most one undo step, and none when it adds, renames or deletes an image.
-/// `image` may be `None` while the project has only one image. A layer or a frame decides its image by itself.
-/// A `None` in `rows`, written as `..`, leaves the pixel as it is.
+/// One edit received as JSON. Applying it makes at most one undo step, and none when it adds, renames or deletes an image or a map, or cuts an image into
+/// tiles. `image` may be `None` while the project has only one image. A layer or a frame decides its image, or its map, by itself.
+/// A `None` in `rows`, written as `..` for a pixel and as `null` for a tile, leaves what is there.
 /// AI agents read the documentation of the variants and fields as the description of each tool.
 #[derive(Debug, Deserialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
@@ -131,16 +131,31 @@ pub enum Operation {
         /// Name of the range
         name: String,
     },
-    /// Add an empty, visible layer directly above another one.
+    /// Place or erase a block of tiles on one layer of a map, up to 10000 tiles (100x100) in one call. The number of a tile is `first` of its image in get_project + column + row * `columns`, counting from 0 at the top left of the image. A map takes the tiles of every image with its tile_size.
+    SetTiles {
+        layer: LayerId,
+        /// Left edge of the block in tiles; 0 is the leftmost column of the map
+        x: u32,
+        /// Top edge of the block in tiles; 0 is the top row of the map
+        y: u32,
+        /// Rows of tile numbers, top to bottom, all of the same length, such as [[1, 2], [5, 6]]. 0 erases, and null keeps the tile that is there. get_tiles answers in the same form
+        #[serde(deserialize_with = "tile_rows")]
+        rows: Vec<Vec<Option<u32>>>,
+        /// Width of the area to fill in tiles, repeating rows from its top left; that of rows if omitted
+        width: Option<NonZeroU32>,
+        /// Height of that area, likewise
+        height: Option<NonZeroU32>,
+    },
+    /// Add an empty, visible layer directly above another one of an image or a map.
     AddLayer {
         /// ID of the layer below the new one
         above: LayerId,
         /// UUID for the new layer, not used by any other layer; a random one if omitted. The answer gives it as layer_id
         id: Option<LayerId>,
     },
-    /// Delete a layer with its pixels. A locked layer and the last layer cannot be deleted.
+    /// Delete a layer of an image or a map with its pixels or tiles. A locked layer and the last layer cannot be deleted.
     DeleteLayer { layer: LayerId },
-    /// Change one property of a layer: name, visible, locked or position. Hidden and locked layers refuse drawing. Changing visible, or locked, of the same layer several times in a row counts as one step, and as none once it is back as it was; undo then takes back the edit before.
+    /// Change one property of a layer of an image or a map: name, visible, locked or position. Hidden and locked layers refuse drawing. Changing visible, or locked, of the same layer several times in a row counts as one step, and as none once it is back as it was; undo then takes back the edit before.
     UpdateLayer {
         layer: LayerId,
         /// Exactly one property with its new value, such as {"visible": false}
@@ -191,10 +206,44 @@ pub enum Operation {
         /// New name, up to 300 bytes
         name: String,
     },
-    /// Delete an image with its layers, frames, ranges and palette. The only image, and one with a locked layer, cannot be deleted. This cannot be undone and clears the undo steps. Until the project is saved again, the saved file still has the image.
+    /// Delete an image with its layers, frames, ranges and palette. The only image, one with a locked layer, and one whose tiles are on a map cannot be deleted. This cannot be undone and clears the undo steps. Until the project is saved again, the saved file still has the image.
     DeleteImage {
         /// ID of the image
         image: ImageId,
+    },
+    /// Cut an image into tiles of one size, row by row from the top left, to place them on maps of that tile size. get_project then lists them as `tiles` of the image. The pixels stay, and drawing in the image changes its tiles on every map. Refused while a map has tiles of the image, unless it already has this size. This is not an undo step and clears the undo steps.
+    SetTileSize {
+        /// ID of the image
+        image: ImageId,
+        /// Size of a tile in pixels as [width, height], such as [16, 16]; null or leaving it out makes it an image without tiles again
+        tile_size: Option<[u32; 2]>,
+    },
+    /// Add a map with one empty layer to the project, at most 4096 pixels on each side, to be filled with set_tiles. This is not an undo step and clears the undo steps; delete_map removes the map again.
+    AddMap {
+        /// Name of the map, up to 300 bytes; several maps may have the same one
+        name: String,
+        /// Width in tiles, 1 to 1024
+        width: u32,
+        /// Height in tiles, 1 to 1024
+        height: u32,
+        /// Size of a tile in pixels as [width, height]. It cannot be changed later. The map takes tiles of the images cut to this size with set_tile_size
+        tile_size: [u32; 2],
+        /// UUID for the new map, not used by any other map or image; a random one if omitted. The answer gives it as map_id
+        id: Option<TilemapId>,
+        /// UUID for its layer, not used by any other layer; a random one if omitted. The answer gives it as layer_id
+        layer_id: Option<LayerId>,
+    },
+    /// Rename a map. This is not an undo step and clears the undo steps; giving it the name it has changes nothing.
+    RenameMap {
+        /// ID of the map
+        map: TilemapId,
+        /// New name, up to 300 bytes
+        name: String,
+    },
+    /// Delete a map with its layers. The images with its tiles stay. A map with a locked layer cannot be deleted. This cannot be undone and clears the undo steps. Until the project is saved again, the saved file still has the map.
+    DeleteMap {
+        /// ID of the map
+        map: TilemapId,
     },
 }
 
@@ -205,7 +254,7 @@ impl Operation {
 
     fn apply_with_visits(self, editor: &mut Editor) -> Result<(ChangeSet, usize), Rejection> {
         let project = editor.project();
-        let (commands, mut block, property, range_name): (Vec<_>, _, _, String);
+        let (commands, mut block, range_name): (Vec<_>, _, String);
         let (image_index, edit) = match self {
             Self::SetPixels { frame, layer, x, y, rows } => {
                 let (image_index, cel) = project.cel_position(frame, layer)?;
@@ -266,12 +315,14 @@ impl Operation {
                 let image_index = project.image_position(image)?;
                 (image_index, Edit::Range(project.images[image_index].range_position(&name)?, RangeEdit::Delete))
             }
-            Self::AddLayer { above, id } => in_image(project.layer_position(above)?, |index| Edit::Layer(index, LayerEdit::AddAbove(id))),
-            Self::DeleteLayer { layer } => in_image(project.layer_position(layer)?, |index| Edit::Layer(index, LayerEdit::Delete)),
-            Self::UpdateLayer { layer, change } => {
-                property = change;
-                in_image(project.layer_position(layer)?, |index| Edit::Layer(index, property.edit()))
+            Self::SetTiles { layer, x, y, rows, width, height } => {
+                let side = |given: Option<NonZeroU32>, length: usize| given.map_or(length as u32, NonZeroU32::get);
+                let area = Rect { x, y, width: side(width, rows.first().map_or(0, Vec::len)), height: side(height, rows.len()) };
+                return set_tiles(editor, layer, &rows, area);
             }
+            Self::AddLayer { above, id } => return edit_layer(editor, above, LayerEdit::AddAbove(id)),
+            Self::DeleteLayer { layer } => return edit_layer(editor, layer, LayerEdit::Delete),
+            Self::UpdateLayer { layer, change } => return edit_layer(editor, layer, change.edit()),
             Self::SetColor { image, index, rgba } => (project.image_position(image)?, Edit::SetColor(index, rgba)),
             Self::AddColor { image, rgba } => (project.image_position(image)?, Edit::AppendColor(rgba)),
             Self::AddImage { name, width, height, palette, id, layer_id, frame_id } => {
@@ -280,6 +331,15 @@ impl Operation {
             }
             Self::RenameImage { image, name } => return Ok((editor.rename_image(project.image_position(Some(image))?, &name)?, 0)),
             Self::DeleteImage { image } => return Ok((editor.delete_image(project.image_position(Some(image))?)?, 0)),
+            Self::SetTileSize { image, tile_size } => {
+                return Ok((editor.set_tile_size(project.image_position(Some(image))?, tile_size.map(Into::into))?, 0));
+            }
+            Self::AddMap { name, width, height, tile_size, id, layer_id } => {
+                let map = NewMap { name: &name, width, height, tile_size: tile_size.into(), id, layer: layer_id };
+                return Ok((editor.add_map(map)?, (width * height) as usize));
+            }
+            Self::RenameMap { map, name } => return Ok((editor.rename_map(project.map_position(Some(map))?, &name)?, 0)),
+            Self::DeleteMap { map } => return Ok((editor.delete_map(project.map_position(Some(map))?)?, 0)),
         };
         editor.apply_with_visits(image_index, edit).map_err(|error| Rejection::new(error, reason(edit, error, &editor.project().images()[image_index])))
     }
@@ -424,18 +484,69 @@ fn operations<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<&'de Raw
     deserializer.deserialize_seq(Entries(LIMITS.batch_commands, PhantomData))
 }
 
+fn edit_layer(editor: &mut Editor, layer: LayerId, edit: LayerEdit<'_>) -> Result<(ChangeSet, usize), Rejection> {
+    let (target, index) = editor.project().layer_position(layer)?;
+    let change = editor.edit_layer(target, index, edit);
+    change.map(|change| (change, 0)).map_err(|error| Rejection::new(error, layer_reason(edit, error, target.layers(editor.project()).len())))
+}
+
+fn layer_reason(edit: LayerEdit<'_>, error: EditorError, layer_count: usize) -> String {
+    match (edit, error) {
+        (LayerEdit::Reorder(to), EditorError::InvalidReference) => format!("position {to} is out of range; use 0 (bottom) to {} (top)", layer_count - 1),
+        (LayerEdit::AddAbove(Some(LayerId(id))), EditorError::InvalidReference) => taken_id("a layer", "id", &id),
+        (LayerEdit::AddAbove(_), EditorError::ResourceLimit) if layer_count == LIMITS.layers => {
+            format!("at most {layer_count} layers can be stacked; delete one first")
+        }
+        (LayerEdit::AddAbove(_), EditorError::ResourceLimit) => over_file_size("another layer"),
+        (LayerEdit::Rename(_), EditorError::ResourceLimit) => over_file_size("a longer name"),
+        _ => plain_reason(error),
+    }
+}
+
+fn set_tiles(editor: &mut Editor, layer: LayerId, rows: &[Vec<Option<u32>>], area: Rect) -> Result<(ChangeSet, usize), Rejection> {
+    let project = editor.project();
+    let MapLayer { map_index, layer } = project.map_layer(layer)?;
+    project.check_block(Target::Map(map_index), area)?;
+    let map = &project.maps[map_index];
+    let present = map.cells(layer).ok_or(EditorError::InvalidReference)?;
+    let check = map.tile_checker(&project.images)?;
+    let mut commands = Vec::new();
+    for (y, row) in (area.y..area.y + area.height).zip(rows.iter().cycle()) {
+        for (x, tile) in (area.x..area.x + area.width).zip(row.iter().cycle()) {
+            let tile = tile.unwrap_or_else(|| present[map.rect().position((x, y)) as usize]);
+            check(tile).map_err(|error| {
+                let (width, height) = map.tile_size();
+                let message = format!(
+                    "no image cut into tiles of {width} × {height} pixels has the tile {tile} for [{x}, {y}] on the map; take the numbers from `tiles` in get_project or validate, or use 0 to erase and null to keep a tile"
+                );
+                Rejection::new(error, message)
+            })?;
+            commands.push(Command::point((x, y), tile));
+        }
+    }
+    let change = editor.apply_to_map(map_index, MapEdit::Draw(layer, &commands)).map_err(|error| {
+        let message = if error == EditorError::ResourceLimit { over_file_size("these tiles") } else { plain_reason(error) };
+        Rejection::new(error, message)
+    })?;
+    Ok((change, commands.len()))
+}
+
+fn plain_reason(error: EditorError) -> String {
+    match error {
+        EditorError::LayerLocked => r#"the layer is locked; unlock it first with update_layer and {"locked": false}"#.into(),
+        EditorError::LayerHidden => r#"the layer is hidden; show it first with update_layer and {"visible": true}"#.into(),
+        _ => error.to_string(),
+    }
+}
+
 fn reason(edit: Edit<'_>, error: EditorError, image: &Image) -> String {
     match (edit, error) {
-        (Edit::Layer(_, LayerEdit::Reorder(to)), EditorError::InvalidReference) => {
-            format!("position {to} is out of range; use 0 (bottom) to {} (top)", image.layers().len() - 1)
-        }
-        (Edit::Layer(_, LayerEdit::AddAbove(Some(LayerId(id)))), EditorError::InvalidReference) => taken_id("a layer", "id", &id),
         (Edit::Frame(_, FrameEdit::AddAfter { id: Some(id), .. }), EditorError::InvalidReference) => taken_id("a frame", "id", &id),
         (Edit::Frame(_, FrameEdit::AddAfter { .. }), EditorError::ResourceLimit) if image.frames.len() == LIMITS.frames => {
             format!("an image holds at most {} frames; delete one first", LIMITS.frames)
         }
         (Edit::Frame(_, FrameEdit::AddAfter { .. }), EditorError::ResourceLimit) => over_file_size("another frame"),
-        (Edit::Frame(_, FrameEdit::Delete), EditorError::LayerLocked) => while_locked("a frame", image),
+        (Edit::Frame(_, FrameEdit::Delete), EditorError::LayerLocked) => while_locked("a frame", image.layers()),
         (Edit::Frame(index, FrameEdit::Delete), EditorError::InvalidReference) => held_by(image.ranges_ending_at(image.frames[index].id)),
         (Edit::Frame(_, FrameEdit::Reorder(to)), EditorError::InvalidReference) if to >= image.frames.len() => {
             format!("position {to} is out of range; use 0 (first) to {} (last)", image.frames.len() - 1)
@@ -454,7 +565,7 @@ fn reason(edit: Edit<'_>, error: EditorError, image: &Image) -> String {
         }
         (Edit::Range(..), EditorError::ResourceLimit) => over_file_size("this range"),
         (Edit::Range(_, RangeEdit::Set { .. }), EditorError::InvalidReference) => "the range starts after it ends; swap its two ends".into(),
-        _ => error.to_string(),
+        _ => plain_reason(error),
     }
 }
 
@@ -462,8 +573,8 @@ pub(crate) fn over_file_size(addition: &str) -> String {
     format!("with {addition} the project would exceed the {} MiB limit of its file", LIMITS.json_bytes >> 20)
 }
 
-pub(crate) fn while_locked(deleted: &str, image: &Image) -> String {
-    let locked = listed(image.locked_layers().map(|layer| &layer.name));
+pub(crate) fn while_locked(deleted: &str, layers: &[Layer]) -> String {
+    let locked = listed(layers.iter().filter(|layer| layer.locked).map(|layer| &layer.name));
     format!("{deleted} cannot be deleted while a layer is locked ({locked}); unlock it first")
 }
 
@@ -512,6 +623,20 @@ fn rows<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<Vec<Option<u8>
             _ => (0..).zip(text.as_bytes().chunks(2)).map(|(column, pair)| pixel(row, column, pair)).collect(),
         })
         .collect()
+}
+
+fn tile_rows<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<Vec<Option<u32>>>, D::Error> {
+    let rows = Vec::<Vec<Option<u32>>>::deserialize(deserializer)?;
+    let first = rows.first().map_or(0, Vec::len);
+    if first == 0 {
+        return Err(D::Error::custom("rows needs at least one tile"));
+    }
+    match (0..).zip(&rows).find(|(_, row)| row.len() != first) {
+        Some((row, tiles)) => {
+            Err(D::Error::custom(format!("rows[{row}] has {} tiles but rows[0] has {first}; every row needs the same number of tiles", tiles.len())))
+        }
+        None => Ok(rows),
+    }
 }
 
 fn one_property<'de, T: Deserialize<'de>, D: Deserializer<'de>>(deserializer: D) -> Result<T, D::Error> {

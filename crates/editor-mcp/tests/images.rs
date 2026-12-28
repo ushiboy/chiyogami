@@ -6,25 +6,14 @@ mod common;
 
 use std::{fs, path::Path};
 
-use calls::{at_revision, bottom, call, edit, failure, first_image, new_project, success, text};
+use calls::{at_revision, bottom, call, edit, failure, first_image, folder_and_client, new_project, project, refused_for, success, text};
 use common::{Client, connect, within};
 use editor_files::{read_project, write_sheet};
 use serde_json::{Value, json};
-use tempfile::TempDir;
 
 const TOWN: &str = "town.chiyogami.json";
 const PNG_IN_THE_PAGE: &str =
     "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAECAYAAACzzX7wAAAANklEQVR4nIXMOw0AMBACUNKcI0TVQi1UAqLQ1M/QpMMl9xYWICQtHCRvoI+JX0Mh3tJ2WigfNgNHB9hM0gMeAAAAAElFTkSuQmCC";
-
-async fn folder_and_client() -> (TempDir, Client) {
-    let folder = tempfile::tempdir().expect("a temporary directory");
-    let client = connect(&["--dir", folder.path().to_str().expect("UTF-8")]).await;
-    (folder, client)
-}
-
-async fn project(client: &Client) -> Value {
-    success(client, "get_project", &json!({})).await
-}
 
 async fn add_tree(client: &Client) -> Value {
     edit(client, "add_image", json!({"name": "Tree", "width": 2, "height": 1, "palette": ["#00000000", "#334455FF"]})).await
@@ -37,17 +26,6 @@ async fn two_images(client: &Client) -> (Value, Value) {
 
 async fn fill(client: &Client, layer: &Value) -> Value {
     edit(client, "flood_fill", json!({"layer": layer, "at": [0, 0], "color": 1})).await
-}
-
-async fn refused(client: &Client, tool: &str, arguments: Value, error: &str, reasons: &[&str]) {
-    let before = project(client).await;
-    let refusal = failure(client, tool, &at_revision(arguments, &before["revision"])).await;
-    assert_eq!((&refusal["error"], &refusal["revision"]), (&json!(error), &before["revision"]), "{tool}: {refusal}");
-    let message = refusal["message"].as_str().expect("a message");
-    for reason in reasons {
-        assert!(message.contains(reason), "{tool}: {reason} is missing: {message}");
-    }
-    assert_eq!(project(client).await, before, "{tool} changes nothing");
 }
 
 fn listed(project: &Value) -> Vec<[Value; 2]> {
@@ -98,7 +76,7 @@ async fn req_012_undo_and_redo_name_the_image_they_changed_and_reach_only_the_on
         assert_ne!(answer["revision"], revision, "the revision moves on");
     }
     edit(&client, "undo", json!({})).await;
-    refused(&client, "undo", json!({}), "HistoryEmpty", &["undo"]).await;
+    refused_for(&client, "undo", json!({}), "HistoryEmpty", &["undo"]).await;
     let kept = success(&client, "get_pixels", &json!({"layer": star["layers"][0]["id"], "x": 0, "y": 0, "width": 3, "height": 1})).await;
     assert_eq!(kept["rows"], json!(["010101"]), "the drawing in the other image can no longer be taken back");
 }
@@ -124,7 +102,7 @@ async fn req_012_an_omitted_image_is_refused_as_soon_as_there_are_two() {
     edit(&client, "set_range", walk).await;
     let written = sheet(folder.path(), "sheet.png");
     for (tool, arguments) in changes {
-        refused(&client, tool, arguments, "InvalidInput", &["2 images", "pass image", "get_project"]).await;
+        refused_for(&client, tool, arguments, "InvalidInput", &["2 images", "pass image", "get_project"]).await;
     }
     assert_eq!(sheet(folder.path(), "sheet.png"), written, "no file is touched");
     for arguments in [json!({}), json!({"frame": "all"})] {
@@ -177,7 +155,7 @@ async fn req_028_deleting_an_image_needs_a_saved_project_or_the_word_of_the_user
     let (star, tree) = two_images(&client).await;
     let delete = json!({"image": tree["image_id"]});
     for arguments in [delete.clone(), json!({"image": tree["image_id"], "discard_changes": false})] {
-        refused(&client, "delete_image", arguments, "UnsavedChanges", &["save_project", "discard_changes: true", "user"]).await;
+        refused_for(&client, "delete_image", arguments, "UnsavedChanges", &["save_project", "discard_changes: true", "user"]).await;
     }
     edit(&client, "save_project", json!({"path": TOWN})).await;
     let saved = project(&client).await;
@@ -186,10 +164,10 @@ async fn req_028_deleting_an_image_needs_a_saved_project_or_the_word_of_the_user
     let opened = success(&client, "open_project", &json!({"path": TOWN, "discard_changes": true})).await;
     assert_eq!(opened["images"], saved["images"], "the file still has the image");
     fill(&client, &tree["layer_id"]).await;
-    refused(&client, "delete_image", delete, "UnsavedChanges", &["save_project"]).await;
+    refused_for(&client, "delete_image", delete, "UnsavedChanges", &["save_project"]).await;
     edit(&client, "delete_image", json!({"image": tree["image_id"], "discard_changes": true})).await;
     assert_eq!(listed(&project(&client).await).len(), 1, "deleted on request");
-    refused(&client, "delete_image", json!({"image": star["id"], "discard_changes": true}), "LastImage", &["add another image first"]).await;
+    refused_for(&client, "delete_image", json!({"image": star["id"], "discard_changes": true}), "LastImage", &["add another image first"]).await;
 }
 
 #[tokio::test]
@@ -206,7 +184,7 @@ async fn req_018_the_sheet_of_the_chosen_image_is_the_one_of_the_command_line() 
     let place = editor_files::Place { path: beside.path().join("tree.png"), name: "tree.png".into() };
     write_sheet(&place, &saved.images()[1].sheet(None).expect("a sheet"), editor_files::Existing::Refuse).expect("what chiyogami export-sheet writes");
     assert_eq!(sheet(folder.path(), "tree.png"), sheet(beside.path(), "tree.png"), "byte for byte");
-    refused(&client, "export_sheet", json!({"image": tree["frame_id"], "path": "none.png"}), "InvalidReference", &["no image has the ID"]).await;
+    refused_for(&client, "export_sheet", json!({"image": tree["frame_id"], "path": "none.png"}), "InvalidReference", &["no image has the ID"]).await;
 }
 
 #[tokio::test]
@@ -237,10 +215,16 @@ async fn req_012_the_descriptions_tell_which_edits_undo_can_take_back() {
         let text = tools.iter().find(|tool| tool.name == name).and_then(|tool| tool.description.clone()).expect("a described tool");
         assert!(words.iter().all(|word| text.contains(word)), "{name}: {text}");
     };
-    describes("undo", &["Only the image edited last", "adding, renaming or deleting an image", "image_id"]);
-    for tool in ["add_image", "rename_image", "delete_image"] {
+    describes("undo", &["Only the image or map edited last", "adding, renaming or deleting", "set_tile_size", "image_id or map_id"]);
+    for tool in ["add_image", "rename_image", "delete_image", "set_tile_size", "add_map", "rename_map", "delete_map"] {
         describes(tool, &["clears the undo steps"]);
     }
-    describes("rename_image", &["the name it has changes nothing"]);
-    describes("delete_image", &["cannot be undone", "saved file"]);
+    for tool in ["rename_image", "rename_map"] {
+        describes(tool, &["the name it has changes nothing"]);
+    }
+    for tool in ["delete_image", "delete_map"] {
+        describes(tool, &["cannot be undone", "saved file"]);
+    }
+    describes("delete_image", &["tiles are on a map"]);
+    describes("set_tile_size", &["unless it already has this size"]);
 }

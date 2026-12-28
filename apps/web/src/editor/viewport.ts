@@ -1,12 +1,32 @@
 const LEVELS = [1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64];
 export const INITIAL_VIEW = { zoom: 16, x: 0, y: 0 };
+export const ARROWS = new Map([
+  ['ArrowRight', [1, 0]],
+  ['ArrowLeft', [-1, 0]],
+  ['ArrowDown', [0, 1]],
+  ['ArrowUp', [0, -1]],
+]);
 
 export function imageCoordinate(client: number, start: number, extent: number, size: number) {
   return ((client - start) * size) / extent;
 }
 
+export type Point = { x: number; y: number };
 export type Size = { width: number; height: number };
 type View = typeof INITIAL_VIEW;
+export function clampTo({ width, height }: Size, x: number, y: number): Point {
+  return { x: Math.max(0, Math.min(width - 1, x)), y: Math.max(0, Math.min(height - 1, y)) };
+}
+
+export function areaBetween(from: Point, to: Point) {
+  return {
+    x: Math.min(from.x, to.x),
+    y: Math.min(from.y, to.y),
+    width: Math.abs(from.x - to.x) + 1,
+    height: Math.abs(from.y - to.y) + 1,
+  };
+}
+
 export function fittedSize({ width, height }: Size, box: Size) {
   const ratio = Math.min(box.width / width, box.height / height);
   const scale = ratio > 1 ? Math.floor(ratio) : ratio;

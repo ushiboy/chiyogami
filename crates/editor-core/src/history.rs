@@ -1,13 +1,13 @@
 use std::collections::VecDeque;
 
 use crate::{
-    CelPosition, EditorError,
-    model::{LIMITS, LayerChange, StructureChange},
+    Added, EditorError, Project, Rect,
+    command::{ImageCel, MapLayer, Surface, Target, bounds},
+    model::{LIMITS, LayerCells, LayerChange, StructureChange},
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct History {
-    image_index: usize,
     entries: VecDeque<Record>,
     cursor: usize,
     budget_bytes: usize,
@@ -16,11 +16,7 @@ pub(crate) struct History {
 
 impl History {
     pub(crate) const fn new(budget_bytes: usize) -> Self {
-        Self { image_index: 0, entries: VecDeque::new(), cursor: 0, budget_bytes, used_bytes: 0 }
-    }
-
-    pub(crate) const fn image_index(&self) -> usize {
-        self.image_index
+        Self { entries: VecDeque::new(), cursor: 0, budget_bytes, used_bytes: 0 }
     }
 
     pub(crate) fn clear(&mut self) {
@@ -35,16 +31,11 @@ impl History {
         self.cursor < self.entries.len()
     }
 
-    pub(crate) fn record(&mut self, image_index: usize, changes: Record) {
-        if image_index != self.image_index {
+    pub(crate) fn record(&mut self, changes: Record) {
+        if self.entries.back().is_some_and(|last| last.target() != changes.target()) {
             self.clear();
-            self.image_index = image_index;
         }
-        if self.cursor == self.entries.len()
-            && let Record::Structure { change: StructureChange::Layer { change, .. }, .. } = &changes
-            && matches!(change.as_ref(), LayerChange::Visibility | LayerChange::Lock)
-            && self.entries.back() == Some(&changes)
-        {
+        if self.cursor == self.entries.len() && changes.is_toggle() && self.entries.back() == Some(&changes) {
             self.entries.pop_back();
             self.used_bytes -= changes.bytes();
             self.cursor -= 1;
@@ -81,23 +72,83 @@ pub enum Direction {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct PixelChange {
+pub(crate) struct Change<V> {
     pub(crate) position: u32,
-    pub(crate) before: u8,
-    pub(crate) after: u8,
+    pub(crate) before: V,
+    pub(crate) after: V,
 }
+
+pub(crate) type Changes<V> = Box<[Change<V>]>;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Record {
-    Pixels(CelPosition, Box<[PixelChange]>),
-    Structure { change: StructureChange, bytes: usize },
+    Pixels(ImageCel, Changes<u8>),
+    Cells(MapLayer, Changes<u32>),
+    Structure { image_index: usize, change: StructureChange, bytes: usize },
+    MapStructure { at: MapLayer, change: Box<LayerChange<LayerCells>>, bytes: usize },
 }
+
 impl Record {
+    pub(crate) fn replay(&mut self, project: &mut Project, direction: Direction) -> Option<Added> {
+        match self {
+            Self::Pixels(cel, changes) => replay_values(cel.values_mut(project), changes, direction),
+            Self::Cells(layer, changes) => replay_values(layer.values_mut(project), changes, direction),
+            Self::Structure { image_index, change, .. } => return change.swap(&mut project.images[*image_index]),
+            Self::MapStructure { at, change, .. } => return change.swap(&mut project.maps[at.map_index], &mut at.layer),
+        }
+        None
+    }
+
+    pub(crate) const fn target(&self) -> Target {
+        match self {
+            Self::Pixels(ImageCel { image_index, .. }, _) | Self::Structure { image_index, .. } => Target::Image(*image_index),
+            Self::Cells(MapLayer { map_index, .. }, _) | Self::MapStructure { at: MapLayer { map_index, .. }, .. } => Target::Map(*map_index),
+        }
+    }
+
+    pub(crate) fn area(&self, project: &Project) -> Option<Rect> {
+        let whole = self.target().rect(project);
+        match self {
+            Self::Pixels(_, changes) => changed_area(whole, changes),
+            Self::Cells(_, changes) => changed_area(whole, changes),
+            Self::Structure { .. } | Self::MapStructure { .. } => Some(whole),
+        }
+    }
+
+    pub(crate) const fn frame(&self) -> Option<usize> {
+        match self {
+            Self::Pixels(ImageCel { cel, .. }, _) => Some(cel.frame),
+            Self::Cells(..) | Self::Structure { .. } | Self::MapStructure { .. } => None,
+        }
+    }
+
+    fn is_toggle(&self) -> bool {
+        match self {
+            Self::Structure { change: StructureChange::Layer { change, .. }, .. } => change.is_toggle(),
+            Self::MapStructure { change, .. } => change.is_toggle(),
+            Self::Pixels(..) | Self::Cells(..) | Self::Structure { .. } => false,
+        }
+    }
+
     fn bytes(&self) -> usize {
         LIMITS.history_batch_overhead_bytes
             + match self {
                 Self::Pixels(_, changes) => size_of_val(changes.as_ref()),
-                Self::Structure { bytes, .. } => *bytes,
+                Self::Cells(_, changes) => size_of_val(changes.as_ref()),
+                Self::Structure { bytes, .. } | Self::MapStructure { bytes, .. } => *bytes,
             }
     }
+}
+
+pub(crate) fn replay_values<V: Copy>(values: &mut [V], changes: &[Change<V>], direction: Direction) {
+    for change in changes {
+        values[change.position as usize] = match direction {
+            Direction::Undo => change.before,
+            Direction::Redo => change.after,
+        };
+    }
+}
+
+pub(crate) fn changed_area<V>(whole: Rect, changes: &[Change<V>]) -> Option<Rect> {
+    bounds(whole.width, changes.iter().map(|change| change.position))
 }

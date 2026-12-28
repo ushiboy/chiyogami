@@ -8,15 +8,14 @@ import { WasmEditor } from './core';
 const palette = new Uint8Array([0, 0, 0, 0, 1, 2, 3, 255]);
 let editor: WasmEditor;
 let save: Autosave;
-let status: SaveState = { kind: 'clean' };
-const quiet = { onState: (state: SaveState) => (status = state), onProject: () => {}, onNotice: () => {} };
-beforeEach(() => {
+let status: SaveState = { isDirty: false };
+beforeEach(async () => {
   vi.stubGlobal('indexedDB', new IDBFactory());
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
   editor = new WasmEditor('Test', 2, 1, palette);
-  status = { kind: 'clean' };
-  save = new Autosave(quiet);
-  save.attach(editor);
+  save = new Autosave({ onState: (state) => (status = state), onProject: () => {} });
+  save.start(editor);
+  await save.retry();
 });
 afterEach(() => {
   save?.dispose();
@@ -26,6 +25,9 @@ afterEach(() => {
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
 });
+function kind() {
+  return status.problem?.kind ?? (status.isDirty ? 'dirty' : 'clean');
+}
 function edit() {
   const [image] = editor.images();
   editor.layer(image, 0, 'lock');
@@ -47,23 +49,21 @@ it('REQ-011 waits for 500 ms idle or 5 seconds of continuous commits and ignores
   const saves = countSaves();
   save.changed(0n, editor.images()[0]);
   vi.advanceTimersByTime(5000);
-  expect(status.kind).toBe('clean');
+  expect(kind()).toBe('clean');
   edit();
   vi.advanceTimersByTime(499);
-  expect(status.kind).toBe('dirty');
+  expect(kind()).toBe('dirty');
   vi.advanceTimersByTime(1);
-  expect(status.kind).toBe('saving');
-  await vi.waitFor(() => expect(status.kind).toBe('clean'));
+  await vi.waitFor(() => expect(kind()).toBe('clean'));
   for (let i = 0; i < 12; i++) {
     edit();
     vi.advanceTimersByTime(400);
   }
   edit();
   vi.advanceTimersByTime(199);
-  expect([status.kind, saves()]).toEqual(['dirty', 1]);
+  expect([kind(), saves()]).toEqual(['dirty', 1]);
   vi.advanceTimersByTime(1);
-  expect(status.kind).toBe('saving');
-  await vi.waitFor(() => expect([status, editor.revision()]).toEqual([{ kind: 'clean' }, 14n]));
+  await vi.waitFor(() => expect([kind(), editor.revision()]).toEqual(['clean', 14n]));
   expect(saves()).toBe(2);
   expect(await savedJson()).toEqual(editor.json());
 });
@@ -80,7 +80,7 @@ it('REQ-011 serializes the next edit after transaction completion and replaces t
     request.onsuccess = () => {
       if (first) {
         edit();
-        events.push(status.kind);
+        events.push(kind());
         vi.advanceTimersByTime(500);
       } else if (events.length === 4) {
         const old = editor;
@@ -95,7 +95,7 @@ it('REQ-011 serializes the next edit after transaction completion and replaces t
   edit();
   vi.advanceTimersByTime(500);
   await vi.waitFor(() => expect(events).toEqual(['put', 'dirty', 'complete', 'put', 'abort', 'put', 'complete']));
-  expect([status, editor.revision()]).toEqual([{ kind: 'clean' }, 0n]);
+  await vi.waitFor(() => expect([kind(), editor.revision()]).toEqual(['clean', 0n]));
   expect(await savedJson()).toEqual(editor.json());
 });
 
@@ -115,19 +115,17 @@ it('REQ-011 flushes hidden or pagehide edits, warns only while unsaved and retri
   expect(warned()).toBe(true);
   vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
   document.dispatchEvent(new Event('visibilitychange'));
-  expect(status.kind).toBe('saving');
   expect(warned()).toBe(true);
-  await vi.waitFor(() => expect(status.kind).toBe('failed'));
+  await vi.waitFor(() => expect(kind()).toBe('failed'));
   vi.advanceTimersByTime(60000);
   expect(saves()).toBe(1);
   expect(warned()).toBe(true);
   save.retry();
-  await vi.waitFor(() => expect(status.kind).toBe('clean'));
+  await vi.waitFor(() => expect(kind()).toBe('clean'));
   expect(warned()).toBe(false);
   edit();
   window.dispatchEvent(new Event('pagehide'));
-  expect(status.kind).toBe('saving');
-  await vi.waitFor(() => expect(status.kind).toBe('clean'));
+  await vi.waitFor(() => expect(kind()).toBe('clean'));
   edit();
   save.dispose();
   vi.advanceTimersByTime(5000);
@@ -141,7 +139,7 @@ it('REQ-011 and REQ-026 keep one save per deployment path whatever page is open'
     vi.stubEnv('BASE_URL', '/one/');
     edit();
     vi.advanceTimersByTime(500);
-    await vi.waitFor(() => expect(status.kind).toBe('clean'));
+    await vi.waitFor(() => expect(kind()).toBe('clean'));
     history.replaceState(null, '', '/one/images/a?tab=1');
     const same = await save.restore();
     try {
@@ -170,13 +168,13 @@ it('REQ-011 rate limits further edits after quota failure and reopens after a da
   });
   edit();
   vi.advanceTimersByTime(500);
-  await vi.waitFor(() => expect(status.kind).toBe('failed'));
+  await vi.waitFor(() => expect(kind()).toBe('failed'));
   edit();
-  expect(status).toEqual({ kind: 'failed', reason: 'Quota' });
+  expect(status).toEqual({ isDirty: true, problem: { kind: 'failed', reason: 'Quota' } });
   vi.advanceTimersByTime(4999);
   expect(saves()).toBe(1);
   vi.advanceTimersByTime(1);
-  await vi.waitFor(() => expect(status.kind).toBe('clean'));
+  await vi.waitFor(() => expect(kind()).toBe('clean'));
   const [db] = await indexedDB.databases();
   await new Promise<void>((resolve, reject) => {
     const request = indexedDB.open(db.name ?? '', 2);
@@ -188,7 +186,7 @@ it('REQ-011 rate limits further edits after quota failure and reopens after a da
   });
   edit();
   vi.advanceTimersByTime(500);
-  await vi.waitFor(() => expect([status, editor.revision()]).toEqual([{ kind: 'clean' }, 3n]));
+  await vi.waitFor(() => expect([kind(), editor.revision()]).toEqual(['clean', 3n]));
   expect(await savedJson()).toEqual(editor.json());
   expect(saves()).toBe(3);
 });
@@ -205,7 +203,7 @@ it('REQ-011 saves a second replacement made while the first is being written', a
     return request;
   });
   await save.replace(editor);
-  await vi.waitFor(() => expect([status, editor.name()]).toEqual([{ kind: 'clean' }, 'Later']));
+  await vi.waitFor(() => expect([kind(), editor.name()]).toEqual(['clean', 'Later']));
   expect(await savedJson()).toEqual(editor.json());
 });
 
@@ -221,17 +219,18 @@ it('REQ-011 does not retry immediately when an edit overlaps a failing transacti
   });
   edit();
   vi.advanceTimersByTime(500);
-  await vi.waitFor(() => expect(status.kind).toBe('failed'));
+  await vi.waitFor(() => expect(kind()).toBe('failed'));
   vi.advanceTimersByTime(4500);
-  expect(status.kind).toBe('failed');
+  expect(kind()).toBe('failed');
   vi.advanceTimersByTime(500);
-  await vi.waitFor(() => expect([status, editor.revision()]).toEqual([{ kind: 'clean' }, 2n]));
+  await vi.waitFor(() => expect([kind(), editor.revision()]).toEqual(['clean', 2n]));
   expect(await savedJson()).toEqual(editor.json());
 });
 
 it.each(['edit', 'replacement'])(
   'REQ-011 reports a database that fails to open and saves an %s on Retry',
-  async (kind) => {
+  async (what) => {
+    vi.stubGlobal('indexedDB', new IDBFactory());
     const open = indexedDB.open.bind(indexedDB);
     vi.spyOn(indexedDB, 'open').mockImplementationOnce((name) => {
       const request = open(name);
@@ -239,13 +238,13 @@ it.each(['edit', 'replacement'])(
       return request;
     });
     void save.restore();
-    await vi.waitFor(() => expect(status.kind).toBe('unavailable'));
+    await vi.waitFor(() => expect(kind()).toBe('unavailable'));
     expect(warned()).toBe(false);
-    if (kind === 'edit') edit();
+    if (what === 'edit') edit();
     else await save.replace(editor);
     expect(warned()).toBe(true);
     await save.retry();
-    expect(status).toEqual({ kind: 'clean' });
+    expect(kind()).toBe('clean');
     expect(await savedJson()).toEqual(editor.json());
   },
 );

@@ -2,20 +2,18 @@ import { useRef, useLayoutEffect, useState } from 'react';
 import { Link, useLocation, useMatch, useNavigate } from 'react-router';
 
 import { BridgeConnection } from './bridge/BridgeConnection';
-import { Autosave, type SaveProblem } from './editor/autosave';
-import { type ImageSummary, listImages, loadCore, WasmEditor } from './editor/core';
+import { Autosave, type SaveState } from './editor/autosave';
+import { type Item, listItems, loadCore, WasmEditor } from './editor/core';
 import { downloadBlob, Files, DEFAULTS, projectName, SaveProject } from './Files';
-import { IMAGE_ROUTE, imagePath, ImagesPage } from './ImagesPage';
+import { ImageDrawer } from './ImageDrawer';
+import { ImagesPage } from './ImagesPage';
+import { pathOf } from './ItemList';
+import { MapWorkspace } from './MapWorkspace';
 import { messageOf } from './messageOf';
 import { editorTools, registerEditorTools } from './webmcp/tools';
 import { Workspace } from './Workspace';
 
-const WAITING = 'This image is open in another tab. It will open here when you leave it there.';
-const NOT_OPENED = {
-  missing: 'This project has no image at that address.',
-  behind: 'Another tab changed this project. Save your changes here with Retry before opening this image.',
-  unread: 'The saved project could not be read. Use Retry before opening this image.',
-};
+const NOTICES = { image: noticesOf('image'), map: noticesOf('map') };
 const SAVE_PROBLEMS = {
   failed: 'Save failed',
   unavailable: 'Storage unavailable',
@@ -25,11 +23,11 @@ const SAVE_PROBLEMS = {
 interface Session {
   editor: WasmEditor;
   save: Autosave;
-  images: ImageSummary[];
+  items: Item[];
 }
 
 export function App() {
-  const [saveProblem, setSaveProblem] = useState<SaveProblem>();
+  const [{ isDirty, problem: saveProblem }, setSaveState] = useState<SaveState>({ isDirty: false });
   const [session, setSession] = useState<Session>();
   const { editor, save: openSave } = session ?? {};
   const [problem, setProblem] = useState('');
@@ -46,16 +44,15 @@ export function App() {
   const [tools, setTools] = useState<ReturnType<typeof editorTools>>();
   useLayoutEffect(() => {
     const save = new Autosave({
-      onState: (state) => setSaveProblem('reason' in state ? state : undefined),
+      onState: setSaveState,
       onProject: show,
-      onNotice: setProblem,
     });
     function show(next: WasmEditor) {
       if (next !== open.current && next !== pending.current) {
         pending.current?.free();
         pending.current = next;
       }
-      setSession({ editor: next, save, images: listImages(next) });
+      setSession({ editor: next, save, items: listItems(next) });
     }
     let disposed = false;
     let unregister: (() => void) | undefined;
@@ -70,8 +67,8 @@ export function App() {
         const first =
           restored ??
           new WasmEditor(DEFAULTS.name, DEFAULTS.width, DEFAULTS.height, Uint8Array.fromHex(DEFAULTS.colors.join('')));
-        save.attach(first);
         show(first);
+        save.start(first);
         const pageTools = editorTools(() => (pending.current ? null : open.current));
         setTools(pageTools);
         if (document.modelContext) unregister = registerEditorTools(document.modelContext, pageTools);
@@ -90,18 +87,20 @@ export function App() {
   }, []);
   const navigate = useNavigate();
   const location = useLocation();
-  const imageId = useMatch(IMAGE_ROUTE)?.params.id;
-  const image = session?.images.find(({ id }) => id === imageId);
-  const [page, setPage] = useState<{ image: string; kind: 'waiting' | 'open' }>();
+  const imageId = useMatch('/images/:id')?.params.id;
+  const mapId = useMatch('/maps/:id')?.params.id;
+  const [kind, itemId] = mapId ? (['map', mapId] as const) : (['image', imageId] as const);
+  const item = session?.items.find(({ id }) => id === itemId);
+  const [page, setPage] = useState<{ item: string; kind: 'waiting' | 'open' }>();
   const arrivalNotice = useRef('');
   useLayoutEffect(() => {
-    if (!openSave || !imageId) return;
+    if (!openSave || !itemId) return;
     void openSave
-      .open(imageId, () => setPage({ image: imageId, kind: 'waiting' }))
+      .open(itemId, () => setPage({ item: itemId, kind: 'waiting' }))
       .then((outcome) => {
-        if (outcome === 'open') setPage({ image: imageId, kind: 'open' });
+        if (outcome === 'open') setPage({ item: itemId, kind: 'open' });
         else if (outcome) {
-          arrivalNotice.current = NOT_OPENED[outcome];
+          arrivalNotice.current = NOTICES[kind][outcome];
           void navigate('/', { replace: true });
         }
       });
@@ -109,115 +108,144 @@ export function App() {
       openSave.leave();
       setPage(undefined);
     };
-  }, [openSave, imageId, navigate]);
+  }, [openSave, kind, itemId, navigate]);
   const isReady = editor !== undefined;
   useLayoutEffect(() => {
     if (!isReady) return;
-    if (!imageId && location.pathname !== '/') void navigate('/', { replace: true });
+    if (!itemId && location.pathname !== '/') void navigate('/', { replace: true });
     return () => {
       setProblem(arrivalNotice.current);
       arrivalNotice.current = '';
     };
-  }, [isReady, imageId, location, navigate]);
-  const title = editor && [image?.name, projectName(editor), 'chiyogami'].filter(Boolean).join(' – ');
+  }, [isReady, itemId, location, navigate]);
+  const title = editor && [item?.name, projectName(editor), 'chiyogami'].filter(Boolean).join(' – ');
   useLayoutEffect(() => {
     if (title) document.title = title;
   }, [title]);
-  function openImage(id: string) {
-    void navigate(imagePath(id));
+  const [isListing, setListing] = useState(false);
+  function openItem(next: Pick<Item, 'kind' | 'id'>) {
+    void navigate(pathOf(next));
   }
   async function replace(next: WasmEditor, opensImage: boolean) {
-    const [first] = next.images();
+    const [id] = next.images();
     await openSave?.replace(next);
-    if (opensImage) openImage(first);
+    if (opensImage) openItem({ kind: 'image', id });
   }
   return (
-    <main>
+    <>
       <header>
-        <h1>
-          <Link to="/">chiyogami</Link>
-        </h1>
-        {session &&
-          (image ? (
-            <>
-              <Link className="button" to="/">
-                ← Images
-              </Link>
-              <strong title={image.name}>{image.name}</strong>
-              <small>
-                {image.width} × {image.height} px
-              </small>
-            </>
-          ) : (
-            <>
-              <Files
-                actions={['new', 'JSON']}
-                editor={session.editor}
-                replace={replace}
-                save={session.save}
-                onError={setProblem}
-              />
-              <SaveProject editor={session.editor} onError={setProblem} />
-            </>
-          ))}
+        {session && item ? (
+          <>
+            <ImageDrawer isOpen={isListing} setOpen={setListing} editor={session.editor} onError={setProblem} />
+            <Link className="project-name" to="/" title={projectName(session.editor)}>
+              {projectName(session.editor)}
+            </Link>
+            <span aria-hidden="true">/</span>
+            <h1 className="image-name" title={item.name}>
+              {item.name}
+            </h1>
+            <small>{item.size}</small>
+          </>
+        ) : (
+          <>
+            <h1>
+              <Link to="/">chiyogami</Link>
+            </h1>
+            {session && (
+              <>
+                <Files
+                  actions={['new', 'JSON']}
+                  editor={session.editor}
+                  replace={replace}
+                  save={session.save}
+                  onError={setProblem}
+                />
+                <SaveProject editor={session.editor} onError={setProblem} />
+              </>
+            )}
+          </>
+        )}
         {tools && <BridgeConnection tools={tools} />}
       </header>
-      {session && saveProblem && (
-        <div className="save-error">
-          <p role="alert" tabIndex={0}>
-            <strong>{SAVE_PROBLEMS[saveProblem.kind]}</strong> <span>{saveProblem.reason}</span>
+      <main inert={isListing}>
+        {session && saveProblem && (
+          <div className="save-error">
+            <p role="alert" tabIndex={0}>
+              <strong>{SAVE_PROBLEMS[saveProblem.kind]}</strong> <span>{saveProblem.reason}</span>
+            </p>
+            {saveProblem.kind !== 'recovery' ? (
+              <button onClick={() => void session.save.retry()}>Retry</button>
+            ) : (
+              <>
+                <button
+                  onClick={() => {
+                    try {
+                      downloadBlob(recoveryBlob(saveProblem.raw), 'autosave.chiyogami.json');
+                    } catch (error) {
+                      setProblem(messageOf(error));
+                    }
+                  }}
+                >
+                  Download saved data
+                </button>
+                <button onClick={() => void session.save.discard()}>
+                  {isDirty ? 'Delete saved data and keep current edits' : 'Delete saved data and start fresh'}
+                </button>
+              </>
+            )}
+          </div>
+        )}
+        {problem && (
+          <p role="alert" className={isNotice(problem) ? 'notice' : undefined}>
+            {problem}
           </p>
-          {saveProblem.kind !== 'recovery' ? (
-            <button onClick={() => void session.save.retry()}>Retry</button>
+        )}
+        {!session && !problem && <p role="status">Loading…</p>}
+        {session &&
+          (!itemId ? (
+            <ImagesPage
+              editor={session.editor}
+              save={session.save}
+              items={session.items}
+              onAdd={openItem}
+              replace={replace}
+              onError={setProblem}
+            />
+          ) : page?.item !== itemId || page.kind === 'waiting' ? (
+            <p role="status">{page?.item === itemId ? NOTICES[kind].waiting : 'Loading…'}</p>
+          ) : item?.kind === 'map' ? (
+            <MapWorkspace
+              onRevision={session.save.changed}
+              key={itemId}
+              editor={session.editor}
+              items={session.items}
+              item={item}
+              onError={setProblem}
+            />
           ) : (
-            <>
-              <button
-                onClick={() => {
-                  try {
-                    downloadBlob(recoveryBlob(saveProblem.raw), 'autosave.chiyogami.json');
-                  } catch (error) {
-                    setProblem(messageOf(error));
-                  }
-                }}
-              >
-                Download saved data
-              </button>
-              <button onClick={() => void session.save.discard()}>
-                {saveProblem.dirty ? 'Delete saved data and keep current edits' : 'Delete saved data and start fresh'}
-              </button>
-            </>
-          )}
-        </div>
-      )}
-      {problem && (
-        <p role="alert" className={Object.values(NOT_OPENED).includes(problem) ? 'notice' : undefined}>
-          {problem}
-        </p>
-      )}
-      {!session && !problem && <p role="status">Loading…</p>}
-      {session &&
-        (!imageId ? (
-          <ImagesPage
-            editor={session.editor}
-            save={session.save}
-            images={session.images}
-            onAdd={openImage}
-            replace={replace}
-            onError={setProblem}
-          />
-        ) : page?.image === imageId && page.kind === 'open' ? (
-          <Workspace
-            onRevision={session.save.changed}
-            key={imageId}
-            editor={session.editor}
-            image={imageId}
-            onError={setProblem}
-          />
-        ) : (
-          <p role="status">{page?.image === imageId ? WAITING : 'Loading…'}</p>
-        ))}
-    </main>
+            <Workspace
+              onRevision={session.save.changed}
+              key={itemId}
+              editor={session.editor}
+              image={itemId}
+              onError={setProblem}
+            />
+          ))}
+      </main>
+    </>
   );
+}
+
+function noticesOf(kind: Item['kind']) {
+  return {
+    waiting: `This ${kind} is open in another tab. It will open here when you leave it there.`,
+    missing: `This project has no ${kind} at that address.`,
+    behind: `The latest saved project could not be brought here. Use Retry before opening this ${kind}.`,
+  };
+}
+
+function isNotice(problem: string) {
+  return Object.values(NOTICES).some((notices) => Object.values(notices).includes(problem));
 }
 
 function recoveryBlob(raw: unknown) {

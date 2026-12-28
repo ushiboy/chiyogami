@@ -42,7 +42,7 @@ impl Folder {
             asked
         };
         let (Some(parent), Some(name)) = (inside.parent(), inside.file_name()) else {
-            return Err(refused(asked, "names no file; use a name such as hero.chiyogami.json for a project or walk.png for a sheet"));
+            return Err(refused(asked, "names no file; use a name such as hero.chiyogami.json for a project, walk.png for a sheet or town.tmj for a map"));
         };
         let mut directory = self.real.clone();
         for component in parent.components() {

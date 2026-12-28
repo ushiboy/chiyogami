@@ -1,13 +1,16 @@
 #![cfg(test)]
 
+#[path = "common/room.rs"]
+mod room;
+
 use editor_core::{
     CelPosition, ChangeSet, Command, Direction, Edit, Editor, EditorError, FrameEdit, Image, ImageId, LayerEdit, LayerId, NewImage, Project, RangeEdit, Rect,
-    Rejection, Tool,
+    Rejection, Target, TargetId, Tool,
 };
+use room::{LARGEST_JSON, editor_with_json_room};
 use serde::de::DeserializeOwned;
 
 const COLORS: [[u8; 4]; 2] = [[0; 4], [255, 0, 0, 255]];
-const LARGEST_JSON: usize = 16 * 1024 * 1024;
 const WHOLE: Rect = Rect { x: 0, y: 0, width: 2, height: 1 };
 
 fn id<T: DeserializeOwned>(number: usize) -> T {
@@ -52,22 +55,6 @@ fn assert_refused(editor: &mut Editor, error: EditorError, edit: impl FnOnce(&mu
 fn names(editor: &Editor) -> Vec<String> {
     let json: serde_json::Value = serde_json::from_str(&editor.project().to_json().expect("save")).expect("JSON");
     json["images"].as_array().expect("images").iter().map(|image| image["name"].as_str().expect("a name").to_owned()).collect()
-}
-
-fn editor_with_json_room(room: usize) -> Editor {
-    let mut editor = Editor::new(Project::new("Star", 1004, 928, &COLORS).expect("a large project"));
-    for _ in 1..9 {
-        editor.apply(0, Edit::Layer(0, LayerEdit::AddAbove(None))).expect("nine layers of 931,712 pixels");
-    }
-    let mut filler = LARGEST_JSON - room - editor.project().to_json().expect("measure").len();
-    for layer in 0..9 {
-        let added = filler.min(280 * r"\u0000".len());
-        let name = "\0".repeat(added / r"\u0000".len()) + &"x".repeat("Layer 1".len() + added % r"\u0000".len());
-        editor.apply(0, Edit::Layer(layer, LayerEdit::Rename(&name))).expect("a longer name");
-        filler -= added;
-    }
-    assert_eq!(editor.project().to_json().expect("save").len(), LARGEST_JSON - room, "only the wanted room is left");
-    editor
 }
 
 #[test]
@@ -230,7 +217,7 @@ fn req_005_only_a_successful_change_to_another_image_or_the_list_clears_the_hist
         |editor| editor.apply(2, Edit::Frame(0, FrameEdit::Duration(1))),
         |editor| {
             editor.begin(2, CelPosition::FIRST, Tool::Pencil, (0, 0), 1)?;
-            Ok(editor.commit())
+            editor.commit()
         },
     ] {
         let mut editor = three_images();
@@ -260,7 +247,7 @@ fn req_005_only_a_successful_change_to_another_image_or_the_list_clears_the_hist
 #[test]
 fn req_005_undo_and_redo_change_only_the_image_edited_last_and_name_it() {
     let mut editor = three_images();
-    let ids = [0, 1, 2].map(|image| editor.project().images()[image].id());
+    let ids = [0, 1, 2].map(|image| TargetId::Image(editor.project().images()[image].id()));
     let blank = editor.project().clone();
     draw(&mut editor, 1, 0);
     editor.apply(1, Edit::Layer(0, LayerEdit::AddAbove(None))).expect("a layer");
@@ -316,7 +303,7 @@ fn req_009_a_preview_shows_on_its_own_image_and_holds_back_changes_to_the_list()
 #[test]
 fn req_009_the_area_to_repaint_names_its_image() {
     let mut editor = three_images();
-    let ids = [0, 1, 2].map(|image| editor.project().images()[image].id());
+    let ids = [0, 1, 2].map(|image| TargetId::Image(editor.project().images()[image].id()));
     let at = |x| Rect { x, y: 0, width: 1, height: 1 };
     assert_eq!(editor.take_dirty(), None, "adding an image repaints no other");
     draw(&mut editor, 1, 0);
@@ -336,7 +323,7 @@ fn req_009_the_area_to_repaint_names_its_image() {
     editor.add_image(image("Moon")).expect("an image to move the preview to");
     editor.preview(0, CelPosition::FIRST, editor_core::Region::Paste((0, 0), &block)).expect("a floating copy");
     editor.preview(1, CelPosition::FIRST, editor_core::Region::Paste((1, 0), &block)).expect("another image instead");
-    assert_eq!(editor.take_dirty(), Some((editor.project().images()[1].id(), at(1))), "the preview now shown");
+    assert_eq!(editor.take_dirty(), Some((TargetId::Image(editor.project().images()[1].id()), at(1))), "the preview now shown");
 }
 
 #[test]
@@ -355,7 +342,7 @@ fn req_011_an_image_edited_here_goes_into_the_saved_project_without_taking_back_
     here.apply(1, Edit::Frame(0, FrameEdit::AddAfter { id: None, duplicate: true })).expect("a frame");
     let mine = here.project().clone();
     let theirs = saved.clone();
-    saved.take_contents(&mine, 1).expect("the image is still there");
+    saved.take_contents(&mine, Target::Image(1)).expect("the image is still there");
 
     let [oak, others @ ..] = saved.images() else { panic!("three images") };
     assert_eq!((others, oak.name()), (&theirs.images()[1..], "Oak"), "what the others saved, and the name they gave");
@@ -368,7 +355,7 @@ fn req_011_an_image_does_not_go_into_another_project_a_full_one_or_one_that_lack
     let here = three_images();
     let refused = |mut saved: Project, own: &Project, error, reason| {
         let before = saved.clone();
-        let rejection = saved.take_contents(own, 1).expect_err(reason);
+        let rejection = saved.take_contents(own, Target::Image(1)).expect_err(reason);
         assert_eq!((rejection.error, rejection.message.contains(reason), &saved), (error, true, &before), "{}", rejection.message);
     };
     refused(three_images().project().clone(), here.project(), EditorError::InvalidReference, "another project");
@@ -390,41 +377,5 @@ fn req_011_an_image_does_not_go_into_another_project_a_full_one_or_one_that_lack
     let mut own = Editor::new(full.project().clone());
     full.rename_image(0, &"y".repeat(67)).expect("60 bytes more fit alone");
     own.apply(1, Edit::Layer(0, LayerEdit::Rename(&"z".repeat(67)))).expect("60 bytes more fit alone here too");
-    refused(full.project().clone(), own.project(), EditorError::ResourceLimit, "other tabs");
-}
-
-#[test]
-fn req_011_an_image_added_here_goes_after_the_saved_ones_with_all_it_holds() {
-    let mut here = three_images();
-    let mut elsewhere = Editor::new(here.project().clone());
-    elsewhere.add_image(image("House")).expect("add another");
-    here.add_drawn_image(moon()).expect("add one here");
-    let mut saved = elsewhere.project().clone();
-    saved.take_added(here.project(), 3).expect("both fit");
-    assert_eq!(saved.images(), [elsewhere.project().images(), &here.project().images()[3..]].concat());
-}
-
-#[test]
-fn req_011_an_image_added_here_does_not_go_into_another_project_or_past_a_limit() {
-    let mut here = three_images();
-    here.add_drawn_image(moon()).expect("add one here");
-    let refused = |mut saved: Project, own: &Project, error, reason| {
-        let before = saved.clone();
-        let rejection = saved.take_added(own, own.images().len() - 1).expect_err(reason);
-        assert_eq!((rejection.error, rejection.message.contains(reason), &saved), (error, true, &before), "{}", rejection.message);
-    };
-    refused(three_images().project().clone(), here.project(), EditorError::InvalidReference, "another project");
-
-    let mut many = Editor::new(here.project().clone());
-    many.delete_image(3).expect("the image added here is not saved there");
-    while many.project().images().len() < 64 {
-        many.add_image(image("More")).expect("up to the limit");
-    }
-    refused(many.project().clone(), here.project(), EditorError::ResourceLimit, "at most 64 images");
-
-    let full = editor_with_json_room(100);
-    let mut own = Editor::new(full.project().clone());
-    own.apply(0, Edit::Layer(0, LayerEdit::Rename("Shorter"))).expect("make room here");
-    own.add_image(image("Tree")).expect("it fits here");
     refused(full.project().clone(), own.project(), EditorError::ResourceLimit, "other tabs");
 }

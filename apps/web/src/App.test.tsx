@@ -13,11 +13,11 @@ import { App } from './App';
 import * as bridge from './bridge/connectBridge';
 import * as core from './editor/core';
 import { closeTabs, failWrites, openTab } from './editor/tabsForTests';
-import { HERO, TOWN, TOWN_PROJECT, TREE } from './editor/townForTests';
+import { HERO, TOWN, TOWN_PROJECT, TOWN_WITH_MAP, TREE } from './editor/townForTests';
 import { exportStem } from './Files';
 
 const PROJECT_WITH_NUMBERED_IDS = JSON.stringify({
-  schema_version: 4,
+  schema_version: 5,
   id: 'project-1',
   name: 'Star',
   images: [
@@ -30,8 +30,10 @@ const PROJECT_WITH_NUMBERED_IDS = JSON.stringify({
       layers: [{ id: 'layer-1', name: 'Layer 1', visible: true, locked: false }],
       frames: [{ id: 'frame-1', duration_ms: 100, cels: [{ layer_id: 'layer-1', pixels: '00' }] }],
       ranges: [],
+      tiles: null,
     },
   ],
+  maps: [],
 });
 const PROJECT_WITH_UUIDS = PROJECT_WITH_NUMBERED_IDS.replaceAll(
   /"(?:project|image|layer|frame)-1"/gu,
@@ -60,6 +62,11 @@ const V3_PROJECT = JSON.stringify({
     },
   ],
 });
+const [VILLAGE] = JSON.parse(TOWN_WITH_MAP).maps;
+const EMPTY_ROWS = [
+  [0, 0, 0],
+  [0, 0, 0],
+];
 const LONG_NAME_PROJECT = projectNamed('x'.repeat(301));
 
 const resizeObservers = new Set<() => void>();
@@ -69,6 +76,8 @@ beforeEach(() => {
   resizeObservers.clear();
   vi.stubGlobal('indexedDB', new IDBFactory());
   thumbnailObservers();
+  dialogs();
+  document.addEventListener('click', pressPopoverButton);
   vi.stubGlobal(
     'ResizeObserver',
     class {
@@ -90,6 +99,8 @@ afterEach(() => {
   cleanup();
   Reflect.deleteProperty(HTMLDialogElement.prototype, 'showModal');
   Reflect.deleteProperty(HTMLDialogElement.prototype, 'close');
+  Reflect.deleteProperty(HTMLElement.prototype, 'hidePopover');
+  document.removeEventListener('click', pressPopoverButton);
   sessionStorage.clear();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -113,7 +124,15 @@ async function openImage() {
 }
 
 function manage() {
-  fireEvent.click(screen.getByRole('link', { name: '← Images' }));
+  fireEvent.click(projectLink());
+}
+
+function projectLink() {
+  return within(screen.getByRole('banner')).getByRole('link', { name: (_name, link) => !link.closest('nav') });
+}
+
+function openDrawer() {
+  fireEvent.click(button('Images and maps'));
 }
 
 function shownProject() {
@@ -419,7 +438,6 @@ it('REQ-013 reading changes neither the history, the revision nor the saved stat
 });
 
 it('REQ-013 reads the project opened last through the tools registered once, and tells every revision apart', async () => {
-  dialogs();
   const { tools, call } = agent();
   await workspace();
   manage();
@@ -466,7 +484,6 @@ it('REQ-013 reads the project opened last through the tools registered once, and
 });
 
 it('REQ-013 keeps reading the open project while another file is read, refused or cancelled', async () => {
-  dialogs();
   const { everything } = agent();
   const { canvas } = await workspace();
   dot(canvas, 0);
@@ -492,7 +509,6 @@ it('REQ-013 keeps reading the open project while another file is read, refused o
 });
 
 it('REQ-013 answers NoProject while one project takes the place of another and after the page has gone', async () => {
-  dialogs();
   const { call, everything, signals } = agent();
   await workspace();
   manage();
@@ -517,9 +533,9 @@ it('REQ-013 answers NoProject while one project takes the place of another and a
   const refused = { isError: true, answer: { error: 'NoProject', message: expect.any(String) } };
   expect(during).toEqual([refused, refused, refused, refused]);
   expect(call('get_project').answer.name).toBe('Next');
-  expect(signals.map((signal) => signal.aborted)).toEqual([false, false, false]);
+  expect(signals.map((signal) => signal.aborted)).toEqual([false, false, false, false]);
   cleanup();
-  expect(signals.map((signal) => signal.aborted)).toEqual([true, true, true]);
+  expect(signals.map((signal) => signal.aborted)).toEqual([true, true, true, true]);
   expect(call('get_project')).toEqual(refused);
 });
 
@@ -530,7 +546,7 @@ it('REQ-016 lends the page tools to chiyogami-mcp as they are registered with We
   fireEvent.change(screen.getByLabelText('Connection code'), { target: { value: '1-f00d' } });
   fireEvent.click(button('Connect'));
   expect(connect.mock.calls[0]?.[1]).toEqual([...tools.values()]);
-  expect([...tools.keys()]).toEqual(['get_project', 'get_pixels', 'preview_image']);
+  expect([...tools.keys()]).toEqual(['get_project', 'get_pixels', 'get_tiles', 'preview_image']);
 });
 
 it('REQ-028 keeps drawing and its history while a connection opens, fails and is tried again', async () => {
@@ -1246,18 +1262,15 @@ it('REQ-004 leaves Enter to the focused button while a selection floats', async 
   expect(screen.queryByLabelText('Selection')).toBeNull();
 });
 
-it.each(['← Images', 'chiyogami'])(
-  'REQ-033 leaves Enter to the focused %s link while a selection floats',
-  async (name) => {
-    await workspace();
-    fireEvent.keyDown(document, { key: 'a', ctrlKey: true });
-    fireEvent.click(button('Rotate'));
-    const link = screen.getByRole('link', { name });
-    link.focus();
-    expect(fireEvent.keyDown(link, { key: 'Enter' })).toBe(true);
-    expect(screen.getByLabelText('Selection')).toBeDefined();
-  },
-);
+it('REQ-033 leaves Enter to the focused link of the project while a selection floats', async () => {
+  await workspace();
+  fireEvent.keyDown(document, { key: 'a', ctrlKey: true });
+  fireEvent.click(button('Rotate'));
+  const link = projectLink();
+  link.focus();
+  expect(fireEvent.keyDown(link, { key: 'Enter' })).toBe(true);
+  expect(screen.getByLabelText('Selection')).toBeDefined();
+});
 
 it('REQ-004 and REQ-009 center an invisible paste in the visible image and preserve visible placement', async () => {
   const { canvas } = await viewport();
@@ -1319,6 +1332,23 @@ function dialogs() {
       this.open = false;
     },
   });
+  HTMLElement.prototype.hidePopover = function () {
+    togglePopover(this, false);
+  };
+}
+function pressPopoverButton({ target }: Event) {
+  const id = target instanceof Element && target.closest('[popovertarget]')?.getAttribute('popovertarget');
+  const popover = id && document.getElementById(id);
+  if (popover) togglePopover(popover, !popover.style.display);
+}
+function togglePopover(popover: HTMLElement, isShown: boolean) {
+  const announce = (type: string) =>
+    fireEvent(popover, Object.assign(new Event(type), { newState: isShown ? 'open' : 'closed' }));
+  announce('beforetoggle');
+  if (!isShown && popover.contains(document.activeElement))
+    document.querySelector<HTMLElement>(`[popovertarget="${popover.id}"]`)?.focus();
+  popover.style.display = isShown ? 'flex' : '';
+  announce('toggle');
 }
 async function openProject(json: string) {
   fireEvent.click(button('Open project'));
@@ -1348,7 +1378,6 @@ function fillField(label: string, value: string) {
   fireEvent.change(screen.getByLabelText(label), { target: { value } });
 }
 it('REQ-001 and REQ-009 create a rectangular image with the supplied palette after confirmation', async () => {
-  dialogs();
   const { draw } = await workspace();
   manage();
   await startProject();
@@ -1378,7 +1407,6 @@ it('REQ-001 and REQ-009 create a rectangular image with the supplied palette aft
 });
 
 it('REQ-006 and REQ-027 refuse oversized files before reading, retry invalid JSON and open a validated replacement', async () => {
-  dialogs();
   const { everything } = agent();
   const { canvas } = await workspace();
   dot(canvas, 0);
@@ -1426,7 +1454,6 @@ it.each([
   ['a. ', 'a'],
   ['x'.repeat(61), 'x'.repeat(60)],
 ])('REQ-006 and REQ-025 download a project named "%s" as "%s"', async (name, stem) => {
-  dialogs();
   const { names } = downloads();
   await workspace();
   manage();
@@ -1446,7 +1473,6 @@ it.each([
 });
 
 it('REQ-005 and REQ-006 release only the candidate on cancel and the old editor on replace under StrictMode', async () => {
-  dialogs();
   canvasApi();
   const { names } = downloads();
   const freed: string[] = [];
@@ -1504,7 +1530,6 @@ it('REQ-005 and REQ-006 release only the candidate on cancel and the old editor 
 });
 
 it('REQ-006 and REQ-033 starts afresh when the project just edited is opened again', async () => {
-  dialogs();
   const { create } = downloads();
   const { call } = agent();
   const { canvas } = await workspace();
@@ -1530,7 +1555,6 @@ it('REQ-006 and REQ-033 starts afresh when the project just edited is opened aga
 });
 
 it('REQ-006 ignores a file read or refused after cancellation or unmount', async () => {
-  dialogs();
   canvasApi();
   const app = render(<Page />);
   const opener = await screen.findByRole('button', { name: 'Open project' });
@@ -1559,7 +1583,6 @@ it('REQ-006 ignores a file read or refused after cancellation or unmount', async
 });
 
 it('REQ-001 keeps invalid new projects in the form and focuses safe actions for keyboard replacement', async () => {
-  dialogs();
   await workspace();
   manage();
   await startProject();
@@ -1590,7 +1613,7 @@ it('REQ-008 frees an editor if the page closes before its first canvas mounts', 
   });
   Object.defineProperty(document, 'modelContext', { configurable: true, value: { registerTool } });
   try {
-    await vi.waitFor(() => expect(registerTool).toHaveBeenCalledTimes(3));
+    await vi.waitFor(() => expect(registerTool).toHaveBeenCalledTimes(4));
     expect(free).toHaveBeenCalledOnce();
     for (const [, { signal }] of registerTool.mock.calls) expect(signal.aborted).toBe(true);
   } finally {
@@ -1613,7 +1636,6 @@ it('REQ-008 blocks the export until a pointer stroke ends', async () => {
 });
 
 it('REQ-009 fits each newly mounted project once and preserves manual zoom on resize', async () => {
-  dialogs();
   canvasApi();
   let bounds = new DOMRect(0, 0, 320, 240);
   vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(() => bounds);
@@ -1636,7 +1658,6 @@ it('REQ-009 fits each newly mounted project once and preserves manual zoom on re
 });
 
 it('REQ-011 restores the last completed edit without undo history and saves an unedited replacement', async () => {
-  dialogs();
   const { call } = agent();
   canvasApi();
   const app = render(
@@ -1740,7 +1761,6 @@ it('REQ-011 keeps editing after a read failure and never overwrites unknown data
   expect(savesOf(put)).toBe(2);
 });
 it('REQ-024 and REQ-027 preserve edits on refused or cancelled PNGs and autosave only the confirmed conversion', async () => {
-  dialogs();
   const { everything } = agent();
   const { canvas } = await workspace();
   fireEvent.pointerDown(canvas, { pointerId: 1, button: 0, clientX: 15, clientY: 25 });
@@ -1823,7 +1843,6 @@ it.each([
   [256, [255], 'Inserted transparency at 0. Indices below 255 shift by +1. Removed unused index 255 #FF0102FF'],
   [3, [255, 0], 'Moved index 1 to 0. Earlier indices shift by +1.'],
 ])('REQ-024 explains how a %i-color indexed PNG was converted', async (count, alpha, text) => {
-  dialogs();
   await workspace();
   manage();
   fireEvent.click(button('Import PNG'));
@@ -1905,7 +1924,6 @@ function recordPictures() {
 
 async function openFrames(count: number, ranges: { name: string; first: number; last: number }[] = []) {
   const thumbnails = thumbnailObservers();
-  dialogs();
   await workspace();
   manage();
   const painted = recordPictures();
@@ -3048,7 +3066,7 @@ describe('REQ-033 pages', () => {
     expect(document.title).toBe('Image 1 – Untitled – chiyogami');
     expect(location.pathname).toBe(href);
     expect(href).toMatch(/^\/images\/[0-9a-f-]{36}$/);
-    expect(screen.getByRole('banner').textContent).toContain('Image 132 × 32 px');
+    expect(screen.getByRole('banner').textContent).toMatch(/^☰Untitled\/Image 132 × 32 px/);
     for (const name of ['New project', 'Open project', 'Save project', 'Import PNG'])
       expect(screen.queryByRole('button', { name })).toBeNull();
     expect(call('get_project').isError).toBe(false);
@@ -3071,21 +3089,21 @@ describe('REQ-033 pages', () => {
     const before = facts();
     const address = location.pathname;
     const moves = [
-      () => manage(),
-      () => history.back(),
-      () => history.back(),
-      () => history.forward(),
-      () => fireEvent.click(screen.getByRole('link', { name: 'chiyogami' })),
+      manage,
+      () => act(() => history.back()),
+      () => act(() => history.back()),
+      () => act(() => history.forward()),
+      manage,
     ];
     for (const [index, move] of moves.entries()) {
-      act(move);
+      move();
       await vi.waitFor(() => expect(location.pathname).toBe(index % 2 ? address : '/'));
       await vi.waitFor(() => expect(screen.queryByLabelText('Canvas') !== null).toBe(index % 2 === 1));
       expect(facts()).toEqual(before);
       expect(button('Disconnect')).toBeDefined();
     }
     expect([connect.mock.calls.length, disconnect.mock.calls.length, free.mock.calls.length]).toEqual([1, 0, 0]);
-    expect(signals.map((signal) => signal.aborted)).toEqual([false, false, false]);
+    expect(signals.map((signal) => signal.aborted)).toEqual([false, false, false, false]);
     await saved();
   });
 
@@ -3106,6 +3124,7 @@ describe('REQ-033 pages', () => {
   it.each([
     ['/images/00000000-0000-4000-8000-000000000000', 'This project has no image at that address.'],
     ['/%69mages/00000000-0000-4000-8000-000000000000', 'This project has no image at that address.'],
+    ['/maps/00000000-0000-4000-8000-000000000000', 'This project has no map at that address.'],
     ['/index.html', undefined],
     ['/maps', undefined],
   ])('shows the images instead of %s', async (address, notice) => {
@@ -3141,7 +3160,6 @@ describe('REQ-033 pages', () => {
   });
 
   it('opens a new project on its image, and stays with the images after a file is opened', async () => {
-    dialogs();
     await workspace();
     manage();
     await startProject();
@@ -3183,7 +3201,6 @@ describe('REQ-033 pages', () => {
   it.each(['New project', 'Open project', 'Import PNG'])(
     'drops the reason an unreadable file was refused when %s starts',
     async (name) => {
-      dialogs();
       await workspace();
       manage();
       fireEvent.change(screen.getByLabelText('Project JSON'), { target: { files: [new File(['{'], 'bad.json')] } });
@@ -3229,7 +3246,6 @@ describe('REQ-033 pages', () => {
     'tells in the confirmation why saving failed there, until %s',
     async (next) => {
       const { names } = downloads();
-      dialogs();
       await workspace();
       manage();
       await startProject();
@@ -3250,7 +3266,6 @@ describe('REQ-033 pages', () => {
   );
 
   it('REQ-024 tells why the PNG preview could not be drawn, on the screen that shows it', async () => {
-    dialogs();
     await workspace();
     manage();
     vi.spyOn(core.WasmEditor.prototype, 'frameRgba').mockImplementationOnce(() => {
@@ -3283,6 +3298,141 @@ describe('REQ-033 pages', () => {
     expect(screen.getByRole('alert').textContent).toMatch(/last layer/);
     manage();
     expect(screen.queryByRole('alert')).toBeNull();
+  });
+});
+
+function drawer() {
+  return screen.getByRole('navigation', { name: 'Images and maps' });
+}
+
+function shownDrawer() {
+  return screen.queryByRole('navigation', { name: 'Images and maps' });
+}
+
+function drawerEntries() {
+  return within(drawer())
+    .getAllByRole('link', { name: / px/ })
+    .map((link) => [link.textContent, link.getAttribute('aria-current')]);
+}
+
+function drawerPictures() {
+  return [...drawer().querySelectorAll('canvas')];
+}
+
+describe('REQ-033 the list of images on the page of one', () => {
+  it('shows the project and its images as they are drawn now, and leads to another one', async () => {
+    const { painted } = await openTown();
+    expect(screen.queryByRole('button', { name: 'Images and maps' })).toBeNull();
+    fireEvent.click(card('Hero').getByRole('link'));
+    const canvas = await shownCanvas(2);
+    expect(shownDrawer()).toBeNull();
+    click(canvas, 1, 0);
+    fireEvent.click(button('Add frame'));
+    openDrawer();
+    expect(within(drawer()).getByRole('heading').textContent).toBe('Town');
+    expect(within(drawer()).getByText('2 images')).toBeDefined();
+    expect(drawerEntries()).toEqual([
+      ['Hero2 × 1 px · 2 frames', 'page'],
+      ['Tree3 × 2 px · 2 frames', null],
+    ]);
+    expect(drawerPictures().map(({ dataset }) => dataset.picture)).toEqual([HERO, TREE]);
+    const [hero] = drawerPictures();
+    expect(painted(hero)).toEqual([0, 1]);
+    fireEvent.click(within(drawer()).getByRole('link', { name: /^Tree/ }));
+    expect([location.pathname, shownDrawer()]).toEqual([`/images/${TREE}`, null]);
+    await shownCanvas(3);
+    expect(button('Undo')).toHaveProperty('disabled', true);
+  });
+
+  it('lists the maps after the images in the same list', async () => {
+    const { painted } = await openTown(TOWN_WITH_MAP);
+    visit(TREE);
+    await shownCanvas(3);
+    openDrawer();
+    expect(within(drawer()).getByText('2 images · 1 map')).toBeDefined();
+    expect(headings()).toEqual(['Images', 'Maps']);
+    const map = within(drawer()).getByRole('link', { name: /^Village/ });
+    expect([map.textContent, map.getAttribute('href')]).toEqual([
+      'Village3 × 2 tiles · 3 × 2 px',
+      `/maps/${VILLAGE.id}`,
+    ]);
+    expect(drawerPictures().map(({ dataset }) => dataset.picture)).toEqual([HERO, TREE, VILLAGE.id]);
+    expect(painted(drawerPictures()[2])).toEqual([5]);
+  });
+
+  it('leads to the images by the name of the project and from the list', async () => {
+    await openTree();
+    expect([projectLink().textContent, projectLink().title]).toEqual(['Town', 'Town']);
+    fireEvent.click(projectLink());
+    expect([location.pathname, cardNames()]).toEqual(['/', ['Hero', 'Tree']]);
+    visit(TREE);
+    await shownCanvas(3);
+    openDrawer();
+    fireEvent.click(within(drawer()).getByRole('link', { name: 'Manage images and maps' }));
+    expect([location.pathname, cardNames()]).toEqual(['/', ['Hero', 'Tree']]);
+  });
+
+  it('gives the focus back to its button when it closes with the focus inside', async () => {
+    await openTree();
+    openDrawer();
+    within(drawer()).getByRole('link', { name: /^Hero/ }).focus();
+    drawer().hidePopover();
+    expect(document.activeElement).toBe(button('Images and maps'));
+  });
+
+  it('leaves the images page usable when the name of the project is followed from under the open list', async () => {
+    await openTree();
+    openDrawer();
+    fireEvent.click(projectLink());
+    expect([cardNames(), screen.getByRole('main').closest('[inert]')]).toEqual([['Hero', 'Tree'], null]);
+  });
+
+  it('settles a floating selection and clears the history when it leads to another image', async () => {
+    const { create } = downloads();
+    const { canvas } = await openTree();
+    fireEvent.click(button('Select'));
+    click(canvas, 1, 0);
+    fireEvent.pointerDown(canvas, at(1, 0));
+    fireEvent.pointerMove(canvas, at(2, 1));
+    openDrawer();
+    fireEvent.click(within(drawer()).getByRole('link', { name: /^Hero/ }));
+    await shownCanvas(2);
+    expect(button('Undo')).toHaveProperty('disabled', true);
+    manage();
+    const [hero, tree] = await savedImages(create);
+    expect([hero, tree.frames[0].cels[0].pixels]).toEqual([TOWN[0], '000000000002']);
+  });
+
+  it.each([
+    ['Escape or a click outside', () => drawer().hidePopover()],
+    ['its button', () => fireEvent.click(button('Images and maps'))],
+    ['the image shown', () => fireEvent.click(within(drawer()).getByText('Tree'))],
+  ])('closes by %s without leaving the image', async (_way, close) => {
+    const { canvas } = await openTree();
+    click(canvas, 0, 0);
+    openDrawer();
+    expect([canvas.closest('[inert]'), projectLink().closest('[inert]')]).toEqual([screen.getByRole('main'), null]);
+    fireEvent.click(within(drawer()).getByRole('heading'));
+    fireEvent.keyDown(document, { key: 'e', shiftKey: true });
+    expect(button('Eraser').getAttribute('aria-pressed')).toBe('false');
+    close();
+    expect([shownDrawer(), location.pathname]).toEqual([null, `/images/${TREE}`]);
+    expect(canvas.closest('[inert]')).toBeNull();
+    expect(button('Undo')).toHaveProperty('disabled', false);
+    fireEvent.keyDown(document, { key: 'e', shiftKey: true });
+    expect(button('Eraser').getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('holds the pictures only of the images in view, and none once closed', async () => {
+    const { painted, scroll, observers } = await openTown();
+    visit(HERO);
+    await shownCanvas(2);
+    openDrawer();
+    const [, tree] = drawerPictures();
+    scroll(tree, false);
+    expect(painted(tree)).toBe('blank');
+    fireEvent.click(button('Images and maps'));
+    expect(observers.size).toBe(0);
   });
 });
 
@@ -3338,7 +3488,7 @@ describe('REQ-033 leaving the image', () => {
   )('settles $state by $way, saves it and forgets the history', async ({ start, leave, row, raised }) => {
     const { create } = downloads();
     const { call, everything } = agent();
-    const leaveImage = vi.spyOn(core.WasmEditor.prototype, 'leaveImage');
+    const leaveImage = vi.spyOn(core.WasmEditor.prototype, 'leave');
     canvasApi();
     const app = render(
       <StrictMode>
@@ -3393,7 +3543,6 @@ describe('REQ-033 leaving the image', () => {
 
 async function openTown(json = TOWN_PROJECT) {
   const thumbnails = thumbnailObservers();
-  dialogs();
   await workspace();
   manage();
   const painted = recordPictures();
@@ -3449,6 +3598,23 @@ function cardNames() {
   return cards().map(([text]) => text?.replace(/\d+ × .*/, ''));
 }
 
+function headings() {
+  return screen.queryAllByRole('heading', { level: 3 }).map(({ textContent }) => textContent);
+}
+
+async function savedMaps(create: ReturnType<typeof downloads>['create']) {
+  fireEvent.click(button('Save project'));
+  return JSON.parse((await create.mock.lastCall?.[0].text()) ?? '').maps;
+}
+
+function openTiles() {
+  fireEvent.click(card('Tree').getByRole('button', { name: 'Tiles…' }));
+}
+
+function openDialogText() {
+  return screen.getByRole('dialog').textContent;
+}
+
 async function askToDelete(name: string) {
   fireEvent.click(card(name).getByRole('button', { name: 'Delete…' }));
   await screen.findByRole('dialog');
@@ -3471,7 +3637,7 @@ describe('REQ-032 and REQ-033 managing the images', () => {
     expect(card('Tree').getByText('Tree').title).toBe('Tree');
     fireEvent.click(card('Tree').getByRole('link'));
     expect(location.pathname).toBe(`/images/${TREE}`);
-    expect(screen.getByRole('banner').textContent).toContain('Tree3 × 2 px');
+    expect(screen.getByRole('banner').textContent).toMatch(/^☰Town\/Tree3 × 2 px/);
     expect(document.title).toBe('Tree – Town – chiyogami');
   });
 
@@ -3684,7 +3850,6 @@ describe('REQ-032 and REQ-033 managing the images', () => {
     [' .png', 'a name needs non-whitespace text'],
     ['x'.repeat(301) + '.png', 'the name is too long (at most 300 UTF-8 bytes)'],
   ])('REQ-024 names the image after the file "%s" by the rules of the core', async (file, refusal) => {
-    dialogs();
     await workspace();
     manage();
     importPng(file);
@@ -3697,6 +3862,220 @@ describe('REQ-032 and REQ-033 managing the images', () => {
     await confirm('Add to this project');
     expect(card('Untitled').getByRole('link').textContent).toBe('Untitled1 × 1 px · 1 frame');
     expect(cards()).toHaveLength(2);
+  });
+
+  it('REQ-019 keeps an image that a map uses, and names the map and its layer', async () => {
+    await openTown(TOWN_WITH_MAP);
+    fireEvent.click(card('Tree').getByRole('button', { name: 'Delete…' }));
+    expect((await screen.findByRole('alert')).textContent).toBe(
+      'Tree is used on map Village: 2 cells of layer Ground (first at 1, 0). Erase them or delete the map first',
+    );
+    expect([screen.queryByRole('dialog'), cardNames()]).toEqual([null, ['Hero', 'Tree']]);
+  });
+
+  it('REQ-033 looks the same without maps, but for the buttons that lead to tiles and maps', async () => {
+    await openTown();
+    expect(headings()).toEqual([]);
+    expect(
+      card('Tree')
+        .getAllByRole('button')
+        .map(({ textContent }) => textContent),
+    ).toEqual(['Rename…', 'Tiles…', 'Delete…']);
+    expect(button('Add map…')).toBeDefined();
+  });
+
+  it('REQ-020 and REQ-033 list the maps after the images, each with its picture and size and leading to its page', async () => {
+    const { painted } = await openTown(TOWN_WITH_MAP);
+    expect(screen.getByText('2 images · 1 map').tagName).toBe('SPAN');
+    expect([headings(), cardNames()]).toEqual([
+      ['Images', 'Maps'],
+      ['Hero', 'Tree'],
+    ]);
+    const link = card('Village').getByRole('link');
+    expect([link.textContent, link.getAttribute('href')]).toEqual([
+      'Village3 × 2 tiles · 3 × 2 px',
+      `/maps/${VILLAGE.id}`,
+    ]);
+    expect(painted(pictureOn('Village'))).toEqual([5]);
+    expect(
+      card('Village')
+        .getAllByRole('button')
+        .map(({ textContent }) => textContent),
+    ).toEqual(['Rename…', 'Delete…']);
+  });
+
+  it('REQ-020 renames a map alone, saves it, and deletes it after asking', async () => {
+    const { create } = downloads();
+    const { painted } = await openTown(TOWN_WITH_MAP);
+    await saved();
+    fireEvent.click(card('Village').getByRole('button', { name: 'Rename…' }));
+    expect(openDialog().getByRole('heading').textContent).toBe('Rename map');
+    fillField('Name', 'City');
+    await confirm('Rename');
+    expect([await savedMaps(create), warnsOnClose()]).toEqual([[{ ...VILLAGE, name: 'City' }], false]);
+
+    await askToDelete('City');
+    expect(openDialog().getByRole('heading').textContent).toBe('Delete map?');
+    expect(painted(openDialog().getByLabelText<HTMLCanvasElement>('Map preview'))).toEqual([5]);
+    expect(screen.getByRole('dialog').textContent).toContain('City · 3 × 2 tiles · 3 × 2 px');
+    expect(screen.getByRole('dialog').textContent).toContain(
+      'Its layers go with it. Deleting a map can’t be undone. Save project downloads the project as it is now, with this map.',
+    );
+    await confirm('Delete');
+    expect([await savedMaps(create), headings()]).toEqual([[], []]);
+    expect(document.activeElement).toBe(card('Tree').getByRole('link'));
+    await saved();
+    cleanup();
+    render(<Page />);
+    await screen.findByText('2 images');
+  });
+
+  it('REQ-020 tells why a map with a locked layer cannot be deleted without asking to confirm', async () => {
+    const locked = structuredClone(JSON.parse(TOWN_WITH_MAP));
+    locked.maps[0].layers[0].locked = true;
+    await openTown(JSON.stringify(locked));
+    fireEvent.click(card('Village').getByRole('button', { name: 'Delete…' }));
+    expect((await screen.findByRole('alert')).textContent).toBe(
+      'a map cannot be deleted while a layer is locked ("Ground"); unlock it first',
+    );
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('REQ-019 cuts an image into tiles of a size shown before saving, and makes it no tiles again', async () => {
+    const { create } = downloads();
+    const { painted } = await openTown();
+    await saved();
+    const use = () => openDialog().getByLabelText<HTMLInputElement>('Use this image as tiles');
+    const size = () => ['Tile width', 'Tile height'].map((name) => openDialog().getByLabelText<HTMLInputElement>(name));
+    openTiles();
+    expect(openDialog().getByRole('heading').textContent).toBe('Tiles of Tree');
+    expect([use().checked, ...size().map(({ disabled }) => disabled), openDialogText()?.includes('maps')]).toEqual([
+      false,
+      true,
+      true,
+      false,
+    ]);
+    expect(painted(openDialog().getByLabelText<HTMLCanvasElement>('Tiles preview'))).toEqual([1]);
+    fireEvent.click(use());
+    expect(size().map(({ value }) => value)).toEqual(['16', '16']);
+    expect(openDialog().getByRole('alert').textContent).toBe(
+      'a tile of this image is at least 1 × 1 and at most 3 × 2 pixels',
+    );
+    expect(openDialog().getByRole('button', { name: 'Save tiles' })).toHaveProperty('disabled', true);
+    fillField('Tile width', '1');
+    fillField('Tile height', '2');
+    expect(openDialog().getByText('3 columns × 1 row · 3 tiles')).toBeDefined();
+    expect(openDialogText()).not.toContain('left over');
+    fillField('Tile width', '2');
+    fillField('Tile height', '1');
+    expect([openDialog().getByText('1 column × 2 rows · 2 tiles').tagName, openDialog().queryByRole('alert')]).toEqual([
+      'STRONG',
+      null,
+    ]);
+    expect(openDialogText()).toContain('Pixels left over at the right and bottom are not used.');
+    expect(openDialogText()).toContain('These tiles can be placed on maps made of 2 × 1 px tiles.');
+    await confirm('Save tiles');
+    expect(warnsOnClose()).toBe(false);
+    expect(await savedImages(create)).toEqual([TOWN[0], { ...TOWN[1], tiles: { first: 1, width: 2, height: 1 } }]);
+
+    openTiles();
+    expect([use().checked, ...size().map(({ value }) => value)]).toEqual([true, '2', '1']);
+    fireEvent.click(use());
+    await confirm('Save tiles');
+    expect(await savedImages(create)).toEqual(TOWN);
+  });
+
+  it('REQ-019 says that pixels are left over when only the height does not fit', async () => {
+    const town = JSON.parse(TOWN_PROJECT);
+    town.images[1].height = 3;
+    for (const { cels } of town.images[1].frames) for (const cel of cels) cel.pixels = '00'.repeat(9);
+    await openTown(JSON.stringify(town));
+    openTiles();
+    fireEvent.click(openDialog().getByLabelText('Use this image as tiles'));
+    fillField('Tile width', '1');
+    fillField('Tile height', '2');
+    expect(openDialog().getByText('3 columns × 1 row · 3 tiles')).toBeDefined();
+    expect(openDialogText()).toContain('Pixels left over at the right and bottom are not used.');
+  });
+
+  it('REQ-019 keeps the size of tiles on a map, and says in the dialog where they are', async () => {
+    const { create } = downloads();
+    await openTown(TOWN_WITH_MAP);
+    openTiles();
+    fillField('Tile width', '3');
+    fireEvent.click(openDialog().getByRole('button', { name: 'Save tiles' }));
+    expect((await openDialog().findByRole('alert')).textContent).toBe(
+      'Tree is used on map Village: 2 cells of layer Ground (first at 1, 0). Erase them or delete the map first',
+    );
+    fireEvent.click(openDialog().getByRole('button', { name: 'Cancel' }));
+    expect((await savedImages(create))[1].tiles).toEqual({ first: 1, width: 1, height: 1 });
+  });
+
+  it('REQ-020 adds a map of a tile size that an image has, and saves it', async () => {
+    const { create } = downloads();
+    const town = JSON.parse(TOWN_WITH_MAP);
+    town.images[0].tiles = { first: 7, width: 2, height: 1 };
+    town.maps = [];
+    await openTown(JSON.stringify(town));
+    await saved();
+    fireEvent.click(button('Add map…'));
+    const field = (label: string) => openDialog().getByLabelText<HTMLInputElement>(label);
+    expect(['Name', 'Width in tiles', 'Height in tiles'].map((label) => field(label).value)).toEqual([
+      'Map 1',
+      '32',
+      '32',
+    ]);
+    expect(
+      openDialog()
+        .getAllByRole('option')
+        .map(({ textContent }) => textContent),
+    ).toEqual(['2 × 1 px', '1 × 1 px']);
+    expect(addMapRefusal()).toEqual([undefined, false]);
+    fillField('Width in tiles', '0');
+    expect(addMapRefusal()).toEqual([expect.stringMatching(/from 1 to 1024 tiles/), true]);
+    fillField('Name', 'Town');
+    fillField('Width in tiles', '3');
+    fillField('Height in tiles', '2');
+    fireEvent.change(openDialog().getByLabelText('Tile size'), {
+      target: { value: openDialog().getByRole<HTMLOptionElement>('option', { name: '2 × 1 px' }).value },
+    });
+    await confirm('Add map');
+    await shownCanvas(6);
+    expect(location.pathname).toMatch(/^\/maps\/[0-9a-f-]{36}$/);
+    manage();
+    expect(card('Town').getByRole('link').textContent).toBe('Town3 × 2 tiles · 6 × 2 px');
+    const [map] = await savedMaps(create);
+    expect(map).toMatchObject({ name: 'Town', width: 3, height: 2, tile_width: 2, tile_height: 1 });
+    expect(warnsOnClose()).toBe(false);
+  });
+
+  it.each(['Width in tiles', 'Height in tiles'])(
+    'REQ-020 takes 256 tiles of 16 pixels, and no more, as %s',
+    async (side) => {
+      const town = JSON.parse(TOWN_PROJECT);
+      Object.assign(town.images[1], { width: 16, height: 16, tiles: { first: 1, width: 16, height: 16 } });
+      for (const { cels } of town.images[1].frames) for (const cel of cels) cel.pixels = '00'.repeat(256);
+      await openTown(JSON.stringify(town));
+      fireEvent.click(button('Add map…'));
+      fillField(side, '256');
+      expect(addMapRefusal()).toEqual([undefined, false]);
+      fillField(side, '257');
+      expect(addMapRefusal()).toEqual([
+        expect.stringMatching(/4112.* at most 256 × 256 tiles of 16 × 16 pixels fit/),
+        true,
+      ]);
+      fillField(side, '256');
+      expect(addMapRefusal()).toEqual([undefined, false]);
+    },
+  );
+
+  it('REQ-020 says how to get tiles instead of asking for a map without them', async () => {
+    await openTown();
+    fireEvent.click(button('Add map…'));
+    expect([screen.getByRole('alert').textContent, screen.queryByRole('dialog')]).toEqual([
+      'No image is used as tiles yet. Choose Tiles… on an image first',
+      null,
+    ]);
   });
 
   it('tells why an image cannot be deleted without asking to confirm', async () => {
@@ -3729,9 +4108,402 @@ it.each([
   const editor = new core.WasmEditor(project, 1, 1, new Uint8Array(4));
   onTestFinished(() => editor.free());
   const [first] = editor.images();
-  editor.renameImage(first, images[0]);
+  editor.renameItem(first, images[0]);
   for (const name of images.slice(1)) editor.addImage(name, 1, 1, new Uint8Array(4));
   expect(exportStem(editor, first)).toBe(stem);
+});
+
+function addMapRefusal() {
+  return [
+    openDialog().queryByRole('alert')?.textContent,
+    openDialog().getByRole<HTMLButtonElement>('button', { name: 'Add map' }).disabled,
+  ];
+}
+
+async function openVillage(json = TOWN_WITH_MAP, width = 3) {
+  const { painted } = await openTown(json);
+  fireEvent.click(card('Village').getByRole('link'));
+  return { painted, canvas: await shownCanvas(width) };
+}
+
+function townWithTiles(width: number, height: number) {
+  const town = JSON.parse(TOWN_WITH_MAP);
+  const [{ cells }] = town.maps;
+  Object.assign(town.maps[0], { tile_width: width, tile_height: height });
+  cells[0].rows = [
+    [0, 0, 0],
+    [0, 0, 0],
+  ];
+  town.images[0].tiles = null;
+  town.images[1].tiles = { first: 1, width, height };
+  return town;
+}
+
+async function placedRows(create: ReturnType<typeof downloads>['create']) {
+  manage();
+  const [{ cells }] = await savedMaps(create);
+  return cells.map(({ rows }: { rows: number[][] }) => rows);
+}
+
+function tileSheet(name = 'Tree') {
+  const found = screen.getByRole('application', { name: `Tiles of ${name}` });
+  acceptPointers(found);
+  return found;
+}
+
+function chooseImage(name: string) {
+  const select = screen.getByRole<HTMLSelectElement>('combobox', { name: 'Tiles' });
+  const option = within(select).getByRole<HTMLOptionElement>('option', { name });
+  fireEvent.change(select, { target: { value: option.value } });
+}
+
+function chooseTiles(from: [number, number], to = from) {
+  fireEvent.pointerDown(tileSheet(), at(...from));
+  fireEvent.pointerMove(tileSheet(), at(...to));
+  fireEvent.pointerUp(tileSheet(), at(...to));
+}
+
+function chosen() {
+  const link = within(screen.getByRole('group', { name: 'Tiles to place' })).getByRole('link');
+  return [link.textContent, link.getAttribute('href'), screen.getByRole('status').textContent];
+}
+
+function layerNames() {
+  return [...document.querySelectorAll('.layers > div > button:first-child')].map(({ textContent }) => textContent);
+}
+
+function toolStates() {
+  return ['Pencil', 'Eraser', 'Line', 'Rectangle', 'Fill', 'Tile picker']
+    .map((name) => button(name))
+    .filter((entry) => !entry.matches(':disabled'))
+    .map(
+      (entry) =>
+        entry.textContent?.replace(/(Shift\+)?[A-Z]$/, '') + (entry.getAttribute('aria-pressed') === 'true' ? '*' : ''),
+    );
+}
+
+function cellsToChange() {
+  const found = screen.queryByLabelText('Cells to change');
+  if (!found) return null;
+  const { left, top, width, height } = found.style;
+  return [left, top, width, height].map((length) => parseFloat(length) / 16);
+}
+
+describe('REQ-020 the page of a map', () => {
+  it.each([
+    [2, 1],
+    [1, 2],
+  ])('shows the map and the images cut to tiles of its size, not one cut to %i × %i', async (width, height) => {
+    const town = JSON.parse(TOWN_WITH_MAP);
+    Object.assign(town.images[0], { width, height, tiles: { first: 7, width, height } });
+    town.maps[0].cells[0].rows = [
+      [1, 0, 0],
+      [0, 0, 2],
+    ];
+    const { painted } = await openVillage(JSON.stringify(town));
+    expect(location.pathname).toBe(`/maps/${VILLAGE.id}`);
+    expect(screen.getByRole('banner').textContent).toMatch(/^☰Town\/Village3 × 2 tiles · 3 × 2 px/);
+    expect(document.title).toBe('Village – Town – chiyogami');
+    expect(painted(screen.getByLabelText<HTMLCanvasElement>('Canvas'))).toEqual([5]);
+    expect(screen.getAllByRole('option').map(({ textContent }) => textContent)).toEqual(['Tree']);
+    expect(chosen()).toEqual(['Tree', `/images/${TREE}`, '1 tile, column 1, row 1']);
+    expect(toolStates()).toEqual(['Pencil*', 'Eraser', 'Line', 'Rectangle', 'Fill', 'Tile picker']);
+    expect(layerNames()).toEqual(['Ground']);
+  });
+
+  it('places a tile by a press, erases it, and undoes and redoes each by its button or key', async () => {
+    const { create } = downloads();
+    const { canvas } = await openVillage();
+    click(canvas, 2, 0);
+    fireEvent.click(button('Eraser'));
+    fireEvent.pointerDown(canvas, at(0, 0));
+    fireEvent.pointerMove(canvas, at(2, 0));
+    fireEvent.pointerUp(canvas, at(2, 0));
+    fireEvent.click(button('Undo'));
+    fireEvent.keyDown(document, { key: 'z', ctrlKey: true });
+    expect([button('Undo'), button('Redo')].map((entry) => entry.matches(':disabled'))).toEqual([true, false]);
+    fireEvent.keyDown(document, { key: 'y', ctrlKey: true });
+    expect(await placedRows(create)).toEqual([
+      [
+        [8, 1, 7],
+        [0, 6, 7],
+      ],
+    ]);
+    await saved();
+  });
+
+  it('draws again only the cells that a stroke changed', async () => {
+    const { canvas } = await openVillage(JSON.stringify(townWithTiles(2, 1)), 6);
+    const draw = canvasApi();
+    fireEvent.pointerDown(canvas, at(1, 1));
+    expect(draw.mock.calls).toEqual([[expect.objectContaining({ width: 2 }), 2, 1]]);
+    fireEvent.pointerUp(canvas, at(1, 1));
+  });
+
+  it('places the tiles chosen by a drag in one step, with the pencil only', async () => {
+    const { create } = downloads();
+    const { canvas } = await openVillage();
+    fireEvent.click(button('Eraser'));
+    chooseImage('Tree');
+    expect(chosen()).toEqual(['Tree', `/images/${TREE}`, '1 tile, column 1, row 1']);
+    chooseTiles([0, 0], [0, 1]);
+    expect(toolStates()[0]).toBe('Pencil*');
+    fireEvent.click(button('Eraser'));
+    chooseTiles([2, 1], [1, 0]);
+    expect(chosen()[2]).toBe('2 × 2 tiles, column 2, row 1');
+    expect(toolStates()).toEqual(['Pencil*', 'Eraser', 'Tile picker']);
+    expect(button('Line').title).toBe('Choose one tile to use this');
+    fireEvent.keyDown(document, { key: 'l' });
+    expect(toolStates()[0]).toBe('Pencil*');
+    click(canvas, 1, 0);
+    click(canvas, 0, 0);
+    fireEvent.click(button('Undo'));
+    chooseTiles([0, 0]);
+    expect(toolStates()).toEqual(['Pencil*', 'Eraser', 'Line', 'Rectangle', 'Fill', 'Tile picker']);
+    expect(await placedRows(create)).toEqual([
+      [
+        [8, 2, 3],
+        [0, 5, 6],
+      ],
+    ]);
+  });
+
+  it('REQ-033 picks a tile of the map, and leads to its image', async () => {
+    const { canvas } = await openVillage();
+    expect(chosen()[0]).toBe('Hero');
+    fireEvent.keyDown(document, { key: 'o' });
+    click(canvas, 1, 1);
+    expect(chosen()).toEqual(['Tree', `/images/${TREE}`, '1 tile, column 3, row 2']);
+    expect(tileSheet()).toBeDefined();
+    click(canvas, 2, 0);
+    expect([chosen()[2], screen.queryByRole('alert')]).toEqual(['1 tile, column 3, row 2', null]);
+    expect(button('Undo')).toHaveProperty('disabled', true);
+    fireEvent.click(screen.getByRole('link', { name: 'Tree' }));
+    expect(location.pathname).toBe(`/images/${TREE}`);
+    await screen.findByRole('group', { name: /^Palette/ });
+  });
+
+  it('chooses the tile under the pointer in an image with pixels left over at the bottom', async () => {
+    const town = townWithTiles(1, 2);
+    town.images[1].height = 5;
+    for (const { cels } of town.images[1].frames) for (const cel of cels) cel.pixels = '00'.repeat(15);
+    await openVillage(JSON.stringify(town));
+    const { height, top } = tileSheet().getBoundingClientRect();
+    fireEvent.pointerDown(tileSheet(), { ...at(0, 0), clientY: top + 0.45 * height });
+    expect(chosen()[2]).toBe('1 tile, column 1, row 2');
+  });
+
+  it('chooses tiles with the arrow keys, and more of them with Shift', async () => {
+    await openVillage();
+    chooseImage('Tree');
+    expect(tileSheet().tabIndex).toBe(0);
+    const press = (key: string, shiftKey = false) => {
+      fireEvent.keyDown(tileSheet(), { key, shiftKey });
+      return chosen()[2];
+    };
+    expect(press('ArrowRight')).toBe('1 tile, column 2, row 1');
+    expect(tileSheet().querySelector<HTMLElement>('.chosen-tiles')?.style.top).toBe('0px');
+    expect(press('ArrowUp')).toBe('1 tile, column 2, row 1');
+    expect(press('ArrowDown', true)).toBe('1 × 2 tiles, column 2, row 1');
+    expect(press('ArrowLeft', true)).toBe('2 × 2 tiles, column 1, row 1');
+    expect(press('ArrowLeft', true)).toBe('2 × 2 tiles, column 1, row 1');
+    expect(press('ArrowRight')).toBe('1 tile, column 2, row 2');
+  });
+
+  it('frames the cells under the pointer that the tool would change', async () => {
+    const { canvas } = await openVillage();
+    expect(cellsToChange()).toBeNull();
+    chooseImage('Tree');
+    chooseTiles([0, 0], [1, 0]);
+    fireEvent.pointerMove(canvas, at(1, 1));
+    expect([cellsToChange(), screen.getByLabelText('Cell').textContent]).toEqual([[1, 1, 2, 1], '1, 1']);
+    fireEvent.click(button('Eraser'));
+    expect(cellsToChange()).toEqual([1, 1, 1, 1]);
+    fireEvent.pointerLeave(canvas);
+    expect(cellsToChange()).toBeNull();
+  });
+
+  it('edits the layers of the map, and draws on the chosen one', async () => {
+    const { create } = downloads();
+    const { canvas } = await openVillage();
+    fireEvent.click(button('Add layer'));
+    expect(layerNames()).toEqual(['Layer 2', 'Ground']);
+    expect(button('Layer 2').getAttribute('aria-pressed')).toBe('true');
+    click(canvas, 0, 1);
+    fireEvent.click(button('Visible — Layer 2'));
+    click(canvas, 0, 1);
+    expect(screen.getByRole('alert').textContent).toMatch(/hidden/);
+    fireEvent.click(button('Undo'));
+    fireEvent.click(button('Ground'));
+    click(canvas, 0, 1);
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(await placedRows(create)).toEqual([
+      [
+        [8, 1, 0],
+        [7, 6, 7],
+      ],
+      [
+        [0, 0, 0],
+        [7, 0, 0],
+      ],
+    ]);
+  });
+
+  it.each([
+    ['Escape', () => fireEvent.keyDown(document, { key: 'Escape' })],
+    ['Undo', () => fireEvent.click(button('Undo'))],
+    ['the loss of the pointer', (canvas: HTMLElement) => fireEvent.pointerCancel(canvas, at(2, 0))],
+    ['leaving the page', manage],
+  ])('drops a stroke by %s', async (_way, drop) => {
+    const { create } = downloads();
+    const { canvas } = await openVillage();
+    fireEvent.pointerDown(canvas, at(2, 0));
+    drop(canvas);
+    if (location.pathname !== '/') {
+      expect(button('Undo')).toHaveProperty('disabled', true);
+      fireEvent.pointerUp(canvas, at(2, 0));
+      manage();
+    }
+    expect(await savedMaps(create)).toEqual([VILLAGE]);
+  });
+
+  it('REQ-033 forgets the history once it is left', async () => {
+    const { canvas } = await openVillage();
+    click(canvas, 2, 0);
+    manage();
+    fireEvent.click(card('Village').getByRole('link'));
+    await shownCanvas(3);
+    expect(button('Undo')).toHaveProperty('disabled', true);
+    openDrawer();
+    expect(drawerEntries()[2]).toEqual(['Village3 × 2 tiles · 3 × 2 px', 'page']);
+  });
+
+  it('REQ-019 says that no image has tiles of its size', async () => {
+    const town = JSON.parse(TOWN_WITH_MAP);
+    town.maps[0].cells[0].rows = [
+      [0, 0, 0],
+      [0, 0, 0],
+    ];
+    for (const image of town.images) image.tiles = null;
+    await openVillage(JSON.stringify(town));
+    expect(screen.getByText('No image is cut into 1 × 1 px tiles.')).toBeDefined();
+    expect([toolStates(), screen.queryByRole('group', { name: 'Tiles to place' })]).toEqual([[], null]);
+  });
+});
+
+function exportDialog() {
+  const dialog = openDialog();
+  return [
+    ...dialog.getAllByRole('listitem').map(({ textContent }) => textContent),
+    ...[...document.querySelectorAll('dialog[open] form > p')].map(({ textContent }) => textContent),
+  ];
+}
+
+function mapPreview() {
+  return screen.getByLabelText<HTMLCanvasElement>('Map preview');
+}
+
+function hiding(...hidden: string[]) {
+  const town = JSON.parse(TOWN_WITH_MAP);
+  const [map] = town.maps;
+  for (const [index, name] of ['Roofs', 'Notes', 'Signs'].entries()) {
+    const id = `00000000-0000-4000-8000-00000000004${index}`;
+    map.layers.push({ id, name, visible: !hidden.includes(name), locked: false });
+    map.cells.push({ layer_id: id, rows: EMPTY_ROWS });
+  }
+  return JSON.stringify(town);
+}
+
+describe('REQ-021 Export map', () => {
+  it('downloads the files of the core in one ZIP and changes nothing', async () => {
+    const tools = agent();
+    const { canvas, painted } = await openVillage();
+    const { pass } = animationFrames();
+    const { names, create } = downloads();
+    const files = vi.spyOn(core.WasmEditor.prototype, 'mapFiles');
+    click(canvas, 2, 0);
+    const before = tools.everything();
+    fireEvent.click(button('Export map…'));
+    expect(exportDialog()).toEqual([
+      'map.tmj: the map for Tiled, with its layer',
+      'map.png: the visible layers as one picture',
+      'map-tiles-1.png: the tiles of Tree',
+      'map-tiles-2.png: the tiles of Hero',
+      'Village · 3 × 2 tiles · 3 × 2 px',
+      'Town-Village.zip contains:',
+    ]);
+    expect(painted(mapPreview())).toEqual(painted(canvas));
+    fireEvent.click(button('Export ZIP'));
+    expect([button('Exporting…').matches(':disabled'), files.mock.calls]).toEqual([true, []]);
+    pass(0);
+    await vi.waitFor(() => expect(names).toEqual(['Town-Village.zip']));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    const zip = new Uint8Array((await create.mock.lastCall?.[0].arrayBuffer()) ?? []);
+    expect(unzipSync(zip)).toEqual(Object.fromEntries(files.mock.results[0].value));
+    expect(tools.everything()).toEqual(before);
+    expect(button('Undo')).toHaveProperty('disabled', false);
+  });
+
+  it.each([
+    [[], undefined],
+    [['Notes'], 'Layer Notes is hidden, so it is not in map.png.'],
+    [['Roofs', 'Notes', 'Signs'], 'Layers Roofs, Notes, and Signs are hidden, so they are not in map.png.'],
+  ])('says which layers are hidden: %j', async (hidden, sentence) => {
+    await openVillage(hiding(...hidden));
+    fireEvent.click(button('Export map…'));
+    expect(exportDialog()[0]).toBe('map.tmj: the map for Tiled, with all 4 layers');
+    expect(exportDialog()[6]).toBe(sentence);
+  });
+
+  it('says that no tiles are placed', async () => {
+    const town = JSON.parse(TOWN_WITH_MAP);
+    town.maps[0].cells[0].rows = EMPTY_ROWS;
+    await openVillage(JSON.stringify(town));
+    fireEvent.click(button('Export map…'));
+    expect(exportDialog().slice(1)).toEqual([
+      'map.png: the visible layers as one picture',
+      'Village · 3 × 2 tiles · 3 × 2 px',
+      'Town-Village.zip contains:',
+      'No tiles are placed, so map.png is empty.',
+    ]);
+  });
+
+  it('names the map in the file although the project has one image', async () => {
+    const town = JSON.parse(TOWN_WITH_MAP);
+    town.images.pop();
+    town.maps[0].cells[0].rows = [
+      [0, 0, 7],
+      [0, 0, 0],
+    ];
+    await openVillage(JSON.stringify(town));
+    fireEvent.click(button('Export map…'));
+    expect(openDialogText()).toContain('Town-Village.zip contains:');
+  });
+
+  it('keeps the dialog open with the reason when the export fails, and can be tried again', async () => {
+    await openVillage();
+    const { pass } = animationFrames();
+    const { names } = downloads();
+    vi.spyOn(core.WasmEditor.prototype, 'mapFiles').mockImplementationOnce(() => {
+      throw new Error('no memory');
+    });
+    fireEvent.click(button('Export map…'));
+    fireEvent.click(button('Export ZIP'));
+    pass(0);
+    expect((await screen.findByRole('alert')).textContent).toBe('no memory');
+    fireEvent.click(button('Export ZIP'));
+    expect(screen.queryByRole('alert')).toBeNull();
+    pass(0);
+    await vi.waitFor(() => expect(names).toEqual(['Town-Village.zip']));
+  });
+
+  it('cannot be opened while tiles are being placed', async () => {
+    const { canvas } = await openVillage();
+    fireEvent.pointerDown(canvas, at(2, 0));
+    expect(button('Export map…')).toHaveProperty('disabled', true);
+    fireEvent.pointerUp(canvas, at(2, 0));
+    expect(button('Export map…')).toHaveProperty('disabled', false);
+  });
 });
 
 describe('REQ-032 editing the second image', () => {
@@ -3985,8 +4757,17 @@ function released() {
   return vi.waitFor(async () => expect((await locks.query()).held).toEqual([]));
 }
 
-async function townInTwoTabs() {
-  await openTown();
+function mapChoices() {
+  return [
+    toolStates(),
+    chosen().slice(1),
+    screen.getByLabelText('Zoom').textContent,
+    document.querySelector('.layers [aria-pressed="true"]')?.textContent,
+  ];
+}
+
+async function townInTwoTabs(json = TOWN_PROJECT) {
+  await openTown(json);
   await saved();
   return openTab();
 }
@@ -4021,6 +4802,112 @@ describe('REQ-011 another tab', () => {
     expect(hero.frames[0].cels[0].pixels).toBe('0001');
   });
 
+  it('waits for the map that the other edits, and opens it with what was placed there', async () => {
+    const other = await townInTwoTabs(TOWN_WITH_MAP);
+    await other.open(VILLAGE.id);
+    fireEvent.click(card('Village').getByRole('link'));
+    await screen.findByText('This map is open in another tab. It will open here when you leave it there.');
+    other.place(VILLAGE.id, 2);
+    other.save.leave();
+    const canvas = await shownCanvas(3);
+    fireEvent.keyDown(document, { key: 'o' });
+    click(canvas, 2, 0);
+    expect(chosen()[0]).toBe('Tree');
+  });
+
+  it('REQ-020 adds a map of the tile size chosen in the open dialog, though the other used no image as tiles meanwhile', async () => {
+    const town = JSON.parse(TOWN_WITH_MAP);
+    town.images[0].tiles = { first: 7, width: 2, height: 1 };
+    town.maps = [];
+    const other = await townInTwoTabs(JSON.stringify(town));
+    fireEvent.click(button('Add map…'));
+    const { value } = openDialog().getByRole<HTMLOptionElement>('option', { name: '1 × 1 px' });
+    fireEvent.change(openDialog().getByLabelText('Tile size'), { target: { value } });
+    fillField('Width in tiles', '3');
+    await other.save.change((editor) => {
+      for (const image of [HERO, TREE]) editor.setTileSize(image);
+      editor.renameItem(TREE, 'Oak');
+    });
+    await vi.waitFor(() => expect(cardNames()).toEqual(['Hero', 'Oak']));
+    await confirm('Add map');
+    await shownCanvas(3);
+    const { create } = downloads();
+    manage();
+    expect(await savedMaps(create)).toMatchObject([{ width: 3, height: 32, tile_width: 1, tile_height: 1 }]);
+    expect((await savedImages(create)).map(({ tiles }: { tiles: unknown }) => tiles)).toEqual([null, null]);
+  });
+
+  it('shows on the open map what the other drew and renamed, with the tool, the tile, the layer and the zoom as they were', async () => {
+    const { painted } = await openTown(TOWN_WITH_MAP);
+    await saved();
+    const other = await openTab();
+    fireEvent.click(card('Village').getByRole('link'));
+    const canvas = await shownCanvas(3);
+    chooseImage('Tree');
+    click(canvas, 2, 0);
+    fireEvent.click(button('Add layer'));
+    chooseTiles([1, 1], [2, 1]);
+    fireEvent.keyDown(document, { key: 'e', shiftKey: true });
+    fireEvent.keyDown(document, { key: '+' });
+    const pictures = () =>
+      ['Canvas', 'Chosen tiles', chosen()[0] ?? ''].map((label) =>
+        painted(screen.getByLabelText(label, { selector: 'canvas' })),
+      );
+    const before = mapChoices();
+    expect([pictures(), before[3]]).toEqual([[[5], [], [1]], 'Layer 2']);
+    await other.open(TREE);
+    other.draw(TREE, 0);
+    other.editor.begin(TREE, 0, 0, 'pencil', [1, 1], 1);
+    other.editor.commit();
+    other.save.changed(other.editor.revision(), TREE);
+    await other.save.change((editor) => editor.renameItem(TREE, 'Oak'));
+    await vi.waitFor(() => expect(chosen()[0]).toBe('Oak'));
+    expect(pictures()).toEqual([[1, 2, 5], [0], [0, 1, 4]]);
+    expect(mapChoices()).toEqual(before);
+    expect(screen.getAllByRole('option').map(({ textContent }) => textContent)).toEqual(['Hero', 'Oak']);
+    fireEvent.click(button('Undo'));
+    fireEvent.click(button('Undo'));
+    expect([pictures()[0], button('Undo').matches(':disabled')]).toEqual([[1, 5], true]);
+  });
+
+  it('REQ-021 shows in the open export dialog, and exports, what the other saved meanwhile', async () => {
+    const { painted } = await openTown(TOWN_WITH_MAP);
+    await saved();
+    const other = await openTab();
+    fireEvent.click(card('Village').getByRole('link'));
+    await shownCanvas(3);
+    fireEvent.click(button('Export map…'));
+    expect(painted(mapPreview())).toEqual([5]);
+    await other.open(TREE);
+    other.draw(TREE, 0);
+    await other.save.change((editor) => editor.renameItem(TREE, 'Oak'));
+    await vi.waitFor(() => expect(exportDialog()[2]).toBe('map-tiles-1.png: the tiles of Oak'));
+    expect(painted(mapPreview())).toEqual([1, 5]);
+    const { names, create } = downloads();
+    fireEvent.click(button('Export ZIP'));
+    await vi.waitFor(() => expect(names).toEqual(['Town-Village.zip']));
+    const { 'map-tiles-1.png': tree } = unzipSync(new Uint8Array(await create.mock.calls[0][0].arrayBuffer()));
+    expect(tree).toEqual(other.editor.png(TREE, 0));
+  });
+
+  it('chooses the first tile left on the open map after the other cut the chosen image to another size', async () => {
+    const town = JSON.parse(TOWN_WITH_MAP);
+    town.maps[0].cells[0].rows = [
+      [8, 0, 0],
+      [0, 0, 0],
+    ];
+    const other = await townInTwoTabs(JSON.stringify(town));
+    fireEvent.click(card('Village').getByRole('link'));
+    const canvas = await shownCanvas(3);
+    chooseImage('Tree');
+    chooseTiles([1, 1]);
+    click(canvas, 2, 0);
+    fireEvent.click(button('Undo'));
+    await other.save.change((editor) => editor.setTileSize(TREE, 3, 1));
+    await vi.waitFor(() => expect(chosen()).toEqual(['Hero', `/images/${HERO}`, '1 tile, column 1, row 1']));
+    expect(button('Redo')).toHaveProperty('disabled', true);
+  });
+
   it('stops waiting when the page is left, and shows on the images page what the other saved', async () => {
     const other = await townInTwoTabs();
     await other.open(HERO);
@@ -4034,42 +4921,21 @@ describe('REQ-011 another tab', () => {
     await shownCanvas(3);
   });
 
-  it('refuses to delete the image and to replace the project that the other edits, and says why', async () => {
-    const { save, open } = await townInTwoTabs();
-    const picks = vi.spyOn(HTMLInputElement.prototype, 'click');
-    await open(TREE);
-    fireEvent.click(card('Tree').getByRole('button', { name: 'Delete…' }));
-    await screen.findByText('This image is open in another tab. Leave it there first.');
-    for (const name of ['New project', 'Open project']) {
-      fireEvent.click(button(name));
-      await screen.findByText('An image of this project is open in another tab. Leave it there first.');
-      expect(screen.queryByRole('dialog')).toBeNull();
-    }
-    expect(picks).not.toHaveBeenCalled();
-    save.leave();
-    await released();
-    await askToDelete('Tree');
-    await open(TREE);
-    fireEvent.click(openDialog().getByRole('button', { name: 'Delete' }));
-    await openDialog().findByText('This image is open in another tab. Leave it there first.');
-    fireEvent.click(openDialog().getByRole('button', { name: 'Cancel' }));
-    expect(cardNames()).toEqual(['Hero', 'Tree']);
-  });
-
-  it('refuses at Replace when the other began to edit since, and replaces once it left', async () => {
-    const { save, open } = await townInTwoTabs();
-    await startProject();
-    fillField('Name', 'Next');
-    fireEvent.click(button('Create'));
-    await open(TREE);
-    fireEvent.click(button('Replace'));
-    await openDialog().findByText('An image of this project is open in another tab. Leave it there first.');
-    expect(shownProject()).toBe('Town');
-    save.leave();
-    await released();
-    await confirm('Replace');
-    await screen.findByLabelText('Canvas');
-    expect(document.title).toBe('Image 1 – Next – chiyogami');
+  it('tells on both pages that a drawing was not saved after the other deleted its image, which stays to be downloaded', async () => {
+    const other = await townInTwoTabs();
+    fireEvent.click(card('Hero').getByRole('link'));
+    const canvas = await shownCanvas(2);
+    await other.save.change((editor) => editor.deleteItem(HERO));
+    click(canvas, 1, 0);
+    fireEvent(window, new Event('pagehide'));
+    const reason = 'Save failed the saved project no longer has this image';
+    await vi.waitFor(() => expect(saveProblem()).toBe(reason));
+    manage();
+    await screen.findByText('2 images');
+    expect([saveProblem(), warnsOnClose()]).toEqual([reason, true]);
+    const { create } = downloads();
+    const [hero] = await savedImages(create);
+    expect(hero.frames[0].cels[0].pixels).toBe('0101');
   });
 
   it.each(['Rename', 'Delete'])(
@@ -4079,7 +4945,7 @@ describe('REQ-011 another tab', () => {
       const { save } = await townInTwoTabs();
       fireEvent.click(card('Tree').getByRole('button', { name: `${action}…` }));
       await screen.findByRole('dialog');
-      await save.deleteImage(TREE);
+      await save.change((editor) => editor.deleteItem(TREE));
       expect(cardNames()).toEqual(['Hero', 'Tree']);
       fireEvent.click(openDialog().getByRole('button', { name: action }));
       expect((await screen.findByRole('alert')).textContent).toMatch(/image/);
@@ -4087,56 +4953,18 @@ describe('REQ-011 another tab', () => {
     },
   );
 
-  it('says why it does not open an image that the other changed while changes here are not saved', async () => {
-    const { open, draw, save } = await townInTwoTabs();
-    fireEvent.click(card('Hero').getByRole('link'));
-    click(await shownCanvas(2), 1, 0);
-    const put = failWrites();
-    manage();
-    await vi.waitFor(() => expect(saveProblem()).toMatch(/^Save failed/));
-    put.mockRestore();
-    await open(TREE);
-    draw(TREE, 1);
-    save.leave();
-    await vi.waitFor(async () => expect((await locks.query()).held).toHaveLength(2));
-    fireEvent.click(card('Tree').getByRole('link'));
-    await screen.findByText(
-      'Another tab changed this project. Save your changes here with Retry before opening this image.',
-    );
-    expect(location.pathname).toBe('/');
-    fireEvent.click(button('Retry'));
-    await saved();
-    fireEvent.click(card('Tree').getByRole('link'));
-    await shownCanvas(3);
-    expect(screen.queryByRole('alert')).toBeNull();
-  });
-
   it('goes back to the images and says so when what was saved cannot be read before opening one', async () => {
     await townInTwoTabs();
     const fails = vi.spyOn(indexedDB, 'open').mockImplementation(() => {
       throw new Error('Storage is busy');
     });
     fireEvent.click(card('Hero').getByRole('link'));
-    await screen.findByText('The saved project could not be read. Use Retry before opening this image.');
-    expect([location.pathname, saveProblem()]).toEqual(['/', 'Storage unavailable Storage is busy']);
+    await screen.findByText('The latest saved project could not be brought here. Use Retry before opening this image.');
+    expect([location.pathname, saveProblem()]).toEqual(['/', 'Save failed Storage is busy']);
     fails.mockRestore();
     fireEvent.click(button('Retry'));
     await vi.waitFor(() => expect(saveProblem()).toBeUndefined());
     fireEvent.click(card('Hero').getByRole('link'));
     await shownCanvas(2);
-  });
-
-  it('asks to make a change to the list again when the other saved before it', async () => {
-    const { save } = await townInTwoTabs();
-    const put = failWrites();
-    fireEvent.click(card('Tree').getByRole('button', { name: 'Rename…' }));
-    fillField('Name', 'Oak');
-    await confirm('Rename');
-    expect([cardNames(), saveProblem()]).toEqual([['Hero', 'Oak'], expect.stringMatching(/^Save failed/)]);
-    put.mockRestore();
-    await save.change((editor) => editor.addImage('House', 1, 1, new Uint8Array(4)));
-    fireEvent.click(button('Retry'));
-    await screen.findByText('Another tab saved this project first, so your last change was not saved. Make it again.');
-    expect([cardNames(), saveProblem()]).toEqual([['Hero', 'Tree', 'House'], undefined]);
   });
 });

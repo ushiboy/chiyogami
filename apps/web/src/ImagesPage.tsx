@@ -1,86 +1,53 @@
-import { useCallback, useLayoutEffect, useRef } from 'react';
-import { generatePath, Link } from 'react-router';
+import { useLayoutEffect, useRef } from 'react';
 
-import type { ImageSummary } from './editor/core';
-import { fittedSize } from './editor/viewport';
+import type { Item } from './editor/core';
 import { Files, projectName, type Props as FilesProps } from './Files';
-import { AddImage, CARD_PICTURE, counted, DeleteImage, factsOf, RenameImage } from './ImageDialogs';
-import { useVisiblePictures } from './useVisiblePictures';
-
-export const IMAGE_ROUTE = '/images/:id';
+import { AddImage, AddMap, CARD_PICTURE, DeleteItem, RenameItem } from './ItemDialogs';
+import { ItemList, summaryOf } from './ItemList';
+import { TilesDialog } from './TilesDialog';
 
 interface Props extends Omit<FilesProps, 'actions'> {
-  images: ImageSummary[];
-  onAdd: (id: string) => void;
+  items: Item[];
+  onAdd: (item: Pick<Item, 'kind' | 'id'>) => void;
 }
-export function ImagesPage({ images, onAdd, ...files }: Props) {
+export function ImagesPage({ items, onAdd, ...files }: Props) {
   const { editor, save, onError } = files;
   const name = projectName(editor);
-  const cards = useRef<HTMLUListElement>(null);
-  const pictureOf = useCallback(
-    (id: string) => ({
-      width: 0,
-      height: 0,
-      ...images.find((image) => image.id === id),
-      pixels: editor.frameRgba(id, 0),
-    }),
-    [editor, images],
-  );
-  useVisiblePictures(cards, pictureOf, onError);
+  const page = useRef<HTMLDivElement>(null);
   const deleted = useRef<{ id: string; index: number } | undefined>(undefined);
   useLayoutEffect(() => {
-    if (!deleted.current || images.some(({ id }) => id === deleted.current?.id)) return;
-    const links = cards.current?.querySelectorAll('a');
+    if (!deleted.current || items.some(({ id }) => id === deleted.current?.id)) return;
+    const links = page.current?.querySelectorAll('a');
     links?.item(Math.min(deleted.current.index, links.length - 1)).focus();
     deleted.current = undefined;
-  }, [images]);
-  async function deleteImage(id: string, index: number) {
-    deleted.current = { id, index };
+  }, [items]);
+  async function deleteItem(item: Item) {
+    deleted.current = { id: item.id, index: items.indexOf(item) };
     try {
-      await save.deleteImage(id);
+      await save.change((project) => project.deleteItem(item.id));
     } catch (error) {
       deleted.current = undefined;
       throw error;
     }
   }
   return (
-    <div className="images-page">
+    <div ref={page} className="images-page">
       <div className="bar">
         <h2 title={name}>{name}</h2>
-        <span>{counted(images.length, 'image')}</span>
+        <span>{summaryOf(items)}</span>
         <Files actions={['PNG']} {...files} />
-        <AddImage editor={editor} images={images} save={save} onError={onError} onAdd={onAdd} />
+        <AddMap editor={editor} save={save} onError={onError} onAdd={onAdd} />
+        <AddImage editor={editor} save={save} onError={onError} onAdd={onAdd} />
       </div>
-      <ul ref={cards} className="cards">
-        {images.map((image, index) => {
-          const dialog = { image, save, onError };
-          return (
-            <li key={image.id}>
-              <Link to={imagePath(image.id)}>
-                <span className="thumbnail">
-                  <canvas
-                    aria-hidden="true"
-                    data-picture={image.id}
-                    style={fittedSize(image, CARD_PICTURE)}
-                    width={0}
-                    height={0}
-                  />
-                </span>
-                <strong title={image.name}>{image.name}</strong>
-                <small>{factsOf(image)}</small>
-              </Link>
-              <div role="group" aria-label={image.name}>
-                <RenameImage {...dialog} />
-                <DeleteImage {...dialog} editor={editor} onDelete={() => deleteImage(image.id, index)} />
-              </div>
-            </li>
-          );
-        })}
-      </ul>
+      <ItemList className="cards" items={items} picture={CARD_PICTURE} onError={onError}>
+        {(item) => (
+          <div role="group" aria-label={item.name}>
+            <RenameItem item={item} save={save} onError={onError} />
+            {item.kind === 'image' && <TilesDialog editor={editor} item={item} save={save} onError={onError} />}
+            <DeleteItem editor={editor} item={item} onError={onError} onDelete={() => deleteItem(item)} />
+          </div>
+        )}
+      </ItemList>
     </div>
   );
-}
-
-export function imagePath(id: string) {
-  return generatePath(IMAGE_ROUTE, { id });
 }

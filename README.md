@@ -2,7 +2,7 @@
 
 A 2D graphics editor for retro-style game assets (sprites, tilesets, animations, backgrounds and tilemaps), designed for people and external AI agents.
 
-The [Rust core (P1)](docs/roadmap.md#p1-コア基盤), the [web editor (P2)](docs/roadmap.md#p2-基本webエディタ) and the [AI integration (P3)](docs/roadmap.md#p3-ai連携) are complete. Of the [game asset features (P4)](docs/roadmap.md#p4-ゲーム素材機能), tilesets, tilemaps and console profiles are not built yet. The browser app has a page to manage the project and its images and a page to edit one image. A project holds several images, each with a palette of its own. You can draw, edit layers and selections, add and play animation frames, undo and redo, import and export PNGs, export sprite sheets as a ZIP, and save projects as JSON. The latest project is autosaved in the browser, and tabs can edit different images of it at once. The [UI design](docs/ui-design.md) (Japanese) describes the pages, shortcuts and file actions.
+The [Rust core (P1)](docs/roadmap.md#p1-コア基盤), the [web editor (P2)](docs/roadmap.md#p2-基本webエディタ) and the [AI integration (P3)](docs/roadmap.md#p3-ai連携) are complete. Of the [game asset features (P4)](docs/roadmap.md#p4-ゲーム素材機能), console profiles are not built yet. The browser app has a page to manage the project, its images, their tiles and its maps, and a page to edit one image or one map. A project holds several images, each with a palette of its own. You can draw, edit layers and selections, add and play animation frames, undo and redo, import and export PNGs, export sprite sheets and maps as ZIPs, and save projects as JSON. The latest project is autosaved in the browser, and tabs can edit different images and maps of it at once. The [UI design](docs/ui-design.md) (Japanese) describes the pages, shortcuts and file actions.
 
 The MCP server (stdio) creates, opens, edits, previews and saves projects, and exports sprite sheets. The page lets agents read and preview the open project through WebMCP or the server. The command-line tool checks projects, applies patches, and exports PNGs and sprite sheets.
 
@@ -43,7 +43,7 @@ pnpm install
 
 `pnpm build:wasm` builds `crates/editor-wasm` with wasm-pack into the generated directory `apps/web/src/wasm`. The `dev`, `build`, `test:web` and `lint:web` scripts run it first.
 
-`cargo run -p editor-mcp` starts the MCP server on stdio. To use it with an MCP client, run `cargo build -p editor-mcp` and configure the client to launch `target/debug/chiyogami-mcp --dir <directory>`. It opens and saves only `.chiyogami.json` files, and exports sprite sheets (`export_sheet`), inside that directory; without `--dir`, projects stay in memory. For example, with Claude Code and Codex CLI:
+`cargo run -p editor-mcp` starts the MCP server on stdio. To use it with an MCP client, run `cargo build -p editor-mcp` and configure the client to launch `target/debug/chiyogami-mcp --dir <directory>`. It opens and saves only `.chiyogami.json` files, and exports sprite sheets (`export_sheet`) and maps (`export_map`), inside that directory; without `--dir`, projects stay in memory. For example, with Claude Code and Codex CLI:
 
 ```bash
 claude mcp add chiyogami -- /path/to/chiyogami-mcp --dir /path/to/projects
@@ -60,11 +60,12 @@ chiyogami apply hero.chiyogami.json --patch patch.json --output edited.chiyogami
 chiyogami export edited.chiyogami.json --output hero.png
 chiyogami export-sheet edited.chiyogami.json --columns 4 --output walk.png
 chiyogami export-sheet game.chiyogami.json --image 5b0c1f0e-3f0a-4c59-9b1e-0d6c1a7f2e44 --output enemy.png
+chiyogami export-map game.chiyogami.json --output town.tmj
 ```
 
-`export-sheet` puts all frames of an image in one PNG and writes their coordinates, durations and ranges beside it (`walk.json`), in the array form of Aseprite.
+`export-sheet` puts all frames of an image in one PNG and writes their coordinates, durations and ranges beside it (`walk.json`), in the array form of Aseprite. `export-map` writes a map in the JSON form of Tiled, and beside it PNGs of the whole map and of its tiles (`town.png`, `town-tiles-1.png`); pass `--map UUID` when the project has several.
 
-`validate` lists the images, each with its layers, frames and named frame ranges. Pass an image ID to `export` or `export-sheet` with `--image UUID`, or to `set_color`, `add_color` and `delete_range` with `image`; it is optional while the project has one image. A layer or frame ID decides the image by itself. Pass a frame ID to `export` with `--frame UUID` or to a pixel operation with `frame`; it is optional only while the image has one frame. `add_image` adds an image with a palette of its own, `rename_image` renames one, and `delete_image` deletes one. `add_frame` adds an empty frame or a copy after another one, `delete_frame` deletes one, and `update_frame` moves one or changes how long it is shown. `set_range` names a run of frames or changes a named range, and `delete_range` deletes one. Project files use format version 4, and files from earlier versions cannot be opened.
+`validate` lists the images, each with its layers, frames, named frame ranges and tiles, and the maps. Pass an image ID to `export` or `export-sheet` with `--image UUID`, or to `set_color`, `add_color` and `delete_range` with `image`; it is optional while the project has one image. A layer or frame ID decides the image, or the map, by itself. Pass a frame ID to `export` with `--frame UUID` or to a pixel operation with `frame`; it is optional only while the image has one frame. `add_image` adds an image with a palette of its own, `rename_image` renames one, and `delete_image` deletes one. `add_frame` adds an empty frame or a copy after another one, `delete_frame` deletes one, and `update_frame` moves one or changes how long it is shown. `set_range` names a run of frames or changes a named range, and `delete_range` deletes one. `set_tile_size` cuts an image into numbered tiles, `add_map`, `rename_map` and `delete_map` manage the maps, and `set_tiles` places, erases or repeats tiles on a layer of a map. Project files use format version 5, and files from earlier versions cannot be opened.
 
 For end-to-end tests, install Chromium once with `pnpm --filter web exec playwright install --only-shell chromium`. Run `pnpm build --base /some/path/` after source changes, then `pnpm test:e2e`. Playwright serves the existing build under that path on port 4173.
 

@@ -6,7 +6,7 @@ import { beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { WasmEditor } from '../editor/core';
 import { editorTools, registerEditorTools } from './tools';
 
-const NAMES = ['get_project', 'get_pixels', 'preview_image'];
+const NAMES = ['get_project', 'get_pixels', 'get_tiles', 'preview_image'];
 const PNG_FROM_THE_SERVER =
   'iVBORw0KGgoAAAANSUhEUgAAAAgAAAAECAYAAACzzX7wAAAANklEQVR4nIXMOw0AMBACUNKcI0TVQi1UAqLQ1M/QpMMl9xYWICQtHCRvoI+JX0Mh3tJ2WigfNgNHB9hM0gMeAAAAAElFTkSuQmCC';
 const EVERY_FRAME_FROM_THE_SERVER =
@@ -64,7 +64,7 @@ describe('editorTools', () => {
     return () => editor.free();
   });
 
-  it('REQ-013 describes the three reading tools with closed schemas and no editing tool', async () => {
+  it('REQ-013 describes the four reading tools with closed schemas and no editing tool', async () => {
     const tools = editorTools(() => open);
     expect(tools.map(({ name }) => name)).toEqual(NAMES);
     for (const { description, inputSchema } of tools) {
@@ -153,6 +153,37 @@ describe('editorTools', () => {
       error: 'InvalidReference',
       message: expect.stringContaining(`"${star.id}"`),
     });
+  });
+
+  it('REQ-016 reads and shows the maps of a project as the server does', async () => {
+    const file = JSON.parse(new TextDecoder().decode(open?.json()));
+    const [map, layer] = [crypto.randomUUID(), crypto.randomUUID()];
+    file.images[0].tiles = { first: 5, width: 1, height: 1 };
+    file.maps = [
+      {
+        id: map,
+        name: 'Village',
+        width: 2,
+        height: 1,
+        tile_width: 1,
+        tile_height: 1,
+        layers: [{ id: layer, name: 'Ground', visible: true, locked: false }],
+        cells: [{ layer_id: layer, rows: [[0, 6]] }],
+      },
+    ];
+    const editor = WasmEditor.openJson(new TextEncoder().encode(JSON.stringify(file)));
+    onTestFinished(() => editor.free());
+    open = editor;
+
+    const { images, maps } = await answer('get_project', {});
+    expect(images[0].tiles).toEqual({ first: 5, columns: 2, count: 2, tile_size: [1, 1] });
+    expect(maps).toEqual([
+      expect.objectContaining({ id: map, name: 'Village', width: 2, height: 1, tile_size: [1, 1] }),
+    ]);
+    expect((await answer('get_tiles', { layer, x: 0, y: 0, width: 2, height: 1 })).rows).toEqual([[0, 6]]);
+    const preview = await answer('preview_image', { map, scale: 4 });
+    expect(preview).toMatchObject({ isError: false, image: PNG_FROM_THE_SERVER, width: 2, height: 1, scale: 4 });
+    expect((await answer('get_tiles', { layer, x: 2, y: 0, width: 1, height: 1 })).message).toMatch(/outside the map/);
   });
 
   it('REQ-013 answers calls through WebMCP and through the bridge alike', async () => {

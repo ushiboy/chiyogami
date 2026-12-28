@@ -1,11 +1,11 @@
-use super::{ChangeSet, Editor};
+use uuid::Uuid;
+
+use super::{ChangeSet, Editor, Target};
 use crate::{
-    Added, EditorError, Image, Layer, NewImage, Project, Rejection,
+    Added, EditorError, Image, Layer, NewImage, Project, Rejection, Tilemap,
     model::LIMITS,
     operation::{over_file_size, taken_id, while_locked},
 };
-
-const OTHER_TABS: &str = "the changes of other tabs";
 
 impl Editor {
     /// Adds an empty image after the others.
@@ -13,112 +13,154 @@ impl Editor {
         self.add_drawn_image(Image::new(image).map_err(refused)?)
     }
 
-    /// Adds an image after the others, with its layers, frames, ranges, palette and IDs as they are.
-    pub fn add_drawn_image(&mut self, image: Image) -> Result<ChangeSet, Rejection> {
+    /// Adds an image after the others, with its layers, frames, ranges, palette and IDs as they are, and without tiles.
+    pub fn add_drawn_image(&mut self, mut image: Image) -> Result<ChangeSet, Rejection> {
         self.require_idle()?;
+        image.tiles = None;
         let added = Added::Image { image_id: image.id(), layer_id: image.layers()[0].id, frame_id: image.frames[0].id };
         self.project.insert_image(self.project.images.len(), image, "another image")?;
-        Ok(ChangeSet { added: Some(added), ..self.commit_images() })
+        Ok(ChangeSet { added: Some(added), ..self.commit_project() })
     }
 
     pub fn rename_image(&mut self, image_index: usize, name: &str) -> Result<ChangeSet, Rejection> {
-        self.require_idle()?;
-        Layer::validate_name(name).map_err(refused)?;
-        let previous = self.project.images[image_index].rename(name.to_owned());
-        if previous == name {
-            return Ok(self.change_set());
-        }
-        if let Err(error) = self.project.check_json_size() {
-            self.project.images[image_index].rename(previous);
-            return Err(Rejection::new(error, over_file_size("a longer name")));
-        }
-        Ok(self.commit_images())
+        self.rename("an image", name, |project| &mut project.images[image_index].name)
     }
 
     pub fn delete_image(&mut self, image_index: usize) -> Result<ChangeSet, Rejection> {
         self.check_image_deletion(image_index)?;
         self.project.images.remove(image_index);
-        Ok(self.commit_images())
+        Ok(self.commit_project())
     }
 
     pub fn check_image_deletion(&self, image_index: usize) -> Result<(), Rejection> {
         self.require_idle()?;
         let images = self.project.images();
-        if images.len() == 1 {
+        let unused = self.project.check_unused(image_index);
+        if images.len() == 1 && unused.is_ok() {
             return Err(EditorError::LastImage.into());
         }
-        if images[image_index].locked_layers().next().is_some() {
-            return Err(Rejection::new(EditorError::LayerLocked, while_locked("an image", &images[image_index])));
-        }
-        Ok(())
+        check_unlocked("an image", images[image_index].layers())?;
+        unused
     }
 
-    fn commit_images(&mut self) -> ChangeSet {
+    /// Goes on in `project`, another state of this one that has the contents of the image or the map edited last as they are here. The undos, the redos and
+    /// the preview in progress stay, unless a tile here does not have its number there or the maps are not at the same positions.
+    pub fn renew(&mut self, project: Project) {
+        let has_tiles = self.project.images.iter().all(|image| project.has_tiles_as_in(image));
+        let maps = self.project.maps.iter().map(Tilemap::id);
+        if !has_tiles || !maps.eq(project.maps.iter().map(Tilemap::id).take(self.project.maps.len())) {
+            self.cancel();
+            self.clear_history();
+        }
+        self.project = project;
+        self.advance_revision();
+    }
+
+    pub(super) fn rename(&mut self, kind: &str, name: &str, owner: impl Fn(&mut Project) -> &mut String) -> Result<ChangeSet, Rejection> {
+        self.require_idle()?;
+        Layer::validate_name(name).map_err(|error| refused_name(kind, error))?;
+        let previous = std::mem::replace(owner(&mut self.project), name.to_owned());
+        if previous == name {
+            return Ok(self.change_set());
+        }
+        self.project.keep_if_it_fits("a longer name", |project| *owner(project) = previous)?;
+        Ok(self.commit_project())
+    }
+
+    pub(super) fn commit_project(&mut self) -> ChangeSet {
         self.clear_history();
         self.advance_revision()
     }
 }
 
 impl Project {
-    /// Replaces the contents of an image (layers, frames, ranges and palette) with those in `edited`, another state of this project. The image keeps the
-    /// name and the position it has here, and the others stay.
-    pub fn take_contents(&mut self, edited: &Self, image_index: usize) -> Result<(), Rejection> {
-        let mut image = edited.image_for(self, image_index)?;
-        let missing = || Rejection::new(EditorError::InvalidReference, "the saved project no longer has this image");
-        let position = self.images.iter().position(|other| other.id() == image.id()).ok_or_else(missing)?;
-        let previous = self.images.remove(position);
-        image.rename(previous.name().to_owned());
-        let inserted = self.insert_image(position, image, OTHER_TABS);
-        if inserted.is_err() {
-            self.images.insert(position, previous);
+    /// Replaces the contents of an image (layers, frames, ranges and palette) or of a map (layers and cells) with those in `edited`, another state of this
+    /// project where `target` is its position. It keeps the name, the tiles and the position it has here, and everything else stays. Refuses a map that uses
+    /// a tile whose number does not stand for the same tile here.
+    pub fn take_contents(&mut self, edited: &Self, target: Target) -> Result<(), Rejection> {
+        const GROWTH: &str = "the changes of other tabs";
+        let lost = |message: String| Rejection::new(EditorError::InvalidReference, message);
+        if self.id != edited.id {
+            return Err(lost("another project was saved in the place of this one".into()));
         }
-        inserted
-    }
-
-    /// Adds an image of `edited`, another state of this project, after the others, as [`Editor::add_drawn_image`] does.
-    pub fn take_added(&mut self, edited: &Self, image_index: usize) -> Result<(), Rejection> {
-        self.insert_image(self.images.len(), edited.image_for(self, image_index)?, OTHER_TABS)
-    }
-
-    fn image_for(&self, saved: &Self, image_index: usize) -> Result<Image, Rejection> {
-        if !self.is_same(saved) {
-            return Err(Rejection::new(EditorError::InvalidReference, "another project was saved in the place of this one"));
+        let gone = || lost(format!("the saved project no longer has this {}", target.kind_and_unit().0));
+        match target {
+            Target::Image(index) => {
+                let mut image = edited.images[index].clone();
+                let position = self.images.iter().position(|other| other.id() == image.id()).ok_or_else(gone)?;
+                let previous = self.images.remove(position);
+                image.name.clone_from(&previous.name);
+                image.tiles = previous.tiles;
+                self.insert_image(position, image, GROWTH).inspect_err(|_| self.images.insert(position, previous))
+            }
+            Target::Map(index) => {
+                let mut map = edited.maps[index].clone();
+                let position = self.map_position(Some(map.id())).map_err(|_| gone())?;
+                if !self.has_tiles_of(&map, edited)? {
+                    return Err(lost("This map uses tiles that were changed or deleted in another tab".into()));
+                }
+                let previous = self.maps.remove(position);
+                map.name.clone_from(&previous.name);
+                self.insert_map(position, map, GROWTH).inspect_err(|_| self.maps.insert(position, previous))
+            }
         }
-        Ok(self.images[image_index].clone())
     }
 
     fn insert_image(&mut self, position: usize, image: Image, growth: &str) -> Result<(), Rejection> {
-        if self.images.len() == LIMITS.images {
-            let message = format!("a project holds at most {} images; delete one first", LIMITS.images);
-            return Err(Rejection::new(EditorError::ResourceLimit, message));
+        check_room("images", self.images.len(), LIMITS.images)?;
+        self.check_ids(image.id().0, image.layers())?;
+        if let Some(id) = image.frame_ids().find(|&id| self.has_frame(id)) {
+            return Err(Rejection::new(EditorError::InvalidReference, taken_id("a frame", "frame_id", &id)));
         }
-        check_ids(self, &image)?;
         self.images.insert(position, image);
-        self.check_json_size().map_err(|error| {
-            self.images.remove(position);
+        self.keep_if_it_fits(growth, |project| {
+            project.images.remove(position);
+        })
+    }
+
+    pub(super) fn check_ids(&self, id: Uuid, layers: &[Layer]) -> Result<(), Rejection> {
+        let taken = [
+            self.images.iter().any(|image| image.id().0 == id).then(|| taken_id("an image", "id", &id)),
+            self.maps.iter().any(|map| map.id().0 == id).then(|| taken_id("a map", "id", &id)),
+            layers.iter().find(|layer| self.has_layer(layer.id)).map(|layer| taken_id("a layer", "layer_id", &layer.id.0)),
+        ];
+        taken.into_iter().flatten().next().map_or(Ok(()), |message| Err(Rejection::new(EditorError::InvalidReference, message)))
+    }
+
+    pub(super) fn keep_if_it_fits(&mut self, growth: &str, undo: impl FnOnce(&mut Self)) -> Result<(), Rejection> {
+        self.json_room().map(|_| ()).map_err(|error| {
+            undo(self);
             Rejection::new(error, over_file_size(growth))
         })
     }
 }
 
-fn check_ids(project: &Project, image: &Image) -> Result<(), Rejection> {
-    let taken = [
-        project.images.iter().find(|other| other.id() == image.id()).map(|other| taken_id("an image", "id", &other.id())),
-        image.layers().iter().find(|layer| project.has_layer(layer.id)).map(|layer| taken_id("a layer", "layer_id", &layer.id.0)),
-        image.frame_ids().find(|&id| project.has_frame(id)).map(|id| taken_id("a frame", "frame_id", &id)),
-    ];
-    taken.into_iter().flatten().next().map_or(Ok(()), |message| Err(Rejection::new(EditorError::InvalidReference, message)))
+pub(super) fn check_room(kind: &str, count: usize, limit: usize) -> Result<(), Rejection> {
+    if count == limit {
+        return Err(Rejection::new(EditorError::ResourceLimit, format!("a project holds at most {limit} {kind}; delete one first")));
+    }
+    Ok(())
+}
+
+pub(super) fn check_unlocked(deleted: &str, layers: &[Layer]) -> Result<(), Rejection> {
+    layers.iter().try_for_each(Layer::require_unlocked).map_err(|error| Rejection::new(error, while_locked(deleted, layers)))
+}
+
+pub(super) fn refused_name(kind: &str, error: EditorError) -> Rejection {
+    match error {
+        EditorError::InvalidLayerName => Rejection::new(error, format!("{kind} name needs non-whitespace text")),
+        _ => error.into(),
+    }
 }
 
 fn refused(error: EditorError) -> Rejection {
     match error {
-        EditorError::InvalidLayerName => Rejection::new(error, "an image name needs non-whitespace text"),
         EditorError::InvalidPalette => Rejection::new(error, "the palette needs at least one color, and the first must have alpha 00, such as #00000000"),
         EditorError::InvalidDimensions | EditorError::ResourceLimit => {
             let message =
                 format!("the width and the height must be from 1 to {}, and the palette holds at most {} colors", LIMITS.side_px, LIMITS.palette_entries);
             Rejection::new(error, message)
         }
-        _ => error.into(),
+        _ => refused_name("an image", error),
     }
 }

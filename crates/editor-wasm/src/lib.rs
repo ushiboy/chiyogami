@@ -1,8 +1,8 @@
 use std::str::FromStr;
 
 use editor_core::{
-    Block, CelPosition, Direction, Edit, Editor, EditorError, FrameProperty, Image, ImageId, LayerEdit, NewImage, Operation, PngPalette, Project, READ_TOOLS,
-    Reading, Rect, Refusal, Region, Rejection, Sheet, SheetLayout, Tool, Transform, parse_call,
+    Block, CelPosition, Direction, Edit, Editor, EditorError, FrameProperty, Image, ImageId, LayerEdit, MapExport, NewImage, NewMap, Operation, PngPalette,
+    Project, READ_TOOLS, Reading, Rect, Refusal, Region, Rejection, Sheet, SheetLayout, Target, Tilemap, Tool, Transform, parse_call,
 };
 use js_sys::Error;
 use wasm_bindgen::prelude::*;
@@ -37,8 +37,8 @@ impl PngImport {
         WasmEditor::from(self.project)
     }
 }
-/// `image` is one of [`WasmEditor::images`] and says which image to read or edit. A frame ID says it by itself, and what goes on with the stroke or the
-/// floating pixels, undoes or redoes stays with the image it began in.
+/// `image` is one of [`WasmEditor::images`] and says which image to read or edit, `map` is one of [`WasmEditor::maps`], and `item` either. A frame ID says it
+/// by itself, and what goes on with the stroke or the floating pixels, undoes or redoes stays with the image or the map it began in.
 #[wasm_bindgen]
 pub struct WasmEditor {
     editor: Editor,
@@ -72,11 +72,6 @@ impl WasmEditor {
     pub fn name(&self) -> String {
         self.editor.project().name().to_owned()
     }
-    /// Whether both opened the same project, whatever changed in between.
-    #[wasm_bindgen(js_name=isSameProject)]
-    pub fn is_same_project(&self, other: &Self) -> bool {
-        self.editor.project().is_same(other.editor.project())
-    }
     /// The IDs of the images, in the order they are saved.
     pub fn images(&self) -> Vec<String> {
         self.editor.project().images().iter().map(|image| image.id().to_string()).collect()
@@ -92,21 +87,97 @@ impl WasmEditor {
     pub fn add_first_image_of(&mut self, other: &Self) -> Result<(), Error> {
         self.editor.add_drawn_image(other.editor.project().images()[0].clone()).map(|_| ()).map_err(error)
     }
-    #[wasm_bindgen(js_name=renameImage)]
-    pub fn rename_image(&mut self, image: &str, name: &str) -> Result<(), Error> {
-        self.editor.rename_image(self.image_index(image)?, name).map(|_| ()).map_err(error)
+    /// The IDs of the maps, in the order they are saved.
+    pub fn maps(&self) -> Vec<String> {
+        self.editor.project().maps().iter().map(|map| map.id().to_string()).collect()
     }
-    #[wasm_bindgen(js_name=checkImageDeletion)]
-    pub fn check_image_deletion(&self, image: &str) -> Result<(), Error> {
-        self.editor.check_image_deletion(self.image_index(image)?).map_err(error)
+    /// Adds an empty map as the last of [`WasmEditor::maps`], as [`WasmEditor::add_image`] does. The size is in tiles, and that of a tile in pixels.
+    #[wasm_bindgen(js_name=addMap)]
+    pub fn add_map(&mut self, name: &str, width: f64, height: f64, tile_width: f64, tile_height: f64) -> Result<(), Error> {
+        let (width, height, tile_size) = (integer(width)?, integer(height)?, (integer(tile_width)?, integer(tile_height)?));
+        self.editor.add_map(NewMap { name, width, height, tile_size, id: None, layer: None }).map(|_| ()).map_err(error)
     }
-    #[wasm_bindgen(js_name=deleteImage)]
-    pub fn delete_image(&mut self, image: &str) -> Result<(), Error> {
-        self.editor.delete_image(self.image_index(image)?).map(|_| ()).map_err(error)
+    /// `[width, height, tile width, tile height]`, the first two in tiles and the others in pixels.
+    #[wasm_bindgen(js_name=mapSize)]
+    pub fn map_size(&self, map: &str) -> Result<Vec<u32>, Error> {
+        let map = &self.editor.project().maps()[self.map_index(map)?];
+        let (Rect { width, height, .. }, (tile_width, tile_height)) = (map.rect(), map.tile_size());
+        Ok(vec![width, height, tile_width, tile_height])
     }
-    #[wasm_bindgen(js_name=imageName)]
-    pub fn image_name(&self, image: &str) -> Result<String, Error> {
-        Ok(self.image(image)?.name().to_owned())
+    /// Throws the reason why [`WasmEditor::add_map`] would refuse these sizes.
+    #[wasm_bindgen(js_name=checkMapSize)]
+    pub fn check_map_size(width: f64, height: f64, tile_width: f64, tile_height: f64) -> Result<(), Error> {
+        Tilemap::check_size((integer(width)?, integer(height)?), (integer(tile_width)?, integer(tile_height)?)).map_err(error)
+    }
+    /// The picture of an area in tiles, with what is being placed.
+    #[wasm_bindgen(js_name=mapRgba)]
+    pub fn map_rgba(&self, map: &str, x: f64, y: f64, width: f64, height: f64) -> Result<Vec<u8>, Error> {
+        self.editor.map_rgba(self.map_index(map)?, rect(x, y, width, height)?).map_err(error)
+    }
+    /// The files the map is exported as: its picture, the pictures of the images whose tiles are on it, and the map. `images` are the IDs of those images, and
+    /// `stem` is what the names begin with.
+    #[wasm_bindgen(js_name=mapFileNames, unchecked_return_type = "[names: string[], images: string[]]")]
+    pub fn map_file_names(&self, map: &str, stem: &str) -> Result<js_sys::Array, Error> {
+        let export = self.map_export(map)?;
+        let list = |texts: Vec<String>| texts.into_iter().map(JsValue::from).collect::<js_sys::Array>();
+        Ok(js_sys::Array::of2(&list(export.file_names(stem)), &list(export.images().map(|image| image.id().to_string()).collect())))
+    }
+    /// The files of [`WasmEditor::map_file_names`] with their contents.
+    #[wasm_bindgen(js_name=mapFiles, unchecked_return_type = "[name: string, contents: Uint8Array<ArrayBuffer>][]")]
+    pub fn map_files(&self, map: &str, stem: &str) -> Result<js_sys::Array, Error> {
+        let export = self.map_export(map)?;
+        let contents = export.contents(stem).map_err(error)?;
+        let named = export.file_names(stem).into_iter().zip(contents);
+        Ok(named.map(|(name, contents)| js_sys::Array::of2(&name.into(), &js_sys::Uint8Array::from(contents.as_slice()))).collect())
+    }
+    /// `[first number, width, height]` of the tiles an image is cut into, or nothing.
+    pub fn tiles(&self, image: &str) -> Result<Vec<u32>, Error> {
+        Ok(self.image(image)?.tiles().map_or_else(Vec::new, |tiles| vec![tiles.first, tiles.width, tiles.height]))
+    }
+    /// `[columns, rows]` that tiles of this size in pixels would make of an image.
+    #[wasm_bindgen(js_name=tileGrid)]
+    pub fn tile_grid(&self, image: &str, width: f64, height: f64) -> Result<Vec<u32>, Error> {
+        let size = (integer(width)?, integer(height)?);
+        self.editor.project().tile_grid(self.image_index(image)?, size).map(|(columns, rows)| vec![columns, rows]).map_err(error)
+    }
+    /// Cuts an image into tiles of this size in pixels, or without a size makes it no tiles.
+    #[wasm_bindgen(js_name=setTileSize)]
+    pub fn set_tile_size(&mut self, image: &str, width: Option<f64>, height: Option<f64>) -> Result<(), Error> {
+        let size = width.zip(height).map(|(width, height)| Ok::<_, Error>((integer(width)?, integer(height)?))).transpose()?;
+        self.editor.set_tile_size(self.image_index(image)?, size).map(|_| ()).map_err(error)
+    }
+    #[wasm_bindgen(js_name=itemName)]
+    pub fn item_name(&self, item: &str) -> Result<String, Error> {
+        let project = self.editor.project();
+        let name = match self.target(item)? {
+            Target::Image(index) => project.images()[index].name(),
+            Target::Map(index) => project.maps()[index].name(),
+        };
+        Ok(name.to_owned())
+    }
+    #[wasm_bindgen(js_name=renameItem)]
+    pub fn rename_item(&mut self, item: &str, name: &str) -> Result<(), Error> {
+        let renamed = match self.target(item)? {
+            Target::Image(index) => self.editor.rename_image(index, name),
+            Target::Map(index) => self.editor.rename_map(index, name),
+        };
+        renamed.map(|_| ()).map_err(error)
+    }
+    #[wasm_bindgen(js_name=checkDeletion)]
+    pub fn check_deletion(&self, item: &str) -> Result<(), Error> {
+        let checked = match self.target(item)? {
+            Target::Image(index) => self.editor.check_image_deletion(index),
+            Target::Map(index) => self.editor.check_map_deletion(index),
+        };
+        checked.map_err(error)
+    }
+    #[wasm_bindgen(js_name=deleteItem)]
+    pub fn delete_item(&mut self, item: &str) -> Result<(), Error> {
+        let deleted = match self.target(item)? {
+            Target::Image(index) => self.editor.delete_image(index),
+            Target::Map(index) => self.editor.delete_map(index),
+        };
+        deleted.map(|_| ()).map_err(error)
     }
     pub fn width(&self, image: &str) -> Result<u32, Error> {
         self.image(image).map(Image::width)
@@ -166,18 +237,20 @@ impl WasmEditor {
         project(bytes).map(Self::from)
     }
 
-    /// Opens another saved state of this project, with the contents of `images` as they are committed here, `added` after the others and everything else as it
-    /// was saved. Refuses an image of `images` that is not saved there.
-    #[wasm_bindgen(js_name=openWithImages)]
-    pub fn open_with_images(&self, saved: &js_sys::Uint8Array, images: Vec<String>, added: Vec<String>) -> Result<Self, Error> {
-        let mut opened = project(saved)?;
-        for image in images {
-            opened.take_contents(self.editor.project(), self.image_index(&image)?).map_err(error)?;
-        }
-        for image in added {
-            opened.take_added(self.editor.project(), self.image_index(&image)?).map_err(error)?;
-        }
-        Ok(Self::from(opened))
+    /// Opens another saved state of this project, with the contents of `items` as they are committed here and everything else as it was saved. Refuses an
+    /// item that is not saved there, and a map whose tiles are not. Without `items` it opens any project.
+    #[wasm_bindgen(js_name=openWith)]
+    pub fn open_with(&self, saved: &js_sys::Uint8Array, items: Vec<String>) -> Result<Self, Error> {
+        self.merged(saved, items).map(Self::from)
+    }
+
+    /// Takes in that state here instead, and keeps the undos, the redos and the preview in progress of a map among `items`, unless a tile they may use changed
+    /// there. Nothing changes when it is refused.
+    #[wasm_bindgen(js_name=takeSaved)]
+    pub fn take_saved(&mut self, saved: &js_sys::Uint8Array, items: Vec<String>) -> Result<(), Error> {
+        let project = self.merged(saved, items)?;
+        self.editor.renew(project);
+        Ok(())
     }
 
     pub fn selection(&mut self, image: &str, frame: f64, layer: f64, action: &str, bounds: &[f64]) -> Result<(), Error> {
@@ -238,6 +311,13 @@ impl WasmEditor {
         self.image(image)?.pick(integer(frame)?, (integer(x)?, integer(y)?)).map_err(error)
     }
 
+    /// `[position in WasmEditor.images, column, row]` of the tile seen on a cell of a map, or nothing for an empty one.
+    #[wasm_bindgen(js_name=pickTile)]
+    pub fn pick_tile(&self, map: &str, x: f64, y: f64) -> Result<Vec<u32>, Error> {
+        let picked = self.editor.project().pick_tile(self.map_index(map)?, (integer(x)?, integer(y)?)).map_err(error)?;
+        Ok(picked.map_or_else(Vec::new, |(image_index, column, row)| vec![image_index as u32, column, row]))
+    }
+
     pub fn colors(&self, image: &str) -> Result<Vec<u8>, Error> {
         Ok(self.image(image)?.colors().as_flattened().to_vec())
     }
@@ -267,21 +347,22 @@ impl WasmEditor {
         self.image(image)?.frame_at(range.as_deref(), elapsed_ms as u64).map_err(error)
     }
 
-    pub fn layers(&self, image: &str) -> Result<String, Error> {
-        serde_json::to_string(self.image(image)?.layers()).map_err(error)
+    pub fn layers(&self, item: &str) -> Result<String, Error> {
+        serde_json::to_string(self.target(item)?.layers(self.editor.project())).map_err(error)
     }
 
     pub fn ranges(&self, image: &str) -> Result<String, Error> {
         serde_json::to_string(self.image(image)?.ranges()).map_err(error)
     }
 
-    pub fn rename(&mut self, image: &str, index: f64, name: &str) -> Result<(), Error> {
-        self.apply(image, Edit::Layer(integer(index)?, LayerEdit::Rename(name)))
+    pub fn rename(&mut self, item: &str, index: f64, name: &str) -> Result<(), Error> {
+        self.editor.edit_layer(self.target(item)?, integer(index)?, LayerEdit::Rename(name)).map(|_| ()).map_err(error)
     }
 
-    pub fn layer(&mut self, image: &str, index: f64, action: &str) -> Result<(), Error> {
+    pub fn layer(&mut self, item: &str, index: f64, action: &str) -> Result<(), Error> {
         let index: usize = integer(index)?;
-        let layer = self.image(image)?.layers().get(index).ok_or_else(|| error(EditorError::InvalidReference))?;
+        let target = self.target(item)?;
+        let layer = target.layers(self.editor.project()).get(index).ok_or_else(|| error(EditorError::InvalidReference))?;
         let edit = match action {
             "up" => LayerEdit::Reorder(index + 1),
             "down" => LayerEdit::Reorder(index.checked_sub(1).ok_or_else(|| error(EditorError::InvalidReference))?),
@@ -291,7 +372,7 @@ impl WasmEditor {
             "visibility" => LayerEdit::Visible(!layer.visible),
             _ => return Err(Error::new("unknown layer action")),
         };
-        self.apply(image, Edit::Layer(index, edit))
+        self.editor.edit_layer(target, index, edit).map(|_| ()).map_err(error)
     }
 
     pub fn frame(&mut self, id: &str, action: &str) -> Result<(), Error> {
@@ -331,16 +412,17 @@ impl WasmEditor {
     /// `start` is the `[x, y]` the stroke begins at.
     pub fn begin(&mut self, image: &str, frame: f64, layer: f64, tool: &str, start: &[f64], color: f64) -> Result<(), Error> {
         let image_index = self.image_index(image)?;
-        let &[x, y] = start else { return Err(error(EditorError::InvalidInput)) };
-        let tool = match tool {
-            "pencil" => Tool::Pencil,
-            "eraser" => Tool::Eraser,
-            "line" => Tool::Line,
-            "rectangle" => Tool::Rectangle,
-            "fill" => Tool::Fill,
-            _ => return Err(Error::new("unknown tool")),
-        };
-        self.editor.begin(image_index, cel(frame, layer)?, tool, (integer(x)?, integer(y)?), integer(color)?).map_err(error)
+        self.editor.begin(image_index, cel(frame, layer)?, drawing_tool(tool)?, point(start)?, integer(color)?).map_err(error)
+    }
+
+    /// As [`WasmEditor::begin`], for a map. The pencil places the tiles in `area` of an image, with their top left on the cell `start`. `area` is
+    /// `[x, y, width, height]` in tiles.
+    #[wasm_bindgen(js_name=beginOnMap)]
+    pub fn begin_on_map(&mut self, map: &str, layer: f64, tool: &str, start: &[f64], image: &str, area: &[f64]) -> Result<(), Error> {
+        let (map_index, image_index) = (self.map_index(map)?, self.image_index(image)?);
+        let &[x, y, width, height] = area else { return Err(error(EditorError::InvalidDimensions)) };
+        let tiles = self.editor.project().tiles_in(image_index, rect(x, y, width, height)?).map_err(error)?;
+        self.editor.begin_on_map(map_index, integer(layer)?, drawing_tool(tool)?, point(start)?, tiles).map_err(error)
     }
 
     pub fn drag(&mut self, dx: f64, dy: f64) -> Result<(), Error> {
@@ -362,10 +444,11 @@ impl WasmEditor {
         self.editor.step(Direction::Redo).map(|(.., frame)| frame).map_err(error)
     }
 
-    /// `[x, y, width, height]` around what changed in the image since the last call, or nothing. A change to another image is forgotten too.
+    /// `[x, y, width, height]` around what changed since the last call, in the pixels of an image or the cells of a map, or nothing. A change to another item
+    /// is forgotten too.
     #[wasm_bindgen(js_name=takeDirty)]
-    pub fn take_dirty(&mut self, image: &str) -> Result<Vec<u32>, Error> {
-        let shown = self.image(image)?.id();
+    pub fn take_dirty(&mut self, item: &str) -> Result<Vec<u32>, Error> {
+        let shown = self.target(item)?.id(self.editor.project());
         let dirty = self.editor.take_dirty().filter(|&(changed, _)| changed == shown);
         Ok(dirty.map_or_else(Vec::new, |(_, r)| vec![r.x, r.y, r.width, r.height]))
     }
@@ -384,21 +467,21 @@ impl WasmEditor {
         self.editor.revision()
     }
 
-    pub fn commit(&mut self) {
-        self.editor.commit();
+    pub fn commit(&mut self) -> Result<(), Error> {
         self.floating = None;
+        self.editor.commit().map(|_| ()).map_err(error)
     }
 
-    /// Ends the work on the image: applies what floats, drops an unfinished stroke, then forgets what was copied and every undo and redo.
-    #[wasm_bindgen(js_name=leaveImage)]
-    pub fn leave_image(&mut self) {
+    /// Ends the work on an image or a map: applies what floats, drops an unfinished stroke, then forgets what was copied and every undo and redo.
+    pub fn leave(&mut self) -> Result<(), Error> {
         if self.floating.is_some() {
-            self.commit();
+            self.commit()?;
         } else {
             self.cancel();
         }
         self.clipboard = None;
         self.editor.clear_history();
+        Ok(())
     }
 
     pub fn rgba(&self, image: &str, frame: f64, x: f64, y: f64, width: f64, height: f64) -> Result<Vec<u8>, Error> {
@@ -420,8 +503,29 @@ impl WasmEditor {
         self.image(image)?.sheet(columns.map(|columns| integer(columns).unwrap_or_default())).map_err(error)
     }
 
+    fn map_export(&self, map: &str) -> Result<MapExport<'_>, Error> {
+        self.editor.project().map_export(self.map_index(map)?).map_err(error)
+    }
+
     fn image(&self, id: &str) -> Result<&Image, Error> {
         Ok(&self.editor.project().images()[self.image_index(id)?])
+    }
+
+    fn merged(&self, saved: &js_sys::Uint8Array, items: Vec<String>) -> Result<Project, Error> {
+        let mut project = project(saved)?;
+        for item in items {
+            project.take_contents(self.editor.project(), self.target(&item)?).map_err(error)?;
+        }
+        Ok(project)
+    }
+
+    fn target(&self, id: &str) -> Result<Target, Error> {
+        self.editor.project().target(id).map_err(error)
+    }
+
+    fn map_index(&self, id: &str) -> Result<usize, Error> {
+        let Target::Map(index) = self.target(id)? else { return Err(error(EditorError::InvalidReference)) };
+        Ok(index)
     }
 
     fn image_index(&self, id: &str) -> Result<usize, Error> {
@@ -459,6 +563,22 @@ impl Floating {
         self.at = at;
         Ok(())
     }
+}
+
+fn drawing_tool(name: &str) -> Result<Tool, Error> {
+    Ok(match name {
+        "pencil" => Tool::Pencil,
+        "eraser" => Tool::Eraser,
+        "line" => Tool::Line,
+        "rectangle" => Tool::Rectangle,
+        "fill" => Tool::Fill,
+        _ => return Err(Error::new("unknown tool")),
+    })
+}
+
+fn point(at: &[f64]) -> Result<(u32, u32), Error> {
+    let &[x, y] = at else { return Err(error(EditorError::InvalidInput)) };
+    Ok((integer(x)?, integer(y)?))
 }
 
 fn cel(frame: f64, layer: f64) -> Result<CelPosition, Error> {

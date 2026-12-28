@@ -16,7 +16,7 @@ impl Image {
     /// Without `columns`, the sheet has as few rows as fit in the limit of its sides, which every image does.
     pub fn sheet(&self, columns: Option<u32>) -> Result<Sheet<'_>, Rejection> {
         let count = self.frame_ids().len() as u32;
-        let side = LIMITS.sheet_side_px;
+        let side = LIMITS.picture_side_px;
         let widest = Grid::widest(count, Size { w: self.width(), h: self.height() }, side);
         let grid = Grid { columns: columns.unwrap_or(widest.columns), ..widest };
         if !(1..=count).contains(&grid.columns) {
@@ -134,7 +134,7 @@ mod tests {
         let sizes = || 1..=LIMITS.side_px;
         for (width, height) in sizes().flat_map(|width| sizes().map(move |height| (width, height))) {
             let savable = LIMITS.frames.min(LIMITS.json_bytes / (2 * (width * height) as usize));
-            let cells = (LIMITS.sheet_side_px / width) * (LIMITS.sheet_side_px / height);
+            let cells = (LIMITS.picture_side_px / width) * (LIMITS.picture_side_px / height);
             assert!(savable <= cells as usize, "{savable} frames of {width}x{height} have only {cells} cells");
         }
     }

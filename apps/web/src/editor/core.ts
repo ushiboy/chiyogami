@@ -4,7 +4,7 @@ export { init as loadCore, WasmEditor };
 
 type ToolDefinition = Omit<WebMCP.ModelContextTool, 'execute'>;
 
-interface Layer {
+export interface Layer {
   id: string;
   name: string;
   visible: boolean;
@@ -21,35 +21,81 @@ export function readToolDefinitions() {
   return parseList<ToolDefinition>('tool', readTools(), { name: 'string', description: 'string' });
 }
 
-export type ImageSummary = ReturnType<typeof listImages>[number];
+export type Item = ReturnType<typeof listItems>[number];
+export function listItems(editor: WasmEditor) {
+  return [...listImages(editor), ...listMaps(editor)];
+}
+
+export function itemIds(editor: WasmEditor) {
+  return [...editor.images(), ...editor.maps()];
+}
+
 export function listImages(editor: WasmEditor) {
-  return editor.images().map((id) => ({
-    id,
-    name: editor.imageName(id),
-    width: editor.width(id),
-    height: editor.height(id),
-    frameCount: editor.durations(id).length,
-  }));
+  return editor.images().map((id) => {
+    const [width, height, frameCount] = [editor.width(id), editor.height(id), editor.durations(id).length];
+    const size = `${width} × ${height} px`;
+    return {
+      kind: 'image' as const,
+      id,
+      name: editor.itemName(id),
+      width,
+      height,
+      frameCount,
+      size,
+      facts: `${size} · ${counted(frameCount, 'frame')}`,
+      revision: editor.revision(),
+      pixels: () => editor.frameRgba(id, 0),
+    };
+  });
+}
+
+export function listMaps(editor: WasmEditor) {
+  return editor.maps().map((id) => {
+    const [columns, rows, tileWidth, tileHeight] = editor.mapSize(id);
+    const [width, height] = [columns * tileWidth, rows * tileHeight];
+    const size = `${columns} × ${rows} tiles · ${width} × ${height} px`;
+    return {
+      kind: 'map' as const,
+      id,
+      name: editor.itemName(id),
+      width,
+      height,
+      size,
+      facts: size,
+      revision: editor.revision(),
+      pixels: () => editor.mapRgba(id, 0, 0, columns, rows),
+    };
+  });
+}
+
+export function counted(count: number, noun: string) {
+  return `${count} ${noun}${count === 1 ? '' : 's'}`;
 }
 
 export function hexColors(editor: WasmEditor, image: string): string[] {
   return editor.colors(image).toHex().match(/.{8}/g) ?? [];
 }
 
-export function snapshot(editor: WasmEditor, image: string) {
+export function itemSnapshot(editor: WasmEditor, item: string) {
   return {
-    colors: hexColors(editor, image),
-    frames: editor.frames(image),
-    durationsMs: editor.durations(image),
     revision: editor.revision(),
     canUndo: editor.canUndo(),
     canRedo: editor.canRedo(),
-    layers: parseList<Layer>('layer', editor.layers(image), {
+    layers: parseList<Layer>('layer', editor.layers(item), {
       id: 'string',
       name: 'string',
       visible: 'boolean',
       locked: 'boolean',
     }),
+  };
+}
+
+export function snapshot(editor: WasmEditor, image: string) {
+  return {
+    ...itemSnapshot(editor, image),
+    colors: hexColors(editor, image),
+    frames: editor.frames(image),
+    durationsMs: editor.durations(image),
     ranges: parseList<FrameRange>('range', editor.ranges(image), { name: 'string', from: 'string', to: 'string' }),
   };
 }

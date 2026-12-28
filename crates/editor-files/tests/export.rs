@@ -2,8 +2,8 @@
 
 use std::{fs, path::Path};
 
-use editor_core::{Edit, Editor, FrameEdit, Project};
-use editor_files::{Existing, Failure, Place, write_sheet};
+use editor_core::{Command, Edit, Editor, FrameEdit, MapEdit, NewImage, NewMap, Project};
+use editor_files::{Existing, Failure, Place, write_map, write_sheet};
 use tempfile::TempDir;
 
 fn project() -> Project {
@@ -31,13 +31,35 @@ fn contents(directory: &TempDir) -> Vec<(String, Vec<u8>)> {
 }
 
 fn export(directory: &TempDir, name: impl AsRef<Path>, existing: Existing) -> Result<String, (String, String)> {
-    let place = Place { path: directory.path().join(&name), name: name.as_ref().into() };
-    let written = write_sheet(&place, &project().images()[0].sheet(None).expect("a sheet"), existing);
-    written.map(|json| json.display().to_string()).map_err(|failure: Failure| {
-        assert!(!failure.to_string().contains(directory.path().to_str().expect("UTF-8")), "only the given name is told: {failure}");
-        let error = serde_json::to_value(&failure).expect("JSON")["error"].as_str().expect("a kind").to_owned();
-        (error, failure.to_string())
-    })
+    let written = write_sheet(&place(directory, &name), &project().images()[0].sheet(None).expect("a sheet"), existing);
+    written.map(|json| json.display().to_string()).map_err(|failure| told(directory, &failure))
+}
+
+fn place(directory: &TempDir, name: impl AsRef<Path>) -> Place {
+    Place { path: directory.path().join(&name), name: name.as_ref().into() }
+}
+
+fn told(directory: &TempDir, failure: &Failure) -> (String, String) {
+    assert!(!failure.to_string().contains(directory.path().to_str().expect("UTF-8")), "only the given name is told: {failure}");
+    let error = serde_json::to_value(failure).expect("JSON")["error"].as_str().expect("a kind").to_owned();
+    (error, failure.to_string())
+}
+
+fn town_with_tiles_of(images: usize) -> Project {
+    let mut editor = Editor::new(Project::new("Town", 2, 1, &[[0; 4]]).expect("a project"));
+    editor.add_image(NewImage { name: "Sea", width: 2, height: 1, colors: &[[0; 4]], id: None, layer: None, frame: None }).expect("an image");
+    editor.add_map(NewMap { name: "Village", width: 2, height: 1, tile_size: (1, 1), id: None, layer: None }).expect("a map");
+    for image in 0..2 {
+        editor.set_tile_size(image, Some((1, 1))).expect("tiles");
+    }
+    let tiles: Vec<_> = (0..images as u32).map(|image| Command::point((image, 0), 1 + 2 * image)).collect();
+    editor.apply_to_map(0, MapEdit::Draw(0, &tiles)).expect("place tiles");
+    editor.project().clone()
+}
+
+fn export_map(directory: &TempDir, name: &str, images: usize, existing: Existing) -> Result<Vec<String>, (String, String)> {
+    let written = write_map(&place(directory, name), &town_with_tiles_of(images).map_export(0).expect("an export"), existing);
+    written.map(|pictures| pictures.iter().map(|name| name.display().to_string()).collect()).map_err(|failure| told(directory, &failure))
 }
 
 #[track_caller]
@@ -149,5 +171,86 @@ fn req_018_a_protected_file_keeps_both_as_they_were() {
         let directory = files(&[("walk.png", b"old"), ("walk.json", b"old")]);
         fs::set_permissions(directory.path().join(protected), Permissions::from_mode(0o444)).expect("protect");
         refused(&directory, "walk.png", Existing::Replace, "FileAccess", protected);
+    }
+}
+
+const TOWN: [&str; 4] = ["town-tiles-1.png", "town-tiles-2.png", "town.png", "town.tmj"];
+
+#[test]
+fn req_021_the_map_and_its_pictures_are_written_side_by_side_under_one_name() {
+    let directory = files(&[]);
+    let pictures = ["town.v2.png", "town.v2-tiles-1.png", "town.v2-tiles-2.png"];
+    assert_eq!(export_map(&directory, "town.v2.tmj", 2, Existing::Refuse), Ok(pictures.map(str::to_owned).to_vec()));
+    let town = town_with_tiles_of(2);
+    let export = town.map_export(0).expect("an export");
+    let mut expected: Vec<_> = export.file_names("town.v2").into_iter().zip(export.contents("town.v2").expect("contents")).collect();
+    expected.sort();
+    assert_eq!(contents(&directory), expected);
+}
+
+#[test]
+fn req_021_no_file_is_written_while_any_exists_unless_replacing_is_asked_for() {
+    for (taken, reason) in [
+        (&["town-tiles-2.png"][..], "town-tiles-2.png already exists"),
+        (&["town.tmj", "town.png"], "town.png and town.tmj already exist"),
+        (&TOWN, "town.png, town-tiles-1.png, town-tiles-2.png and town.tmj already exist"),
+    ] {
+        let directory = files(&taken.iter().map(|&name| (name, &b"old"[..])).collect::<Vec<_>>());
+        let before = contents(&directory);
+        assert_eq!(export_map(&directory, "town.tmj", 2, Existing::Refuse), Err(("FileExists".into(), reason.into())));
+        assert_eq!(contents(&directory), before, "no file changes and none is left behind");
+        assert_eq!(export_map(&directory, "town.tmj", 2, Existing::Replace).map(|pictures| pictures.len()), Ok(3));
+        let after = contents(&directory);
+        assert_eq!(after.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>(), TOWN, "no temporary file");
+        assert!(after.iter().all(|(_, bytes)| bytes != b"old"), "all are new");
+    }
+}
+
+#[test]
+fn req_021_a_map_with_fewer_tilesets_leaves_the_picture_it_no_longer_uses() {
+    let directory = files(&[]);
+    export_map(&directory, "town.tmj", 2, Existing::Refuse).expect("written");
+    let before = contents(&directory);
+    export_map(&directory, "town.tmj", 1, Existing::Replace).expect("written");
+    let after = contents(&directory);
+    assert_eq!((after.len(), &after[1]), (4, &before[1]), "town-tiles-2.png stays");
+}
+
+#[test]
+fn req_021_a_name_that_is_no_map_a_project_or_a_folder_is_refused_even_when_replacing() {
+    let project = project().to_json().expect("save");
+    for existing in [Existing::Refuse, Existing::Replace] {
+        let directory = files(&[("sea-tiles-1.png", project.as_bytes()), ("hill.tmj", project.as_bytes())]);
+        fs::create_dir(directory.path().join("lake-tiles-2.png")).expect("a folder");
+        let before = contents(&directory);
+        for (name, reason) in [
+            ("town", "ends in .tmj"),
+            ("town.png", "ends in .tmj"),
+            ("town.json", "ends in .tmj"),
+            (".tmj", "ends in .tmj"),
+            ("sea.tmj", "sea-tiles-1.png is a project"),
+            ("hill.tmj", "hill.tmj is a project"),
+            ("lake.tmj", "lake-tiles-2.png is not a regular file"),
+        ] {
+            let (error, message) = export_map(&directory, name, 2, existing).expect_err("a refusal");
+            assert_eq!(error, "FileAccess", "{message}");
+            assert!(message.contains(reason), "{message}");
+            assert_eq!(contents(&directory), before, "{name}: nothing changes");
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn req_021_a_protected_file_keeps_all_as_they_were() {
+    use std::{fs::Permissions, os::unix::fs::PermissionsExt};
+
+    for protected in TOWN {
+        let directory = files(&TOWN.map(|name| (name, &b"old"[..])));
+        fs::set_permissions(directory.path().join(protected), Permissions::from_mode(0o444)).expect("protect");
+        let before = contents(&directory);
+        let (error, message) = export_map(&directory, "town.tmj", 2, Existing::Replace).expect_err("a refusal");
+        assert_eq!((error.as_str(), message.starts_with(protected)), ("FileAccess", true), "{message}");
+        assert_eq!(contents(&directory), before, "{protected}: nothing changes");
     }
 }

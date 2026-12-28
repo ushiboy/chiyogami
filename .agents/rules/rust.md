@@ -11,7 +11,7 @@ Applies to the Rust in `crates/`. Formatting is left to rustfmt (`rustfmt.toml`)
 
 ## Crates and their direction
 
-- Dependencies point toward `editor-core`: every other crate depends on it, and it depends on none of them. `editor-files` reads and saves project files and saves sprite sheets for `editor-cli` and `editor-mcp`; no other crate depends on one of its siblings. Add a crate's dependency on the core when that crate first uses it
+- Dependencies point toward `editor-core`: every other crate depends on it, and it depends on none of them. `editor-files` reads and saves project files and saves sprite sheets and maps for `editor-cli` and `editor-mcp`; no other crate depends on one of its siblings. Add a crate's dependency on the core when that crate first uses it
 - `editor-core` knows nothing of the DOM, OS files, the network, the MCP transport, server and SDK, or wasm-bindgen. Input and output go through adapters in the crate that needs them; the core takes and returns bytes, strings and values. `pnpm lint` builds it for `wasm32-unknown-unknown` to keep that true
 - Every edit goes through the core's commands. Other crates translate their input into commands and the results back; they don't change the model themselves
 - Confine `wasm_bindgen` to `editor-wasm`. Names passed to JS are lowerCamelCase via `js_name`
@@ -21,7 +21,7 @@ Applies to the Rust in `crates/`. Formatting is left to rustfmt (`rustfmt.toml`)
 - Types and enum variants are `UpperCamelCase`; functions, variables, and modules are `snake_case`; constants are `SCREAMING_SNAKE_CASE` ([naming in the Rust API Guidelines](https://rust-lang.github.io/api-guidelines/naming.html))
 - Constants and fields for numbers with units put the unit in the name (`duration_ms`, `MAX_IMAGE_PX`). Coordinates default to pixels from the top-left with y pointing down, and colours to palette indices. Say so in the name only when it differs
 - Functions returning a boolean start with `is_` / `has_` / `can_`, or have a name that reads as a predicate (`is_locked`, `contains`)
-- Use the words of `docs/data-model.md` (`Project`, `Image`, `Layer`, `Frame`, `Cel`, `Tileset`, `TileRef`, `revision`). Don't invent abbreviations
+- Use the words of `docs/data-model.md` (`Project`, `Image`, `Layer`, `Frame`, `Cel`, `Tileset`, `Tilemap`, `revision`). Don't invent abbreviations
 - Test names state, as a sentence, what holds (`a_fill_stops_at_a_different_colour`)
 
 ## Types and state

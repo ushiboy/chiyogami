@@ -1,13 +1,32 @@
 use std::fmt::Display;
 
-use crate::{CelPosition, EditorError, FrameId, Image, ImageId, LayerId, Project, Rejection};
+use crate::{
+    CelPosition, EditorError, FrameId, Image, ImageId, Layer, LayerId, Project, Rect, Rejection, TilemapId,
+    command::{MapLayer, Target},
+    model::LIMITS,
+};
 
 impl Project {
+    /// Finds what has an ID among the images and the maps, which share no ID.
+    pub fn target(&self, id: &str) -> Result<Target, Rejection> {
+        let image = self.images.iter().position(|image| image.id().to_string() == id).map(Target::Image);
+        let map = || self.maps.iter().position(|map| map.id().to_string() == id).map(Target::Map);
+        image.or_else(map).ok_or_else(|| unknown("image or map", &id))
+    }
+
     /// The position of an image. It may be omitted while the project has only one.
     pub fn image_position(&self, image: Option<ImageId>) -> Result<usize, Rejection> {
         match image {
             Some(id) => self.images.iter().position(|other| other.id() == id).ok_or_else(|| unknown("image", &id)),
             None => only("project", self.images.len(), "image"),
+        }
+    }
+
+    /// The position of a map. It may be omitted while the project has only one.
+    pub fn map_position(&self, map: Option<TilemapId>) -> Result<usize, Rejection> {
+        match map {
+            Some(id) => self.maps.iter().position(|other| other.id() == id).ok_or_else(|| unknown("map", &id)),
+            None => only("project", self.maps.len(), "map"),
         }
     }
 
@@ -33,13 +52,47 @@ impl Project {
     }
 
     pub(crate) fn cel_position(&self, frame: Option<FrameId>, layer: LayerId) -> Result<(usize, CelPosition), Rejection> {
-        let (image_index, layer) = self.layer_position(layer)?;
+        let (Target::Image(image_index), index) = self.layer_position(layer)? else {
+            return Err(other_kind(layer, "on a map", "set_tiles and get_tiles, which take tile numbers"));
+        };
         let (_, frame) = self.frame_position(Some(self.images[image_index].id()), frame)?;
-        Ok((image_index, CelPosition { frame, layer }))
+        Ok((image_index, CelPosition { frame, layer: index }))
     }
 
-    pub(crate) fn layer_position(&self, id: LayerId) -> Result<(usize, usize), Rejection> {
-        self.find(|image| image.layers().iter().position(|layer| layer.id == id)).ok_or_else(|| unknown("layer", &id.0))
+    pub(crate) fn map_layer(&self, layer: LayerId) -> Result<MapLayer, Rejection> {
+        let (Target::Map(map_index), index) = self.layer_position(layer)? else {
+            return Err(other_kind(layer, "in an image", "the tools for pixels, such as set_pixels and get_pixels, or the ID of a layer of a map"));
+        };
+        Ok(MapLayer { map_index, layer: index })
+    }
+
+    pub(crate) fn layer_position(&self, id: LayerId) -> Result<(Target, usize), Rejection> {
+        let position = |layers: &[Layer]| layers.iter().position(|layer| layer.id == id);
+        let in_image = self.find(|image| position(image.layers())).map(|(image_index, layer)| (Target::Image(image_index), layer));
+        let on_map = || self.maps.iter().enumerate().find_map(|(map_index, map)| Some((Target::Map(map_index), position(map.layers())?)));
+        in_image.or_else(on_map).ok_or_else(|| unknown("layer", &id.0))
+    }
+
+    pub(crate) fn check_block(&self, target: Target, block: Rect) -> Result<(), Rejection> {
+        match block.area(target.rect(self)) {
+            Ok(count) if count <= LIMITS.batch_commands => Ok(()),
+            Ok(_) | Err(EditorError::ResourceLimit) => {
+                let (_, unit) = target.kind_and_unit();
+                let (most, side) = (LIMITS.batch_commands, LIMITS.side_px);
+                let message = format!("at most {most} {unit} fit in one call, and at most {side} on each side; use a smaller area");
+                Err(Rejection::new(EditorError::ResourceLimit, message))
+            }
+            Err(error) => Err(self.misplaced(target, error)),
+        }
+    }
+
+    pub(crate) fn misplaced(&self, target: Target, error: EditorError) -> Rejection {
+        if error != EditorError::OutsideImage {
+            return error.into();
+        }
+        let Rect { width, height, .. } = target.rect(self);
+        let (kind, unit) = target.kind_and_unit();
+        Rejection::new(error, format!("a part of the area is outside the {kind}, which is {width} × {height} {unit}; x and y count from 0"))
     }
 
     fn find(&self, position: impl Fn(&Image) -> Option<usize>) -> Option<(usize, usize)> {
@@ -48,12 +101,18 @@ impl Project {
 }
 
 fn only(owner: &str, count: usize, kind: &str) -> Result<usize, Rejection> {
-    if count == 1 {
-        return Ok(0);
-    }
-    Err(Rejection::new(EditorError::InvalidInput, format!("the {owner} has {count} {kind}s; pass {kind}, an ID from get_project or validate")))
+    let message = match count {
+        0 => format!("the {owner} has no {kind}"),
+        1 => return Ok(0),
+        _ => format!("the {owner} has {count} {kind}s; pass {kind}, an ID from get_project or validate"),
+    };
+    Err(Rejection::new(EditorError::InvalidInput, message))
 }
 
 fn unknown(kind: &str, id: &impl Display) -> Rejection {
     Rejection::new(EditorError::InvalidReference, format!("no {kind} has the ID \"{id}\"; use a {kind} ID from get_project or validate"))
+}
+
+fn other_kind(LayerId(id): LayerId, place: &str, way_out: &str) -> Rejection {
+    Rejection::new(EditorError::InvalidReference, format!("the layer \"{id}\" is {place}; use {way_out}"))
 }

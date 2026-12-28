@@ -3,6 +3,7 @@ import { expect, vi } from 'vitest';
 
 import { Autosave, type SaveState } from './autosave';
 import { listImages, WasmEditor } from './core';
+import { TREE } from './townForTests';
 
 const PALETTE = new Uint8Array([0, 0, 0, 0]);
 
@@ -10,8 +11,7 @@ const cleanups: (() => void)[] = [];
 
 export async function openTab() {
   const editors = new Set<WasmEditor>();
-  const notices: string[] = [];
-  let state: SaveState = { kind: 'clean' };
+  let state: SaveState = { isDirty: false };
   let shown: WasmEditor | undefined;
   function show(next: WasmEditor) {
     shown = next;
@@ -20,23 +20,21 @@ export async function openTab() {
   const save = new Autosave({
     onState: (next) => (state = next),
     onProject: show,
-    onNotice: (notice) => notices.push(notice),
   });
   const first = (await save.restore()) ?? new WasmEditor('Untitled', 1, 1, PALETTE);
   show(first);
-  save.attach(first);
+  save.start(first);
   cleanups.push(() => {
     save.dispose();
     for (const each of editors) each.free();
   });
   const tab = {
     save,
-    notices,
     get editor() {
       return shown ?? first;
     },
     get state() {
-      return state;
+      return { kind: state.problem?.kind ?? (state.isDirty ? 'dirty' : 'clean'), reason: state.problem?.reason };
     },
     get names() {
       return listImages(tab.editor).map(({ name }) => name);
@@ -47,11 +45,16 @@ export async function openTab() {
       tab.editor.commit();
       save.changed(tab.editor.revision(), image);
     },
+    place(map: string, x: number) {
+      tab.editor.beginOnMap(map, 0, 'pencil', [x, 0], TREE, [0, 0, 1, 1]);
+      tab.editor.commit();
+      save.changed(tab.editor.revision(), map);
+    },
     async flushed() {
       window.dispatchEvent(new Event('pagehide'));
       await tab.settled('clean');
     },
-    settled: (kind: SaveState['kind']) => vi.waitFor(() => expect(state.kind).toBe(kind)),
+    settled: (kind: string) => vi.waitFor(() => expect(tab.state.kind).toBe(kind)),
   };
   return tab;
 }

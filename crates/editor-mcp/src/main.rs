@@ -23,9 +23,10 @@ use tools::{Kind, PageTool, Request, definitions};
 
 const INSTRUCTIONS: &str = "Draws retro game art in palette colors. Start with create_project or open_project, or with get_project if a project is open. \
     A project holds one or more images, each with its own size, palette, layers and frames. \
+    It may also hold tilemaps: cut an image into tiles with set_tile_size, add_map with the same tile_size, then place the tiles by number with set_tiles. \
     Pixels are palette indices, and index 0 is transparent. Coordinates start at [0, 0] in the top-left corner; x grows to the right and y downwards. \
-    Answers about the open project have its revision; pass the latest one as expected_revision to edit, undo, redo, save or export. One edit call is at most one undo step, and undo reaches only the image edited last. \
-    Look at the result with preview_image. The project is only in memory until save_project writes it to a file; export_sheet writes the frames of an image as a PNG for a game.";
+    Answers about the open project have its revision; pass the latest one as expected_revision to edit, undo, redo, save or export. One edit call is at most one undo step, and undo reaches only the image or map edited last. \
+    Look at the result with preview_image. The project is only in memory until save_project writes it to a file; export_sheet writes the frames of an image as a PNG for a game, and export_map a map with its tiles.";
 const USAGE: &str = "usage: chiyogami-mcp [--dir DIRECTORY] [--allow-origin ORIGIN]...";
 
 struct EditorServer {

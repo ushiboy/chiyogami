@@ -1,7 +1,7 @@
 import { expect, it, onTestFinished } from 'vitest';
 
-import { listImages, loadCore, snapshot, WasmEditor } from './core';
-import { HERO, TOWN, TOWN_PROJECT, TREE, TREE_FRAME, TREE_LAST_FRAME } from './townForTests';
+import { itemSnapshot, listImages, listMaps, loadCore, snapshot, WasmEditor } from './core';
+import { HERO, TOWN, TOWN_PROJECT, TOWN_WITH_MAP, TREE, TREE_FRAME, TREE_LAST_FRAME } from './townForTests';
 
 const PALETTE = new Uint8Array([0, 0, 0, 0, 0x33, 0x44, 0x55, 0xff]);
 
@@ -271,7 +271,7 @@ it('REQ-004 rejects the whole paste even when the undone palette entry would be 
   expect(e.rgba(image, 0, 1, 0, 1, 1)).toEqual(new Uint8Array(4));
 });
 
-it('REQ-006 and REQ-027 reopen only valid UTF-8 JSON v4 without history and check size before reading', () => {
+it('REQ-006 and REQ-027 reopen only valid UTF-8 JSON v5 without history and check size before reading', () => {
   const e = releasing(new WasmEditor('空', 3, 1, PALETTE));
   const [image] = e.images();
   e.begin(image, 0, 0, 'pencil', [2, 0], 1);
@@ -286,7 +286,7 @@ it('REQ-006 and REQ-027 reopen only valid UTF-8 JSON v4 without history and chec
   ]);
   expect(reopened.json()).toEqual(bytes);
   expect(() => WasmEditor.openJson(new TextEncoder().encode('{"schema_version":3}'))).toThrow(
-    expect.objectContaining({ name: 'UnsupportedFormat', message: expect.stringContaining('schema_version 4') }),
+    expect.objectContaining({ name: 'UnsupportedFormat', message: expect.stringContaining('schema_version 5') }),
   );
   bytes[new TextDecoder().decode(bytes).indexOf('空')] = 255;
   expect(() => WasmEditor.openJson(bytes)).toThrow(expect.objectContaining({ name: 'InvalidJson' }));
@@ -701,10 +701,12 @@ it.each(['00000000-0000-4000-8000-000000000009', 'image-1', ''])(
       () => editor.appendColor(absent, 1, 2, 3, 4),
       () => editor.deleteRange(absent, 'same'),
       () => editor.takeDirty(absent),
-      () => editor.imageName(absent),
-      () => editor.renameImage(absent, 'Sky'),
-      () => editor.checkImageDeletion(absent),
-      () => editor.deleteImage(absent),
+      () => editor.beginOnMap(absent, 0, 'pencil', [0, 0], TREE, [0, 0, 1, 1]),
+      () => editor.pickTile(absent, 0, 0),
+      () => editor.itemName(absent),
+      () => editor.renameItem(absent, 'Sky'),
+      () => editor.checkDeletion(absent),
+      () => editor.deleteItem(absent),
     ])
       expect(use).toThrow(refusal);
     expect([savedImages(editor), editor.revision()]).toEqual([TOWN, 0n]);
@@ -715,7 +717,7 @@ it('REQ-032 and REQ-033 settle a floating selection of the second image when it 
   const editor = town();
   editor.selection(TREE, 1, 0, 'float', [2, 1, 1, 1]);
   editor.moveTo(0, 0);
-  editor.leaveImage();
+  editor.leave();
   const [hero, tree] = savedImages(editor);
   expect(hero).toEqual(TOWN[0]);
   expect(tree.frames[1].cels[0].pixels).toBe('020000000000');
@@ -726,7 +728,7 @@ it('REQ-033 forgets what was copied when the image is left', () => {
   const editor = releasing(new WasmEditor('Test', 2, 1, PALETTE));
   const [image] = editor.images();
   editor.selection(image, 0, 0, 'copy', [0, 0, 1, 1]);
-  editor.leaveImage();
+  editor.leave();
   expect(() => editor.paste(image, 0, 0, 1, 0)).toThrow(expect.objectContaining({ name: 'InvalidReference' }));
 });
 
@@ -757,7 +759,7 @@ it.each([
   editor.undo();
   const drawn = editor.revision();
   start(editor, image);
-  editor.leaveImage();
+  editor.leave();
   const alphas = [...editor.frameRgba(image, 0)]
     .filter((_, index) => index % 4 === 3)
     .map((alpha) => Number(alpha > 0));
@@ -765,7 +767,7 @@ it.each([
   expect(editor.revision() - drawn).toBe(raised);
   expect([editor.canUndo(), editor.canRedo()]).toEqual([false, false]);
   editor.layer(image, 0, 'lock');
-  editor.leaveImage();
+  editor.leave();
   expect([editor.canUndo(), editor.revision()]).toEqual([false, drawn + raised + 1n]);
 });
 
@@ -789,9 +791,9 @@ it('REQ-032 lists the images in order and adds, renames and deletes one, each as
   expect(listed()).toEqual([hero, tree, ['House', 4, 5, 1]]);
   expect(editor.colors(editor.images()[2])).toEqual(PALETTE);
   editor.setColor(HERO, 1, 0, 0, 0, 255);
-  expect(changed(() => editor.renameImage(TREE, 'Oak'))).toEqual([1n, false]);
+  expect(changed(() => editor.renameItem(TREE, 'Oak'))).toEqual([1n, false]);
   editor.setColor(HERO, 1, 0, 0, 0, 255);
-  expect(changed(() => editor.deleteImage(TREE))).toEqual([1n, false]);
+  expect(changed(() => editor.deleteItem(TREE))).toEqual([1n, false]);
   expect(listed()).toEqual([hero, ['House', 4, 5, 1]]);
 });
 
@@ -826,16 +828,169 @@ it('REQ-032 refuses a bad image, name or deletion with the reason of the core an
   refused(() => editor.addImage(' ', 1, 1, PALETTE), 'InvalidLayerName', /image name/);
   refused(() => editor.addImage('A', 1.5, 1, PALETTE), 'InvalidNumber', /integer/);
   refused(() => editor.addImage('A', 1, 1, new Uint8Array(3)), 'InvalidPalette', /palette/);
-  refused(() => editor.renameImage(TREE, ''), 'InvalidLayerName', /image name/);
-  editor.checkImageDeletion(TREE);
+  refused(() => editor.renameItem(TREE, ''), 'InvalidLayerName', /image name/);
+  editor.checkDeletion(TREE);
   expect([savedImages(editor), editor.revision()]).toEqual([TOWN, 0n]);
   editor.layer(TREE, 1, 'lock');
   const locked = [editor.revision(), editor.canUndo()];
-  for (const ask of [() => editor.checkImageDeletion(TREE), () => editor.deleteImage(TREE)])
+  for (const ask of [() => editor.checkDeletion(TREE), () => editor.deleteItem(TREE)])
     refused(ask, 'LayerLocked', /locked \("?Leaves/);
   expect([editor.revision(), editor.canUndo()]).toEqual(locked);
-  editor.deleteImage(HERO);
+  editor.deleteItem(HERO);
   editor.layer(TREE, 1, 'lock');
-  for (const ask of [() => editor.checkImageDeletion(TREE), () => editor.deleteImage(TREE)])
+  for (const ask of [() => editor.checkDeletion(TREE), () => editor.deleteItem(TREE)])
     refused(ask, 'LastImage', /add another image first/);
+});
+
+it('REQ-019 and REQ-020 cut an image into tiles and manage maps, each as one revision without undo', () => {
+  const editor = town();
+  const changed = (change: () => void) => {
+    editor.setColor(HERO, 1, 1, 2, Number(editor.revision() % 100n), 255);
+    const before = editor.revision();
+    change();
+    return [editor.revision() - before, editor.canUndo()];
+  };
+  expect([[...editor.tiles(TREE)], [...editor.tileGrid(TREE, 2, 1)], editor.maps()]).toEqual([[], [1, 2], []]);
+  expect(changed(() => editor.setTileSize(TREE, 2, 1))).toEqual([1n, false]);
+  expect(changed(() => editor.setTileSize(HERO, 1, 1))).toEqual([1n, false]);
+  expect([[...editor.tiles(TREE)], [...editor.tiles(HERO)]]).toEqual([
+    [1, 2, 1],
+    [3, 1, 1],
+  ]);
+  expect(changed(() => editor.setTileSize(HERO))).toEqual([1n, false]);
+  expect([...editor.tiles(HERO)]).toEqual([]);
+  expect(changed(() => editor.addMap('Town', 3, 4, 2, 1))).toEqual([1n, false]);
+  const [map] = editor.maps();
+  expect([[...editor.mapSize(map)], editor.itemName(map)]).toEqual([[3, 4, 2, 1], 'Town']);
+  expect(listMaps(editor)).toMatchObject([{ id: map, name: 'Town', width: 6, height: 4 }]);
+  expect(changed(() => editor.renameItem(map, 'City'))).toEqual([1n, false]);
+  expect([editor.itemName(map), listImages(editor).map(({ name }) => name)]).toEqual(['City', ['Hero', 'Tree']]);
+  editor.checkDeletion(map);
+  expect(changed(() => editor.deleteItem(map))).toEqual([1n, false]);
+  expect([editor.maps(), editor.images()]).toEqual([[], [HERO, TREE]]);
+});
+
+it('REQ-019 and REQ-020 refuse bad tiles and maps with the reason of the core and change nothing', () => {
+  const editor = releasing(WasmEditor.openJson(new TextEncoder().encode(TOWN_WITH_MAP)));
+  const [map] = editor.maps();
+  const absent = '00000000-0000-4000-8000-000000000999';
+  refused(() => editor.tileGrid(TREE, 4, 1), 'InvalidDimensions', /at most 3 × 2 pixels/);
+  refused(() => editor.setTileSize(TREE, 1.5, 1), 'InvalidNumber', /integer/);
+  refused(() => editor.setTileSize(TREE), 'InvalidReference', /is used on map Village/);
+  for (const ask of [
+    (width: number) => editor.addMap('A', width, 1, 16, 1),
+    (width: number) => WasmEditor.checkMapSize(width, 1, 16, 1),
+  ]) {
+    refused(() => ask(0), 'InvalidDimensions', /from 1 to 1024 tiles/);
+    refused(() => ask(1.5), 'InvalidNumber', /integer/);
+    refused(() => ask(257), 'ResourceLimit', /4112 × 1 pixels.* at most 256 × 1024 tiles/);
+  }
+  refused(() => editor.addMap(' ', 1, 1, 1, 1), 'InvalidLayerName', /map name/);
+  refused(() => editor.renameItem(map, ''), 'InvalidLayerName', /map name/);
+  refused(() => editor.mapRgba(map, 0, 0, 4, 1), 'OutsideImage', /./);
+  for (const ask of [() => editor.mapSize(absent), () => editor.mapSize(HERO), () => editor.mapRgba(HERO, 0, 0, 1, 1)])
+    refused(ask, 'InvalidReference', /./);
+  expect(editor.revision()).toBe(0n);
+});
+
+it('REQ-019 refuses to delete the only image with its use on a map, not with being the last', () => {
+  const editor = town();
+  editor.deleteItem(HERO);
+  editor.setTileSize(TREE, 2, 1);
+  editor.addMap('Village', 1, 1, 2, 1);
+  editor.beginOnMap(editor.maps()[0], 0, 'pencil', [0, 0], TREE, [0, 0, 1, 1]);
+  editor.commit();
+  for (const ask of [() => editor.checkDeletion(TREE), () => editor.deleteItem(TREE)])
+    refused(ask, 'InvalidReference', /is used on map Village: .* layer /);
+});
+
+function alphasOf(pixels: Uint8Array) {
+  return [...pixels].filter((_, index) => index % 4 === 3);
+}
+
+it('REQ-020 draws the cells asked for of a map', () => {
+  const editor = releasing(WasmEditor.openJson(new TextEncoder().encode(TOWN_WITH_MAP)));
+  const [map] = editor.maps();
+  expect(alphasOf(editor.mapRgba(map, 0, 0, 3, 2))).toEqual([0, 0, 0, 0, 0, 255]);
+  expect(alphasOf(editor.mapRgba(map, 2, 1, 1, 1))).toEqual([255]);
+});
+
+function village() {
+  const editor = releasing(WasmEditor.openJson(new TextEncoder().encode(TOWN_WITH_MAP)));
+  const [map] = editor.maps();
+  const rows = () => JSON.parse(new TextDecoder().decode(editor.json())).maps[0].cells[0].rows;
+  return { editor, map, rows };
+}
+
+it('REQ-020 places an area of tiles of an image on a map, redraws only that, and undoes it at once', () => {
+  const { editor, map, rows } = village();
+  editor.beginOnMap(map, 0, 'pencil', [1, 0], TREE, [1, 0, 2, 2]);
+  expect([...editor.takeDirty(map)]).toEqual([1, 0, 2, 2]);
+  expect(alphasOf(editor.mapRgba(map, 1, 0, 2, 2))).toEqual([255, 0, 0, 0]);
+  editor.commit();
+  expect(rows()).toEqual([
+    [8, 2, 3],
+    [0, 5, 6],
+  ]);
+  expect([...editor.takeDirty(TREE)]).toEqual([]);
+  expect([editor.undo(), editor.canUndo(), editor.canRedo()]).toEqual([undefined, false, true]);
+  expect(rows()).toEqual([
+    [8, 1, 0],
+    [0, 6, 7],
+  ]);
+  editor.redo();
+  editor.leave();
+  expect([editor.canUndo(), editor.canRedo()]).toEqual([false, false]);
+});
+
+it('REQ-021 names the files of a map, the images its tiles come from, and gives the contents, in one order', () => {
+  const { editor, map } = village();
+  const names = ['map.png', 'map-tiles-1.png', 'map-tiles-2.png', 'map.tmj'];
+  expect(editor.mapFileNames(map, 'map')).toEqual([names, [TREE, HERO]]);
+  const files = editor.mapFiles(map, 'map');
+  expect(files.map(([name]) => name)).toEqual(names);
+  const [whole, tree, hero, tiled] = files.map(([, contents]) => contents);
+  expect([sizeInHeader(whole), tree, hero]).toEqual([[3, 2], editor.png(TREE, 0), editor.png(HERO, 0)]);
+  expect(JSON.parse(new TextDecoder().decode(tiled))).toMatchObject({
+    layers: [{ name: 'Ground', data: [8, 1, 0, 0, 6, 7] }],
+    tilesets: [
+      { firstgid: 1, image: 'map-tiles-1.png' },
+      { firstgid: 7, image: 'map-tiles-2.png' },
+    ],
+  });
+  for (const ask of [() => editor.mapFileNames(TREE, 'map'), () => editor.mapFiles(TREE, 'map')])
+    expect(ask).toThrow(expect.objectContaining({ name: 'InvalidReference' }));
+});
+
+it('REQ-020 tells the image and the place of the tile seen on a cell, or that there is none', () => {
+  const { editor, map } = village();
+  expect([...editor.pickTile(map, 1, 1)]).toEqual([1, 2, 1]);
+  expect([...editor.pickTile(map, 0, 0)]).toEqual([0, 1, 0]);
+  expect([...editor.pickTile(map, 2, 0)]).toEqual([]);
+});
+
+it('REQ-020 edits the layers of a map as those of an image', () => {
+  const { editor, map } = village();
+  editor.layer(map, 0, 'add');
+  editor.rename(map, 1, 'Roofs');
+  editor.layer(map, 1, 'down');
+  editor.layer(map, 1, 'visibility');
+  const { layers, canUndo } = itemSnapshot(editor, map);
+  expect(layers.map(({ name, visible }) => [name, visible])).toEqual([
+    ['Roofs', true],
+    ['Ground', false],
+  ]);
+  expect(canUndo).toBe(true);
+  expect(alphasOf(editor.mapRgba(map, 0, 0, 3, 2))).toEqual([0, 0, 0, 0, 0, 0]);
+});
+
+it('REQ-020 refuses tiles and cells that are not there with the reason of the core', () => {
+  const { editor, map, rows } = village();
+  const before = rows();
+  const place = (at: number[], area: number[], image = TREE) => editor.beginOnMap(map, 0, 'pencil', at, image, area);
+  refused(() => place([3, 0], [0, 0, 1, 1]), 'OutsideImage', /./);
+  refused(() => place([0, 0], [2, 0, 2, 1]), 'OutsideImage', /./);
+  refused(() => place([0, 0], [0.5, 0, 1, 1]), 'InvalidNumber', /integer/);
+  refused(() => editor.beginOnMap(TREE, 0, 'pencil', [0, 0], TREE, [0, 0, 1, 1]), 'InvalidReference', /./);
+  expect([rows(), editor.revision()]).toEqual([before, 0n]);
 });
