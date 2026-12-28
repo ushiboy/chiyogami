@@ -7,7 +7,7 @@ mod tilemap;
 use crate::{
     Added, CelPosition, EditorError, FrameId, Layer, LayerId, Project,
     history::{Change, Changes, Direction, History, Record, changed_area, replay_values},
-    model::{Cel, ColorMove, Frame, FrameChange, FrameRange, LIMITS, LayerChange, LayerStack, RangeChange, StructureChange, palette_entry},
+    model::{Cel, ColorChange, Frame, FrameChange, FrameRange, LIMITS, LayerChange, LayerStack, RangeChange, StructureChange, palette_entry},
 };
 pub(crate) use preview::{Overlay, Preview};
 pub use region::{Block, Rect, Region, Transform};
@@ -165,7 +165,7 @@ impl Editor {
     }
 
     pub fn change_set(&self) -> ChangeSet {
-        ChangeSet { revision: self.revision, can_undo: self.history.can_undo(), can_redo: self.history.can_redo(), added: None }
+        ChangeSet { revision: self.revision, can_undo: self.history.can_undo(), can_redo: self.history.can_redo(), added: None, color_change: None }
     }
 
     /// `image_index`, here and in the other functions of the editor, must be the position of an image in the project.
@@ -264,22 +264,22 @@ impl Editor {
 
     /// Undoes or redoes one edit, or cancels the preview when undoing during one. Also returns the image or the map that changed and the position of the frame
     /// whose pixels changed: `None` for an edit to the list of frames, their times or the ranges, for one to the layers or the palette, which all frames share,
-    /// for one to a map, and for a cancelled preview. The [`ColorMove`] is for whoever holds numbers of colors of that image.
-    pub fn step(&mut self, direction: Direction) -> Result<(ChangeSet, TargetId, Option<usize>, Option<ColorMove>), EditorError> {
+    /// for one to a map, and for a cancelled preview.
+    pub fn step(&mut self, direction: Direction) -> Result<(ChangeSet, TargetId, Option<usize>), EditorError> {
         if direction == Direction::Undo
             && let Some(preview) = &self.preview
         {
             let id = preview.target().id(&self.project);
             self.cancel();
-            return Ok((self.change_set(), id, None, None));
+            return Ok((self.change_set(), id, None));
         }
         self.require_idle()?;
         let record = self.history.step(direction)?;
-        let colors = record.color_move(&self.project);
+        let color_change = record.color_change();
         record.replay(&mut self.project, direction);
         let (target, dirty, frame) = (record.target(), record.area(&self.project), record.frame());
         self.invalidate(target, dirty);
-        Ok((self.advance_revision(), target.id(&self.project), frame, colors))
+        Ok((ChangeSet { color_change, ..self.advance_revision() }, target.id(&self.project), frame))
     }
 
     fn begin_on<S: Surface>(&mut self, surface: S, tool: Tool, at: (u32, u32), block: Block<S::Value>) -> Result<(), EditorError> {
@@ -516,6 +516,7 @@ impl Editor {
     }
 
     fn commit_record(&mut self, mut record: Record) -> Result<ChangeSet, EditorError> {
+        let color_change = record.color_change();
         let added = record.replay(&mut self.project, Direction::Redo);
         if let Err(error) = self.project.json_room() {
             record.replay(&mut self.project, Direction::Undo);
@@ -523,7 +524,7 @@ impl Editor {
         }
         self.invalidate(record.target(), record.area(&self.project));
         self.history.record(record);
-        Ok(ChangeSet { added, ..self.advance_revision() })
+        Ok(ChangeSet { added, color_change, ..self.advance_revision() })
     }
 
     fn advance_revision(&mut self) -> ChangeSet {
@@ -634,6 +635,7 @@ pub struct ChangeSet {
     pub can_undo: bool,
     pub can_redo: bool,
     pub added: Option<Added>,
+    pub color_change: Option<ColorChange>,
 }
 
 fn wide((x, y): (u32, u32)) -> Point {

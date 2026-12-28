@@ -6,6 +6,7 @@ import type { Layer, WasmEditor } from './editor/core';
 import { IconButton } from './IconButton';
 import { ItemForm } from './ItemDialogs';
 import { reveal } from './reveal';
+import { useFocusAfterDeletion } from './useFocusAfterDeletion';
 
 export type LayerAction = 'add' | 'delete' | 'up' | 'down' | 'visibility' | 'lock' | 'rename';
 
@@ -25,12 +26,9 @@ export function Layers({ layers, layer, legend, disabled, onOpen, onSelect, onCh
     () => reveal(list.current, list.current?.children[layers.length - 1 - layer]),
     [layer, layers.length],
   );
-  const losesFocus = useRef(false);
-  useLayoutEffect(() => {
-    if (!losesFocus.current) return;
-    losesFocus.current = false;
-    list.current?.children[layers.length - 1 - layer].querySelector('button')?.focus({ preventScroll: true });
-  }, [layers, layer]);
+  const focusAfterDeletion = useFocusAfterDeletion(() =>
+    list.current?.children[layers.length - 1 - layer].querySelector('button'),
+  );
   const editing = 'Edit layer';
   return (
     <fieldset disabled={disabled} className="min-h-32 flex-initial">
@@ -73,7 +71,7 @@ export function Layers({ layers, layer, legend, disabled, onOpen, onSelect, onCh
                       action: 'Delete layer',
                       onDelete(event) {
                         onEdit('delete', index);
-                        losesFocus.current = event.detail === 0;
+                        focusAfterDeletion(event);
                       },
                     }}
                     close={close}

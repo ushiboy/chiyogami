@@ -45,7 +45,7 @@ impl Session {
                     HistoryTool::Undo {} => Direction::Undo,
                     HistoryTool::Redo {} => Direction::Redo,
                 };
-                let (_, target, ..) = editor.step(direction)?;
+                let (_, target, _) = editor.step(direction)?;
                 Ok(Answer::Stepped { state: editor.state(), target })
             }
             Change::Save(SaveTool::SaveProject { path, overwrite }) => opened.save(allowed(self.folder.as_ref())?, path, overwrite),

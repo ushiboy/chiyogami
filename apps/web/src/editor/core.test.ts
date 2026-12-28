@@ -254,7 +254,7 @@ it('REQ-004 checks unsigned source rectangles and signed origins before replacin
   expect(e.pick(image, 0, 1, 0)).toBe(0);
 });
 
-it('REQ-004 rejects the whole paste even when the undone palette entry would be clipped', () => {
+it('REQ-004 forgets what was copied when Undo takes away a color in it, even in a part that would be clipped', () => {
   const e = releasing(new WasmEditor('Test', 2, 1, PALETTE));
   const [image] = e.images();
   e.begin(image, 0, 0, 'pencil', [0, 0], 1);
@@ -266,10 +266,15 @@ it('REQ-004 rejects the whole paste even when the undone palette entry would be 
   e.undo();
   e.undo();
   const before = snapshot(e, image);
-  expect(() => e.paste(image, 0, 0, 1, 0)).toThrow(expect.objectContaining({ name: 'IndexOutsidePalette' }));
+  expect(before.copySize).toBeUndefined();
+  expect(() => e.paste(image, 0, 0, 1, 0)).toThrow(expect.objectContaining({ name: 'InvalidReference' }));
   expect(snapshot(e, image)).toEqual(before);
   expect(e.rgba(image, 0, 1, 0, 1, 1)).toEqual(new Uint8Array(4));
 });
+
+function refusesToPaste(editor: WasmEditor, image: string) {
+  expect(() => editor.paste(image, 0, 0, 0, 0)).toThrow(expect.objectContaining({ name: 'InvalidReference' }));
+}
 
 describe('REQ-031 deleting a color', () => {
   const SHADES = Uint8Array.of(0, 0, 0, 0, 10, 0, 0, 255, 20, 0, 0, 255, 30, 0, 0, 255, 40, 0, 0, 255);
@@ -281,8 +286,7 @@ describe('REQ-031 deleting a color', () => {
       editor.begin(image, 0, 0, 'pencil', [x, 0], color);
       editor.commit();
     });
-    const reds = () => [...editor.rgba(image, 0, 0, 0, 4, 1)].filter((_, index) => index % 4 === 0);
-    return { editor, image, reds };
+    return { editor, image };
   }
 
   it('refuses one in use with where it is used, the transparent one and one that is not there', () => {
@@ -301,46 +305,68 @@ describe('REQ-031 deleting a color', () => {
     expect(snapshot(editor, image)).toEqual(before);
   });
 
-  it('keeps what was copied in its colors through the deletion, Undo and Redo', () => {
-    const { editor, image, reds } = painted(1, 3);
-    editor.selection(image, 0, 0, 'copy', [0, 0, 2, 1]);
-    function pasted() {
-      editor.paste(image, 0, 0, 2, 0);
-      const shown = reds();
-      editor.cancel();
-      return shown;
+  it('keeps a copy of earlier colors only, through the deletion, Undo and Redo', () => {
+    const { editor, image } = painted(1, 3);
+    editor.selection(image, 0, 0, 'copy', [0, 0, 1, 1]);
+    editor.appendColor(image, 50, 0, 0, 255);
+    for (const step of [() => editor.deleteColor(image, 2), () => editor.undo(), () => editor.redo()]) {
+      step();
+      expect(snapshot(editor, image).copySize).toEqual({ width: 1, height: 1 });
     }
-    const expected = [10, 30, 10, 30];
-    editor.deleteColor(image, 2);
-    expect(pasted()).toEqual(expected);
-    editor.undo();
-    expect(pasted()).toEqual(expected);
-    editor.redo();
-    expect(pasted()).toEqual(expected);
+    editor.paste(image, 0, 0, 2, 0);
+    expect([...editor.rgba(image, 0, 2, 0, 1, 1)]).toEqual([10, 0, 0, 255]);
   });
 
-  it('forgets what was copied with the deleted color, so that a later color never takes its place', () => {
+  it.each([
+    ['the deleted color', 3],
+    ['a color before it', 2],
+  ])('forgets a copy with %s or a later one', (_, deleted) => {
     const { editor, image } = painted(1, 3);
     editor.selection(image, 0, 0, 'cut', [1, 0, 1, 1]);
     expect(snapshot(editor, image).copySize).toEqual({ width: 1, height: 1 });
-    editor.deleteColor(image, 3);
+    editor.deleteColor(image, deleted);
     expect(snapshot(editor, image).copySize).toBeUndefined();
     editor.appendColor(image, 1, 2, 3, 255);
-    expect(() => editor.paste(image, 0, 0, 0, 0)).toThrow(expect.objectContaining({ name: 'InvalidReference' }));
+    refusesToPaste(editor, image);
   });
 
-  it('tells the new number of a color, and the number the deleted one had', () => {
-    const { editor, image } = painted(1);
-    const followed = () => [0, 1, 2, 3, 4].map((index) => editor.followColor(index));
-    editor.deleteColor(image, 2);
-    expect(followed()).toEqual([0, 1, 4, 2, 3]);
+  it.each([2, 4])('forgets a copy with color %i when Redo deletes that color again', (color) => {
+    const { editor, image } = painted(color);
+    editor.begin(image, 0, 0, 'eraser', [0, 0], 0);
+    editor.commit();
+    editor.deleteColor(image, color);
     editor.undo();
-    expect(followed()).toEqual([0, 1, 3, 4, 2]);
+    editor.undo();
+    editor.selection(image, 0, 0, 'copy', [0, 0, 1, 1]);
     editor.redo();
-    expect(followed()).toEqual([0, 1, 4, 2, 3]);
+    editor.redo();
+    editor.appendColor(image, 1, 2, 3, 255);
+    refusesToPaste(editor, image);
+  });
+
+  it('forgets a copy with an added color when Undo takes the color away, before Undo brings back a deleted one', () => {
+    const { editor, image } = painted();
+    editor.deleteColor(image, 1);
+    editor.appendColor(image, 1, 2, 3, 255);
+    editor.begin(image, 0, 0, 'pencil', [0, 0], 4);
+    editor.commit();
+    editor.selection(image, 0, 0, 'copy', [0, 0, 1, 1]);
+    for (let count = 0; count < 3; count++) editor.undo();
+    refusesToPaste(editor, image);
+  });
+
+  it('tells the new number of a color', () => {
+    const { editor, image } = painted(1);
+    const followed = (...colors: number[]) => colors.map((color) => editor.followColor(color));
+    editor.deleteColor(image, 2);
+    expect(followed(0, 1, 2, 3, 4)).toEqual([0, 1, 2, 2, 3]);
+    editor.undo();
+    expect(followed(0, 1, 2, 3)).toEqual([0, 1, 3, 4]);
+    editor.redo();
+    expect(followed(0, 1, 2, 3, 4)).toEqual([0, 1, 2, 2, 3]);
     editor.undo();
     editor.undo();
-    expect(followed()).toEqual([0, 1, 2, 3, 4]);
+    expect(followed(0, 1, 2, 3, 4)).toEqual([0, 1, 2, 3, 4]);
   });
 
   it('waits for floating pixels', () => {

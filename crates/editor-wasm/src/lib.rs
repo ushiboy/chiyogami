@@ -1,8 +1,9 @@
 use std::str::FromStr;
 
 use editor_core::{
-    Block, CelPosition, ColorMove, Direction, Edit, Editor, EditorError, FrameProperty, Image, ImageId, LayerEdit, MapExport, NewImage, NewMap, Operation,
-    PngPalette, Project, READ_TOOLS, Reading, Rect, Refusal, Region, Rejection, Sheet, SheetLayout, Target, TargetId, Tilemap, Tool, Transform, parse_call,
+    Block, CelPosition, ChangeSet, ColorChange, Direction, Edit, Editor, EditorError, FrameProperty, Image, ImageId, LayerEdit, MapExport, NewImage, NewMap,
+    Operation, PngPalette, Project, READ_TOOLS, Reading, Rect, Refusal, Region, Rejection, Sheet, SheetLayout, Target, TargetId, Tilemap, Tool, Transform,
+    parse_call,
 };
 use js_sys::Error;
 use wasm_bindgen::prelude::*;
@@ -43,7 +44,7 @@ impl PngImport {
 pub struct WasmEditor {
     editor: Editor,
     clipboard: Option<(ImageId, Block)>,
-    colors: Option<ColorMove>,
+    color_change: Option<ColorChange>,
     floating: Option<Floating>,
 }
 
@@ -348,22 +349,21 @@ impl WasmEditor {
         self.apply(image, Edit::AppendColor(rgba(r, g, b, a)?))
     }
 
-    /// Also forgets what was copied when it has the color.
+    /// This, [`WasmEditor::append_color`], [`WasmEditor::undo`] and [`WasmEditor::redo`] forget what was copied from the image when a color comes in or goes
+    /// at a number the copy uses, or at an earlier one.
     #[wasm_bindgen(js_name=deleteColor)]
     pub fn delete_color(&mut self, image: &str, index: f64) -> Result<(), Error> {
-        let (id, index) = (parse_id(image)?, integer(index)?);
-        Operation::DeleteColor { image: Some(id), index }.apply(&mut self.editor).map_err(error)?;
-        self.clipboard.take_if(|(source, block)| *source == id && block.values().contains(&index));
-        let to = self.image(image)?.colors().len() as u8;
-        self.renumber(TargetId::Image(id), Some(ColorMove { from: index, to }));
+        let id = parse_id(image)?;
+        let change = Operation::DeleteColor { image: Some(id), index: integer(index)? }.apply(&mut self.editor).map_err(error)?;
+        self.follow_colors(TargetId::Image(id), change);
         Ok(())
     }
 
-    /// The number that the last [`WasmEditor::delete_color`], [`WasmEditor::undo`] or [`WasmEditor::redo`] gave to a color. A color that is gone gets one
-    /// outside the palette.
+    /// The number that the last [`WasmEditor::delete_color`], [`WasmEditor::undo`] or [`WasmEditor::redo`] gave to a color. A color that is gone gives the
+    /// number of the one after it, which is outside the palette when it was the last.
     #[wasm_bindgen(js_name=followColor)]
     pub fn follow_color(&self, color: u8) -> u8 {
-        self.colors.map_or(color, |colors| colors.follow(color))
+        self.color_change.map_or(color, |change| change.follow(color))
     }
 
     pub fn frames(&self, image: &str) -> Result<Vec<String>, Error> {
@@ -534,22 +534,23 @@ impl WasmEditor {
     }
 
     fn step(&mut self, direction: Direction) -> Result<Option<usize>, Error> {
-        let (_, target, frame, colors) = self.editor.step(direction).map_err(error)?;
-        self.renumber(target, colors);
+        let (change, target, frame) = self.editor.step(direction).map_err(error)?;
+        self.follow_colors(target, change);
         Ok(frame)
     }
 
-    fn renumber(&mut self, target: TargetId, colors: Option<ColorMove>) {
-        self.colors = colors;
-        if let (Some(colors), Some((source, block))) = (colors, &mut self.clipboard)
-            && target == TargetId::Image(*source)
-        {
-            block.follow(colors);
-        }
+    fn apply(&mut self, image: &str, edit: Edit<'_>) -> Result<(), Error> {
+        let image_index = self.image_index(image)?;
+        let change = self.editor.apply(image_index, edit).map_err(error)?;
+        self.follow_colors(Target::Image(image_index).id(self.editor.project()), change);
+        Ok(())
     }
 
-    fn apply(&mut self, image: &str, edit: Edit<'_>) -> Result<(), Error> {
-        self.editor.apply(self.image_index(image)?, edit).map(|_| ()).map_err(error)
+    fn follow_colors(&mut self, target: TargetId, ChangeSet { color_change, .. }: ChangeSet) {
+        self.color_change = color_change;
+        if let Some(change) = color_change {
+            self.clipboard.take_if(|(source, block)| target == TargetId::Image(*source) && block.values().iter().any(|&color| color >= change.index()));
+        }
     }
 
     fn sheet(&self, image: &str, columns: Option<f64>) -> Result<Sheet<'_>, Error> {
@@ -589,7 +590,7 @@ impl WasmEditor {
 impl From<Project> for WasmEditor {
     fn from(project: Project) -> Self {
         let session = (js_sys::Math::random() * 2f64.powi(32)) as u32;
-        Self { editor: Editor::with_session(project, session), clipboard: None, colors: None, floating: None }
+        Self { editor: Editor::with_session(project, session), clipboard: None, color_change: None, floating: None }
     }
 }
 

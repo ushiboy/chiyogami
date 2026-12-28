@@ -533,25 +533,26 @@ pub(crate) enum StructureChange {
     ColorPresence(u8, Option<[u8; 4]>),
 }
 
-/// How the numbers of the colors changed when one was added or deleted: `from` became `to`, and those between moved by one.
-/// A deleted color becomes the number after the last one left.
+/// The number at which a color came into the palette or left it, by an edit or its undo or redo. The colors before it keep their numbers.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ColorMove {
-    pub from: u8,
-    pub to: u8,
+pub enum ColorChange {
+    Added(u8),
+    Removed(u8),
 }
 
-impl ColorMove {
+impl ColorChange {
+    pub const fn index(self) -> u8 {
+        match self {
+            Self::Added(index) | Self::Removed(index) => index,
+        }
+    }
+
+    /// The new number of a color. The removed one gives the number of the color that took its place, which is outside the palette after the last one.
     pub const fn follow(self, color: u8) -> u8 {
-        let Self { from, to } = self;
-        if color == from {
-            to
-        } else if from < color && color <= to {
-            color - 1
-        } else if to <= color && color < from {
-            color + 1
-        } else {
-            color
+        match self {
+            Self::Added(index) if color >= index => color + 1,
+            Self::Removed(index) if color > index => color - 1,
+            Self::Added(_) | Self::Removed(_) => color,
         }
     }
 }
@@ -605,17 +606,21 @@ pub enum Added {
 }
 
 impl StructureChange {
-    pub(crate) fn color_move(&self, image: &Image) -> Option<ColorMove> {
-        let Self::ColorPresence(index, stored) = self else { return None };
-        let last = (image.palette.len() - usize::from(stored.is_none())) as u8;
-        let (from, to) = if stored.is_none() { (*index, last) } else { (last, *index) };
-        (from != to).then_some(ColorMove { from, to })
+    pub(crate) const fn color_change(&self) -> Option<ColorChange> {
+        match self {
+            Self::ColorPresence(index, None) => Some(ColorChange::Removed(*index)),
+            Self::ColorPresence(index, Some(_)) => Some(ColorChange::Added(*index)),
+            Self::Layer { .. } | Self::Frame { .. } | Self::Range { .. } | Self::Color(..) => None,
+        }
     }
 
     pub(crate) fn swap(&mut self, image: &mut Image) -> Option<Added> {
-        if let Some(colors) = self.color_move(image) {
-            for pixel in image.frames.iter_mut().flat_map(|frame| &mut frame.cels).flat_map(|cel| &mut cel.pixels) {
-                *pixel = colors.follow(*pixel);
+        if let Some(change) = self.color_change() {
+            let last = image.palette.len() - usize::from(matches!(change, ColorChange::Removed(_)));
+            if usize::from(change.index()) < last {
+                for pixel in image.frames.iter_mut().flat_map(|frame| &mut frame.cels).flat_map(|cel| &mut cel.pixels) {
+                    *pixel = change.follow(*pixel);
+                }
             }
         }
         match self {

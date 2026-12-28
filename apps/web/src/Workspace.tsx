@@ -13,7 +13,7 @@ import {
 
 import { ConsoleCheck, OutlineMark, TileMarks, useConsoleCheck } from './ConsoleCheck';
 import { bandRows, rangeBands } from './editor/bands';
-import { hexColors, paint, snapshot, type WasmEditor } from './editor/core';
+import { paint, snapshot, type WasmEditor } from './editor/core';
 import { areaBetween, ARROWS, clampTo, pasteOrigin, type Point, type Size } from './editor/viewport';
 import { downloadBlob, exportStem } from './Files';
 import { changeLayer, type LayerAction, layerAfter, Layers } from './Layers';
@@ -319,12 +319,13 @@ export function Workspace({ onRevision, editor, image, chosenConsole, onChooseCo
 
   function apply(action: Change, targetLayer = layer, layerName = '') {
     let shown: number | undefined;
+    let followed = color;
     if (action === 'duration') {
       if (composing.current || !durationInput.current) return;
       editor.setDuration(frameId, durationInput.current.valueAsNumber);
     } else if (action === 'undo' || action === 'redo') {
       shown = editor[action]();
-      setColor(followedColor(editor, image, color));
+      followed = editor.followColor(color);
       setArea(undefined);
     } else if (isFrameAction(action)) {
       editor.frame(frameId, action);
@@ -343,6 +344,7 @@ export function Workspace({ onRevision, editor, image, chosenConsole, onChooseCo
       next.ranges.length === ranges.length ? next.ranges[ranges.findIndex(isChosen)] : next.ranges.find(isChosen);
     setChosenRange(kept?.name ?? '');
     setLayer(layerAfter(action, layer, layers, next.layers));
+    setColor(Math.min(followed, next.colors.length - 1));
     setState(next);
     if (next.frames[frame] === nextId) refresh();
     else editor.takeDirty(image);
@@ -368,8 +370,9 @@ export function Workspace({ onRevision, editor, image, chosenConsole, onChooseCo
     }
   }
   function colorChanged(index: number) {
-    setColor(index);
-    setState(snapshot(editor, image));
+    const next = snapshot(editor, image);
+    setColor(Math.min(index, next.colors.length - 1));
+    setState(next);
     refresh();
     onError('');
   }
@@ -445,7 +448,7 @@ export function Workspace({ onRevision, editor, image, chosenConsole, onChooseCo
           }}
           onDelete={() => {
             editor.deleteColor(image, color);
-            colorChanged(followedColor(editor, image, color));
+            colorChanged(editor.followColor(color));
           }}
           onError={onError}
         />
@@ -652,12 +655,6 @@ export function Workspace({ onRevision, editor, image, chosenConsole, onChooseCo
 
 function selectionBounds({ x, y, width, height }: Area) {
   return [x, y, width, height];
-}
-
-function followedColor(editor: WasmEditor, image: string, color: number) {
-  const last = hexColors(editor, image).length - 1;
-  const followed = editor.followColor(color);
-  return followed > last ? Math.min(color, last) : followed;
 }
 
 function isFrameAction(action: Change): action is FrameAction {

@@ -245,6 +245,22 @@ test('REQ-031 deletes a color with the keys alone, keeps the picture and leaves 
   expect(await picture()).toBe(before);
 });
 
+test('REQ-031 focuses the transparent color after the only other one is deleted from the keyboard', async ({
+  page,
+}) => {
+  await page.goto('./');
+  await page.getByRole('button', { name: 'Add image…' }).click();
+  await page.getByLabel('Palette (RRGGBBAA)').fill('00000000 ff0000ff');
+  await page.getByRole('dialog').getByRole('button', { name: 'Add image' }).click();
+  const edit = page.getByRole('button', { name: 'Edit color…' });
+  await edit.focus();
+  await page.keyboard.press('Enter');
+  await page.getByRole('button', { name: 'Delete color' }).focus();
+  await page.keyboard.press('Enter');
+  await expect(edit).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Color 0', exact: true })).toBeFocused();
+});
+
 test('REQ-009 and REQ-031 leave the keys to the canvas after a dialog opened with the mouse closes', async ({
   page,
 }) => {

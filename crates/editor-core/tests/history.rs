@@ -1,6 +1,6 @@
 #![cfg(test)]
 
-use editor_core::{CelPosition, Command, Direction, Edit, Editor, EditorError, FrameEdit, LayerEdit, Project};
+use editor_core::{CelPosition, ColorChange, Command, Direction, Edit, Editor, EditorError, FrameEdit, LayerEdit, Project};
 
 const MIDDLE: Command = Command::point((1, 0), 1);
 const LEFT: Command = Command::fill((0, 0), 2);
@@ -363,14 +363,15 @@ fn req_031_deleting_an_unused_color_renumbers_every_cel_and_steps_with_the_drawi
 
     let change = editor.apply(0, Edit::DeleteColor(2)).expect("a locked or hidden layer does not matter");
 
-    assert_eq!((change.revision, change.added), (9, None), "one step");
+    assert_eq!((change.revision, change.added, change.color_change), (9, None, Some(ColorChange::Removed(2))), "one step");
     let image = &editor.project().images()[0];
     assert_eq!(image.colors(), [palette[0], palette[1], palette[3], palette[4]], "the later colors move up");
     assert_eq!(cels.map(|cel| image.pixels(cel).expect("a cel")), [[0, 1, 0, 2, 3]; 4], "their numbers follow in every frame and layer");
     assert_eq!(shown(&editor), colors, "every pixel keeps its color");
     assert_eq!(Project::from_json(editor.project().to_json().expect("save")).as_ref(), Ok(editor.project()), "the result can be saved");
     let deleted = editor.project().clone();
-    editor.step(Direction::Undo).expect("undo the deletion");
+    let (undone, ..) = editor.step(Direction::Undo).expect("undo the deletion");
+    assert_eq!(undone.color_change, Some(ColorChange::Added(2)), "the color comes back at its number");
     assert_eq!(editor.project(), &before, "color and numbers return");
     for _ in 0..8 {
         editor.step(Direction::Undo).expect("undo the drawing recorded with the old numbers");
@@ -391,4 +392,6 @@ fn req_031_deleting_every_unused_color_can_leave_only_the_transparent_one() {
     assert_eq!(editor.project().images()[0].colors(), [[0; 4]], "the transparent color stays");
     editor.step(Direction::Undo).expect("undo");
     assert_eq!(editor.project().images()[0].colors(), [[0; 4], [128; 4]], "the last one deleted returns");
+    let change = editor.apply(0, Edit::AppendColor([9; 4])).expect("a color at the end");
+    assert_eq!(change.color_change, Some(ColorChange::Added(2)), "the last number tells of a change as well");
 }

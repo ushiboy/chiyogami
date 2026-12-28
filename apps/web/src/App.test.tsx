@@ -1117,6 +1117,25 @@ it('REQ-031 selects the last color left after the last one is deleted', async ()
   expect(screen.queryByRole('button', { name: 'Color 15' })).toBeNull();
 });
 
+it.each([
+  ['the keyboard', 0],
+  ['the mouse', 1],
+])('REQ-031 moves the focus to the transparent color only after %s deletes the last other one', async (_, detail) => {
+  const project = JSON.parse(PROJECT_WITH_UUIDS);
+  project.images[0].palette = ['#00000000', '#FF0000FF', '#00FF00FF'];
+  for (const layer of project.images[0].frames[0].cels) layer.pixels = '0'.repeat(layer.pixels.length);
+  await workspace();
+  manage();
+  await openProject(JSON.stringify(project));
+  await openImage();
+  for (const isLast of [false, true]) {
+    fireEvent.click(button('Edit color…'));
+    fireEvent.click(screen.getByRole('button', { name: 'Delete color' }), { detail });
+    await dialogClosed();
+    expect(document.activeElement === button('Color 0')).toBe(isLast && detail === 0);
+  }
+});
+
 it('REQ-031 tells in the dialog where a color is used instead of deleting it, and keeps the input', async () => {
   const { canvas } = await workspace();
   fireEvent.pointerDown(canvas, { pointerId: 1, clientX: 15, clientY: 25, button: 0 });

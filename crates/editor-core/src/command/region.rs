@@ -1,7 +1,7 @@
 use serde::{Deserialize, Deserializer, Serialize, de::IntoDeserializer};
 
 use super::{Batch, Edit, Editor, Point};
-use crate::{CelPosition, ColorMove, EditorError, Image, model::pixel_count};
+use crate::{CelPosition, EditorError, Image, model::pixel_count};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Region<'a, V = u8> {
@@ -136,12 +136,6 @@ impl<V: Copy> Block<V> {
 }
 
 impl Block {
-    pub fn follow(&mut self, colors: ColorMove) {
-        for value in &mut self.values {
-            *value = colors.follow(*value);
-        }
-    }
-
     pub fn transform(&mut self, op: Transform) {
         let (width, height) = (self.width as usize, self.height() as usize);
         let mut values = vec![0; self.values.len()];
