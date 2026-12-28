@@ -1,4 +1,4 @@
-use serde::{Deserialize, Deserializer, de::IntoDeserializer};
+use serde::{Deserialize, Deserializer, Serialize, de::IntoDeserializer};
 
 use super::{Batch, Edit, Editor, Point};
 use crate::{CelPosition, EditorError, Image, model::pixel_count};
@@ -41,7 +41,7 @@ impl<'a, V: Copy + Default> Region<'a, V> {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 pub struct Rect {
     pub x: u32,
     pub y: u32,

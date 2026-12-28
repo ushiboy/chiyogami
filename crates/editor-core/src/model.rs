@@ -16,6 +16,7 @@ const DEFAULT_DURATION_MS: u32 = 100;
 pub(crate) const LIMITS: Limits = Limits {
     side_px: SIDE_PX,
     preview_side_px: 1024,
+    listed_notices: 100,
     picture_side_px: 4096,
     pixels: (SIDE_PX * SIDE_PX) as usize,
     palette_entries: 256,
@@ -161,6 +162,7 @@ impl std::error::Error for EditorError {}
 pub(crate) struct Limits {
     pub(crate) side_px: u32,
     pub(crate) preview_side_px: u32,
+    pub(crate) listed_notices: usize,
     pub(crate) picture_side_px: u32,
     pub(crate) pixels: usize,
     pub(crate) palette_entries: usize,

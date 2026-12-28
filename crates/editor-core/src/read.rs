@@ -3,8 +3,9 @@ use std::num::NonZeroU32;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Editor, EditorError, EditorState, FrameId, ImageId, LayerId, ProjectSummary, Rect, Rejection, TilemapId,
+    Console, Editor, EditorError, EditorState, FrameId, ImageId, LayerId, ProjectSummary, Rect, Rejection, TilemapId,
     command::{Surface, Target},
+    console::{CrowdedTile, ImageColors, Notices, WrongColor, cut},
     grid::{Grid, Size},
     model::{LIMITS, json::pixels::hex},
 };
@@ -44,6 +45,11 @@ pub enum Read {
         width: Option<NonZeroU32>,
         height: Option<NonZeroU32>,
         scale: Option<NonZeroU32>,
+    },
+    CheckConsole {
+        console: Console,
+        image: Option<ImageId>,
+        frame: Option<FrameId>,
     },
 }
 
@@ -96,6 +102,25 @@ pub enum Reading {
         #[serde(skip_serializing_if = "Option::is_none")]
         frames: Option<Vec<ShownFrame>>,
     },
+    /// The `more_` numbers count what is left out of the lists.
+    Console {
+        revision: String,
+        tile_limit: usize,
+        /// Present when the frames use more colors together than the console has at once.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        image_colors: Option<ImageColors>,
+        wrong_colors: Vec<WrongColor>,
+        more_colors: usize,
+        crowded_tiles: Vec<CrowdedTiles>,
+        more_tiles: usize,
+    },
+}
+
+/// Each tile is given by the x and y of its top-left pixel and its number of colors.
+#[derive(Debug, Serialize)]
+pub struct CrowdedTiles {
+    frame: FrameId,
+    tiles: Vec<(u32, u32, usize)>,
 }
 
 /// `position` counts from 0 in playing order, and `at` is the top-left corner of the frame in the PNG.
@@ -188,6 +213,24 @@ impl Editor {
                     _ => None,
                 };
                 Ok(Reading::Image { png, revision, x, y, width, height, scale, frames })
+            }
+            Read::CheckConsole { console, image, frame } => {
+                let (image_index, frames) = if frame.is_some() {
+                    let (image_index, frame) = project.frame_position(image, frame)?;
+                    (image_index, frame..frame + 1)
+                } else {
+                    let image_index = project.image_position(image)?;
+                    (image_index, 0..project.images()[image_index].frame_ids().len())
+                };
+                let Notices { tile_limit, image_colors, wrong_colors, more_colors, mut crowded_tiles } =
+                    project.images()[image_index].check_console(console, frames)?;
+                let more_tiles = cut(&mut crowded_tiles);
+                let of_frame = |tiles: &[CrowdedTile]| CrowdedTiles {
+                    frame: tiles[0].frame,
+                    tiles: tiles.iter().map(|&CrowdedTile { area: Rect { x, y, .. }, colors, .. }| (x, y, colors)).collect(),
+                };
+                let crowded_tiles = crowded_tiles.chunk_by(|one, next| one.frame == next.frame).map(of_frame).collect();
+                Ok(Reading::Console { revision, tile_limit, image_colors, wrong_colors, more_colors, crowded_tiles, more_tiles })
             }
         }
     }

@@ -6,7 +6,7 @@ import { beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { WasmEditor } from '../editor/core';
 import { editorTools, registerEditorTools } from './tools';
 
-const NAMES = ['get_project', 'get_pixels', 'get_tiles', 'preview_image'];
+const NAMES = ['get_project', 'get_pixels', 'get_tiles', 'preview_image', 'check_console'];
 const PNG_FROM_THE_SERVER =
   'iVBORw0KGgoAAAANSUhEUgAAAAgAAAAECAYAAACzzX7wAAAANklEQVR4nIXMOw0AMBACUNKcI0TVQi1UAqLQ1M/QpMMl9xYWICQtHCRvoI+JX0Mh3tJ2WigfNgNHB9hM0gMeAAAAAElFTkSuQmCC';
 const EVERY_FRAME_FROM_THE_SERVER =
@@ -64,7 +64,7 @@ describe('editorTools', () => {
     return () => editor.free();
   });
 
-  it('REQ-013 describes the four reading tools with closed schemas and no editing tool', async () => {
+  it('REQ-013 describes the reading tools with closed schemas and no editing tool', async () => {
     const tools = editorTools(() => open);
     expect(tools.map(({ name }) => name)).toEqual(NAMES);
     for (const { description, inputSchema } of tools) {
@@ -194,6 +194,7 @@ describe('editorTools', () => {
       ['get_pixels', { layer: ABSENT_LAYER, x: 1, y: 0, width: 1, height: 1 }],
       ['preview_image', { scale: 3 }],
       ['preview_image', { frame: 'all' }],
+      ['check_console', { console: 'nes' }],
     ] as const) {
       const bridged = tools
         .find((tool) => tool.name === name)

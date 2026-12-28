@@ -328,6 +328,32 @@ fn req_020_a_patch_keeps_the_maps_and_an_image_in_use() {
 }
 
 #[test]
+fn req_022_check_prints_the_notices_of_an_image_and_succeeds_with_them() {
+    let directory = workspace();
+    let operations = patch(&[
+        r##"{"op":"add_image","name":"Tree","width":2,"height":1,"palette":["#00000000","#3F8740FF"],"id":"image-2","layer_id":"layer-2","frame_id":"frame-2"}"##,
+        r#"{"op":"flood_fill","layer":"layer-2","at":[0,0],"color":1}"#,
+    ]);
+    success(&run_with_input(directory.path(), &["apply", PROJECT, "--patch", "-", "--output", "town"], &operations));
+    let check_for = |console: &str, arguments: &[&str]| run(directory.path(), &[&["check", "town", "--console", console], arguments].concat());
+    let check = |arguments: &[&str]| check_for("nes", arguments);
+    let [image, frame] = ["image-2", "frame-2"].map(known_ids);
+    for arguments in [&["--image", &image][..], &["--frame", &frame], &["--image", &image, "--frame", &frame]] {
+        let mut notices = success(&check(arguments));
+        assert!(notices.as_object_mut().and_then(|notices| notices.remove("revision")).is_some(), "as get_project tells it");
+        let expected = json!({
+            "tile_limit": 4, "wrong_colors": [{"color": "#3F8740FF", "nearest": "#008100FF"}], "more_colors": 0, "crowded_tiles": [], "more_tiles": 0
+        });
+        assert_eq!(notices, expected, "{arguments:?}");
+    }
+    assert_eq!(success(&check_for("snes", &["--image", &image]))["tile_limit"], 16, "the console that was asked for");
+    let refusal = failure(&check(&[]));
+    assert!(refusal["message"].as_str().is_some_and(|message| message.contains("pass image")), "{refusal}");
+    let refusal = failure(&check(&["--image", &image, "--frame", &known_ids("frame-1")]));
+    assert_eq!(refusal["error"], "InvalidReference", "a frame of another image");
+}
+
+#[test]
 fn req_018_export_sheet_accepts_a_project_of_one_frame() {
     let directory = workspace();
     success(&run(directory.path(), &["export-sheet", PROJECT, "--output", "hero.png"]));
@@ -424,6 +450,8 @@ fn req_015_a_usage_error_exits_with_two_and_leaves_standard_output_empty() {
         &["export-sheet", PROJECT],
         &["export-map", PROJECT],
         &["validate", PROJECT, "--force"],
+        &["check", PROJECT],
+        &["check", PROJECT, "--console", "mega_drive"],
     ] {
         let output = run(directory.path(), arguments);
         assert_eq!((output.status.code(), output.stdout.is_empty(), output.stderr.is_empty()), (Some(2), true, false), "{arguments:?}");

@@ -994,3 +994,43 @@ it('REQ-020 refuses tiles and cells that are not there with the reason of the co
   refused(() => editor.beginOnMap(TREE, 0, 'pencil', [0, 0], TREE, [0, 0, 1, 1]), 'InvalidReference', /./);
   expect([rows(), editor.revision()]).toEqual([before, 0n]);
 });
+
+it('REQ-022 checks one frame against a console as the reading tool does, with the area of every tile', () => {
+  const colors = Array.from({ length: 5 }, (_, index) => [index, 0, 0, 255]);
+  const editor = releasing(new WasmEditor('Test', 86, 81, new Uint8Array([[0, 0, 0, 0], ...colors].flat())));
+  const [image] = editor.images();
+  for (let x = 0; x < 86; x++) {
+    editor.begin(image, 0, 0, 'pencil', [x, 0], (x % 5) + 1);
+    editor.drag(0, 80);
+    editor.commit();
+  }
+  const before = editor.revision();
+  const check = editor.checkConsole(image, 0, 'nes');
+  const [, text] = editor.read('check_console', JSON.stringify({ console: 'nes' }));
+  const answer = JSON.parse(text);
+  expect([answer.tile_limit, answer.wrong_colors]).toEqual([check.tile_limit, check.wrong_colors]);
+  expect(check.crowded_tiles.map(({ x, y, colors: count }) => [x, y, count]).slice(0, 100)).toEqual(
+    answer.crowded_tiles[0].tiles,
+  );
+  expect([check.crowded_tiles.length, answer.more_tiles]).toEqual([121, 21]);
+  expect(check.crowded_tiles.at(-1)).toEqual({ x: 80, y: 80, width: 6, height: 1, colors: 5 });
+  expect(editor.checkConsole(image, 0, 'game_boy').image_colors).toEqual({ used: 5, limit: 4 });
+  expect([editor.revision(), editor.checkConsole(image, 0, 'snes')]).toEqual([
+    before,
+    { tile_limit: 16, wrong_colors: [], more_colors: 0, crowded_tiles: [] },
+  ]);
+  refused(() => editor.checkConsole(image, 0, 'mega_drive'), 'InvalidInput', /game_boy/);
+  for (const frame of [1, 0xffffffff]) refused(() => editor.checkConsole(image, frame, 'nes'), 'InvalidReference', /./);
+});
+
+it('REQ-022 gives the page the first 100 missing colors and the number of the rest', () => {
+  const colors = Array.from({ length: 102 }, (_, index) => [index, 1, 2, 255]);
+  const editor = releasing(new WasmEditor('Test', 102, 1, new Uint8Array([[0, 0, 0, 0], ...colors].flat())));
+  const [image] = editor.images();
+  for (let x = 0; x < 102; x++) {
+    editor.begin(image, 0, 0, 'pencil', [x, 0], x + 1);
+    editor.commit();
+  }
+  const { wrong_colors: listed, more_colors: more } = editor.checkConsole(image, 0, 'nes');
+  expect([listed.length, listed[0].color, listed[99].color, more]).toEqual([100, '#000102FF', '#630102FF', 2]);
+});

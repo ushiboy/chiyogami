@@ -5,7 +5,7 @@ use std::{
 };
 
 use clap::{Args, Parser};
-use editor_core::{Editor, FrameId, ImageId, MapExport, ProjectSummary, Sheet, TilemapId};
+use editor_core::{Console, Editor, FrameId, ImageId, MapExport, ProjectSummary, Read, Reading, Sheet, TilemapId};
 use editor_files::{Existing, Failure, FileErrorKind, Place, read, read_file, read_project, write, write_map, write_sheet};
 use serde::Serialize;
 
@@ -17,6 +17,19 @@ const STANDARD_INPUT: &str = "-";
 enum Command {
     /// Check a project and print its images with their size, palette, layers, frames and tiles, and its maps
     Validate { project: PathBuf },
+    /// Print the colors of an image that an old console does not have, and its 8x8 pixel tiles with too many colors. A simple check, not a promise that the image works on real hardware
+    Check {
+        project: PathBuf,
+        /// game_boy, game_boy_color, nes or snes
+        #[arg(long)]
+        console: Console,
+        /// Image ID from validate, required for multiple images unless --frame is given
+        #[arg(long, value_name = "UUID")]
+        image: Option<ImageId>,
+        /// Frame ID from validate, every frame when left out
+        #[arg(long, value_name = "UUID")]
+        frame: Option<FrameId>,
+    },
     /// Apply every operation of a patch, or none, and write the result as a project
     Apply {
         project: PathBuf,
@@ -65,6 +78,9 @@ impl Command {
     fn run(self) -> Result<Success, Failure> {
         match self {
             Self::Validate { project } => Ok(Success::Valid(Editor::new(read_project(&project)?).summary())),
+            Self::Check { project, console, image, frame } => {
+                Ok(Success::Checked(Editor::new(read_project(&project)?).read(Read::CheckConsole { console, image, frame })?))
+            }
             Self::Apply { project, patch, destination } => {
                 let project = read_project(&project)?;
                 let patch = if patch == Path::new(STANDARD_INPUT) { read(io::stdin().lock(), "standard input") } else { read_file(&patch, patch.display()) }?;
@@ -131,6 +147,7 @@ impl Destination {
 #[serde(untagged)]
 enum Success {
     Valid(ProjectSummary),
+    Checked(Reading),
     Written {
         output: String,
         #[serde(skip_serializing_if = "Option::is_none")]

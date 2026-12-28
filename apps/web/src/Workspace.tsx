@@ -1,6 +1,7 @@
 import { useCallback, useRef, useLayoutEffect, useState, type PointerEvent } from 'react';
 import { flushSync } from 'react-dom';
 
+import { ConsoleCheck, TileMarks, useConsoleCheck } from './ConsoleCheck';
 import { bandRows, rangeBands } from './editor/bands';
 import { paint, snapshot, type WasmEditor } from './editor/core';
 import { areaBetween, ARROWS, clampTo, pasteOrigin, type Point, type Size } from './editor/viewport';
@@ -39,9 +40,11 @@ interface Props {
   onRevision: (revision: bigint, image: string) => void;
   editor: WasmEditor;
   image: string;
+  chosenConsole: string;
+  onChooseConsole: (chosenConsole: string) => void;
   onError: (message: string) => void;
 }
-export function Workspace({ onRevision, editor, image, onError }: Props) {
+export function Workspace({ onRevision, editor, image, chosenConsole, onChooseConsole, onError }: Props) {
   const [size] = useState(() => ({ width: editor.width(image), height: editor.height(image) }));
   const [tool, setTool] = useState<Tool>('pencil');
   const [area, setArea] = useState<Area>();
@@ -101,6 +104,7 @@ export function Workspace({ onRevision, editor, image, onError }: Props) {
     onStep: change,
   };
 
+  const check = useConsoleCheck(editor, image, frame, state.revision, chosenConsole);
   const shownFrame = playingFrame ?? frame;
   useLayoutEffect(() => {
     try {
@@ -453,6 +457,7 @@ export function Workspace({ onRevision, editor, image, onError }: Props) {
         </fieldset>
       </aside>
       <Viewport {...surface}>
+        {check?.outline && !isPlaying && <TileMarks outline={check.outline} size={size} placement={placement} />}
         {area && (
           <div className="selection-plane" style={placement}>
             <div
@@ -478,6 +483,13 @@ export function Workspace({ onRevision, editor, image, onError }: Props) {
             setLayer(index);
           }}
           onChange={change}
+        />
+        <ConsoleCheck
+          chosenConsole={chosenConsole}
+          check={check}
+          disabled={isLocked}
+          onChoose={onChooseConsole}
+          focusViewport={surface.focus}
         />
       </aside>
       <section className="frames" aria-label="Frames">

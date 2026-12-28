@@ -122,6 +122,7 @@ export function App() {
   useLayoutEffect(() => {
     if (title) document.title = title;
   }, [title]);
+  const [chosenConsole, setChosenConsole] = useState('');
   const [isListing, setListing] = useState(false);
   function openItem(next: Pick<Item, 'kind' | 'id'>) {
     void navigate(pathOf(next));
@@ -228,6 +229,8 @@ export function App() {
               key={itemId}
               editor={session.editor}
               image={itemId}
+              chosenConsole={chosenConsole}
+              onChooseConsole={setChosenConsole}
               onError={setProblem}
             />
           ))}

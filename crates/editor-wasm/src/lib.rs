@@ -307,6 +307,16 @@ impl WasmEditor {
         Ok(())
     }
 
+    /// What the console, named as [`read_tools`] names it, could not show in a committed frame. Gives every crowded tile, unlike `check_console` of [`WasmEditor::read`].
+    #[wasm_bindgen(
+        js_name=checkConsole,
+        unchecked_return_type = "{ tile_limit: number; image_colors?: { used: number; limit: number }; wrong_colors: { color: string; nearest: string }[]; more_colors: number; crowded_tiles: { x: number; y: number; width: number; height: number; colors: number }[] }"
+    )]
+    pub fn check_console(&self, image: &str, frame: f64, console: &str) -> Result<JsValue, JsValue> {
+        let notices = self.image(image)?.check_console(console.parse().map_err(error)?, [integer(frame)?]).map_err(error)?;
+        js_sys::JSON::parse(&serde_json::to_string(&notices).map_err(error)?)
+    }
+
     pub fn pick(&self, image: &str, frame: f64, x: f64, y: f64) -> Result<u8, Error> {
         self.image(image)?.pick(integer(frame)?, (integer(x)?, integer(y)?)).map_err(error)
     }
