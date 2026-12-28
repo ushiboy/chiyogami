@@ -221,6 +221,30 @@ test('REQ-031 scrolls only the colors when there are 256, and gives the focus ba
   await expect(page.getByRole('button', { name: 'Pencil' })).toHaveAttribute('aria-pressed', 'true');
 });
 
+test('REQ-031 deletes a color with the keys alone, keeps the picture and leaves the focus on the button of the dialog', async ({
+  page,
+}) => {
+  await openImage(page);
+  const canvas = page.getByLabel('Canvas');
+  await page.getByRole('button', { name: 'Color 5', exact: true }).click();
+  await canvas.click();
+  const picture = () => canvas.evaluate((node) => node instanceof HTMLCanvasElement && node.toDataURL());
+  const before = await picture();
+  await page.getByRole('button', { name: 'Color 3', exact: true }).click();
+  const edit = page.getByRole('button', { name: 'Edit color…' });
+  await edit.focus();
+  await page.keyboard.press('Enter');
+  await page.getByRole('button', { name: 'Delete color' }).focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('dialog')).toBeHidden();
+  await expect(edit).toBeFocused();
+  await expect(page.getByRole('button', { name: 'Color 15', exact: true })).toHaveCount(0);
+  expect(await picture()).toBe(before);
+  await page.keyboard.press('Control+z');
+  await expect(page.getByRole('button', { name: 'Color 15', exact: true })).toHaveCount(1);
+  expect(await picture()).toBe(before);
+});
+
 test('REQ-009 and REQ-031 leave the keys to the canvas after a dialog opened with the mouse closes', async ({
   page,
 }) => {

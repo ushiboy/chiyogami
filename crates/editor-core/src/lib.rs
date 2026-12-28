@@ -18,7 +18,7 @@ pub use console::Console;
 pub use history::Direction;
 pub use map_export::MapExport;
 pub use model::{
-    Added, CelPosition, EditorError, FrameId, FrameRange, Image, ImageId, Layer, LayerId, NewImage, NewMap, Project, Tilemap, TilemapId, Tileset,
+    Added, CelPosition, ColorMove, EditorError, FrameId, FrameRange, Image, ImageId, Layer, LayerId, NewImage, NewMap, Project, Tilemap, TilemapId, Tileset,
     json::colors::deserialize as deserialize_colors,
 };
 pub use operation::{FrameProperty, Operation, Refusal, Rejection, parse_call};

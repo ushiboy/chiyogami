@@ -7,7 +7,7 @@ mod tilemap;
 use crate::{
     Added, CelPosition, EditorError, FrameId, Layer, LayerId, Project,
     history::{Change, Changes, Direction, History, Record, changed_area, replay_values},
-    model::{Cel, Frame, FrameChange, FrameRange, LIMITS, LayerChange, LayerStack, RangeChange, StructureChange, palette_entry},
+    model::{Cel, ColorMove, Frame, FrameChange, FrameRange, LIMITS, LayerChange, LayerStack, RangeChange, StructureChange, palette_entry},
 };
 pub(crate) use preview::{Overlay, Preview};
 pub use region::{Block, Rect, Region, Transform};
@@ -22,6 +22,8 @@ const VALUES_PER_WORD: usize = u64::BITS as usize;
 pub enum Edit<'a> {
     SetColor(u8, [u8; 4]),
     AppendColor([u8; 4]),
+    /// Refused with `InvalidReference` while a pixel of any frame or layer has the color. The numbers after it move up.
+    DeleteColor(u8),
     Region(CelPosition, Region<'a>),
     Draw(CelPosition, &'a [Command]),
     Layer(usize, LayerEdit<'a>),
@@ -192,15 +194,23 @@ impl Editor {
             }
             Edit::Range(index, op) => self.edit_range(image_index, index, op),
             Edit::AppendColor(color) => {
-                if self.project.images[image_index].colors().len() == LIMITS.palette_entries {
+                let count = self.project.images[image_index].colors().len();
+                if count == LIMITS.palette_entries {
                     return Err(EditorError::ResourceLimit);
                 }
-                self.commit_structure(image_index, StructureChange::Append(Some(color)), size_of_val(&color))
+                self.commit_structure(image_index, StructureChange::ColorPresence(count as u8, Some(color)), size_of_val(&color))
+            }
+            Edit::SetColor(0, _) | Edit::DeleteColor(0) => return Err(EditorError::InvalidPalette),
+            Edit::DeleteColor(index) => {
+                let image = &self.project.images[image_index];
+                let color = palette_entry(image.colors(), index)?;
+                if image.cels_using(index).next().is_some() {
+                    return Err(EditorError::InvalidReference);
+                }
+                let visits = image.frames.len() * image.layers().len() * image.pixel_count();
+                return Ok((self.commit_structure(image_index, StructureChange::ColorPresence(index, None), size_of_val(&color))?, visits));
             }
             Edit::SetColor(index, color) => {
-                if index == 0 {
-                    return Err(EditorError::InvalidPalette);
-                }
                 if palette_entry(self.project.images[image_index].colors(), index)? == color {
                     Ok(self.change_set())
                 } else {
@@ -254,21 +264,22 @@ impl Editor {
 
     /// Undoes or redoes one edit, or cancels the preview when undoing during one. Also returns the image or the map that changed and the position of the frame
     /// whose pixels changed: `None` for an edit to the list of frames, their times or the ranges, for one to the layers or the palette, which all frames share,
-    /// for one to a map, and for a cancelled preview.
-    pub fn step(&mut self, direction: Direction) -> Result<(ChangeSet, TargetId, Option<usize>), EditorError> {
+    /// for one to a map, and for a cancelled preview. The [`ColorMove`] is for whoever holds numbers of colors of that image.
+    pub fn step(&mut self, direction: Direction) -> Result<(ChangeSet, TargetId, Option<usize>, Option<ColorMove>), EditorError> {
         if direction == Direction::Undo
             && let Some(preview) = &self.preview
         {
             let id = preview.target().id(&self.project);
             self.cancel();
-            return Ok((self.change_set(), id, None));
+            return Ok((self.change_set(), id, None, None));
         }
         self.require_idle()?;
         let record = self.history.step(direction)?;
+        let colors = record.color_move(&self.project);
         record.replay(&mut self.project, direction);
         let (target, dirty, frame) = (record.target(), record.area(&self.project), record.frame());
         self.invalidate(target, dirty);
-        Ok((self.advance_revision(), target.id(&self.project), frame))
+        Ok((self.advance_revision(), target.id(&self.project), frame, colors))
     }
 
     fn begin_on<S: Surface>(&mut self, surface: S, tool: Tool, at: (u32, u32), block: Block<S::Value>) -> Result<(), EditorError> {

@@ -3,7 +3,7 @@ use std::collections::VecDeque;
 use crate::{
     Added, EditorError, Project, Rect,
     command::{ImageCel, MapLayer, Surface, Target, bounds},
-    model::{LIMITS, LayerCells, LayerChange, StructureChange},
+    model::{ColorMove, LIMITS, LayerCells, LayerChange, StructureChange},
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -97,6 +97,11 @@ impl Record {
             Self::MapStructure { at, change, .. } => return change.swap(&mut project.maps[at.map_index], &mut at.layer),
         }
         None
+    }
+
+    pub(crate) fn color_move(&self, project: &Project) -> Option<ColorMove> {
+        let Self::Structure { image_index, change, .. } = self else { return None };
+        change.color_move(&project.images[*image_index])
     }
 
     pub(crate) const fn target(&self) -> Target {

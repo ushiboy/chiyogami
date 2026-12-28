@@ -42,6 +42,29 @@ fn req_015_each_operation_of_a_patch_sees_the_results_of_those_before_it() {
 }
 
 #[test]
+fn req_031_operations_after_a_deleted_color_use_the_new_numbers() {
+    let project = Project::new("Star", 2, 1, &[[0; 4], [1; 4], [2; 4], [3; 4]]).expect("four colors");
+    let patched = known_project(&project)
+        .apply_patch(patch(&[
+            r#"{"op":"draw_line","layer":"layer-1","from":[0,0],"to":[0,0],"color":3}"#,
+            r#"{"op":"delete_color","index":1}"#,
+            r#"{"op":"draw_line","layer":"layer-1","from":[1,0],"to":[1,0],"color":1}"#,
+            r#"{"op":"delete_color","index":3}"#,
+        ]))
+        .expect_err("three colors are left");
+    assert_eq!((patched.operation, patched.error), (Some(3), EditorError::IndexOutsidePalette), "the last number is gone");
+    let patched = known_project(&project)
+        .apply_patch(patch(&[
+            r#"{"op":"draw_line","layer":"layer-1","from":[0,0],"to":[0,0],"color":3}"#,
+            r#"{"op":"delete_color","index":1}"#,
+            r#"{"op":"draw_line","layer":"layer-1","from":[1,0],"to":[1,0],"color":1}"#,
+        ]))
+        .expect("a valid patch");
+    assert_eq!(patched.images()[0].colors(), [[0; 4], [2; 4], [3; 4]], "one color less");
+    assert_eq!(patched.images()[0].pixels(CelPosition::FIRST), Some(&[2, 1][..]), "color 3 became 2, and 1 is the former 2");
+}
+
+#[test]
 fn req_015_a_patch_without_operations_keeps_the_project() {
     let mut editor = Editor::new(blank(2, 1));
     editor.apply(0, Edit::Draw(CelPosition::FIRST, &[Command::point((1, 0), 1)])).expect("a point");
@@ -130,6 +153,14 @@ fn req_028_an_added_image_counts_its_pixels_toward_a_patch() {
     assert!(blank(1, 1).apply_patch(patch(&operations)).is_ok(), "exactly 8,388,608 visits, none of them for the deletions");
     operations.push(POINT);
     assert_eq!(refusal(blank(1, 1).apply_patch(patch(&operations))), (Some(16), EditorError::ResourceLimit), "one more visit is refused");
+}
+
+#[test]
+fn req_028_a_deleted_color_counts_every_pixel_of_the_image_toward_a_patch() {
+    let mut operations = [r##"{"op":"add_color","rgba":"#11223344"}"##, r#"{"op":"delete_color","index":2}"#].repeat(8);
+    assert!(blank(1024, 1024).apply_patch(patch(&operations)).is_ok(), "exactly 8,388,608 visits, none of them for the added colors");
+    operations.push(POINT);
+    assert_eq!(refusal(blank(1024, 1024).apply_patch(patch(&operations))), (Some(16), EditorError::ResourceLimit), "one more visit is refused");
 }
 
 #[test]

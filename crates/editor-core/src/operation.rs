@@ -180,6 +180,12 @@ pub enum Operation {
         #[cfg_attr(feature = "schemars", schemars(with = "String"))]
         rgba: [u8; 4],
     },
+    /// Delete a color no pixel uses from the palette of one image. Every later color moves down by one index, and its pixels follow, so the image looks the same; use the new indices from then on. Index 0 and a color used in any frame or layer, hidden and locked ones too, cannot be deleted.
+    DeleteColor {
+        image: Option<ImageId>,
+        /// Palette index, 1 or more
+        index: u8,
+    },
     /// Add an image to the project, with one empty layer, one frame and a palette of its own. The other images stay as they are. This is not an undo step and clears the undo steps; delete_image removes the image again.
     AddImage {
         /// Name of the image, up to 300 bytes; several images may have the same one
@@ -325,6 +331,7 @@ impl Operation {
             Self::UpdateLayer { layer, change } => return edit_layer(editor, layer, change.edit()),
             Self::SetColor { image, index, rgba } => (project.image_position(image)?, Edit::SetColor(index, rgba)),
             Self::AddColor { image, rgba } => (project.image_position(image)?, Edit::AppendColor(rgba)),
+            Self::DeleteColor { image, index } => (project.image_position(image)?, Edit::DeleteColor(index)),
             Self::AddImage { name, width, height, palette, id, layer_id, frame_id } => {
                 let image = NewImage { name: &name, width, height, colors: &palette, id, layer: layer_id, frame: frame_id };
                 return Ok((editor.add_image(image)?, (width * height) as usize));
@@ -565,8 +572,17 @@ fn reason(edit: Edit<'_>, error: EditorError, image: &Image) -> String {
         }
         (Edit::Range(..), EditorError::ResourceLimit) => over_file_size("this range"),
         (Edit::Range(_, RangeEdit::Set { .. }), EditorError::InvalidReference) => "the range starts after it ends; swap its two ends".into(),
+        (Edit::DeleteColor(index), EditorError::InvalidReference) => while_used(index, image),
         _ => plain_reason(error),
     }
+}
+
+fn while_used(color: u8, image: &Image) -> String {
+    let uses: Vec<_> = image.cels_using(color).collect();
+    let layers = image.layers().iter().enumerate().filter(|(layer, _)| uses.iter().any(|cel| cel.layer == *layer));
+    let names = listed(layers.map(|(_, layer)| &layer.name));
+    let first = uses.first().map_or(0, |cel| cel.frame) + 1;
+    format!("color {color} is used on {names}, first in frame {first} of {}; repaint those pixels before deleting it", image.frames.len())
 }
 
 pub(crate) fn over_file_size(addition: &str) -> String {

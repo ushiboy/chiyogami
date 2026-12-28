@@ -13,7 +13,7 @@ import {
 
 import { ConsoleCheck, OutlineMark, TileMarks, useConsoleCheck } from './ConsoleCheck';
 import { bandRows, rangeBands } from './editor/bands';
-import { paint, snapshot, type WasmEditor } from './editor/core';
+import { hexColors, paint, snapshot, type WasmEditor } from './editor/core';
 import { areaBetween, ARROWS, clampTo, pasteOrigin, type Point, type Size } from './editor/viewport';
 import { downloadBlob, exportStem } from './Files';
 import { changeLayer, type LayerAction, layerAfter, Layers } from './Layers';
@@ -64,13 +64,12 @@ export function Workspace({ onRevision, editor, image, chosenConsole, onChooseCo
   const [size] = useState(() => ({ width: editor.width(image), height: editor.height(image) }));
   const [tool, setTool] = useState<Tool>('pencil');
   const [area, setArea] = useState<Area>();
-  const [copySize, setCopySize] = useState<Size>();
   const [state, setState] = useState(() => snapshot(editor, image));
   useLayoutEffect(() => onRevision(state.revision, image), [onRevision, state.revision, image]);
   const [layer, setLayer] = useState(0);
   const [playingFrame, setPlayingFrame] = useState<number>();
   const isPlaying = playingFrame !== undefined;
-  const { layers, colors, frames, durationsMs, ranges } = state;
+  const { layers, colors, frames, durationsMs, ranges, copySize } = state;
   const bands = rangeBands(ranges, frames);
   const rows = bandRows(bands);
   const frameRow = Math.max(0, ...rows) + 1;
@@ -281,7 +280,6 @@ export function Workspace({ onRevision, editor, image, chosenConsole, onChooseCo
           return showFloating();
         }
         editor.selection(image, frame, layer, action, selectionBounds(area));
-        if (action === 'copy' || action === 'cut') setCopySize({ width: area.width, height: area.height });
         setState(snapshot(editor, image));
         refresh();
       }
@@ -326,6 +324,7 @@ export function Workspace({ onRevision, editor, image, chosenConsole, onChooseCo
       editor.setDuration(frameId, durationInput.current.valueAsNumber);
     } else if (action === 'undo' || action === 'redo') {
       shown = editor[action]();
+      setColor(followedColor(editor, image, color));
       setArea(undefined);
     } else if (isFrameAction(action)) {
       editor.frame(frameId, action);
@@ -344,7 +343,6 @@ export function Workspace({ onRevision, editor, image, chosenConsole, onChooseCo
       next.ranges.length === ranges.length ? next.ranges[ranges.findIndex(isChosen)] : next.ranges.find(isChosen);
     setChosenRange(kept?.name ?? '');
     setLayer(layerAfter(action, layer, layers, next.layers));
-    setColor(Math.min(color, next.colors.length - 1));
     setState(next);
     if (next.frames[frame] === nextId) refresh();
     else editor.takeDirty(image);
@@ -444,6 +442,10 @@ export function Workspace({ onRevision, editor, image, chosenConsole, onChooseCo
           onEdit={(...channels) => {
             editor.setColor(image, color, ...channels);
             colorChanged(color);
+          }}
+          onDelete={() => {
+            editor.deleteColor(image, color);
+            colorChanged(followedColor(editor, image, color));
           }}
           onError={onError}
         />
@@ -650,6 +652,12 @@ export function Workspace({ onRevision, editor, image, chosenConsole, onChooseCo
 
 function selectionBounds({ x, y, width, height }: Area) {
   return [x, y, width, height];
+}
+
+function followedColor(editor: WasmEditor, image: string, color: number) {
+  const last = hexColors(editor, image).length - 1;
+  const followed = editor.followColor(color);
+  return followed > last ? Math.min(color, last) : followed;
 }
 
 function isFrameAction(action: Change): action is FrameAction {

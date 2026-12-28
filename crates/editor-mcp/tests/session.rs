@@ -64,6 +64,7 @@ fn example(tool: &str, project: &Value) -> Value {
         "update_layer" => json!({"layer": layer, "change": {"name": "Sky"}}),
         "set_color" => json!({"image": image, "index": 1, "rgba": "#FF0000FF"}),
         "add_color" => json!({"image": image, "rgba": "#FF0000FF"}),
+        "delete_color" => json!({"image": image, "index": 2}),
         "add_image" => json!({"name": "Moon", "width": 1, "height": 1, "palette": ["#00000000"], "id": null, "layer_id": null, "frame_id": null}),
         "rename_image" => json!({"image": image, "name": "Moon"}),
         "delete_image" => json!({"image": image, "discard_changes": true}),
@@ -87,6 +88,7 @@ async fn project_with_undo_and_redo(client: &Client) -> (Value, Value) {
     create["discard_changes"] = true.into();
     let created = success(client, "create_project", &create).await;
     let layer = bottom(&created);
+    edit(client, "add_color", json!({"rgba": "#FF0000FF"})).await;
     edit(client, "add_image", example("add_image", &created)).await;
     edit(client, "set_tile_size", json!({"image": first_image(&created)["id"], "tile_size": [3, 2]})).await;
     edit(client, "add_map", example("add_map", &created)).await;
@@ -196,7 +198,7 @@ async fn req_012_additions_end_the_answer_with_the_new_id_or_index_and_history_s
 async fn req_028_every_changing_tool_refuses_revisions_that_are_not_the_current_one() {
     let (folder, client) = folder_and_client().await;
     let changes: Vec<_> = tools(&client).await.into_iter().filter(is_change).collect();
-    assert_eq!(changes.len(), 28, "twenty-three edits, undo, redo, save and two exports");
+    assert_eq!(changes.len(), 29, "twenty-four edits, undo, redo, save and two exports");
     for tool in changes {
         let name = tool.name.as_ref();
         let other_session = project_with_undo_and_redo(&client).await.0["revision"].clone();
@@ -206,7 +208,7 @@ async fn req_028_every_changing_tool_refuses_revisions_that_are_not_the_current_
         let files_before = file_count();
         let number = |revision: &Value| revision.as_str().and_then(|text| text.split_once('-')).expect("session-number").1.to_owned();
         assert_eq!(number(&other_session), number(current), "both sessions are at the same number");
-        let earlier = json!(current.as_str().expect("a revision").replace("-9", "-8"));
+        let earlier = json!(current.as_str().expect("a revision").replace("-10", "-9"));
         assert_ne!(&earlier, current, "an earlier revision");
         for stale in [&earlier, &other_session, &json!("7"), &json!("")] {
             let error = failure(&client, name, &at_revision(example(name, &before.0), stale)).await;
@@ -243,7 +245,7 @@ async fn req_028_editing_while_a_page_is_connected_is_refused_and_continues_afte
 
     let tools = tools(&client).await;
     let refused: Vec<_> = tools.iter().filter(|tool| !is_read_only(tool) && tool.name != "connect_browser").collect();
-    assert_eq!(refused.len(), 30, "twenty-three edits, undo, redo, save, two exports, create and open");
+    assert_eq!(refused.len(), 31, "twenty-four edits, undo, redo, save, two exports, create and open");
     for tool in refused {
         let mut possible = example(&tool.name, &before.0);
         possible[if is_change(tool) { "expected_revision" } else { "discard_changes" }] =
@@ -333,7 +335,7 @@ async fn req_028_of_two_edits_sent_with_one_revision_only_one_is_made() {
 async fn req_012_every_project_tool_says_when_no_project_is_open() {
     let client = connect(&[]).await;
     let tools: Vec<_> = tools(&client).await.into_iter().filter(|tool| !WITHOUT_PROJECT.contains(&tool.name.as_ref())).collect();
-    assert_eq!(tools.len(), 33, "five reads, twenty-three edits, undo, redo, save and two exports");
+    assert_eq!(tools.len(), 34, "five reads, twenty-four edits, undo, redo, save and two exports");
     for tool in &tools {
         let id = json!("5b0f7a52-3c1e-4f0a-9a57-0c5d1f0e6b11");
         let mut arguments =
@@ -513,6 +515,7 @@ async fn req_012_the_tool_list_states_what_each_tool_changes_and_stays_small() {
         "update_layer",
         "set_color",
         "add_color",
+        "delete_color",
         "add_image",
         "rename_image",
         "set_tile_size",

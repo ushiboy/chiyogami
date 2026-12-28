@@ -310,6 +310,11 @@ impl Image {
         &mut self.frames[index.frame].cels[index.layer].pixels
     }
 
+    pub(crate) fn cels_using(&self, color: u8) -> impl Iterator<Item = CelPosition> {
+        let cels = self.frames.iter().enumerate().flat_map(|(frame, Frame { cels, .. })| cels.iter().enumerate().map(move |(layer, cel)| (frame, layer, cel)));
+        cels.filter(move |(.., cel)| cel.pixels.contains(&color)).map(|(frame, layer, _)| CelPosition { frame, layer })
+    }
+
     pub(crate) fn visible_cels(&self, frame: usize) -> Result<impl DoubleEndedIterator<Item = (usize, &[u8])>, EditorError> {
         let frame = self.frames.get(frame).ok_or(EditorError::InvalidReference)?;
         Ok(self.layers.iter().zip(&frame.cels).enumerate().filter(|(_, (layer, _))| layer.visible).map(|(i, (_, cel))| (i, cel.pixels.as_slice())))
@@ -525,7 +530,30 @@ pub(crate) enum StructureChange {
     Frame { index: usize, change: FrameChange },
     Range { index: usize, change: RangeChange },
     Color(u8, [u8; 4]),
-    Append(Option<[u8; 4]>),
+    ColorPresence(u8, Option<[u8; 4]>),
+}
+
+/// How the numbers of the colors changed when one was added or deleted: `from` became `to`, and those between moved by one.
+/// A deleted color becomes the number after the last one left.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ColorMove {
+    pub from: u8,
+    pub to: u8,
+}
+
+impl ColorMove {
+    pub const fn follow(self, color: u8) -> u8 {
+        let Self { from, to } = self;
+        if color == from {
+            to
+        } else if from < color && color <= to {
+            color - 1
+        } else if to <= color && color < from {
+            color + 1
+        } else {
+            color
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -577,15 +605,27 @@ pub enum Added {
 }
 
 impl StructureChange {
+    pub(crate) fn color_move(&self, image: &Image) -> Option<ColorMove> {
+        let Self::ColorPresence(index, stored) = self else { return None };
+        let last = (image.palette.len() - usize::from(stored.is_none())) as u8;
+        let (from, to) = if stored.is_none() { (*index, last) } else { (last, *index) };
+        (from != to).then_some(ColorMove { from, to })
+    }
+
     pub(crate) fn swap(&mut self, image: &mut Image) -> Option<Added> {
+        if let Some(colors) = self.color_move(image) {
+            for pixel in image.frames.iter_mut().flat_map(|frame| &mut frame.cels).flat_map(|cel| &mut cel.pixels) {
+                *pixel = colors.follow(*pixel);
+            }
+        }
         match self {
-            Self::Append(entry) => {
-                let colors = &mut image.palette;
-                if let Some(color) = entry.take() {
-                    colors.push(color);
-                    return Some(Added::ColorIndex(colors.len() - 1));
+            Self::ColorPresence(index, stored) => {
+                let index = usize::from(*index);
+                if let Some(color) = stored.take() {
+                    image.palette.insert(index, color);
+                    return Some(Added::ColorIndex(index));
                 }
-                *entry = colors.pop();
+                *stored = Some(image.palette.remove(index));
             }
             Self::Color(index, color) => std::mem::swap(color, &mut image.palette[usize::from(*index)]),
             Self::Layer { index, change } => return change.swap(image, index),

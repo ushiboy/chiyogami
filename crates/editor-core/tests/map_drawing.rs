@@ -146,7 +146,7 @@ fn req_020_a_batch_draws_on_one_layer_in_one_undo() {
     let state = editor.change_set();
     assert_eq!(editor.apply_to_map(0, MapEdit::Draw(0, &commands[..0])), Ok(state), "nothing to draw");
     assert_eq!(editor.apply_to_map(0, MapEdit::Draw(0, &[Command::point((0, 1), 1)])), Ok(state), "the same tile is not an edit");
-    let (undone, target, frame) = editor.step(Direction::Undo).expect("undo");
+    let (undone, target, frame, _) = editor.step(Direction::Undo).expect("undo");
     assert_eq!((cells(&editor, 0), undone.can_undo, frame), (vec![0; 20], false, None));
     assert_eq!(target, TargetId::Map(editor.project().maps()[0].id()));
 }
@@ -264,12 +264,12 @@ fn req_005_the_history_belongs_to_the_map_or_the_image_edited_last() {
     place(&mut editor, 0, (0, 0), 1);
     let placed = editor.project().maps().to_vec();
     paint(&mut editor);
-    let (change, target, _) = editor.step(Direction::Undo).expect("the pixel");
+    let (change, target, ..) = editor.step(Direction::Undo).expect("the pixel");
     assert_eq!((change.can_undo, target), (false, TargetId::Image(editor.project().images()[0].id())), "the tile cannot be undone any more");
     paint(&mut editor);
     editor.apply_to_map(1, MapEdit::Draw(0, &[Command::point((0, 0), 1)])).expect("a tile on the other map");
     assert_eq!(editor.project().maps()[0], placed[0]);
-    let (change, target, _) = editor.step(Direction::Undo).expect("the tile");
+    let (change, target, ..) = editor.step(Direction::Undo).expect("the tile");
     assert_eq!((change.can_undo, target), (false, TargetId::Map(placed[1].id())), "neither the pixel nor the first map");
     place(&mut editor, 0, (1, 0), 1);
     assert!(!editor.step(Direction::Undo).expect("the last tile").0.can_undo, "another map is another history");

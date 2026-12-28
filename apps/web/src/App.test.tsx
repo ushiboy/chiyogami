@@ -221,6 +221,7 @@ function openColor(title: 'Add color' | 'Edit color', fields: { RGB?: string; Al
     values: () => ['RGB', 'Alpha'].map((label) => dialog.getByLabelText<HTMLInputElement>(label).value),
     issue: () => dialog.queryByRole('alert')?.textContent,
     cancel: () => fireEvent.click(dialog.getByRole('button', { name: 'Cancel' })),
+    delete: () => fireEvent.click(dialog.getByRole('button', { name: 'Delete color' })),
     save: () =>
       fireEvent.click(dialog.getByRole('button', { name: title === 'Add color' ? 'Add color' : 'Save changes' })),
   };
@@ -1084,6 +1085,69 @@ it('REQ-031 selects an appended color and keeps a usable color when undo removes
   fireEvent.click(button('Color 16'));
   fireEvent.pointerDown(canvas, { pointerId: 1, clientX: 15, clientY: 25, button: 0 });
   expect(draw).toHaveBeenLastCalledWith(expect.objectContaining({ data: new Uint8ClampedArray([1, 2, 3, 254]) }), 0, 0);
+});
+
+it('REQ-031 deletes an unused color and keeps the selected color through Undo and Redo', async () => {
+  await workspace();
+  fireEvent.click(button('Color 4'));
+  const fourth = currentColor();
+  fireEvent.click(button('Color 3'));
+  const third = currentColor();
+  openColor('Edit color').delete();
+  await dialogClosed();
+  expect(currentColor()).toBe(fourth?.replace('4', '3'));
+  expect(screen.queryByRole('button', { name: 'Color 15' })).toBeNull();
+  fireEvent.click(button('Undo'));
+  expect(currentColor()).toBe(fourth);
+  fireEvent.click(button('Redo'));
+  expect(currentColor()).toBe(fourth?.replace('4', '3'));
+  fireEvent.click(button('Undo'));
+  fireEvent.click(button('Color 3'));
+  expect(currentColor()).toBe(third);
+  fireEvent.click(button('Redo'));
+  expect(currentColor()).toBe(fourth?.replace('4', '3'));
+});
+
+it('REQ-031 selects the last color left after the last one is deleted', async () => {
+  await workspace();
+  fireEvent.click(button('Color 15'));
+  openColor('Edit color').delete();
+  await dialogClosed();
+  expect(currentColor()).toMatch(/^14#/);
+  expect(screen.queryByRole('button', { name: 'Color 15' })).toBeNull();
+});
+
+it('REQ-031 tells in the dialog where a color is used instead of deleting it, and keeps the input', async () => {
+  const { canvas } = await workspace();
+  fireEvent.pointerDown(canvas, { pointerId: 1, clientX: 15, clientY: 25, button: 0 });
+  fireEvent.pointerUp(canvas, { pointerId: 1, clientX: 15, clientY: 25 });
+  fireEvent.click(button('Visible — Layer 1'));
+  const dialog = openColor('Edit color', { RGB: '#010203' });
+  dialog.delete();
+  await vi.waitFor(() => expect(dialog.issue()).toMatch(/color 1 is used on "Layer 1", first in frame 1 of 1/));
+  expect(dialog.values()).toEqual(['#010203', '255']);
+  dialog.cancel();
+  expect(currentColor()).toBe('1#181818FF');
+  expect(button('Color 15')).toBeDefined();
+  expect(screen.queryByRole('button', { name: 'Delete color' })).toBeNull();
+});
+
+it('REQ-004 and REQ-031 offer no Paste of a color that was deleted after it was cut', async () => {
+  const { canvas } = await workspace();
+  fireEvent.pointerDown(canvas, { pointerId: 1, clientX: 15, clientY: 25, button: 0 });
+  fireEvent.pointerUp(canvas, { pointerId: 1, clientX: 15, clientY: 25 });
+  fireEvent.keyDown(document, { key: 'a', ctrlKey: true });
+  fireEvent.keyDown(document, { key: 'x', ctrlKey: true });
+  const canPaste = () => !button('Paste').matches(':disabled');
+  expect(canPaste()).toBe(true);
+  fireEvent.click(button('Color 2'));
+  openColor('Edit color').delete();
+  await dialogClosed();
+  expect(canPaste()).toBe(true);
+  fireEvent.click(button('Color 1'));
+  openColor('Edit color').delete();
+  await dialogClosed();
+  expect(canPaste()).toBe(false);
 });
 
 it('REQ-010 and REQ-031 disable layer and palette controls until the stroke ends', async () => {

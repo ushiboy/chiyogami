@@ -196,7 +196,7 @@ export function DeleteItem({ editor, item, onError, onDelete }: DeleteProps) {
   );
 }
 
-interface FormProps {
+export interface FormProps {
   title: string;
   action: string;
   disabled?: boolean;

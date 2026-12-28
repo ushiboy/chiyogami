@@ -3,7 +3,7 @@ import { LuPencil, LuPlus } from 'react-icons/lu';
 import { tv } from 'tailwind-variants/lite';
 
 import { DialogButton, type Props as DialogProps } from './DialogButton';
-import { ItemForm } from './ItemDialogs';
+import { type FormProps, ItemForm } from './ItemDialogs';
 import { additionIssue, messageOf } from './messageOf';
 import { reveal } from './reveal';
 
@@ -25,9 +25,10 @@ interface Props extends Pick<DialogProps, 'onOpen'> {
   onSelect: (index: number) => void;
   onAdd: (...channels: Channels) => void;
   onEdit: (...channels: Channels) => void;
+  onDelete: () => void;
   onError: (message: string) => void;
 }
-export function Palette({ colors, color, note, disabled, onOpen, onSelect, onAdd, onEdit, onError }: Props) {
+export function Palette({ colors, color, note, disabled, onOpen, onSelect, onAdd, onEdit, onDelete, onError }: Props) {
   const list = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => reveal(list.current, list.current?.children[color]), [color]);
   const value = colors[color];
@@ -52,6 +53,7 @@ export function Palette({ colors, color, note, disabled, onOpen, onSelect, onAdd
           disabled={color === 0}
           action="Save changes"
           onSubmit={onEdit}
+          deletion={{ action: 'Delete color', onDelete }}
         />
       </div>
       <div ref={list} className="grid min-h-0 grid-cols-8 content-start gap-1.5 overflow-auto p-1.5">
@@ -79,14 +81,15 @@ export function Palette({ colors, color, note, disabled, onOpen, onSelect, onAdd
   );
 }
 
-interface ColorDialogProps extends Omit<DialogProps, 'children'> {
+interface ColorDialogProps extends Omit<DialogProps, 'children'>, Pick<FormProps, 'deletion'> {
   action: string;
   value: string;
   onSubmit: (...channels: Channels) => void;
   issueOf?: (error: unknown) => string;
   onError: (message: string) => void;
 }
-function ColorDialog({ action, value, onSubmit, issueOf = messageOf, onError, ...opener }: ColorDialogProps) {
+function ColorDialog(props: ColorDialogProps) {
+  const { action, value, onSubmit, issueOf = messageOf, deletion, onError, ...opener } = props;
   function submit(form: FormData) {
     const [r, g, b] = Uint8Array.fromHex(String(form.get('rgb')).slice(1));
     try {
@@ -99,7 +102,14 @@ function ColorDialog({ action, value, onSubmit, issueOf = messageOf, onError, ..
   return (
     <DialogButton {...opener}>
       {(close) => (
-        <ItemForm title={opener.title} action={action} onSubmit={submit} close={close} onError={onError}>
+        <ItemForm
+          title={opener.title}
+          action={action}
+          onSubmit={submit}
+          deletion={deletion}
+          close={close}
+          onError={onError}
+        >
           <div className="pair">
             <label>
               RGB
