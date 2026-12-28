@@ -115,6 +115,22 @@ test('REQ-009 draws at the intended image coordinate after zooming', async ({ pa
   expect(await pixel(page, 9, 19)).toEqual([24, 24, 24, 255]);
 });
 
+test('REQ-004 shows the selection tools in the one row of tools without moving the image, 640 pixels wide', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 640, height: 800 });
+  await openImage(page);
+  const tools = page.getByRole('group', { name: 'Tools', exact: true });
+  const before = [await page.getByLabel('Canvas').boundingBox(), await tools.boundingBox()];
+  await page.keyboard.press('Control+a');
+  const buttons = await tools.getByRole('button').all();
+  const boxes = await Promise.all(buttons.map((button) => button.boundingBox()));
+  expect(boxes).toHaveLength(16);
+  expect(new Set(boxes.map((box) => box?.y)).size).toBe(1);
+  expect(Math.max(...boxes.map((box) => (box ? box.x + box.width : Infinity)))).toBeLessThanOrEqual(640);
+  expect([await page.getByLabel('Canvas').boundingBox(), await tools.boundingBox()]).toEqual(before);
+});
+
 test('REQ-011 keeps what two tabs draw on different images, while a tab waits for an image open in the other', async ({
   page,
   context,

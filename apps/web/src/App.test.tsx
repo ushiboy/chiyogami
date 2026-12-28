@@ -192,6 +192,21 @@ function selectionPosition() {
   return [left, top];
 }
 
+function toolbarTitles() {
+  return within(screen.getByRole('group', { name: 'Tools' }))
+    .getAllByRole('button')
+    .map(({ title }) => title);
+}
+
+function selectionTools() {
+  const group = screen.queryByRole('group', { name: 'Selection tools' });
+  return group
+    ? within(group)
+        .getAllByRole('button')
+        .map((entry) => entry.getAttribute('aria-label') + (entry.matches(':disabled') ? ' off' : ''))
+    : [];
+}
+
 function layerOrder() {
   return screen.getAllByRole('button', { name: /^Layer \d/ }).map((entry) => entry.textContent);
 }
@@ -703,13 +718,13 @@ it('REQ-009 zooms about the viewport center by key and keeps the grid off the bi
   fireEvent.keyDown(document, { key: '+' });
   expect(zoom.textContent).toBe('32×');
   expect(screen.getByLabelText('Pixel').textContent).toBe('16, 16');
-  expect(frame.querySelector('.grid')).not.toBeNull();
+  expect(frame.querySelector('.pixel-grid')).not.toBeNull();
   fireEvent.keyDown(document, { key: '-' });
   expect(zoom.textContent).toBe('24×');
   fireEvent.keyDown(document, { key: '1' });
   expect(zoom.textContent).toBe('1×');
   expect(screen.getByLabelText('Pixel').textContent).toBe('16, 16');
-  expect(frame.querySelector('.grid')).toBeNull();
+  expect(frame.querySelector('.pixel-grid')).toBeNull();
   expect(canvas.getAttribute('width')).toBe('32');
   expect(draw).toHaveBeenCalledTimes(1);
 });
@@ -747,7 +762,7 @@ it('REQ-009 selects tools by their displayed shortcuts and navigates history wit
   ] as const) {
     expect(fireEvent.keyDown(document, { key, shiftKey })).toBe(false);
     expect(button(name).getAttribute('aria-pressed')).toBe('true');
-    expect(button(name).textContent).toContain((shiftKey ? 'Shift+' : '') + key.toUpperCase());
+    expect(button(name).title).toBe(`${name} (${shiftKey ? 'Shift+' : ''}${key.toUpperCase()})`);
   }
   const start = { clientX: 105, clientY: 93, pointerId: 1, button: 0 };
   fireEvent.pointerDown(canvas, start);
@@ -1085,6 +1100,65 @@ it('REQ-004 and REQ-009 show a clipped reverse selection at the current zoom wit
   expect(button('Undo')).toHaveProperty('disabled', true);
 });
 
+it('REQ-003, REQ-004 and REQ-005 name each tool of the image with its shortcut, in one order', async () => {
+  await workspace();
+  const tools = [
+    'Undo (Ctrl+Z)',
+    'Redo (Ctrl+Y)',
+    'Pencil (N)',
+    'Fill (Shift+B)',
+    'Eraser (Shift+E)',
+    'Line (L)',
+    'Rectangle (U)',
+    'Color picker (O)',
+    'Select (R)',
+  ];
+  expect(toolbarTitles()).toEqual(tools);
+  fireEvent.keyDown(document, { key: 'a', ctrlKey: true });
+  expect(toolbarTitles()).toEqual([
+    ...tools,
+    'Cut (Ctrl+X)',
+    'Copy (Ctrl+C)',
+    'Paste (Ctrl+V)',
+    'Delete (Delete)',
+    'Flip horizontal',
+    'Flip vertical',
+    'Rotate',
+  ]);
+});
+
+it('REQ-004 shows the selection tools only while something is selected or copied', async () => {
+  await workspace();
+  expect(selectionTools()).toEqual([]);
+  fireEvent.keyDown(document, { key: 'a', ctrlKey: true });
+  const selected = ['Cut', 'Copy', 'Paste off', 'Delete', 'Flip horizontal', 'Flip vertical', 'Rotate'];
+  expect(selectionTools()).toEqual(selected);
+  fireEvent.keyDown(document, { key: 'Escape' });
+  expect(selectionTools()).toEqual([]);
+  fireEvent.keyDown(document, { key: 'a', ctrlKey: true });
+  fireEvent.click(button('Copy'));
+  fireEvent.keyDown(document, { key: 'Escape' });
+  expect(selectionTools()).toEqual([
+    'Cut off',
+    'Copy off',
+    'Paste',
+    'Delete off',
+    'Flip horizontal off',
+    'Flip vertical off',
+    'Rotate off',
+  ]);
+  fireEvent.click(button('Paste'));
+  expect(selectionTools()).toEqual([
+    'Cut off',
+    'Copy off',
+    'Paste',
+    'Delete off',
+    'Flip horizontal',
+    'Flip vertical',
+    'Rotate',
+  ]);
+});
+
 it('REQ-004 cuts one pixel, pastes it at the selection, nudges it and commits once', async () => {
   const { canvas, draw } = await workspace();
   const point = { pointerId: 1, button: 0, clientX: 15, clientY: 25 };
@@ -1218,7 +1292,7 @@ it('REQ-004 keeps native editing, page copy and IME shortcuts out of region acti
     expect(fireEvent.keyDown(name, { key, ctrlKey: key !== 'Delete' })).toBe(true);
   name.blur();
   const selection = document.getSelection();
-  selection?.selectAllChildren(button('Copy'));
+  selection?.selectAllChildren(screen.getByText('Frames'));
   expect(fireEvent.keyDown(document, { key: 'c', ctrlKey: true })).toBe(true);
   selection?.removeAllRanges();
   fireEvent.compositionStart(name);
@@ -1521,7 +1595,7 @@ it('REQ-005 and REQ-006 release only the candidate on cancel and the old editor 
   await screen.findByLabelText('Canvas');
   expect(freed).toEqual(['Discard', 'Untitled']);
   expect(button('Undo')).toHaveProperty('disabled', true);
-  expect(button('Paste')).toHaveProperty('disabled', true);
+  expect(selectionTools()).toEqual([]);
   expect(screen.queryByLabelText('Selection')).toBeNull();
   expect(screen.getByLabelText('Zoom').textContent).toBe('16×');
   manage();
@@ -1546,7 +1620,8 @@ it('REQ-006 and REQ-033 starts afresh when the project just edited is opened aga
   await openProject((await create.mock.lastCall?.[0].text()) ?? '');
   await openImage();
   expect([location.pathname, revisionOf(call('get_project'))]).toEqual([address, expect.stringMatching(/-0$/)]);
-  expect(['Undo', 'Redo', 'Paste'].map((name) => button(name).matches(':disabled'))).toEqual([true, true, true]);
+  expect(['Undo', 'Redo'].map((name) => button(name).matches(':disabled'))).toEqual([true, true]);
+  expect(selectionTools()).toEqual([]);
   expect(['Layer 1', 'Color 1', 'Pencil'].map((name) => button(name).getAttribute('aria-pressed'))).toEqual([
     'true',
     'true',
@@ -4182,10 +4257,7 @@ function toolStates() {
   return ['Pencil', 'Eraser', 'Line', 'Rectangle', 'Fill', 'Tile picker']
     .map((name) => button(name))
     .filter((entry) => !entry.matches(':disabled'))
-    .map(
-      (entry) =>
-        entry.textContent?.replace(/(Shift\+)?[A-Z]$/, '') + (entry.getAttribute('aria-pressed') === 'true' ? '*' : ''),
-    );
+    .map((entry) => entry.getAttribute('aria-label') + (entry.getAttribute('aria-pressed') === 'true' ? '*' : ''));
 }
 
 function cellsToChange() {
@@ -4215,6 +4287,21 @@ describe('REQ-020 the page of a map', () => {
     expect(chosen()).toEqual(['Tree', `/images/${TREE}`, '1 tile, column 1, row 1']);
     expect(toolStates()).toEqual(['Pencil*', 'Eraser', 'Line', 'Rectangle', 'Fill', 'Tile picker']);
     expect(layerNames()).toEqual(['Ground']);
+  });
+
+  it('names each tool with its shortcut in the order of the image page, without a selection', async () => {
+    await openVillage();
+    fireEvent.keyDown(document, { key: 'a', ctrlKey: true });
+    expect(toolbarTitles()).toEqual([
+      'Undo (Ctrl+Z)',
+      'Redo (Ctrl+Y)',
+      'Pencil (N)',
+      'Fill (Shift+B)',
+      'Eraser (Shift+E)',
+      'Line (L)',
+      'Rectangle (U)',
+      'Tile picker (O)',
+    ]);
   });
 
   it('places a tile by a press, erases it, and undoes and redoes each by its button or key', async () => {
@@ -4258,7 +4345,7 @@ describe('REQ-020 the page of a map', () => {
     chooseTiles([2, 1], [1, 0]);
     expect(chosen()[2]).toBe('2 × 2 tiles, column 2, row 1');
     expect(toolStates()).toEqual(['Pencil*', 'Eraser', 'Tile picker']);
-    expect(button('Line').title).toBe('Choose one tile to use this');
+    expect(button('Line').title).toBe('Line (L) — Choose one tile to use this');
     fireEvent.keyDown(document, { key: 'l' });
     expect(toolStates()[0]).toBe('Pencil*');
     click(canvas, 1, 0);
@@ -4624,11 +4711,8 @@ describe('REQ-032 editing the second image', () => {
     await saved();
     visit(TREE);
     await shownCanvas(3);
-    expect([button('Undo'), button('Redo'), button('Paste')].map((entry) => entry.matches(':disabled'))).toEqual([
-      true,
-      true,
-      true,
-    ]);
+    expect([button('Undo'), button('Redo')].map((entry) => entry.matches(':disabled'))).toEqual([true, true]);
+    expect(selectionTools()).toEqual([]);
     cleanup();
     const { call } = agent();
     render(<Page />);
@@ -4652,11 +4736,8 @@ describe('REQ-032 editing the second image', () => {
     const shown = await shownCanvas(2);
     expect([shown.width, shown.height, painted(shown)]).toEqual([2, 1, [0]]);
     expect(screen.queryByLabelText('Selection')).toBeNull();
-    expect([button('Undo'), button('Redo'), button('Paste')].map((entry) => entry.matches(':disabled'))).toEqual([
-      true,
-      true,
-      true,
-    ]);
+    expect([button('Undo'), button('Redo')].map((entry) => entry.matches(':disabled'))).toEqual([true, true]);
+    expect(selectionTools()).toEqual([]);
     act(() => history.back());
     await vi.waitFor(() => expect(screen.queryByLabelText<HTMLCanvasElement>('Canvas')?.width).toBe(3));
     expect(painted(await shownCanvas(3))).toEqual([2, 5]);

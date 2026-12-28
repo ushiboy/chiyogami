@@ -248,7 +248,11 @@ export function Viewport({ size, cell, zoom, placement, viewport, canvas, handle
     >
       <canvas ref={canvas} aria-label="Canvas" width={size.width} height={size.height} style={placement} />
       {Math.min(width, height) >= GRID_FROM_PX && (
-        <div aria-hidden="true" className="grid" style={{ ...placement, backgroundSize: `${width}px ${height}px` }} />
+        <div
+          aria-hidden="true"
+          className="pixel-grid"
+          style={{ ...placement, backgroundSize: `${width}px ${height}px` }}
+        />
       )}
       {children}
     </section>

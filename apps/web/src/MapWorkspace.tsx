@@ -1,4 +1,5 @@
 import { type PointerEvent, useLayoutEffect, useState } from 'react';
+import { LuPipette } from 'react-icons/lu';
 import { Link } from 'react-router';
 
 import { counted, type Item, itemSnapshot, paint, type WasmEditor } from './editor/core';
@@ -13,8 +14,8 @@ import { DRAWING_TOOLS, pressToolKey, type Step, Tools } from './Tools';
 import { useStroke } from './useStroke';
 import { useViewport, Viewport, ViewportSelect } from './Viewport';
 
-const TOOLS = [...DRAWING_TOOLS, ['picker', 'Tile picker', 'O']] as const;
-type Tool = (typeof TOOLS)[number][0];
+const TOOLS = [...DRAWING_TOOLS, [['picker', 'Tile picker', 'O', LuPipette]]] as const;
+type Tool = (typeof TOOLS)[number][number][0];
 const ONE_TILE_TOOLS: Tool[] = ['line', 'rectangle', 'fill'];
 const FIRST_TILE = { from: { x: 0, y: 0 }, to: { x: 0, y: 0 } };
 const CHOSEN_PICTURE = { width: 64, height: 64 };
@@ -139,8 +140,8 @@ export function MapWorkspace({ onRevision, editor, items, item, onError }: Props
   const changed = tool === 'pencil' && area ? area : { width: 1, height: 1 };
   return (
     <div className="workspace" onClickCapture={surface.focusAfterClick}>
+      <Tools {...toolbar} />
       <aside>
-        <Tools {...toolbar} />
         {area && (
           <fieldset>
             <legend>Tiles to place</legend>

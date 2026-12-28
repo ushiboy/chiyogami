@@ -1,5 +1,16 @@
 import { useCallback, useRef, useLayoutEffect, useState, type PointerEvent } from 'react';
 import { flushSync } from 'react-dom';
+import {
+  LuClipboardPaste,
+  LuCopy,
+  LuFlipHorizontal2,
+  LuFlipVertical2,
+  LuPipette,
+  LuRotateCw,
+  LuScissors,
+  LuSquareDashed,
+  LuTrash2,
+} from 'react-icons/lu';
 
 import { ConsoleCheck, TileMarks, useConsoleCheck } from './ConsoleCheck';
 import { bandRows, rangeBands } from './editor/bands';
@@ -11,25 +22,33 @@ import { additionIssue, messageOf } from './messageOf';
 import { RangeDialog } from './RangeDialog';
 import { reveal } from './reveal';
 import { SheetDialog } from './SheetDialog';
-import { DRAWING_TOOLS, pressToolKey, shortcutOf, type Step, Tools } from './Tools';
+import { DRAWING_TOOLS, nameOf, pressToolKey, SelectionTools, shortcutOf, type Step, Tools } from './Tools';
 import { useStroke } from './useStroke';
 import { useVisiblePictures } from './useVisiblePictures';
 import { useViewport, Viewport, ViewportSelect } from './Viewport';
 
-const TOOLS = [...DRAWING_TOOLS, ['select', 'Select', 'R'], ['picker', 'Color picker', 'O']] as const;
+const TOOLS = [
+  ...DRAWING_TOOLS,
+  [['picker', 'Color picker', 'O', LuPipette]],
+  [['select', 'Select', 'R', LuSquareDashed]],
+] as const;
 
 const ACTIONS = [
-  ['copy', 'Copy', 'C'],
-  ['cut', 'Cut', 'X'],
-  ['paste', 'Paste', 'V'],
-  ['clear', 'Delete', 'Delete'],
-  ['flipX', 'Flip horizontal', ''],
-  ['flipY', 'Flip vertical', ''],
-  ['rotateRight', 'Rotate', ''],
+  [
+    ['cut', 'Cut', 'Ctrl+X', LuScissors],
+    ['copy', 'Copy', 'Ctrl+C', LuCopy],
+    ['paste', 'Paste', 'Ctrl+V', LuClipboardPaste],
+    ['clear', 'Delete', 'Delete', LuTrash2],
+  ],
+  [
+    ['flipX', 'Flip horizontal', '', LuFlipHorizontal2],
+    ['flipY', 'Flip vertical', '', LuFlipVertical2],
+    ['rotateRight', 'Rotate', '', LuRotateCw],
+  ],
 ] as const;
 const FRAME_ACTIONS = ['addFrame', 'duplicateFrame', 'deleteFrame', 'moveFrameLeft', 'moveFrameRight'] as const;
-type RegionAction = (typeof ACTIONS)[number][0];
-type Tool = (typeof TOOLS)[number][0];
+type RegionAction = (typeof ACTIONS)[number][number][0];
+type Tool = (typeof TOOLS)[number][number][0];
 
 type Area = Point & Size & { floating?: true };
 
@@ -208,17 +227,15 @@ export function Workspace({ onRevision, editor, image, chosenConsole, onChooseCo
           return;
         }
       }
-      const command = ACTIONS.find(([, , key]) =>
-        key === 'Delete' ? event.key === key && !modifier : modifier && event.key.toUpperCase() === key,
-      );
-      if (command && enabled(command[0])) {
-        if (command[0] === 'copy' && document.getSelection()?.toString()) return;
+      const action = nameOf(ACTIONS.flat(), shortcut);
+      if (action && enabled(action)) {
+        if (action === 'copy' && document.getSelection()?.toString()) return;
         event.preventDefault();
-        region(command[0]);
+        region(action);
         return;
       }
     }
-    if (modifier && shortcut === 'A' && !active.current) {
+    if (shortcut === 'Ctrl+A' && !active.current) {
       event.preventDefault();
       selectTool('select');
       setArea({ x: 0, y: 0, ...size });
@@ -410,16 +427,15 @@ export function Workspace({ onRevision, editor, image, chosenConsole, onChooseCo
   );
   return (
     <div className={isPlaying ? 'workspace playing' : 'workspace'} onClickCapture={surface.focusAfterClick}>
+      <Tools {...toolbar}>
+        {(area || copySize) && (
+          <SelectionTools
+            actions={ACTIONS}
+            stateOf={(action) => ({ disabled: !enabled(action), onClick: () => region(action) })}
+          />
+        )}
+      </Tools>
       <aside>
-        <Tools {...toolbar} />
-        <fieldset className="region-tools" disabled={isLocked}>
-          <legend>Selection tools</legend>
-          {ACTIONS.map(([action, label]) => (
-            <button key={action} disabled={!enabled(action)} onClick={() => region(action)}>
-              {label}
-            </button>
-          ))}
-        </fieldset>
         <fieldset disabled={isLocked}>
           <legend>
             Palette

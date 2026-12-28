@@ -8,7 +8,6 @@ body {
 }
 header,
 header > :is(form, p),
-.history,
 .frames,
 .playback,
 .count,
@@ -48,8 +47,8 @@ a {
 }
 .workspace {
   display: grid;
-  grid-template-columns: var(--tools-width) minmax(0, 1fr) var(--layers-width);
-  grid-template-rows: minmax(0, 1fr) auto auto;
+  grid-template-columns: var(--palette-width) minmax(0, 1fr) var(--layers-width);
+  grid-template-rows: auto minmax(0, 1fr) auto auto;
   gap: var(--workspace-gap);
   padding: var(--workspace-gap);
 }
@@ -84,12 +83,6 @@ button:focus-visible,
 aside input:focus-visible {
   outline: 3px solid var(--color-highlight);
   outline-offset: 3px;
-}
-.history {
-  margin-bottom: 4px;
-}
-.history button {
-  flex: 1;
 }
 .palette {
   overflow: auto;
@@ -192,14 +185,14 @@ canvas {
   grid-area: 1/1;
   position: relative;
 }
-.grid {
+.pixel-grid {
   pointer-events: none;
   background-image:
     linear-gradient(to right, #26324730 1px, transparent 1px),
     linear-gradient(to bottom, #26324730 1px, transparent 1px);
 }
 .workspace > aside {
-  grid-row: 1 / -1;
+  grid-row: 2 / -1;
 }
 .workspace > aside:last-of-type {
   grid-column: 3;
@@ -399,7 +392,8 @@ main > .notice {
 }
 #root {
   --header-height: 61px;
-  --tools-width: 232px;
+  --toolbar-height: 41px;
+  --palette-width: 232px;
   --layers-width: 168px;
   --workspace-gap: 24px;
   position: relative;
@@ -428,19 +422,9 @@ header > p > span {
   font-size: 12px;
   white-space: normal;
 }
-.tools button {
-  padding: 4px;
-  font-size: var(--text-small);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-kbd {
-  font-size: 11px;
-}
 @media (max-width: 950px) {
   #root {
-    --tools-width: 202px;
+    --palette-width: 202px;
     --layers-width: 156px;
     --workspace-gap: 12px;
   }
@@ -460,20 +444,6 @@ kbd {
   box-shadow: 0 0 0 1px black;
 }
 
-.tools,
-.region-tools {
-  gap: 4px;
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-}
-.region-tools button {
-  padding: 4px 1px;
-  font-size: var(--text-small);
-}
-.tools button:last-child:nth-child(odd),
-.region-tools button:last-child {
-  grid-column: 1/-1;
-}
 .tile {
   display: flex;
   align-items: center;
@@ -609,8 +579,8 @@ main > [role='status'] {
 .save-error {
   position: absolute;
   grid-row: 2;
-  top: 4px;
-  left: calc(var(--tools-width) + 2 * var(--workspace-gap));
+  top: calc(var(--toolbar-height) + 4px);
+  left: calc(var(--palette-width) + 2 * var(--workspace-gap));
   right: calc(var(--layers-width) + 2 * var(--workspace-gap));
   max-height: 25%;
   z-index: 1;
@@ -853,7 +823,7 @@ dialog:has(.png-preview) {
 .tiles-preview > div {
   position: relative;
 }
-:is(.tiles-preview, .tile-sheet) .grid {
+:is(.tiles-preview, .tile-sheet) .pixel-grid {
   position: absolute;
   top: 0;
   background-image:
