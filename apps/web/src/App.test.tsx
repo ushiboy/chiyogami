@@ -208,6 +208,10 @@ function selectionTools() {
   );
 }
 
+function zoomEnds() {
+  return ['Zoom out', 'Zoom in'].map((name) => button(name).matches(':disabled'));
+}
+
 function layerOrder() {
   return screen.getAllByRole('button', { name: /^Layer \d/ }).map((entry) => entry.textContent);
 }
@@ -728,6 +732,34 @@ it('REQ-009 zooms about the viewport center by key and keeps the grid off the bi
   expect(frame.querySelector('.pixel-grid')).toBeNull();
   expect(canvas.getAttribute('width')).toBe('32');
   expect(draw).toHaveBeenCalledTimes(1);
+});
+
+it('REQ-009 zooms by the buttons as by the keys, about the viewport center, and gives the focus back', async () => {
+  const { frame, canvas } = await viewport();
+  fireEvent.pointerDown(canvas, { clientX: 280, clientY: 300, pointerId: 2, button: 1 });
+  fireEvent.pointerUp(canvas, { clientX: 310, clientY: 280, pointerId: 2 });
+  const view = () => [screen.getByLabelText('Zoom').textContent, canvas.style.left, canvas.style.top];
+  const start = view();
+  fireEvent.keyDown(document, { key: '+' });
+  const enlarged = view();
+  fireEvent.keyDown(document, { key: '-' });
+  expect(view()).toEqual(start);
+  fireEvent.click(button('Zoom in'), { detail: 1 });
+  expect(view()).toEqual(enlarged);
+  expect(enlarged[0]).toBe('24×');
+  expect(document.activeElement).toBe(frame);
+  fireEvent.click(button('Zoom out'), { detail: 1 });
+  expect(view()).toEqual(start);
+  expect([button('Zoom out').title, button('Zoom in').title]).toEqual(['Zoom out (-)', 'Zoom in (+)']);
+});
+
+it('REQ-009 disables the zoom buttons at the smallest and the largest zoom', async () => {
+  await viewport();
+  expect(zoomEnds()).toEqual([false, false]);
+  fireEvent.keyDown(document, { key: '1' });
+  expect(zoomEnds()).toEqual([true, false]);
+  for (let step = 0; step < 11; step++) fireEvent.click(button('Zoom in'));
+  expect([screen.getByLabelText('Zoom').textContent, ...zoomEnds()]).toEqual(['64×', false, true]);
 });
 
 it('REQ-009 bounds Space panning and draws again once Space is released or the window loses focus', async () => {
@@ -2774,7 +2806,13 @@ describe('REQ-017 playback', () => {
     const available = [...document.querySelectorAll<HTMLButtonElement>('.workspace button')].filter(
       (entry) => !entry.matches(':disabled'),
     );
-    expect(available.map((entry) => entry.textContent)).toEqual(['■ Stop', 'Export PNG', 'Export sheet…']);
+    expect(available.map((entry) => entry.textContent || entry.title)).toEqual([
+      'Zoom out (-)',
+      'Zoom in (+)',
+      '■ Stop',
+      'Export PNG',
+      'Export sheet…',
+    ]);
     expect(rangeSelect().disabled).toBe(true);
     for (const [key, init] of [
       ['z', { ctrlKey: true }],
@@ -4287,6 +4325,15 @@ describe('REQ-020 the page of a map', () => {
     expect(chosen()).toEqual(['Tree', `/images/${TREE}`, '1 tile, column 1, row 1']);
     expect(toolStates()).toEqual(['Pencil*', 'Eraser', 'Line', 'Rectangle', 'Fill', 'Tile picker']);
     expect(layerNames()).toEqual(['Ground']);
+  });
+
+  it('zooms by the buttons beside the zoom', async () => {
+    await openVillage();
+    const before = parseInt(screen.getByLabelText('Zoom').textContent ?? '');
+    fireEvent.click(button('Zoom out'));
+    expect(parseInt(screen.getByLabelText('Zoom').textContent ?? '')).toBeLessThan(before);
+    fireEvent.click(button('Zoom in'));
+    expect(screen.getByLabelText('Zoom').textContent).toBe(`${before}×`);
   });
 
   it('names each tool with its shortcut in the order of the image page, without a selection', async () => {

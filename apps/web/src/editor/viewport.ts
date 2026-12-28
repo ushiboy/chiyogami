@@ -56,7 +56,7 @@ export function zoomAt(
   x = frame.left + frame.width / 2,
   y = frame.top + frame.height / 2,
 ) {
-  const zoom = step === 0 ? LEVELS[0] : LEVELS[LEVELS.indexOf(current) + step];
+  const zoom = step === 0 ? LEVELS[0] : levelAfter(current, step);
   if (!zoom) return;
   const left = x - frame.left - frame.width / 2;
   const top = y - frame.top - frame.height / 2;
@@ -67,6 +67,10 @@ export function zoomAt(
     left + (size.width / 2 - imageCoordinate(x, box.left, box.width, size.width)) * zoom,
     top + (size.height / 2 - imageCoordinate(y, box.top, box.height, size.height)) * zoom,
   );
+}
+
+export function levelAfter(zoom: number, step: number): number | undefined {
+  return LEVELS[LEVELS.indexOf(zoom) + step];
 }
 
 export function pasteOrigin(

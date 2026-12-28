@@ -9,17 +9,20 @@ import {
   useState,
 } from 'react';
 import { flushSync } from 'react-dom';
+import { LuMinus, LuPlus } from 'react-icons/lu';
 
 import {
   imageCoordinate,
   INITIAL_VIEW,
   initialView,
+  levelAfter,
   moveView,
   type Point,
   resizeView,
   type Size,
   zoomAt,
 } from './editor/viewport';
+import { IconButton } from './IconButton';
 
 const PIXEL = { width: 1, height: 1 };
 const GRID_FROM_PX = 8;
@@ -203,6 +206,7 @@ export function useViewport<Kind extends string>(size: Size, page: Page) {
     size,
     cell,
     zoom: view.zoom,
+    zoomBy: zoom,
     placement: { width: size.width * view.zoom, height: size.height * view.zoom, left: view.x, top: view.y },
     viewport,
     canvas,
@@ -256,6 +260,38 @@ export function Viewport({ size, cell, zoom, placement, viewport, canvas, handle
       )}
       {children}
     </section>
+  );
+}
+
+interface StatusProps extends Pick<ReturnType<typeof useViewport>, 'pixel' | 'zoom' | 'zoomBy'> {
+  positionLabel: string;
+  hint?: string;
+}
+export function ViewportStatus({ pixel, zoom, zoomBy, positionLabel, hint }: StatusProps) {
+  return (
+    <div className="col-start-2 my-[calc(var(--workspace-gap)/-2)] grid h-8 grid-cols-[1fr_auto_1fr] items-center tabular-nums max-[950px]:text-[12px] max-[950px]:leading-4">
+      <span ref={pixel} aria-label={positionLabel} className="whitespace-nowrap" />
+      <span className="col-start-2 text-center text-balance">{hint}</span>
+      <div className="col-start-3 flex items-center justify-self-end">
+        <IconButton
+          label="Zoom out"
+          shortcut="-"
+          icon={LuMinus}
+          disabled={!levelAfter(zoom, -1)}
+          onClick={() => zoomBy(-1)}
+        />
+        <span aria-label="Zoom" className="min-w-[3ch] text-center">
+          {zoom}×
+        </span>
+        <IconButton
+          label="Zoom in"
+          shortcut="+"
+          icon={LuPlus}
+          disabled={!levelAfter(zoom, 1)}
+          onClick={() => zoomBy(1)}
+        />
+      </div>
+    </div>
   );
 }
 

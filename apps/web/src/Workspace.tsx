@@ -24,7 +24,7 @@ import { SheetDialog } from './SheetDialog';
 import { DRAWING_TOOLS, nameOf, pickerTool, pressToolKey, SelectionTools, shortcutOf, type Step, Tools } from './Tools';
 import { useStroke } from './useStroke';
 import { useVisiblePictures } from './useVisiblePictures';
-import { useViewport, Viewport, ViewportSelect } from './Viewport';
+import { useViewport, Viewport, ViewportSelect, ViewportStatus } from './Viewport';
 
 const TOOLS = [...DRAWING_TOOLS, [pickerTool('Color picker')], [['select', 'Select', 'R', LuSquareDashed]]] as const;
 
@@ -483,6 +483,7 @@ export function Workspace({ onRevision, editor, image, chosenConsole, onChooseCo
           </div>
         )}
       </Viewport>
+      <ViewportStatus {...surface} positionLabel="Pixel" hint={area?.floating && 'Enter to apply · Esc to cancel'} />
       <aside>
         <Layers
           layers={layers}
@@ -634,11 +635,6 @@ export function Workspace({ onRevision, editor, image, chosenConsole, onChooseCo
           </span>
         </div>
       </section>
-      <footer>
-        {area?.floating && <span>Enter to apply · Esc to cancel</span>}
-        <span ref={surface.pixel} aria-label="Pixel" />
-        <span aria-label="Zoom">{zoom}×</span>
-      </footer>
     </div>
   );
 }

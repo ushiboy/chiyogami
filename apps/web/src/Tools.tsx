@@ -12,6 +12,8 @@ import {
 } from 'react-icons/lu';
 import { tv } from 'tailwind-variants/lite';
 
+import { type ButtonState, IconButton } from './IconButton';
+
 export const DRAWING_TOOLS = [
   [
     ['pencil', 'Pencil', 'N', LuPencil],
@@ -35,25 +37,9 @@ const groupRow = tv({
     },
   },
 });
-const iconButton = tv({
-  base: 'grid size-8 shrink-0 place-items-center border-transparent p-0 *:size-4.5 disabled:opacity-35',
-  variants: {
-    isPressed: {
-      true: 'bg-accent text-white',
-      false: 'bg-transparent enabled:hover:bg-page',
-    },
-  },
-  defaultVariants: { isPressed: false },
-});
 
 export type Step = (typeof STEPS)[number][0];
 type Group<Name extends string> = readonly (readonly [name: Name, label: string, shortcut: string, icon: IconType])[];
-interface ButtonState {
-  isPressed?: boolean;
-  disabled: boolean;
-  refusal?: string;
-  onClick: () => void;
-}
 
 interface Props<Tool extends string> {
   tools: readonly Group<Tool>[];
@@ -131,23 +117,9 @@ interface ToolGroupProps<Name extends string> {
 function ToolGroup<Name extends string>({ group, stateOf }: ToolGroupProps<Name>) {
   return (
     <div className="flex gap-0.5">
-      {group.map(([name, label, shortcut, Icon]) => {
-        const { isPressed, disabled, refusal, onClick } = stateOf(name);
-        const title = shortcut ? `${label} (${shortcut})` : label;
-        return (
-          <button
-            key={name}
-            aria-label={label}
-            aria-pressed={isPressed}
-            title={refusal ? `${title} — ${refusal}` : title}
-            disabled={disabled}
-            className={iconButton({ isPressed })}
-            onClick={onClick}
-          >
-            <Icon />
-          </button>
-        );
-      })}
+      {group.map(([name, label, shortcut, icon]) => (
+        <IconButton key={name} label={label} shortcut={shortcut} icon={icon} {...stateOf(name)} />
+      ))}
     </div>
   );
 }

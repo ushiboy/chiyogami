@@ -108,9 +108,9 @@ test('REQ-024 and REQ-007 export the imported PNG pixels at their original dimen
 
 test('REQ-009 draws at the intended image coordinate after zooming', async ({ page }) => {
   await openImage(page);
-  await expect(page.getByLabel('Zoom')).toHaveText('16×');
+  await expect(page.getByLabel('Zoom', { exact: true })).toHaveText('16×');
   await page.keyboard.press('-');
-  await expect(page.getByLabel('Zoom')).toHaveText('12×');
+  await expect(page.getByLabel('Zoom', { exact: true })).toHaveText('12×');
   await page.getByLabel('Canvas').click({ position: { x: 12 * 9 + 6, y: 12 * 19 + 6 } });
   expect(await pixel(page, 9, 19)).toEqual([24, 24, 24, 255]);
 });
@@ -135,6 +135,38 @@ for (const rootFontPx of [16, 24]) {
     expect([await page.getByLabel('Canvas').boundingBox(), bar]).toEqual(before);
   });
 }
+
+test('REQ-009 shows the position, the hint and the zoom in one line under the image, which stays in place', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 640, height: 800 });
+  await openImage(page);
+  const canvas = page.getByLabel('Canvas');
+  const before = await canvas.boundingBox();
+  await page.keyboard.press('Control+a');
+  await page.getByRole('button', { name: 'Rotate' }).click();
+  await canvas.hover();
+  const parts = [
+    page.getByLabel('Pixel'),
+    page.getByText('Enter to apply · Esc to cancel'),
+    page.getByRole('button', { name: 'Zoom out' }),
+    page.getByLabel('Zoom', { exact: true }),
+    page.getByRole('button', { name: 'Zoom in' }),
+  ];
+  const boxes = await Promise.all(parts.map((part) => part.boundingBox()));
+  const [view, frames] = await Promise.all(
+    ['Viewport', 'Frames'].map((name) => page.getByRole('region', { name }).boundingBox()),
+  );
+  let left = view?.x ?? Infinity;
+  for (const box of boxes) {
+    expect(box && view && box.y >= view.y + view.height).toBe(true);
+    expect(box && frames && box.y + box.height <= frames.y).toBe(true);
+    expect(box?.x).toBeGreaterThanOrEqual(left);
+    left = (box?.x ?? 0) + (box?.width ?? 0);
+  }
+  expect(left).toBeLessThanOrEqual((view?.x ?? 0) + (view?.width ?? 0));
+  expect(await canvas.boundingBox()).toEqual(before);
+});
 
 test('REQ-011 keeps what two tabs draw on different images, while a tab waits for an image open in the other', async ({
   page,

@@ -375,12 +375,6 @@ canvas {
   margin: 0 auto 4px;
   background-size: 12px 12px;
 }
-footer {
-  grid-column: 2;
-  display: flex;
-  justify-content: space-between;
-  font-variant-numeric: tabular-nums;
-}
 
 main > [role='alert'] {
   max-height: 25dvh;

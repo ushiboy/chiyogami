@@ -11,7 +11,7 @@ import { PictureCanvas } from './PictureCanvas';
 import { TileSheet, type ChosenTiles } from './TileSheet';
 import { DRAWING_TOOLS, pickerTool, pressToolKey, type Step, Tools } from './Tools';
 import { useStroke } from './useStroke';
-import { useViewport, Viewport, ViewportSelect } from './Viewport';
+import { useViewport, Viewport, ViewportSelect, ViewportStatus } from './Viewport';
 
 const TOOLS = [...DRAWING_TOOLS, [pickerTool('Tile picker')]] as const;
 type Tool = (typeof TOOLS)[number][number][0];
@@ -192,6 +192,7 @@ export function MapWorkspace({ onRevision, editor, items, item, onError }: Props
           </div>
         )}
       </Viewport>
+      <ViewportStatus {...surface} positionLabel="Cell" />
       <aside>
         <Layers layers={layers} layer={layer} disabled={isDrawing} onSelect={setLayer} onChange={change} />
       </aside>
@@ -230,10 +231,6 @@ export function MapWorkspace({ onRevision, editor, items, item, onError }: Props
         </div>
         {chosen && <TileSheet editor={editor} chosen={chosen} tile={tile} onChoose={choose} onError={onError} />}
       </section>
-      <footer>
-        <span ref={surface.pixel} aria-label="Cell" />
-        <span aria-label="Zoom">{zoom}×</span>
-      </footer>
     </div>
   );
 }
