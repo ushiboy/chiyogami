@@ -10,7 +10,7 @@ P3で、CLI、MCPの独立編集、ページの読み取り、接続中の拒否
 
 ## ツール
 
-すべてchiyogami-mcpに実装済み。ページは読み取り5つだけを持つ。
+すべてchiyogami-mcpに実装済み。ページは読み取りツール（次の表の readOnly が true のもの）だけを持つ。
 
 | ツール | 引数（`?` は省略可） | readOnly | destructive |
 |---|---|---|---|
@@ -90,9 +90,9 @@ P3で、CLI、MCPの独立編集、ページの読み取り、接続中の拒否
 
 ### 操作の定義は1つ
 
-`set_pixels` から `set_tiles` までの23種類は、coreの1つの型 [`Operation`](editor-core.md#jsonの操作req-012015)（実装済み）で定義する。MCPのツールの名前・説明・引数の定義は、この型と型に付けた英語の説明から起動時に生成し、共通の `expected_revision` と、1回の呼び出しが最大で1回のUndoになることの説明（画像とマップの追加・改名・削除とタイルの大きさを除く）を足す。`delete_image` と `delete_map` には、パッチにない `discard_changes` も足す。`tools/list` のツール配列は空白なしのJSONで、36個・41,872バイト。最も大きい定義は `copy_region` の2,173バイトで（`preview_image` は2,067、`set_tiles` は1,849、`update_layer` は1,824、`add_image` は1,664）、Codex CLIが削る5,000バイトに届かない（2026-12-28）。CLIのパッチも同じ型を読む。
+`set_pixels` から `set_tiles` までの23種類は、coreの1つの型 [`Operation`](editor-core.md#jsonの操作req-012015)（実装済み）で定義する。MCPのツールの名前・説明・引数の定義は、この型と型に付けた英語の説明から起動時に生成し、共通の `expected_revision` と、1回の呼び出しが最大で1回のUndoになることの説明（画像とマップの追加・改名・削除とタイルの大きさを除く）を足す。`delete_image` と `delete_map` には、パッチにない `discard_changes` も足す。`tools/list` のツール配列は空白なしのJSONで、36個・42,049バイト。最も大きい定義は `copy_region` の2,173バイトで（`preview_image` は2,067、`set_tiles` は1,849、`update_layer` は1,824、`add_image` は1,664）、Codex CLIが削る5,000バイトに届かない（2026-12-28）。CLIのパッチも同じ型を読む。
 
-読み取り5つの名前・説明・引数の定義は、coreの1つのJSON（`crates/editor-core/src/read_tools.json`、実装済み）とする。MCPはそのまま使い、ページはWasmの `readTools()` から受け取るため、TypeScriptに同じ定義を書かない。引数を解釈する型 [`Read`](editor-core.md#作品の読み取りreq-016) とJSONが一致することはcoreのテストで確かめる。
+[読み取りツール](#ツール)の名前・説明・引数の定義は、coreの1つのJSON（`crates/editor-core/src/read_tools.json`、実装済み）とする。MCPはそのまま使い、ページはWasmの `readTools()` から受け取るため、TypeScriptに同じ定義を書かない。引数を解釈する型 [`Read`](editor-core.md#作品の読み取りreq-016) とJSONが一致することはcoreのテストで確かめる。
 
 ### 1回の呼び出しとUndo
 
@@ -196,7 +196,7 @@ MCPは `isError: true` で返し、知らないツール名だけをJSON-RPCの�
 {"revision":"7f3a91c2-4","tile_limit":4,"image_colors":{"used":5,"limit":4},"wrong_colors":[{"color":"#00000050","nearest":"#000000FF"}],"more_colors":0,"crowded_tiles":[{"frame":"8ae226ed-b6a8-4695-adfa-cba293d36485","tiles":[[64,0,5],[80,16,6]]}],"more_tiles":0}
 ```
 
-- `wrong_colors` は、その機種にない色と、代わりに使う近い色。AIは `set_color` で替える。
+- `wrong_colors` は、見えている層を重ねた後の色のうち、その機種にない色と、代わりに使う近い色。パレットにある色なら、AIは `set_color` で替える（使っている所がすべて変わる）。半透明を重ねた所ではパレットにない色が出るので、その時は各層の画素を見て直す。
 - `crowded_tiles` は、色が `tile_limit` より多い8×8ピクセルの区切りをコマごとに `[左, 上, 色数]` で並べる。注意のないコマは出さない。AIは `get_pixels` で読んで描き直す。
 - `image_colors` は、GBで絵全体の色数が超えた時だけ付く。
 - 並べる件数には[上限](requirements.md#p4の受入条件と上限)があり、残りは `more_colors` と `more_tiles` に件数で出す。
@@ -206,7 +206,7 @@ MCPは `isError: true` で返し、知らないツール名だけをJSON-RPCの�
 
 ### ブリッジ（実装済み）
 
-ブリッジはchiyogami-mcpに内蔵する。`connect_browser` が返す接続コード（`ポート-トークン`）を人がページの接続欄に貼ると、ページが `ws://127.0.0.1:ポート/トークン` へ接続する。ページがつながっている間は、読み取り5つを同じ名前のままページへ転送し、つながっていなければchiyogami-mcpの中で実行する。ツール一覧の変更通知に応じないクライアント（Codex CLI）があるため、接続によって一覧を変えない。ページはWebMCPと同じツール一覧（`apps/web/src/webmcp/tools.ts` の `editorTools`）で実行し、`{ content, isError }` の結果をそのまま返す。接続コードはタブのsessionStorageに[配信先ごと](architecture.md#静的配信req-026)に置き、再読み込み後につなぎ直す。chiyogami-mcpが終わるとコードは使えなくなる。
+ブリッジはchiyogami-mcpに内蔵する。`connect_browser` が返す接続コード（`ポート-トークン`）を人がページの接続欄に貼ると、ページが `ws://127.0.0.1:ポート/トークン` へ接続する。ページがつながっている間は、[読み取りツール](#ツール)を同じ名前のままページへ転送し、つながっていなければchiyogami-mcpの中で実行する。ツール一覧の変更通知に応じないクライアント（Codex CLI）があるため、接続によって一覧を変えない。ページはWebMCPと同じツール一覧（`apps/web/src/webmcp/tools.ts` の `editorTools`）で実行し、`{ content, isError }` の結果をそのまま返す。接続コードはタブのsessionStorageに[配信先ごと](architecture.md#静的配信req-026)に置き、再読み込み後につなぎ直す。chiyogami-mcpが終わるとコードは使えなくなる。
 
 接続中、読み取り以外のツールは、ページへ送らずに `PageConnected` で拒否し、切断すれば続けられることを伝える。切断はページのボタンで人が行い、切断用のツールは設けない。ページを閉じたときも切れる。`connect_browser` だけは接続中もchiyogami-mcpが答える。成功の結果は接続コードの文だけで、JSONでなく、revisionも付かない。判断にはツールの種類（読み取り、編集など）を使い、ツール名の一覧を別に持たない。chiyogami-mcpが開いている作品は接続中も保ち、切断後にそのまま使える。
 
@@ -214,7 +214,7 @@ MCPは `isError: true` で返し、知らないツール名だけをJSON-RPCの�
 
 ### WebMCP（実装済み）
 
-`document.modelContext.registerTool` で、読み取り5つだけを登録する。ツールは呼び出し時に開いている作品を読む。ファイルの読み込み中や、置き換えの確認中は、まだ開いている元の作品を読む。Replaceを押してから新しい作品が表示されるまでの切替中は `NoProject` を返す。仕様の草案は `window.toolManager` へ移りつつあるが、Chrome 159にはまだない（2026-12-25に確認）。安定版に入ってから対応する。Chrome 159の `document.modelContext` も既定では無効で、機能フラグが要る（[実機確認](testing.md#webmcpの実機確認2026-12-26)）。ブラウザのエージェントが返した画像を画像として扱うかは未確認。
+`document.modelContext.registerTool` で、[読み取りツール](#ツール)だけを登録する。ツールは呼び出し時に開いている作品を読む。ファイルの読み込み中や、置き換えの確認中は、まだ開いている元の作品を読む。Replaceを押してから新しい作品が表示されるまでの切替中は `NoProject` を返す。仕様の草案は `window.toolManager` へ移りつつあるが、Chrome 159にはまだない（2026-12-25に確認）。安定版に入ってから対応する。Chrome 159の `document.modelContext` も既定では無効で、機能フラグが要る（[実機確認](testing.md#webmcpの実機確認2026-12-26)）。ブラウザのエージェントが返した画像を画像として扱うかは未確認。
 
 WebMCPが使えなくても、画面の編集と独立編集は動く。
 

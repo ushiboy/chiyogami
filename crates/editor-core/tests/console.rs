@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 
 const CLEAR: [u8; 4] = [7, 8, 9, 0];
 const NES_GREEN: [u8; 4] = [0x00, 0x81, 0x00, 0xFF];
-const CONSOLES: [&str; 4] = ["game_boy", "game_boy_color", "nes", "snes"];
+const CONSOLES: [(&str, usize); 4] = [("game_boy", 4), ("game_boy_color", 4), ("nes", 4), ("snes", 16)];
 
 fn editor(width: u32, height: u32, colors: &[[u8; 4]], pixels: &[u8]) -> Editor {
     let mut editor = Editor::with_session(known_project(&Project::new("Star", width, height, colors).expect("a project")), 0x7f3a_91c2);
@@ -25,9 +25,7 @@ fn editor(width: u32, height: u32, colors: &[[u8; 4]], pixels: &[u8]) -> Editor 
 fn paint(editor: &mut Editor, (frame, layer): (usize, usize), pixels: &[u8]) {
     let width = editor.project().images()[0].width();
     let points: Vec<_> = (0..).zip(pixels).map(|(at, &color)| Command::point((at % width, at / width), color)).collect();
-    for points in points.chunks(10_000) {
-        editor.apply(0, Edit::Draw(editor_core::CelPosition { frame, layer }, points)).expect("draw");
-    }
+    editor.apply(0, Edit::Draw(editor_core::CelPosition { frame, layer }, &points)).expect("draw");
 }
 
 fn grays(count: u8) -> Vec<[u8; 4]> {
@@ -56,13 +54,13 @@ fn tiles(answer: &Value) -> Vec<[u64; 3]> {
 
 #[test]
 fn req_022_a_tile_may_hold_4_colors_or_16_on_the_snes_and_transparency_is_one_of_them() {
-    for (console, limit) in [("game_boy", 4), ("game_boy_color", 4), ("nes", 4), ("snes", 16)] {
-        for (first, count) in [(1, limit), (0, limit)] {
-            let pixels = |count: u8| (0..64).map(|at| first + at % count).collect::<Vec<_>>();
-            let fitting = answer(&editor(8, 8, &grays(20), &pixels(count)), console);
-            assert_eq!((&fitting["tile_limit"], tiles(&fitting)), (&json!(limit), vec![]), "{console}: {count} colors from {first}");
-            let crowded = answer(&editor(8, 8, &grays(20), &pixels(count + 1)), console);
-            assert_eq!(tiles(&crowded), [[0, 0, u64::from(count) + 1]], "{console}: one more color from {first}");
+    for (console, limit) in CONSOLES {
+        for first in [1, 0] {
+            let pixels = |count: usize| (0..64).map(|at| first + (at % count) as u8).collect::<Vec<_>>();
+            let fitting = answer(&editor(8, 8, &grays(20), &pixels(limit)), console);
+            assert_eq!((&fitting["tile_limit"], tiles(&fitting)), (&json!(limit), vec![]), "{console}: {limit} colors from {first}");
+            let crowded = answer(&editor(8, 8, &grays(20), &pixels(limit + 1)), console);
+            assert_eq!(tiles(&crowded), [[0, 0, limit as u64 + 1]], "{console}: one more color from {first}");
         }
     }
 }
@@ -96,11 +94,11 @@ fn req_022_only_the_visible_layers_as_they_are_put_together_count() {
 #[test]
 fn req_022_a_translucent_color_is_on_no_console_but_what_it_makes_of_the_color_below_may_be() {
     let shadow = [0, 0, 0, 0x50];
-    let mut editor = editor(2, 1, &[CLEAR, shadow, [200, 100, 50, 255]], &[2, 0]);
+    let mut editor = editor(3, 1, &[CLEAR, shadow, [200, 100, 50, 255], [0, 0, 0, 1]], &[2, 0, 3]);
     editor.apply(0, Edit::Layer(0, LayerEdit::AddAbove(None))).expect("a layer");
-    paint(&mut editor, (0, 1), &[1, 1]);
-    for console in CONSOLES {
-        let mut expected = vec![json!({"color": "#00000050", "nearest": "#000000FF"})];
+    paint(&mut editor, (0, 1), &[1, 1, 0]);
+    for (console, _) in CONSOLES {
+        let mut expected = ["#00000050", "#00000001"].map(|color| json!({"color": color, "nearest": "#000000FF"})).to_vec();
         if console == "nes" {
             expected.insert(0, json!({"color": "#894522FF", "nearest": "#803900FF"}));
         }
@@ -121,6 +119,13 @@ fn req_022_only_the_nes_lacks_opaque_colors_and_the_answer_gives_the_nearest() {
     for console in ["game_boy", "game_boy_color", "snes"] {
         assert_eq!(answer(&editor, console)["wrong_colors"], json!([]), "{console}");
     }
+}
+
+#[test]
+fn req_022_the_nes_has_the_colors_of_the_published_palette() {
+    let published = [[0x57, 0x57, 0x57, 0xFF], [0, 0, 0, 0xFF], [0xFD, 0xC6, 0xCA, 0xFF], [0xB0, 0xE8, 0xE3, 0xFF], [0xB3, 0xB3, 0xB3, 0xFF]];
+    let colors: Vec<_> = std::iter::once(CLEAR).chain(published).collect();
+    assert_eq!(answer(&editor(5, 1, &colors, &[1, 2, 3, 4, 5]), "nes")["wrong_colors"], json!([]));
 }
 
 #[test]
@@ -197,10 +202,10 @@ fn req_022_checking_changes_nothing_and_leaves_out_what_is_not_committed() {
     editor.step(Direction::Undo).expect("undo");
     let state = |editor: &Editor| (editor.project().clone(), serde_json::to_value(editor.state()).expect("JSON"));
     let before = state(&editor);
-    let answers = CONSOLES.map(|console| answer(&editor, console));
+    let answers = CONSOLES.map(|(console, _)| answer(&editor, console));
     assert_eq!(state(&editor), before, "the project, the revision and both directions of the history");
     editor.begin(0, editor_core::CelPosition::FIRST, editor_core::Tool::Pencil, (0, 0), 6).expect("a stroke");
-    assert_eq!(CONSOLES.map(|console| answer(&editor, console)), answers, "during a stroke");
+    assert_eq!(CONSOLES.map(|(console, _)| answer(&editor, console)), answers, "during a stroke");
 }
 
 fn over(bottom: [u64; 4], top: [u64; 4]) -> [u64; 4] {
@@ -249,7 +254,7 @@ fn req_022_random_pictures_give_the_notices_counted_pixel_by_pixel() {
         }
         let seen = |color: [u64; 4]| if color[3] == 0 { [0; 4] } else { color };
         let used: BTreeSet<_> = pictures.iter().flatten().copied().map(seen).filter(|color| color[3] > 0).collect();
-        for (console, limit) in [("game_boy", 4), ("game_boy_color", 4), ("nes", 4), ("snes", 16)] {
+        for (console, limit) in CONSOLES {
             let answer = answer(&editor, console);
             let mut crowded = Vec::new();
             for picture in &pictures {

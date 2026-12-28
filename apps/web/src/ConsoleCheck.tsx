@@ -64,7 +64,7 @@ export function ConsoleCheck({ chosenConsole, check, disabled, onChoose, focusVi
   );
 }
 
-function Notices({ tile_limit, tileCount, image_colors, wrong_colors }: Check) {
+function Notices({ tile_limit, tileCount, image_colors, wrong_colors, more_colors }: Check) {
   if (!tileCount && !image_colors && !wrong_colors.length) return <p>Nothing to point out</p>;
   return (
     <>
@@ -77,7 +77,7 @@ function Notices({ tile_limit, tileCount, image_colors, wrong_colors }: Check) {
       {image_colors && <p>{`${image_colors.used} colors in this frame, ${image_colors.limit} at most`}</p>}
       {wrong_colors.length > 0 && (
         <details>
-          <summary>{`${counted(wrong_colors.length, 'color')} not on this console`}</summary>
+          <summary>{`${counted(wrong_colors.length + more_colors, 'color')} not on this console`}</summary>
           <ul>
             {wrong_colors.map(({ color, nearest }) => (
               <li key={color}>
@@ -86,6 +86,7 @@ function Notices({ tile_limit, tileCount, image_colors, wrong_colors }: Check) {
                 <span className="swatch" style={{ background: nearest }} /> <code>{nearest.slice(0, 7)}</code>
               </li>
             ))}
+            {more_colors > 0 && <li>{`and ${more_colors} more`}</li>}
           </ul>
         </details>
       )}

@@ -335,7 +335,8 @@ fn req_022_check_prints_the_notices_of_an_image_and_succeeds_with_them() {
         r#"{"op":"flood_fill","layer":"layer-2","at":[0,0],"color":1}"#,
     ]);
     success(&run_with_input(directory.path(), &["apply", PROJECT, "--patch", "-", "--output", "town"], &operations));
-    let check = |arguments: &[&str]| run(directory.path(), &[&["check", "town", "--console", "nes"], arguments].concat());
+    let check_for = |console: &str, arguments: &[&str]| run(directory.path(), &[&["check", "town", "--console", console], arguments].concat());
+    let check = |arguments: &[&str]| check_for("nes", arguments);
     let [image, frame] = ["image-2", "frame-2"].map(known_ids);
     for arguments in [&["--image", &image][..], &["--frame", &frame], &["--image", &image, "--frame", &frame]] {
         let mut notices = success(&check(arguments));
@@ -345,8 +346,11 @@ fn req_022_check_prints_the_notices_of_an_image_and_succeeds_with_them() {
         });
         assert_eq!(notices, expected, "{arguments:?}");
     }
+    assert_eq!(success(&check_for("snes", &["--image", &image]))["tile_limit"], 16, "the console that was asked for");
     let refusal = failure(&check(&[]));
     assert!(refusal["message"].as_str().is_some_and(|message| message.contains("pass image")), "{refusal}");
+    let refusal = failure(&check(&["--image", &image, "--frame", &known_ids("frame-1")]));
+    assert_eq!(refusal["error"], "InvalidReference", "a frame of another image");
 }
 
 #[test]

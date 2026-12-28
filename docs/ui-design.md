@@ -212,7 +212,7 @@ Layer Notes is hidden, so it is not in map.png.
 
 - 編集しているコマの確定した絵を[調べ](editor-core.md#ゲーム機のチェックreq-022)、1種類につき1行で出す。
   - 色の多い区切り：「20 tiles have more than 4 colors」。行の頭に、キャンバスの枠と同じ印を付ける。
-  - その機種にない色：「15 colors not on this console」。畳んであり、開くと「今の色 → 近い色」が、近い色の16進の値と並ぶ。
+  - その機種にない色：「15 colors not on this console」。畳んであり、開くと「今の色 → 近い色」が、近い色の16進の値と[上限](requirements.md#p4の受入条件と上限)まで並ぶ。残りがあれば、最後に「and 2 more」のように件数を出す。見出しの件数は全部の数。
   - GBの絵全体の色数：「15 colors in this frame, 4 at most」。
   - どれもなければ「Nothing to point out」。実機で動くとは書かない。
 - 色の多い区切りは、キャンバスの上で、白い縁のある橙の線で囲む。端の余りは残った大きさで囲む。線の太さは倍率で変わらない。枠の上でもそのまま描ける。

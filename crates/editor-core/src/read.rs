@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     Console, Editor, EditorError, EditorState, FrameId, ImageId, LayerId, ProjectSummary, Rect, Rejection, TilemapId,
     command::{Surface, Target},
-    console::{CrowdedTile, ImageColors, Notices, WrongColor},
+    console::{CrowdedTile, ImageColors, Notices, WrongColor, cut},
     grid::{Grid, Size},
     model::{LIMITS, json::pixels::hex},
 };
@@ -222,8 +222,8 @@ impl Editor {
                     let image_index = project.image_position(image)?;
                     (image_index, 0..project.images()[image_index].frame_ids().len())
                 };
-                let Notices { tile_limit, image_colors, mut wrong_colors, mut crowded_tiles } = project.images()[image_index].check_console(console, frames)?;
-                let more_colors = cut(&mut wrong_colors);
+                let Notices { tile_limit, image_colors, wrong_colors, more_colors, mut crowded_tiles } =
+                    project.images()[image_index].check_console(console, frames)?;
                 let more_tiles = cut(&mut crowded_tiles);
                 let of_frame = |tiles: &[CrowdedTile]| CrowdedTiles {
                     frame: tiles[0].frame,
@@ -234,12 +234,6 @@ impl Editor {
             }
         }
     }
-}
-
-fn cut<T>(notices: &mut Vec<T>) -> usize {
-    let more = notices.len().saturating_sub(LIMITS.listed_notices);
-    notices.truncate(LIMITS.listed_notices);
-    more
 }
 
 fn rows<V>(values: &[V], rect: Rect, width: u32) -> impl Iterator<Item = &[V]> {

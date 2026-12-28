@@ -100,7 +100,7 @@
   },
   {
     "name": "check_console",
-    "description": "Find what an old console could not show in the visible layers of an image. A simple check of colors, not a promise that the image works on real hardware; it changes nothing. `wrong_colors` lists colors the console does not have, and translucent ones, each with the `nearest` to use instead: set_color changes a palette color. `crowded_tiles` lists, by frame, [x, y, number of colors] of each 8x8 pixel tile with more than `tile_limit` colors, where transparency counts as one: look at it with get_pixels and redraw it with fewer. `image_colors` appears when a Game Boy image has more than 4 colors in all. Each list ends at 100; `more_colors` and `more_tiles` count the rest.",
+    "description": "Find what an old console could not show in the visible layers of an image. A simple check of colors, not a promise that the image works on real hardware; it changes nothing. `wrong_colors` lists colors of the visible layers put together that the console does not have, and translucent ones, each with the `nearest` to use instead. set_color changes a palette color everywhere it is used; a color that is not in the palette comes from a translucent one over another, so look at the pixels of each layer. `crowded_tiles` lists, by frame, [x, y, number of colors] of each 8x8 pixel tile with more than `tile_limit` colors, where transparency counts as one: look at it with get_pixels and redraw it with fewer. `image_colors` appears when a Game Boy image has more than 4 colors in all. Each list ends at 100; `more_colors` and `more_tiles` count the rest.",
     "annotations": { "readOnlyHint": true, "openWorldHint": false, "untrustedContentHint": true },
     "inputSchema": {
       "type": "object",

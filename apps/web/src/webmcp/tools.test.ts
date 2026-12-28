@@ -64,7 +64,7 @@ describe('editorTools', () => {
     return () => editor.free();
   });
 
-  it('REQ-013 describes the five reading tools with closed schemas and no editing tool', async () => {
+  it('REQ-013 describes the reading tools with closed schemas and no editing tool', async () => {
     const tools = editorTools(() => open);
     expect(tools.map(({ name }) => name)).toEqual(NAMES);
     for (const { description, inputSchema } of tools) {

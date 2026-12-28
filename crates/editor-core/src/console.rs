@@ -1,8 +1,11 @@
-use std::{collections::HashSet, ops::Range, str::FromStr};
+use std::{collections::HashSet, str::FromStr};
 
 use serde::{Deserialize, Serialize, de::IntoDeserializer};
 
-use crate::{EditorError, FrameId, Image, Rect, model::json::colors};
+use crate::{
+    EditorError, FrameId, Image, Rect,
+    model::{LIMITS, json::colors},
+};
 
 const TILE_PX: u32 = 8;
 const TRANSPARENT: [u8; 4] = [0; 4];
@@ -29,16 +32,22 @@ pub enum Console {
 struct Profile {
     tile_colors: usize,
     image_colors: Option<usize>,
-    palette: Option<&'static [u32]>,
+    palette: &'static [u32],
+}
+
+impl Profile {
+    fn lacks(&self, color: [u8; 4]) -> bool {
+        color[3] < 255 || !self.palette.is_empty() && !self.palette.contains(&u32::from_be_bytes(color))
+    }
 }
 
 impl Console {
     const fn profile(self) -> Profile {
         match self {
-            Self::GameBoy => Profile { tile_colors: 4, image_colors: Some(4), palette: None },
-            Self::GameBoyColor => Profile { tile_colors: 4, image_colors: None, palette: None },
-            Self::Nes => Profile { tile_colors: 4, image_colors: None, palette: Some(&NES_COLORS) },
-            Self::Snes => Profile { tile_colors: 16, image_colors: None, palette: None },
+            Self::GameBoy => Profile { tile_colors: 4, image_colors: Some(4), palette: &[] },
+            Self::GameBoyColor => Profile { tile_colors: 4, image_colors: None, palette: &[] },
+            Self::Nes => Profile { tile_colors: 4, image_colors: None, palette: &NES_COLORS },
+            Self::Snes => Profile { tile_colors: 16, image_colors: None, palette: &[] },
         }
     }
 }
@@ -57,6 +66,7 @@ pub struct Notices {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) image_colors: Option<ImageColors>,
     pub(crate) wrong_colors: Vec<WrongColor>,
+    pub(crate) more_colors: usize,
     pub(crate) crowded_tiles: Vec<CrowdedTile>,
 }
 
@@ -85,7 +95,7 @@ pub(crate) struct CrowdedTile {
 
 impl Image {
     /// Checks the frames at these positions in the order of [`Image::frame_ids`].
-    pub fn check_console(&self, console: Console, frames: Range<usize>) -> Result<Notices, EditorError> {
+    pub fn check_console(&self, console: Console, frames: impl IntoIterator<Item = usize>) -> Result<Notices, EditorError> {
         let profile = console.profile();
         let mut crowded_tiles = Vec::new();
         let mut met = HashSet::new();
@@ -109,10 +119,17 @@ impl Image {
             }
         }
         let image_colors = profile.image_colors.filter(|&limit| used.len() > limit).map(|limit| ImageColors { used: used.len(), limit });
-        let checked = used.into_iter().map(|color| WrongColor { color, nearest: nearest(color, profile.palette.unwrap_or_default()) });
-        let wrong_colors = checked.filter(|checked| checked.nearest != checked.color).collect();
-        Ok(Notices { tile_limit: profile.tile_colors, image_colors, wrong_colors, crowded_tiles })
+        used.retain(|&color| profile.lacks(color));
+        let more_colors = cut(&mut used);
+        let wrong_colors = used.into_iter().map(|color| WrongColor { color, nearest: nearest(color, profile.palette) }).collect();
+        Ok(Notices { tile_limit: profile.tile_colors, image_colors, wrong_colors, more_colors, crowded_tiles })
     }
+}
+
+pub(crate) fn cut<T>(notices: &mut Vec<T>) -> usize {
+    let more = notices.len().saturating_sub(LIMITS.listed_notices);
+    notices.truncate(LIMITS.listed_notices);
+    more
 }
 
 fn tiles(Rect { width, height, .. }: Rect) -> impl Iterator<Item = Rect> {
