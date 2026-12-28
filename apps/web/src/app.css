@@ -396,13 +396,15 @@ header > p > span {
   font-size: 12px;
   white-space: normal;
 }
-@media (max-width: 950px) {
-  #root {
+#root {
+  @variant narrow {
     --palette-width: 202px;
     --layers-width: 156px;
     --workspace-gap: 12px;
   }
-  header > small {
+}
+header > small {
+  @variant narrow {
     flex: 1 1 0;
     overflow: hidden;
     text-overflow: ellipsis;

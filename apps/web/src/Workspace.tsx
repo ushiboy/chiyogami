@@ -208,7 +208,7 @@ export function Workspace({ onRevision, editor, image, chosenConsole, onChooseCo
         if (delta || event.key === 'Enter') {
           event.preventDefault();
           if (delta) move(area.x + delta[0], area.y + delta[1]);
-          else commit();
+          else if (!event.repeat) commit();
           return;
         }
       }

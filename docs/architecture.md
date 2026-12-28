@@ -62,6 +62,7 @@ Tailwind CSS 4.3.5（MIT、開発用依存）を公式のViteプラグイン @ta
 
 - 入口は `apps/web/src/main.css`。くり返し使う色と文字の大きさを `@theme` に1回だけ書き、クラス名と `app.css` の両方から使う。間隔の単位（`--spacing`）は4ピクセルに固定する。初期値のremでは、ブラウザの文字を大きくしたときに、ピクセルで書いた `app.css` と寸法がずれるため。
 - `app.css` は従来のCSS。画面を作り直すときに、その部分をTailwindのクラスへ移して消す。レイヤーの外のCSSはTailwindのクラスにいつも勝つので、`app.css` は `components` レイヤーに入れ、クラスで上書きできるようにする。
+- 狭い幅（950ピクセル以下）は `main.css` の variant `narrow` だけで決める。Tailwindのクラスは `narrow:`、`app.css` は `@variant narrow` で使う。
 - TailwindのPreflight（ブラウザの初期スタイルの打ち消し）は読み込まない。余白と枠の初期値を前提にした `app.css` の見た目が変わるため。
 
 ## P2の実装方針（編集セッション・描画・レイヤー・パレット・ファイル操作は実装済み）

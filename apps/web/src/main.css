@@ -4,6 +4,8 @@
 @import './app.css' layer(components);
 @import 'tailwindcss/utilities.css' layer(utilities);
 
+@custom-variant narrow (@media (max-width: 950px));
+
 @theme {
   --color-accent: #1d3557;
   --color-highlight: #b94700;

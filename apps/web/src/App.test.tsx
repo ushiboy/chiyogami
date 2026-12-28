@@ -1411,7 +1411,7 @@ it('REQ-004 leaves a click inside a selection available for copy until the point
   expect(button('Paste')).toHaveProperty('disabled', false);
 });
 
-it('REQ-004 leaves Enter to the focused button while a selection floats', async () => {
+it('REQ-004 leaves Enter to the focused button while a selection floats, and ignores its repeats after the focus is lost', async () => {
   await workspace();
   fireEvent.keyDown(document, { key: 'a', ctrlKey: true });
   fireEvent.click(button('Rotate'));
@@ -1420,6 +1420,8 @@ it('REQ-004 leaves Enter to the focused button while a selection floats', async 
   expect(fireEvent.keyDown(rotate, { key: 'Enter' })).toBe(true);
   expect(screen.getByLabelText('Selection')).toBeDefined();
   rotate.blur();
+  expect(fireEvent.keyDown(document, { key: 'Enter', repeat: true })).toBe(false);
+  expect(screen.getByLabelText('Selection')).toBeDefined();
   expect(fireEvent.keyDown(document, { key: 'Enter' })).toBe(false);
   expect(screen.queryByLabelText('Selection')).toBeNull();
 });

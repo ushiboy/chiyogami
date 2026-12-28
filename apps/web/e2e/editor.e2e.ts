@@ -145,10 +145,17 @@ test('REQ-009 shows the position, the hint and the zoom in one line under the im
   const before = await canvas.boundingBox();
   await page.keyboard.press('Control+a');
   await page.getByRole('button', { name: 'Rotate' }).click();
+  const hint = page.getByText('Enter to apply · Esc to cancel');
+  const position = page.getByLabel('Pixel');
+  await expect(hint).toBeVisible();
+  await expect(position).toHaveText('');
+  expect(await canvas.boundingBox()).toEqual(before);
   await canvas.hover();
+  await expect(position).toHaveText('16, 16');
+  expect(await canvas.boundingBox()).toEqual(before);
   const parts = [
-    page.getByLabel('Pixel'),
-    page.getByText('Enter to apply · Esc to cancel'),
+    position,
+    hint,
     page.getByRole('button', { name: 'Zoom out' }),
     page.getByLabel('Zoom', { exact: true }),
     page.getByRole('button', { name: 'Zoom in' }),
@@ -165,7 +172,30 @@ test('REQ-009 shows the position, the hint and the zoom in one line under the im
     left = (box?.x ?? 0) + (box?.width ?? 0);
   }
   expect(left).toBeLessThanOrEqual((view?.x ?? 0) + (view?.width ?? 0));
+  await page.mouse.move(0, 0);
+  await expect(position).toHaveText('');
   expect(await canvas.boundingBox()).toEqual(before);
+});
+
+test('REQ-004 keeps the floating pixels while Enter is held on a zoom button that reaches its limit', async ({
+  page,
+}) => {
+  await openImage(page);
+  await page.keyboard.press('Control+a');
+  await page.getByRole('button', { name: 'Rotate' }).click();
+  const zoomIn = page.getByRole('button', { name: 'Zoom in' });
+  const hint = page.getByText('Enter to apply · Esc to cancel');
+  await zoomIn.focus();
+  await expect(async () => {
+    await page.keyboard.down('Enter');
+    await expect(zoomIn).toBeDisabled({ timeout: 50 });
+  }).toPass();
+  await page.keyboard.down('Enter');
+  await page.keyboard.down('Enter');
+  await expect(hint).toBeVisible();
+  await page.keyboard.up('Enter');
+  await page.keyboard.press('Enter');
+  await expect(hint).toBeHidden();
 });
 
 test('REQ-031 scrolls only the colors when there are 256, and gives the focus back to the button of the dialog', async ({
