@@ -12,26 +12,23 @@ export type LayerAction = 'add' | 'delete' | 'up' | 'down' | 'visibility' | 'loc
 interface Props extends Pick<DialogProps, 'onOpen'> {
   layers: Layer[];
   layer: number;
-  note?: ReactNode;
+  legend: ReactNode;
   disabled: boolean;
   onSelect: (index: number) => void;
   onChange: (action: LayerAction, index?: number) => void;
   onEdit: (action: LayerAction, index: number, name?: string) => void;
   onError: (message: string) => void;
 }
-export function Layers({ layers, layer, note, disabled, onOpen, onSelect, onChange, onEdit, onError }: Props) {
+export function Layers({ layers, layer, legend, disabled, onOpen, onSelect, onChange, onEdit, onError }: Props) {
   const list = useRef<HTMLDivElement>(null);
   useLayoutEffect(
     () => reveal(list.current, list.current?.children[layers.length - 1 - layer]),
     [layer, layers.length],
   );
   return (
-    <fieldset disabled={disabled}>
-      <legend>
-        Layers
-        {note}
-      </legend>
-      <div ref={list} className="flex max-h-[32vh] flex-col gap-1.5 overflow-auto px-0.5 py-1">
+    <fieldset disabled={disabled} className="min-h-32 flex-initial">
+      <legend>{legend}</legend>
+      <div ref={list} className="flex min-h-0 flex-col gap-1.5 overflow-auto px-0.5 py-1">
         {layers
           .map((entry, index) => (
             <div key={entry.id} className="grid shrink-0 grid-cols-[minmax(0,1fr)_auto_auto_auto] items-center gap-px">

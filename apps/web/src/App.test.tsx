@@ -2910,6 +2910,8 @@ describe('REQ-017 playback', () => {
     expect(available.map((entry) => entry.textContent || entry.title)).toEqual([
       'Zoom out (-)',
       'Zoom in (+)',
+      'Layers',
+      'Console check',
       '■ Stop',
       'Export PNG',
       'Export sheet…',
@@ -5221,6 +5223,17 @@ function pixelsOf(drawn: [x: number, y: number, colors: string][]) {
   return pixels.join('');
 }
 
+function tab(name: string | RegExp) {
+  return screen.getByRole('tab', { name });
+}
+
+function shownPanel() {
+  const panel = screen.getByRole('tabpanel');
+  const shown = screen.getByRole('tab', { selected: true });
+  expect([shown.getAttribute('aria-controls'), panel.getAttribute('aria-labelledby')]).toEqual([panel.id, shown.id]);
+  return shown.textContent;
+}
+
 function consoleChoice() {
   return screen.getByRole<HTMLSelectElement>('combobox', { name: 'Console' });
 }
@@ -5287,8 +5300,66 @@ describe('REQ-022 Console check', () => {
     await openTown(projectWith(image));
     const check = vi.spyOn(core.WasmEditor.prototype, 'checkConsole');
     visit(BLOCKS);
-    return { canvas: await shownCanvas(20), check };
+    const canvas = await shownCanvas(20);
+    fireEvent.click(tab('Console check'));
+    return { canvas, check };
   }
+
+  it('starts on the layers and shows one of the two panels at a time', async () => {
+    await workspace();
+    expect(shownPanel()).toBe('Layers');
+    expect(screen.queryByRole('combobox', { name: 'Console' })).toBeNull();
+    fireEvent.click(tab('Console check'));
+    expect(shownPanel()).toBe('Console check');
+    expect(screen.queryByRole('group', { name: 'Layers' })).toBeNull();
+    expect(consoleChoice().value).toBe('');
+  });
+
+  it('moves between the tabs with the keys, without moving floating pixels or keeping shortcuts from the page', async () => {
+    await workspace();
+    pressKey('a', { ctrlKey: true });
+    fireEvent.click(button('Rotate'));
+    const position = selectionPosition();
+    tab('Layers').focus();
+    for (const [key, name] of [
+      ['ArrowRight', 'Console check'],
+      ['ArrowRight', 'Layers'],
+      ['ArrowLeft', 'Console check'],
+      ['Home', 'Layers'],
+      ['End', 'Console check'],
+    ]) {
+      expect(pressKey(key)).toBe(false);
+      expect([shownPanel(), document.activeElement]).toEqual([name, tab(name)]);
+    }
+    expect([tab('Layers').tabIndex, tab('Console check').tabIndex]).toEqual([-1, 0]);
+    expect(selectionPosition()).toEqual(position);
+    pressKey('l');
+    expect(button('Line').getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(tab('Layers'), { detail: 1 });
+    expect(document.activeElement).toBe(screen.getByRole('region', { name: 'Viewport' }));
+  });
+
+  it('keeps the outlines while the layers are shown, and marks the tab while a console is chosen', async () => {
+    await openBlocks();
+    chooseConsole('NES / Famicom');
+    fireEvent.click(tab('Layers'));
+    expect([shownPanel(), marks()]).toEqual(['Layers', BOTH]);
+    fireEvent.click(tab('Console check, console chosen'));
+    chooseConsole('No check');
+    expect(shownPanel()).toBe('Console check');
+  });
+
+  it('REQ-010 reveals the selected layer when its list is shown again', async () => {
+    await openBlocks();
+    fireEvent.click(tab('Layers'));
+    const list = layerButtons()[0].parentElement?.parentElement;
+    if (!list) throw new Error('Missing list');
+    fireEvent.click(tab('Console check'));
+    vi.spyOn(list, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 100, 150, 100));
+    vi.spyOn(list.children[1], 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 230, 150, 30));
+    fireEvent.click(tab('Layers'));
+    expect(list.scrollTop).toBe(60);
+  });
 
   it('shows what the chosen console could not, with an outline on each tile, until No check is chosen', async () => {
     const { check } = await openBlocks();
@@ -5380,7 +5451,9 @@ describe('REQ-022 Console check', () => {
   it('checks the visible layers and the colors as they are changed', async () => {
     await openBlocks();
     chooseConsole('NES / Famicom');
+    fireEvent.click(tab('Layers'));
     fireEvent.click(button('Visible — Leaves'));
+    fireEvent.click(tab(/^Console check/));
     expect([notices(), marks()]).toEqual([
       ['1 tile has more than 4 colors', '2 colors not on this console'],
       'M16 8h4v2h-4z',
@@ -5429,19 +5502,24 @@ describe('REQ-022 Console check', () => {
     chooseConsole('NES / Famicom');
     visit(TREE);
     await shownCanvas(3);
+    expect(shownPanel()).toBe('Layers');
+    fireEvent.click(tab(/^Console check/));
     expect([consoleChoice().value, notices()]).toEqual(['nes', ['1 color not on this console']]);
     manage();
     fireEvent.click(card('Village').getByRole('link'));
     await screen.findByLabelText('Canvas');
-    expect(screen.queryByRole('combobox', { name: 'Console' })).toBeNull();
+    expect(screen.queryByRole('tab')).toBeNull();
+    expect(screen.getByRole('group', { name: 'Layers' })).toBeDefined();
     manage();
     visit(BLOCKS);
     await shownCanvas(20);
+    fireEvent.click(tab(/^Console check/));
     expect([consoleChoice().value, marks()]).toEqual(['nes', BOTH]);
     await saved();
     cleanup();
     render(<Page />);
     await shownCanvas(20);
+    fireEvent.click(tab('Console check'));
     expect([consoleChoice().value, notices(), marks()]).toEqual(['', [], undefined]);
   });
 });

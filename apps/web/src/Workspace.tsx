@@ -11,7 +11,7 @@ import {
   LuTrash2,
 } from 'react-icons/lu';
 
-import { ConsoleCheck, TileMarks, useConsoleCheck } from './ConsoleCheck';
+import { ConsoleCheck, OutlineMark, TileMarks, useConsoleCheck } from './ConsoleCheck';
 import { bandRows, rangeBands } from './editor/bands';
 import { paint, snapshot, type WasmEditor } from './editor/core';
 import { areaBetween, ARROWS, clampTo, pasteOrigin, type Point, type Size } from './editor/viewport';
@@ -22,6 +22,7 @@ import { Palette } from './Palette';
 import { RangeDialog } from './RangeDialog';
 import { reveal } from './reveal';
 import { SheetDialog } from './SheetDialog';
+import { Tabs } from './Tabs';
 import { DRAWING_TOOLS, nameOf, pickerTool, pressToolKey, SelectionTools, shortcutOf, type Step, Tools } from './Tools';
 import { useStroke } from './useStroke';
 import { useVisiblePictures } from './useVisiblePictures';
@@ -408,12 +409,6 @@ export function Workspace({ onRevision, editor, image, chosenConsole, onChooseCo
     }
   }
   const rangeDialog = { editor, image, frame, frames, onChange: rangeChanged, onOpen: prepareAction };
-  const sharedNote = hasFrameList && (
-    <>
-      {' '}
-      <small>· all frames</small>
-    </>
-  );
   return (
     <div className={isPlaying ? 'workspace playing' : 'workspace'} onClickCapture={surface.focusAfterClick}>
       <Tools {...toolbar}>
@@ -428,7 +423,14 @@ export function Workspace({ onRevision, editor, image, chosenConsole, onChooseCo
         <Palette
           colors={colors}
           color={color}
-          note={sharedNote}
+          note={
+            hasFrameList && (
+              <>
+                {' '}
+                <small>· all frames</small>
+              </>
+            )
+          }
           disabled={isLocked}
           onOpen={prepareAction}
           onSelect={(index) => {
@@ -464,26 +466,51 @@ export function Workspace({ onRevision, editor, image, chosenConsole, onChooseCo
       </Viewport>
       <ViewportStatus {...surface} positionLabel="Pixel" hint={area?.floating && 'Enter to apply · Esc to cancel'} />
       <aside>
-        <Layers
-          layers={layers}
-          layer={layer}
-          note={sharedNote}
-          disabled={isLocked}
-          onSelect={(index) => {
-            settle();
-            setLayer(index);
-          }}
-          onOpen={prepareAction}
-          onChange={change}
-          onEdit={apply}
-          onError={onError}
-        />
-        <ConsoleCheck
-          chosenConsole={chosenConsole}
-          check={check}
-          disabled={isLocked}
-          onChoose={onChooseConsole}
-          focusViewport={surface.focus}
+        <Tabs
+          label="Layers and console check"
+          tabs={[
+            {
+              name: 'Layers',
+              panel: (
+                <Layers
+                  layers={layers}
+                  layer={layer}
+                  legend={
+                    <>
+                      <span className="unseen">{hasFrameList ? 'Layers ·' : 'Layers'}</span>{' '}
+                      {hasFrameList && <small>all frames</small>}
+                    </>
+                  }
+                  disabled={isLocked}
+                  onSelect={(index) => {
+                    settle();
+                    setLayer(index);
+                  }}
+                  onOpen={prepareAction}
+                  onChange={change}
+                  onEdit={apply}
+                  onError={onError}
+                />
+              ),
+            },
+            {
+              name: 'Console check',
+              mark: chosenConsole && (
+                <>
+                  <span className="unseen">, console chosen</span> <OutlineMark />
+                </>
+              ),
+              panel: (
+                <ConsoleCheck
+                  chosenConsole={chosenConsole}
+                  check={check}
+                  disabled={isLocked}
+                  onChoose={onChooseConsole}
+                  focusViewport={surface.focus}
+                />
+              ),
+            },
+          ]}
         />
       </aside>
       <section className="frames" aria-label="Frames">

@@ -199,6 +199,7 @@ export function MapWorkspace({ onRevision, editor, items, item, onError }: Props
         <Layers
           layers={layers}
           layer={layer}
+          legend="Layers"
           disabled={isDrawing}
           onOpen={clearing(onError)}
           onSelect={setLayer}

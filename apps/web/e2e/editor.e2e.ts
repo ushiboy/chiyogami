@@ -236,6 +236,29 @@ test('REQ-010 renames a layer from the keyboard and gives the focus back to the 
   await expect(page.getByRole('button', { name: 'Layer 2', exact: true })).toHaveAttribute('aria-pressed', 'true');
 });
 
+test('REQ-010 scrolls only the list of layers, which takes the free height, and shows the selected one again', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 640, height: 700 });
+  await openImage(page);
+  await page.getByRole('button', { name: 'Duplicate' }).click();
+  const add = page.getByRole('button', { name: 'Add layer' });
+  for (let count = 0; count < 15; count++) await add.click();
+  const frames = await page.getByRole('region', { name: 'Frames' }).boundingBox();
+  const bottom = await add.boundingBox();
+  expect(frames && bottom && bottom.y + bottom.height).toBeGreaterThan(frames?.y ?? Infinity);
+  await expect(add).toBeInViewport({ ratio: 1 });
+  const last = await page.getByRole('button', { name: 'Delete frame' }).boundingBox();
+  expect(frames && last && last.x + last.width).toBeLessThanOrEqual((frames?.x ?? 0) + (frames?.width ?? 0));
+  await page.getByRole('tab', { name: 'Console check' }).click();
+  for (let count = 0; count < 15; count++) await page.keyboard.press('ControlOrMeta+z');
+  for (let count = 0; count < 15; count++) await page.keyboard.press('ControlOrMeta+y');
+  await page.getByRole('tab', { name: 'Layers' }).click();
+  await expect(page.getByRole('button', { name: 'Layer 1', exact: true })).toBeInViewport({ ratio: 1 });
+  expect(await page.evaluate(() => window.scrollY)).toBe(0);
+  expect(await add.boundingBox()).toEqual(bottom);
+});
+
 test('REQ-011 keeps what two tabs draw on different images, while a tab waits for an image open in the other', async ({
   page,
   context,
