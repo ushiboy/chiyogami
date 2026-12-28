@@ -161,8 +161,7 @@ impl Image {
 
 impl Tilemap {
     fn check_contents_and_order_cells(&mut self, images: &[Image]) -> Result<(), EditorError> {
-        super::check_sides(self.width, self.height, LIMITS.map_side_tiles)?;
-        super::check_sides(self.tile_width, self.tile_height, LIMITS.side_px)?;
+        Self::check_size((self.width, self.height), self.tile_size()).map_err(|rejection| rejection.error)?;
         check_names(&self.name, &self.layers)?;
         order_by_layer(&self.layers, &mut self.cells, |cells| cells.layer_id)?;
         let check = self.tile_checker(images)?;

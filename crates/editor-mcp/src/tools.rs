@@ -87,7 +87,7 @@ pub enum SaveTool {
         #[serde(default)]
         overwrite: bool,
     },
-    /// Write one map, at most 4096 pixels on each side, for a game as the JSON of Tiled (.tmj), and beside it a PNG of its visible layers and one of each image whose tiles are on it. All go into the directory the server was started with (--dir). This does not save the project; the project, its history and the revision stay the same.
+    /// Write one map for a game as the JSON of Tiled (.tmj), and beside it a PNG of its visible layers and one of each image whose tiles are on it. All go into the directory the server was started with (--dir). This does not save the project; the project, its history and the revision stay the same.
     ExportMap {
         /// Map ID from get_project. Required for multiple maps
         map: Option<TilemapId>,

@@ -108,7 +108,7 @@ REQ-031では `Edit::SetColor(番号, RGBA)` で既存色を変更し、`Edit::A
 次の操作は画像の追加・改名・削除と同じく、仮表示中は断り、成功するとrevisionを1進めて履歴を消し、Undoできない。改名、IDの重複、件数、保存容量の検査は、画像と同じ処理を使う。[マスを置く操作](#マップへの描画req-020)を含め、MCPとCLIは[JSONの操作](#jsonの操作req-012015)から、画面は[Wasmの境界](architecture.md#p2の実装方針編集セッション描画レイヤーパレットファイル操作は実装済み)から呼ぶ。
 
 - `Editor::set_tile_size(画像の位置, 大きさ)` は[タイル](data-model.md#タイルreq-019)の大きさを決め、`None` で解除する。今と同じ大きさは変更ではない。変えるときは、その画像の今の番号も空きとみなして `first` を決め直す。`Project::tile_grid(画像の位置, 大きさ)` は、その大きさで切った時の列と行か、切れない理由を返す。大きさの設定も同じ判定を使う。
-- `Editor::add_map(NewMap)` は、1つの空の層を持つマップを末尾に足し、マップと層のIDを返す。`rename_map`、`delete_map` はマップの位置で指定する。ロックした層があれば `LayerLocked` で削除を拒否する。消せるかは `check_map_deletion` が決め、`delete_map` も同じ判定を使う。`Project::target(ID)` は、IDを持つ画像かマップの位置（`Target`）を返す。
+- `Editor::add_map(NewMap)` は、1つの空の層を持つマップを末尾に足し、マップと層のIDを返す。大きさは `Tilemap::check_size(マスの数, タイルの大きさ)` が[上限](requirements.md#p4の受入条件と上限)と比べ、断る時は今の大きさと入るマスの数を `message` に書く。JSONの読み込みと、画面の入力中の検査も同じ判定を使う。`rename_map`、`delete_map` はマップの位置で指定する。ロックした層があれば `LayerLocked` で削除を拒否する。消せるかは `check_map_deletion` が決め、`delete_map` も同じ判定を使う。`Project::target(ID)` は、IDを持つ画像かマップの位置（`Target`）を返す。
 - 画像の削除とタイルの大きさの変更・解除は、その画像のタイルがマップにあれば `InvalidReference` で断る。非表示の層とロックした層での使用も数える。判定は `Project::check_unused` の1か所にある。`message` は次の形で、層は3件まで並べ、残りは数だけを書く。
 
 ```text
@@ -126,7 +126,7 @@ Meadow is used on map Town: 312 cells of layer Ground (first at 0, 0) and 67 cel
 - 置けるのは0か、マップのマスと同じ大きさのタイルの番号だけ。それ以外は、並びの中のはみ出る部分にあっても `InvalidReference` で断る。判定は読み込みと同じ `Tilemap::tile_checker` を使う。ロック中・非表示の層、範囲外の始点は画像と同じ種別で断る。
 - マスは番号の桁数で保存の長さが変わるので、描画の確定時に[保存容量](file-format.md#保存容量の検査)を検査する。超えたら `ResourceLimit` で断り、作品・履歴・revisionを変えない。`commit()` が失敗するのはこの時だけで、仮表示は捨てる。UndoとRedoは一度あった作品に戻るので検査しない。
 - `Project::pick_tile(マップの位置, (x, y))` は、見えている層を上から調べ、最初のタイルを、画像の位置とその中の列・行で返す。空のマスなら何も返さない。`Project::tiles_in(画像の位置, rect)` は、画像のタイル単位の矩形を、`begin_on_map` に渡せる番号の並びにする。画面はこの2つだけで、番号を知らずに済む。
-- `Editor::map_rgba(マップの位置, rect)` は、見えている層を下から重ねたRGBAを返す。`rect` はマス単位。タイルの絵は、その画像の先頭のコマの、見えている層を重ねたもの。マップの仮表示も重ねる。空のマスは `[0, 0, 0, 0]`。絵の一辺は[シートと同じ](requirements.md#p4の受入条件と上限)4,096ピクセルまでで、超えたら `ResourceLimit`。タイルの絵は毎回その時の画像から作るので、描き直しは置いた所すべてに出る。
+- `Editor::map_rgba(マップの位置, rect)` は、見えている層を下から重ねたRGBAを返す。`rect` はマス単位。タイルの絵は、その画像の先頭のコマの、見えている層を重ねたもの。マップの仮表示も重ねる。空のマスは `[0, 0, 0, 0]`。タイルの絵は毎回その時の画像から作るので、描き直しは置いた所すべてに出る。
 
 ### 仮表示と領域編集（REQ-004、008）
 
@@ -176,7 +176,7 @@ Meadow is used on map Town: 312 cells of layer Ground (first at 0, 0) and 67 cel
 | `add_frame`、`delete_frame`、`update_frame` | `Edit::Frame` |
 | `set_range`、`delete_range` | `Edit::Range` |
 | `add_layer`、`delete_layer`、`update_layer` | 層が画像のものなら `Edit::Layer`、マップのものなら `MapEdit::Layer`。拒否の文も共通 |
-| `set_tiles` | マスごとの点を並べた `MapEdit::Draw`。`null` は今の番号の点にする。範囲と番号は先に調べ、範囲外と、合わない最初のマスの位置を `message` に書く |
+| `set_tiles` | マスごとの点を並べた `MapEdit::Draw`。`null` は今の番号の点にする。範囲と、置く番号は先に調べ、範囲外と、合わない最初のマスの位置を `message` に書く。`width`・`height` で切り落とした番号は調べない |
 | `set_color`、`add_color` | `Edit::SetColor`、`Edit::AppendColor` |
 | `add_image`、`rename_image`、`delete_image` | [`Editor` の同名の処理](#複数の画像と履歴) |
 | `set_tile_size`、`add_map`、`rename_map`、`delete_map` | [`Editor` の同名の処理](#タイルとマップreq-019020) |

@@ -2,8 +2,9 @@ import { type FormEvent, type ReactNode, useState } from 'react';
 
 import { DialogButton } from './DialogButton';
 import type { Autosave } from './editor/autosave';
-import { hexColors, type Item, listImages, type WasmEditor } from './editor/core';
+import { hexColors, type Item, listImages, WasmEditor } from './editor/core';
 import { Confirmation, DEFAULTS, ImageFields, imageFields } from './Files';
+import { messageOf } from './messageOf';
 import { PictureCanvas } from './PictureCanvas';
 import { useAttempt } from './useAttempt';
 
@@ -46,7 +47,8 @@ export function AddImage({ editor, save, onError, onAdd }: AddProps) {
   );
 }
 
-export function AddMap({ editor, save, onError, onAdd }: AddProps) {
+export function AddMap(props: AddProps) {
+  const { editor, onError } = props;
   const sizes = new Map(
     editor
       .images()
@@ -58,48 +60,69 @@ export function AddMap({ editor, save, onError, onAdd }: AddProps) {
     onError(sizes.size ? '' : 'No image is used as tiles yet. Choose Tiles… on an image first');
     if (sizes.size) open();
   }
+  return (
+    <DialogButton title="Add map" onOpen={openWithTiles}>
+      {(close) => <AddMapForm {...props} tiles={[...sizes]} close={close} />}
+    </DialogButton>
+  );
+}
+
+interface AddMapFormProps extends AddProps {
+  tiles: [label: string, size: readonly [width: number, height: number]][];
+  close: () => void;
+}
+function AddMapForm({ editor, save, onError, onAdd, tiles, close }: AddMapFormProps) {
+  const [width, setWidth] = useState(String(DEFAULTS.width));
+  const [height, setHeight] = useState(String(DEFAULTS.height));
+  const [tile, setTile] = useState(0);
+  const size = [Number(width), Number(height), ...tiles[tile][1]] as const;
+  const issue = sizeIssue(...size);
   async function add(form: FormData) {
-    const size = sizes.get(String(form.get('tile')));
-    if (!size) return;
-    const [columns, rows] = [Number(form.get('width')), Number(form.get('height'))];
     let id = '';
     await save.change((project) => {
-      project.addMap(String(form.get('name')), columns, rows, ...size);
+      project.addMap(String(form.get('name')), ...size);
       [id] = project.maps().slice(-1);
     });
     onAdd({ kind: 'map', id });
   }
   return (
-    <DialogButton title="Add map" onOpen={openWithTiles}>
-      {(close) => (
-        <ItemForm title="Add map" action="Add map" onSubmit={add} close={close} onError={onError}>
-          <label>
-            Name
-            <input autoFocus name="name" defaultValue={`Map ${editor.maps().length + 1}`} />
-          </label>
-          <div className="pair">
-            <label>
-              Width in tiles
-              <input name="width" type="number" step="any" defaultValue={DEFAULTS.width} />
-            </label>
-            <label>
-              Height in tiles
-              <input name="height" type="number" step="any" defaultValue={DEFAULTS.height} />
-            </label>
-          </div>
-          <label>
-            Tile size
-            <select name="tile">
-              {[...sizes.keys()].map((size) => (
-                <option key={size}>{size}</option>
-              ))}
-            </select>
-          </label>
-          <p>Takes the tiles of every image cut to this size.</p>
-        </ItemForm>
-      )}
-    </DialogButton>
+    <ItemForm title="Add map" action="Add map" disabled={!!issue} onSubmit={add} close={close} onError={onError}>
+      <label>
+        Name
+        <input autoFocus name="name" defaultValue={`Map ${editor.maps().length + 1}`} />
+      </label>
+      <div className="pair">
+        <label>
+          Width in tiles
+          <input type="number" step="any" value={width} onChange={(event) => setWidth(event.target.value)} />
+        </label>
+        <label>
+          Height in tiles
+          <input type="number" step="any" value={height} onChange={(event) => setHeight(event.target.value)} />
+        </label>
+      </div>
+      <label>
+        Tile size
+        <select value={tile} onChange={(event) => setTile(Number(event.target.value))}>
+          {tiles.map(([label], index) => (
+            <option key={label} value={index}>
+              {label}
+            </option>
+          ))}
+        </select>
+      </label>
+      {issue && <p role="alert">{issue}</p>}
+      <p>Takes the tiles of every image cut to this size.</p>
+    </ItemForm>
   );
+}
+
+function sizeIssue(...size: Parameters<typeof WasmEditor.checkMapSize>) {
+  try {
+    WasmEditor.checkMapSize(...size);
+  } catch (error) {
+    return messageOf(error);
+  }
 }
 
 export function RenameItem({ item, save, onError }: Omit<Props, 'editor'>) {

@@ -211,14 +211,14 @@ pub enum Operation {
         /// ID of the image
         image: ImageId,
     },
-    /// Cut an image into tiles of one size, row by row from the top left, to place them on maps of that tile size. get_project then lists them as `tiles` of the image. The pixels stay, and drawing in the image changes its tiles on every map. Refused while a map has tiles of the image. This is not an undo step and clears the undo steps.
+    /// Cut an image into tiles of one size, row by row from the top left, to place them on maps of that tile size. get_project then lists them as `tiles` of the image. The pixels stay, and drawing in the image changes its tiles on every map. Refused while a map has tiles of the image, unless it already has this size. This is not an undo step and clears the undo steps.
     SetTileSize {
         /// ID of the image
         image: ImageId,
-        /// Size of a tile in pixels as [width, height], such as [16, 16]; null makes it an image without tiles again
+        /// Size of a tile in pixels as [width, height], such as [16, 16]; null or leaving it out makes it an image without tiles again
         tile_size: Option<[u32; 2]>,
     },
-    /// Add a map with one empty layer to the project, to be filled with set_tiles. This is not an undo step and clears the undo steps; delete_map removes the map again.
+    /// Add a map with one empty layer to the project, at most 4096 pixels on each side, to be filled with set_tiles. This is not an undo step and clears the undo steps; delete_map removes the map again.
     AddMap {
         /// Name of the map, up to 300 bytes; several maps may have the same one
         name: String,
@@ -517,7 +517,7 @@ fn set_tiles(editor: &mut Editor, layer: LayerId, rows: &[Vec<Option<u32>>], are
             check(tile).map_err(|error| {
                 let (width, height) = map.tile_size();
                 let message = format!(
-                    "no image cut into tiles of {width} × {height} pixels has the tile {tile} for [{x}, {y}] on the map; take the numbers from `tiles` of the images in get_project, or use 0 to erase and null to keep a tile"
+                    "no image cut into tiles of {width} × {height} pixels has the tile {tile} for [{x}, {y}] on the map; take the numbers from `tiles` in get_project or validate, or use 0 to erase and null to keep a tile"
                 );
                 Rejection::new(error, message)
             })?;

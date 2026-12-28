@@ -3,7 +3,6 @@ use std::collections::{HashMap, hash_map::Entry};
 use crate::{
     CelPosition, Editor, EditorError, Image, Project, Rect,
     command::{ImageCel, MapLayer, Overlay, Preview},
-    model::LIMITS,
 };
 
 const CHECKERBOARD: [[u8; 4]; 2] = [[0x99, 0x99, 0x99, 255], [0xCC, 0xCC, 0xCC, 255]];
@@ -17,8 +16,7 @@ impl Editor {
         self.project().images[image_index].composite_rect(frame, rect, overlay)
     }
 
-    /// The visible layers of a map with its preview, showing the first frame of each image. `rect` is in cells, and the picture is at most 4096 pixels on each
-    /// side.
+    /// The visible layers of a map with its preview, showing the first frame of each image. `rect` is in cells.
     pub fn map_rgba(&self, map_index: usize, rect: Rect) -> Result<Vec<u8>, EditorError> {
         let overlay = match &self.preview {
             Some(Preview::Cells(overlay)) if overlay.surface.map_index == map_index => Some(overlay),
@@ -38,9 +36,6 @@ impl Project {
         rect.area(map.rect())?;
         let (tile_width, tile_height) = map.tile_size();
         let Rect { width, height, .. } = map.area_px(rect);
-        if width.max(height) > LIMITS.sheet_side_px {
-            return Err(EditorError::ResourceLimit);
-        }
         let mut pictures = HashMap::new();
         let mut rgba = vec![[0; 4]; (width * height) as usize];
         for (index, _) in map.layers().iter().enumerate().filter(|(_, layer)| layer.visible) {

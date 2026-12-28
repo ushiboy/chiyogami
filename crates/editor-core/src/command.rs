@@ -742,14 +742,18 @@ mod tests {
     }
 
     #[test]
-    fn req_005_a_cell_of_a_map_costs_twelve_bytes_of_history() {
-        for (budget, retained) in [(64 + 2 * 12 - 1, false), (64 + 2 * 12, true)] {
-            let mut editor = blank_editor(1, 1);
-            editor.set_tile_size(0, Some((1, 1))).expect("tiles");
-            editor.add_map(NewMap { name: "Village", width: 2, height: 1, tile_size: (1, 1), id: None, layer: None }).expect("a map");
-            editor.history = History::new(budget);
-            let edit = editor.apply_to_map(0, MapEdit::Draw(0, &[Command::line((0, 0), (1, 0), 1)])).expect("two tiles");
-            assert_eq!(edit.can_undo, retained, "with a {budget}-byte budget");
+    fn req_005_a_cell_of_a_map_costs_twelve_bytes_of_history_when_drawn_and_four_in_an_added_layer() {
+        let two_tiles = [Command::line((0, 0), (1, 0), 1)];
+        let added_layer = size_of::<(Layer, Cel)>() + "Layer 2".len() + 2 * 4;
+        for (edit, bytes) in [(MapEdit::Draw(0, &two_tiles), 2 * 12), (MapEdit::Layer(0, LayerEdit::AddAbove(None)), added_layer)] {
+            for (budget, retained) in [(64 + bytes - 1, false), (64 + bytes, true)] {
+                let mut editor = blank_editor(1, 1);
+                editor.set_tile_size(0, Some((1, 1))).expect("tiles");
+                editor.add_map(NewMap { name: "Village", width: 2, height: 1, tile_size: (1, 1), id: None, layer: None }).expect("a map");
+                editor.history = History::new(budget);
+                let edited = editor.apply_to_map(0, edit).expect("an edit of the map");
+                assert_eq!(edited.can_undo, retained, "with a {budget}-byte budget");
+            }
         }
     }
 

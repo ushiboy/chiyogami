@@ -3,8 +3,8 @@ use std::ops::Range;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use uuid::Uuid;
 
-use super::{EditorError, Image, LIMITS, Layer, LayerId, LayerStack, Project, check_sides, json};
-use crate::Rect;
+use super::{EditorError, Image, LIMITS, Layer, LayerId, LayerStack, Limits, Project, check_sides, json};
+use crate::{Rect, Rejection};
 
 /// The layers run from the bottom up. The size is in tiles, and a tile is measured in pixels.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -23,10 +23,27 @@ pub struct Tilemap {
 }
 
 impl Tilemap {
-    pub(crate) fn new(NewMap { name, width, height, tile_size: (tile_width, tile_height), id, layer }: NewMap<'_>) -> Result<Self, EditorError> {
-        check_sides(width, height, LIMITS.map_side_tiles)?;
-        check_sides(tile_width, tile_height, LIMITS.side_px)?;
-        Layer::validate_name(name)?;
+    /// Whether a map can have a size in tiles with tiles of a size in pixels.
+    pub fn check_size((width, height): (u32, u32), (tile_width, tile_height): (u32, u32)) -> Result<(), Rejection> {
+        let Limits { map_side_tiles, side_px, picture_side_px: side, .. } = LIMITS;
+        check_sides(width, height, map_side_tiles).and_then(|()| check_sides(tile_width, tile_height, side_px)).map_err(|error| {
+            Rejection::new(error, format!("the width and the height must be from 1 to {map_side_tiles} tiles, and those of a tile from 1 to {side_px} pixels"))
+        })?;
+        let (width_px, height_px) = (width * tile_width, height * tile_height);
+        if width_px.max(height_px) <= side {
+            return Ok(());
+        }
+        let fitting = |tile: u32| map_side_tiles.min(side / tile);
+        let message = format!(
+            "the map would be {width_px} × {height_px} pixels, and a side is at most {side}; at most {} × {} tiles of {tile_width} × {tile_height} pixels fit",
+            fitting(tile_width),
+            fitting(tile_height)
+        );
+        Err(Rejection::new(EditorError::ResourceLimit, message))
+    }
+
+    pub(crate) fn new(NewMap { name, width, height, tile_size: (tile_width, tile_height), id, layer }: NewMap<'_>) -> Result<Self, Rejection> {
+        Self::check_size((width, height), (tile_width, tile_height))?;
         let id = id.unwrap_or_else(|| TilemapId(Uuid::new_v4()));
         let layer = Layer::new(layer, &[]);
         let cells = vec![LayerCells::blank(layer.id, Rect::whole(width, height))];
@@ -210,6 +227,10 @@ impl Image {
             return Err(EditorError::InvalidReference);
         }
         Ok(Some(first..first + count))
+    }
+
+    pub(crate) fn numbers_used_on(&self, map: &Tilemap) -> Result<Option<Range<u32>>, EditorError> {
+        Ok(self.tile_numbers()?.filter(|numbers| map.uses(numbers).next().is_some()))
     }
 }
 

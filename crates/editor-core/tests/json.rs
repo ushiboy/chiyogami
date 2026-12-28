@@ -632,6 +632,14 @@ fn req_020_loading_a_map_checks_its_size_rows_and_layers() {
     ] {
         assert_eq!(Project::from_json(modified(path, value.clone())), Err(error), "{path} = {value}");
     }
+    let wide = |width: u32| {
+        let mut document = parse(documented_example());
+        let map = &mut document["maps"][0];
+        (map["width"], map["height"], map["tile_width"]) = (json!(width), json!(1), json!(16));
+        map["cells"][0]["rows"] = json!([vec![0; width as usize]]);
+        Project::from_json(document.to_string()).map(|project| project.maps()[0].rect().width)
+    };
+    assert_eq!([256, 257].map(wide), [Ok(256), Err(EditorError::ResourceLimit)], "4096 pixels are the limit");
     let maps = |count: usize| {
         let mut map = parse(documented_example())["maps"][0].take();
         let numbered = |number: usize| {

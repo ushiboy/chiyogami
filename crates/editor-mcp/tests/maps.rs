@@ -4,32 +4,12 @@
 mod calls;
 mod common;
 
-use calls::{at_revision, bottom, call, edit, failure, first_image, new_project, success, text};
-use common::{Client, connect};
+use calls::{bottom, call, edit, first_image, folder_and_client, new_project, project, refused_for, success, text};
 use editor_files::{Existing, Place, read_project, write_map};
-use serde_json::{Value, json};
+use serde_json::json;
 use std::{collections::BTreeMap, fs, path::Path};
-use tempfile::TempDir;
 
 const TOWN: &str = "town.chiyogami.json";
-
-async fn folder_and_client() -> (TempDir, Client) {
-    let folder = tempfile::tempdir().expect("a temporary directory");
-    let client = connect(&["--dir", folder.path().to_str().expect("UTF-8")]).await;
-    (folder, client)
-}
-
-async fn project(client: &Client) -> Value {
-    success(client, "get_project", &json!({})).await
-}
-
-async fn refused(client: &Client, tool: &str, arguments: Value, error: &str, reason: &str) {
-    let before = project(client).await;
-    let refusal = failure(client, tool, &at_revision(arguments, &before["revision"])).await;
-    assert_eq!((&refusal["error"], &refusal["revision"]), (&json!(error), &before["revision"]), "{tool}: {refusal}");
-    assert!(refusal["message"].as_str().is_some_and(|message| message.contains(reason)), "{tool}: {reason} is missing: {refusal}");
-    assert_eq!(project(client).await, before, "{tool} changes nothing");
-}
 
 #[tokio::test]
 async fn req_020_an_added_image_is_cut_into_tiles_placed_on_a_map_previewed_undone_saved_and_opened_again() {
@@ -78,11 +58,11 @@ async fn req_019_deleting_a_map_or_an_image_in_use_asks_for_what_is_missing_firs
     let village = edit(&client, "add_map", json!({"name": "Village", "width": 2, "height": 2, "tile_size": [1, 1]})).await;
     let (map, layer) = (&village["map_id"], &village["layer_id"]);
     edit(&client, "set_tiles", json!({"layer": layer, "x": 1, "y": 0, "rows": [[6]]})).await;
-    refused(&client, "delete_image", json!({"image": star, "discard_changes": true}), "InvalidReference", "is used on map Village").await;
-    refused(&client, "set_tile_size", json!({"image": star, "tile_size": null}), "InvalidReference", "is used on map Village").await;
-    refused(&client, "set_pixels", json!({"layer": layer, "x": 0, "y": 0, "rows": ["01"]}), "InvalidReference", "set_tiles").await;
+    refused_for(&client, "delete_image", json!({"image": star, "discard_changes": true}), "InvalidReference", &["is used on map Village"]).await;
+    refused_for(&client, "set_tile_size", json!({"image": star, "tile_size": null}), "InvalidReference", &["is used on map Village"]).await;
+    refused_for(&client, "set_pixels", json!({"layer": layer, "x": 0, "y": 0, "rows": ["01"]}), "InvalidReference", &["set_tiles"]).await;
     edit(&client, "add_image", json!({"name": "Moon", "width": 1, "height": 1, "palette": ["#00000000"]})).await;
-    refused(&client, "delete_map", json!({"map": map}), "UnsavedChanges", "save_project").await;
+    refused_for(&client, "delete_map", json!({"map": map}), "UnsavedChanges", &["save_project"]).await;
     edit(&client, "save_project", json!({"path": TOWN})).await;
     edit(&client, "delete_map", json!({"map": map})).await;
     assert_eq!(project(&client).await.get("maps"), None);
@@ -100,7 +80,7 @@ fn files(folder: &Path) -> BTreeMap<String, Vec<u8>> {
 async fn req_021_and_028_a_map_is_exported_as_the_command_line_does_and_the_session_stays_as_it_was() {
     let (folder, client) = folder_and_client().await;
     let created = success(&client, "create_project", &new_project()).await;
-    refused(&client, "export_map", json!({"path": "town.tmj"}), "InvalidInput", "the project has no map").await;
+    refused_for(&client, "export_map", json!({"path": "town.tmj"}), "InvalidInput", &["the project has no map"]).await;
     edit(&client, "set_tile_size", json!({"image": first_image(&created)["id"], "tile_size": [1, 1]})).await;
     let village = edit(&client, "add_map", json!({"name": "Village", "width": 2, "height": 1, "tile_size": [1, 1]})).await;
     edit(&client, "save_project", json!({"path": TOWN})).await;
@@ -120,11 +100,12 @@ async fn req_021_and_028_a_map_is_exported_as_the_command_line_does_and_the_sess
     assert_eq!(written, files(beside.path()), "byte for byte");
 
     let before = files(folder.path());
-    refused(&client, "export_map", json!({"path": "town.tmj"}), "FileExists", "town.png, town-tiles-1.png and town.tmj already exist; use another path").await;
-    refused(&client, "export_map", json!({"path": "town.png", "overwrite": true}), "FileAccess", "ends in .tmj").await;
-    refused(&client, "export_map", json!({"path": "../town.tmj", "overwrite": true}), "FileAccess", "--dir").await;
+    refused_for(&client, "export_map", json!({"path": "town.tmj"}), "FileExists", &["town.png, town-tiles-1.png and town.tmj already exist; use another path"])
+        .await;
+    refused_for(&client, "export_map", json!({"path": "town.png", "overwrite": true}), "FileAccess", &["ends in .tmj"]).await;
+    refused_for(&client, "export_map", json!({"path": "../town.tmj", "overwrite": true}), "FileAccess", &["--dir"]).await;
     edit(&client, "add_map", json!({"name": "Harbor", "width": 1, "height": 1, "tile_size": [1, 1]})).await;
-    refused(&client, "export_map", json!({"path": "town.tmj", "overwrite": true}), "InvalidInput", "the project has 2 maps; pass map").await;
+    refused_for(&client, "export_map", json!({"path": "town.tmj", "overwrite": true}), "InvalidInput", &["the project has 2 maps; pass map"]).await;
     assert_eq!(files(folder.path()), before, "nothing is written");
     edit(&client, "export_map", json!({"map": village["map_id"], "path": "town.tmj", "overwrite": true})).await;
     assert_eq!(files(folder.path()), before, "the same map again");

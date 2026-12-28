@@ -9,18 +9,11 @@ import { MapExportDialog } from './MapExportDialog';
 import { additionIssue, messageOf } from './messageOf';
 import { PictureCanvas } from './PictureCanvas';
 import { TileSheet, type ChosenTiles } from './TileSheet';
-import { pressToolKey, type Step, Tools } from './Tools';
+import { DRAWING_TOOLS, pressToolKey, type Step, Tools } from './Tools';
 import { useStroke } from './useStroke';
 import { useViewport, Viewport, ViewportSelect } from './Viewport';
 
-const TOOLS = [
-  ['pencil', 'Pencil', 'N'],
-  ['eraser', 'Eraser', 'Shift+E'],
-  ['line', 'Line', 'L'],
-  ['rectangle', 'Rectangle', 'U'],
-  ['fill', 'Fill', 'Shift+B'],
-  ['picker', 'Tile picker', 'O'],
-] as const;
+const TOOLS = [...DRAWING_TOOLS, ['picker', 'Tile picker', 'O']] as const;
 type Tool = (typeof TOOLS)[number][0];
 const ONE_TILE_TOOLS: Tool[] = ['line', 'rectangle', 'fill'];
 const FIRST_TILE = { from: { x: 0, y: 0 }, to: { x: 0, y: 0 } };

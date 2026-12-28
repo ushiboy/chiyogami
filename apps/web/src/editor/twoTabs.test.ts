@@ -338,6 +338,7 @@ describe('REQ-011 and REQ-020 a map in two tabs', () => {
     one.place(VILLAGE, 2);
     await one.flushed();
     expect([takeSaved.mock.contexts.includes(one.editor), await savedNames()]).toEqual([false, ['Hero', 'Oak']]);
+    expect((await rowsOf())[0]).toEqual([8, 1, 1]);
   });
 
   it('is edited in one of them at a time: the second waits, then opens it with what the first saved', async () => {
@@ -518,13 +519,17 @@ describe('REQ-011 a save that does not fit or fails', () => {
   });
 
   it('saves every drawing that could not be saved into what another tab saved since', async () => {
+    vi.stubGlobal('BroadcastChannel', undefined);
     const { one, two, writes } = await failedHero();
     await one.open(TREE);
     one.draw(TREE, 0);
+    writes.mockClear();
     one.save.leave();
+    await vi.waitFor(() => expect(writes).toHaveBeenCalled());
     await one.settled('failed');
     writes.mockRestore();
     await two.save.change(rename(HERO, 'Knight'));
+    expect([await row(0), await row(1)]).toEqual(['0100', '000200000000']);
     await one.save.retry();
     await one.settled('clean');
     expect([await row(0), await row(1), await savedNames()]).toEqual(['0101', '010200000000', ['Knight', 'Tree']]);

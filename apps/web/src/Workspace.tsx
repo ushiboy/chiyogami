@@ -10,20 +10,12 @@ import { additionIssue, messageOf } from './messageOf';
 import { RangeDialog } from './RangeDialog';
 import { reveal } from './reveal';
 import { SheetDialog } from './SheetDialog';
-import { pressToolKey, shortcutOf, type Step, Tools } from './Tools';
+import { DRAWING_TOOLS, pressToolKey, shortcutOf, type Step, Tools } from './Tools';
 import { useStroke } from './useStroke';
 import { useVisiblePictures } from './useVisiblePictures';
 import { useViewport, Viewport, ViewportSelect } from './Viewport';
 
-const TOOLS = [
-  ['pencil', 'Pencil', 'N'],
-  ['eraser', 'Eraser', 'Shift+E'],
-  ['line', 'Line', 'L'],
-  ['rectangle', 'Rectangle', 'U'],
-  ['fill', 'Fill', 'Shift+B'],
-  ['select', 'Select', 'R'],
-  ['picker', 'Color picker', 'O'],
-] as const;
+const TOOLS = [...DRAWING_TOOLS, ['select', 'Select', 'R'], ['picker', 'Color picker', 'O']] as const;
 
 const ACTIONS = [
   ['copy', 'Copy', 'C'],

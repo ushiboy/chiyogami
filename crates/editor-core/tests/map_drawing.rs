@@ -2,6 +2,8 @@
 
 #[path = "common/blend.rs"]
 mod blend;
+#[path = "common/random.rs"]
+mod random;
 #[path = "common/room.rs"]
 mod room;
 
@@ -9,6 +11,7 @@ use blend::blended;
 use editor_core::{
     Block, CelPosition, Command, Direction, Edit, Editor, EditorError, FrameEdit, LayerEdit, LayerId, MapEdit, NewImage, NewMap, Project, Rect, TargetId, Tool,
 };
+use random::random;
 use room::{LARGEST_JSON, editor_with_json_room};
 use serde_json::{Value, json};
 
@@ -51,19 +54,9 @@ fn json(editor: &Editor) -> Value {
     serde_json::from_str(&editor.project().to_json().expect("save")).expect("JSON")
 }
 
-fn random() -> impl FnMut(usize) -> usize {
-    let mut seed = 0x9e37_79b9_u32;
-    move |below| {
-        seed ^= seed << 13;
-        seed ^= seed >> 17;
-        seed ^= seed << 5;
-        seed as usize % below
-    }
-}
-
 #[test]
 fn req_020_one_tile_is_drawn_like_one_pixel_with_every_tool() {
-    let mut random = random();
+    let mut random = random(0x9e37_79b9);
     let mut editor = Editor::new(Project::new("Same", 9, 7, &COLORS).expect("a project"));
     editor.set_tile_size(0, Some((9, 7))).expect("one tile");
     editor.add_map(NewMap { name: "Same", width: 9, height: 7, tile_size: (9, 7), id: None, layer: None }).expect("a map");
@@ -117,6 +110,7 @@ fn req_020_a_dragged_block_is_placed_side_by_side_and_one_undo_takes_it_back() {
     editor.take_dirty();
     editor.begin_on_map(0, 0, Tool::Pencil, (1, 2), block()).expect("start");
     editor.drag((0, -1)).expect("one row up is the next block above");
+    editor.take_dirty();
     editor.cancel();
     assert_eq!(editor.take_dirty().map(|(_, area)| area), Some(Rect { x: 1, y: 0, width: 2, height: 4 }));
     editor.begin_on_map(0, 0, Tool::Eraser, (1, 1), block()).expect("start");
@@ -125,6 +119,15 @@ fn req_020_a_dragged_block_is_placed_side_by_side_and_one_undo_takes_it_back() {
     for (width, tiles) in [(0, vec![1]), (2, vec![1]), (2, vec![1, 2, 3]), (1, vec![])] {
         assert_eq!(Block::new(width, tiles), Err(EditorError::InvalidDimensions));
     }
+}
+
+#[test]
+fn req_020_a_block_wider_than_high_is_placed_right_below_itself_by_a_drag_of_one_row() {
+    let mut editor = town();
+    editor.begin_on_map(0, 0, Tool::Pencil, (0, 0), Block::new(2, vec![1, 2]).expect("two by one")).expect("start");
+    editor.drag((0, 1)).expect("one row down");
+    editor.commit().expect("commit");
+    assert_eq!(cells(&editor, 0)[..10], [1, 2, 0, 0, 0].repeat(2));
 }
 
 #[test]
@@ -318,7 +321,7 @@ fn picture_from_json(document: &Value) -> Vec<u8> {
 
 #[test]
 fn req_020_the_picture_of_a_map_is_the_one_its_file_describes() {
-    let mut random = random();
+    let mut random = random(0x9e37_79b9);
     let mut editor = town();
     for image in 0..2 {
         editor.apply(image, Edit::Layer(0, LayerEdit::AddAbove(None))).expect("a second layer");
@@ -367,7 +370,7 @@ fn req_019_redrawing_an_image_shows_in_every_place_its_tile_was_put() {
 }
 
 #[test]
-fn req_020_the_picture_shows_a_stroke_in_progress_and_has_a_size_limit() {
+fn req_020_the_picture_shows_a_stroke_in_progress_and_only_cells_of_the_map() {
     let mut editor = town();
     editor.apply(0, Edit::Draw(CelPosition::FIRST, &[Command::fill((0, 0), 2)])).expect("a translucent image");
     editor.apply_to_map(0, MapEdit::Layer(0, LayerEdit::AddAbove(None))).expect("a second layer");
@@ -388,10 +391,6 @@ fn req_020_the_picture_shows_a_stroke_in_progress_and_has_a_size_limit() {
     ] {
         assert_eq!(editor.map_rgba(0, rect), Err(error), "{rect:?}");
     }
-    editor.add_map(NewMap { name: "Wide", width: 65, height: 1, tile_size: (64, 1), id: None, layer: None }).expect("a wide map");
-    let wide = |width| Rect { x: 0, y: 0, width, height: 1 };
-    assert_eq!(editor.map_rgba(2, wide(64)).map(|rgba| rgba.len()), Ok(4096 * 4), "the largest side");
-    assert_eq!(editor.map_rgba(2, wide(65)), Err(EditorError::ResourceLimit));
 }
 
 #[test]

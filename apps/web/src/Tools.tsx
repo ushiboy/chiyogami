@@ -1,3 +1,11 @@
+export const DRAWING_TOOLS = [
+  ['pencil', 'Pencil', 'N'],
+  ['eraser', 'Eraser', 'Shift+E'],
+  ['line', 'Line', 'L'],
+  ['rectangle', 'Rectangle', 'U'],
+  ['fill', 'Fill', 'Shift+B'],
+] as const;
+
 export type Step = 'undo' | 'redo';
 
 interface Props<Tool extends string> {

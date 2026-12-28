@@ -877,7 +877,14 @@ it('REQ-019 and REQ-020 refuse bad tiles and maps with the reason of the core an
   refused(() => editor.tileGrid(TREE, 4, 1), 'InvalidDimensions', /at most 3 × 2 pixels/);
   refused(() => editor.setTileSize(TREE, 1.5, 1), 'InvalidNumber', /integer/);
   refused(() => editor.setTileSize(TREE), 'InvalidReference', /is used on map Village/);
-  refused(() => editor.addMap('A', 0, 1, 1, 1), 'InvalidDimensions', /from 1 to 1024 tiles/);
+  for (const ask of [
+    (width: number) => editor.addMap('A', width, 1, 16, 1),
+    (width: number) => WasmEditor.checkMapSize(width, 1, 16, 1),
+  ]) {
+    refused(() => ask(0), 'InvalidDimensions', /from 1 to 1024 tiles/);
+    refused(() => ask(1.5), 'InvalidNumber', /integer/);
+    refused(() => ask(257), 'ResourceLimit', /4112 × 1 pixels.* at most 256 × 1024 tiles/);
+  }
   refused(() => editor.addMap(' ', 1, 1, 1, 1), 'InvalidLayerName', /map name/);
   refused(() => editor.renameItem(map, ''), 'InvalidLayerName', /map name/);
   refused(() => editor.mapRgba(map, 0, 0, 4, 1), 'OutsideImage', /./);
@@ -939,7 +946,7 @@ it('REQ-020 places an area of tiles of an image on a map, redraws only that, and
 it('REQ-021 names the files of a map, the images its tiles come from, and gives the contents, in one order', () => {
   const { editor, map } = village();
   const names = ['map.png', 'map-tiles-1.png', 'map-tiles-2.png', 'map.tmj'];
-  expect([editor.mapFileNames(map, 'map'), editor.mapImages(map)]).toEqual([names, [TREE, HERO]]);
+  expect(editor.mapFileNames(map, 'map')).toEqual([names, [TREE, HERO]]);
   const files = editor.mapFiles(map, 'map');
   expect(files.map(([name]) => name)).toEqual(names);
   const [whole, tree, hero, tiled] = files.map(([, contents]) => contents);
@@ -951,11 +958,7 @@ it('REQ-021 names the files of a map, the images its tiles come from, and gives 
       { firstgid: 7, image: 'map-tiles-2.png' },
     ],
   });
-  for (const ask of [
-    () => editor.mapFileNames(TREE, 'map'),
-    () => editor.mapImages(TREE),
-    () => editor.mapFiles(TREE, 'map'),
-  ])
+  for (const ask of [() => editor.mapFileNames(TREE, 'map'), () => editor.mapFiles(TREE, 'map')])
     expect(ask).toThrow(expect.objectContaining({ name: 'InvalidReference' }));
 });
 

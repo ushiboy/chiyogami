@@ -146,12 +146,24 @@ fn req_020_set_tiles_says_which_tile_does_not_fit_and_changes_none() {
         ("[[1,2,8]]", r#""x":0,"y":2,"width":4"#, ["tile 8", "[2, 2]"]),
     ] {
         let message = assert_refused(&mut editor, &place(rows, rest), EditorError::InvalidReference, &parts);
-        for part in ["2 × 1 pixels", "get_project", "0", "null"] {
+        for part in ["2 × 1 pixels", "get_project or validate", "0", "null"] {
             assert!(message.contains(part), "{part} is missing: {message}");
         }
     }
     apply(&mut editor, &place("[[1,8]]", r#""x":0,"y":0,"width":1"#));
     assert_eq!(tiles(&editor)[0], json!([1, 0, 0, 0]), "a tile that is cut off is not placed");
+}
+
+#[test]
+fn req_019_set_tile_size_takes_the_same_size_while_in_use_and_without_a_size_makes_no_tiles() {
+    let mut editor = town();
+    apply(&mut editor, &place("[[1]]", r#""x":0,"y":0"#));
+    apply(&mut editor, r#"{"op":"set_tile_size","image":"image-1","tile_size":[2,1]}"#);
+    let without_size = |image: &str| format!(r#"{{"op":"set_tile_size","image":"{image}"}}"#);
+    assert_refused(&mut editor, &without_size("image-1"), EditorError::InvalidReference, &["is used on map"]);
+    apply(&mut editor, r#"{"op":"set_tile_size","image":"image-2","tile_size":[1,1]}"#);
+    apply(&mut editor, &without_size("image-2"));
+    assert_eq!(editor.project().images()[1].tiles(), None);
 }
 
 #[test]
@@ -291,7 +303,7 @@ fn req_016_a_preview_of_a_map_shows_its_visible_layers_over_the_checkerboard() {
 #[test]
 fn req_016_a_preview_of_a_map_is_refused_with_the_tiles_that_fit() {
     let mut editor = town();
-    apply(&mut editor, r#"{"op":"add_map","name":"World","width":300,"height":300,"tile_size":[16,8],"id":"map-2","layer_id":"layer-4"}"#);
+    apply(&mut editor, r#"{"op":"add_map","name":"World","width":256,"height":300,"tile_size":[16,8],"id":"map-2","layer_id":"layer-4"}"#);
     let refused = |rest: &str, error: EditorError, parts: &[&str]| {
         assert_says(rest, read(&editor, &format!(r#"{{"op":"preview_image",{rest}}}"#)).expect_err(rest), error, parts)
     };

@@ -34,7 +34,7 @@ Rust→Wasm→Canvasの最小描画、WebMCPの機能検出・登録、通常MCP
 
 - P2：WasmとWebはP0の単一celの描画・プレビューまで。P1の編集APIをWebから使えるようにする。性能計測は1台で行い、ブラウザでのデータ転送・再描画・UI操作は含めていない。
 - P3：読み込み直後のrevisionは0に戻るため、期待するrevisionとの照合には読み込みごとに変わるセッションIDも使う。MCPのツール契約と `preview_cel` の扱いは[P3で決めた](decisions.md#p3の決定事項)。
-- P4：マップの大きさと数の上限はマップの実装後に計測して決める。
+- P4：マップの大きさと数の上限はマップの実装後に計測して決める（[決めた](decisions.md#p4の決定事項)）。
 - `can_redo`、コマンドごとのエラー詳細、名前・IDの取得APIは呼び出し側で必要になった時点で検討する。
 - JSONの `schema_version` が `i128` の範囲を超える整数の場合、未対応の版を示す `UnsupportedFormat` ではなく `InvalidJson` になる。
 

@@ -1,5 +1,7 @@
 #![cfg(test)]
 
+#[path = "common/random.rs"]
+mod random;
 #[path = "common/room.rs"]
 mod room;
 
@@ -9,6 +11,7 @@ use editor_core::{
     Added, Block, CelPosition, ChangeSet, Command, Direction, Edit, Editor, EditorError, Image, ImageId, LayerEdit, LayerId, MapEdit, NewImage, NewMap,
     Project, Rect, Rejection, Target, Tilemap, TilemapId, Tileset, Tool,
 };
+use random::random;
 use room::{LARGEST_JSON, editor_with_json_room};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -194,6 +197,22 @@ fn req_020_an_added_map_has_one_empty_layer_and_leaves_the_rest_as_it_was() {
 }
 
 #[test]
+fn req_020_a_side_of_a_map_is_at_most_4096_pixels_and_the_refusal_tells_its_size_and_the_tiles_that_fit() {
+    let mut editor = town();
+    leave_an_undo_and_a_redo(&mut editor);
+    for (width, height, tile_size, message) in [
+        (257, 256, (16, 16), "the map would be 4112 × 4096 pixels, and a side is at most 4096; at most 256 × 256 tiles of 16 × 16 pixels fit"),
+        (1, 513, (3, 8), "the map would be 3 × 4104 pixels, and a side is at most 4096; at most 1024 × 512 tiles of 3 × 8 pixels fit"),
+    ] {
+        let added = NewMap { width, height, tile_size, ..FOREST };
+        assert_eq!(assert_refused(&mut editor, EditorError::ResourceLimit, |editor| editor.add_map(added)), message);
+    }
+    for (width, height, tile_size) in [(256, 256, (16, 16)), (512, 1, (8, 8)), (1, 4, (1024, 1024))] {
+        editor.add_map(NewMap { width, height, tile_size, ..FOREST }).expect("exactly 4096 pixels");
+    }
+}
+
+#[test]
 fn req_020_a_map_beyond_the_limits_or_with_an_id_of_the_project_is_not_added() {
     let mut editor = town();
     leave_an_undo_and_a_redo(&mut editor);
@@ -241,10 +260,13 @@ fn req_020_a_map_is_renamed_and_deleted_alone_and_a_locked_layer_keeps_it() {
     assert_one_revision(&editor.delete_map(1).expect("delete"), &state);
     assert_eq!((editor.project().maps(), editor.project().images()), (&before.maps()[..1], before.images()), "the rest stays");
 
-    let mut locked = edited(&editor, |document| document["maps"][0]["layers"][0]["locked"] = json!(true));
-    let message = assert_refused(&mut locked, EditorError::LayerLocked, |editor| editor.delete_map(0));
-    assert_eq!(message, "a map cannot be deleted while a layer is locked (\"Layer 1\"); unlock it first");
-    assert_eq!(locked.check_map_deletion(0).expect_err("known without trying").message, message);
+    editor.apply_to_map(0, MapEdit::Layer(0, LayerEdit::AddAbove(None))).expect("a second layer");
+    for layer in 0..2 {
+        let mut locked = edited(&editor, |document| document["maps"][0]["layers"][layer]["locked"] = json!(true));
+        let message = assert_refused(&mut locked, EditorError::LayerLocked, |editor| editor.delete_map(0));
+        assert_eq!(message, format!("a map cannot be deleted while a layer is locked (\"Layer {}\"); unlock it first", layer + 1));
+        assert_eq!(locked.check_map_deletion(0).expect_err("known without trying").message, message);
+    }
     editor.check_map_deletion(0).expect("an unlocked map");
     editor.delete_map(0).expect("a project needs no map");
 }
@@ -438,13 +460,7 @@ fn placed_on(project: &Project, map: &Tilemap) -> Placed {
 
 #[test]
 fn req_019_after_any_mix_of_edits_every_cell_has_the_tile_put_there_and_a_refused_edit_changes_nothing() {
-    let mut seed = 0x2545_f491_u32;
-    let mut random = move |below: usize| {
-        seed ^= seed << 13;
-        seed ^= seed >> 17;
-        seed ^= seed << 5;
-        seed as usize % below
-    };
+    let mut random = random(0x2545_f491);
     let mut outcomes = [[0, 0]; 15];
     let mut editor = town();
     let mut pictures: HashMap<String, Placed> = HashMap::new();

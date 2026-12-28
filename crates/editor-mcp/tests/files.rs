@@ -12,31 +12,16 @@ use std::{
     process::{Command, Stdio},
 };
 
-use calls::{at_revision, bottom, edit, failure, first_image, new_project, success};
+use calls::{bottom, connect_in, edit, failure, first_image, folder_and_client, new_project, project, refused, refused_for, success};
 use common::{Client, connect};
 use editor_core::Project;
 use editor_files::{Existing, Place, read_project, write_sheet};
 use ids::known_project;
 use serde_json::{Value, json};
-use tempfile::TempDir;
 
 const STAR: &str = "star.chiyogami.json";
 const WALK: &str = "walk.png";
 const LIMIT: usize = 16 * 1024 * 1024;
-
-async fn connect_to(folder: &Path) -> Client {
-    connect(&["--dir", folder.to_str().expect("UTF-8")]).await
-}
-
-async fn folder_and_client() -> (TempDir, Client) {
-    let folder = tempfile::tempdir().expect("a temporary directory");
-    let client = connect_to(folder.path()).await;
-    (folder, client)
-}
-
-async fn project(client: &Client) -> Value {
-    success(client, "get_project", &json!({})).await
-}
 
 async fn create(client: &Client) {
     let mut arguments = new_project();
@@ -66,17 +51,6 @@ async fn create_walk(client: &Client) {
 
 async fn export(client: &Client, arguments: Value) -> Value {
     edit(client, "export_sheet", arguments).await
-}
-
-async fn refused(client: &Client, tool: &str, mut arguments: Value) -> Value {
-    let before = project(client).await;
-    if tool != "open_project" {
-        arguments = at_revision(arguments, &before["revision"]);
-    }
-    let error = failure(client, tool, &arguments).await;
-    assert_eq!(error["revision"], before["revision"], "{tool} {arguments}: the refusal gives the current revision");
-    assert_eq!(project(client).await, before, "{tool} {arguments}: the open project is kept");
-    error
 }
 
 fn message(error: &Value) -> &str {
@@ -172,9 +146,7 @@ async fn req_019_a_project_with_a_map_opens_and_saves_with_it_and_an_image_in_us
     let image = first_image(&opened)["id"].clone();
     let other = edit(&client, "add_image", json!({"name": "Moon", "width": 1, "height": 1, "palette": ["#00000000"]})).await;
     save(&client, json!({})).await;
-    let error = refused(&client, "delete_image", json!({"image": image})).await;
-    assert_eq!(error["error"], "InvalidReference", "{error}");
-    assert!(message(&error).contains("is used on map Sky: 4 cells of layer Layer 1 (first at 0, 0)"), "{error}");
+    refused_for(&client, "delete_image", json!({"image": image}), "InvalidReference", &["is used on map Sky: 4 cells of layer Layer 1 (first at 0, 0)"]).await;
     edit(&client, "delete_image", json!({"image": other["image_id"]})).await;
     save(&client, json!({})).await;
     let saved = read_project(&file).expect("a project");
@@ -466,7 +438,7 @@ mod unix {
         symlink(at("outside/absent"), at("allowed/nowhere")).expect("a link");
         let before = [names(&at("allowed")), names(&at("outside")), names(&at("allowed-too"))];
 
-        let client = connect_to(&at("allowed")).await;
+        let client = connect_in(&at("allowed")).await;
         create(&client).await;
         draw(&client, 0).await;
         let absolute = |name: &str| at(name).to_str().expect("UTF-8").to_owned();
@@ -518,7 +490,7 @@ mod unix {
             symlink(target, at(link)).expect("a link");
         }
         let before = ["allowed", "outside", "allowed-too"].map(|folder| contents(&at(folder)));
-        let client = connect_to(&at("allowed")).await;
+        let client = connect_in(&at("allowed")).await;
         create_walk(&client).await;
         let absolute = |name: &str| at(name).to_str().expect("UTF-8").to_owned();
         let mut reasons = HashSet::new();
@@ -612,7 +584,7 @@ mod unix {
         symlink("deep", at("real/short")).expect("a link");
         symlink("notes.txt", at("real/disguised.chiyogami.json")).expect("a link");
 
-        let client = connect_to(&at("allowed")).await;
+        let client = connect_in(&at("allowed")).await;
         let target = format!("deep/{STAR}");
         let absolute = |path: PathBuf| path.to_str().expect("UTF-8").to_owned();
         for path in ["near.chiyogami.json".to_owned(), format!("short/{STAR}"), absolute(at("allowed").join(&target)), absolute(at("real").join(&target))] {

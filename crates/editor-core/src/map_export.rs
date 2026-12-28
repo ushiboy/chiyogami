@@ -2,7 +2,7 @@ use std::ops::Range;
 
 use serde::Serialize;
 
-use crate::{EditorError, Image, Project, Rejection, Tilemap, codec::encode_png, model::LIMITS};
+use crate::{EditorError, Image, Project, Rejection, Tilemap, codec::encode_png};
 
 /// A map as files that lie side by side: its picture, the pictures of the images whose tiles are on it, and the map in the JSON form of Tiled (`.tmj`).
 pub struct MapExport<'a> {
@@ -20,11 +20,7 @@ impl Project {
     pub fn map_export(&self, map_index: usize) -> Result<MapExport<'_>, EditorError> {
         let mut tilesets = Vec::new();
         for image in &self.images {
-            if let Some(numbers) = image.tile_numbers()?
-                && self.maps[map_index].uses(&numbers).next().is_some()
-            {
-                tilesets.push(UsedTiles { image, numbers });
-            }
+            tilesets.extend(image.numbers_used_on(&self.maps[map_index])?.map(|numbers| UsedTiles { image, numbers }));
         }
         tilesets.sort_unstable_by_key(|tiles| tiles.numbers.start);
         Ok(MapExport { project: self, map_index, tilesets })
@@ -53,18 +49,10 @@ impl MapExport<'_> {
         Ok(contents)
     }
 
-    fn picture(&self) -> Result<Vec<u8>, Rejection> {
+    fn picture(&self) -> Result<Vec<u8>, EditorError> {
         let whole = self.map().rect();
         let size = self.map().area_px(whole);
-        let rgba = self.project.composite_map(self.map_index, whole, None).map_err(|error| match error {
-            EditorError::ResourceLimit => {
-                let side = LIMITS.sheet_side_px;
-                let message = format!("the map is {}x{} pixels, and only a map of at most {side} pixels on each side can be exported", size.width, size.height);
-                Rejection::new(error, message)
-            }
-            _ => error.into(),
-        })?;
-        Ok(encode_png(size.width, size.height, &rgba)?)
+        encode_png(size.width, size.height, &self.project.composite_map(self.map_index, whole, None)?)
     }
 
     fn to_json(&self, stem: &str) -> Result<String, EditorError> {

@@ -2,7 +2,7 @@ use std::str::FromStr;
 
 use editor_core::{
     Block, CelPosition, Direction, Edit, Editor, EditorError, FrameProperty, Image, ImageId, LayerEdit, MapExport, NewImage, NewMap, Operation, PngPalette,
-    Project, READ_TOOLS, Reading, Rect, Refusal, Region, Rejection, Sheet, SheetLayout, Target, Tool, Transform, parse_call,
+    Project, READ_TOOLS, Reading, Rect, Refusal, Region, Rejection, Sheet, SheetLayout, Target, Tilemap, Tool, Transform, parse_call,
 };
 use js_sys::Error;
 use wasm_bindgen::prelude::*;
@@ -104,20 +104,23 @@ impl WasmEditor {
         let (Rect { width, height, .. }, (tile_width, tile_height)) = (map.rect(), map.tile_size());
         Ok(vec![width, height, tile_width, tile_height])
     }
-    /// The picture of an area in tiles, at most 4096 pixels on each side, with what is being placed.
+    /// Throws the reason why [`WasmEditor::add_map`] would refuse these sizes.
+    #[wasm_bindgen(js_name=checkMapSize)]
+    pub fn check_map_size(width: f64, height: f64, tile_width: f64, tile_height: f64) -> Result<(), Error> {
+        Tilemap::check_size((integer(width)?, integer(height)?), (integer(tile_width)?, integer(tile_height)?)).map_err(error)
+    }
+    /// The picture of an area in tiles, with what is being placed.
     #[wasm_bindgen(js_name=mapRgba)]
     pub fn map_rgba(&self, map: &str, x: f64, y: f64, width: f64, height: f64) -> Result<Vec<u8>, Error> {
         self.editor.map_rgba(self.map_index(map)?, rect(x, y, width, height)?).map_err(error)
     }
-    /// The files the map is exported as: its picture, the pictures of [`WasmEditor::map_images`] and the map. `stem` is what their names begin with.
-    #[wasm_bindgen(js_name=mapFileNames)]
-    pub fn map_file_names(&self, map: &str, stem: &str) -> Result<Vec<String>, Error> {
-        Ok(self.map_export(map)?.file_names(stem))
-    }
-    /// The IDs of the images whose tiles are on the map.
-    #[wasm_bindgen(js_name=mapImages)]
-    pub fn map_images(&self, map: &str) -> Result<Vec<String>, Error> {
-        Ok(self.map_export(map)?.images().map(|image| image.id().to_string()).collect())
+    /// The files the map is exported as: its picture, the pictures of the images whose tiles are on it, and the map. `images` are the IDs of those images, and
+    /// `stem` is what the names begin with.
+    #[wasm_bindgen(js_name=mapFileNames, unchecked_return_type = "[names: string[], images: string[]]")]
+    pub fn map_file_names(&self, map: &str, stem: &str) -> Result<js_sys::Array, Error> {
+        let export = self.map_export(map)?;
+        let list = |texts: Vec<String>| texts.into_iter().map(JsValue::from).collect::<js_sys::Array>();
+        Ok(js_sys::Array::of2(&list(export.file_names(stem)), &list(export.images().map(|image| image.id().to_string()).collect())))
     }
     /// The files of [`WasmEditor::map_file_names`] with their contents.
     #[wasm_bindgen(js_name=mapFiles, unchecked_return_type = "[name: string, contents: Uint8Array<ArrayBuffer>][]")]

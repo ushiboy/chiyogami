@@ -3406,7 +3406,7 @@ describe('REQ-033 the list of images on the page of one', () => {
   it.each([
     ['Escape or a click outside', () => drawer().hidePopover()],
     ['its button', () => fireEvent.click(button('Images and maps'))],
-    ['the image shown', () => fireEvent.click(within(drawer()).getByRole('link', { name: /^Tree/ }))],
+    ['the image shown', () => fireEvent.click(within(drawer()).getByText('Tree'))],
   ])('closes by %s without leaving the image', async (_way, close) => {
     const { canvas } = await openTree();
     click(canvas, 0, 0);
@@ -3985,6 +3985,19 @@ describe('REQ-032 and REQ-033 managing the images', () => {
     expect(await savedImages(create)).toEqual(TOWN);
   });
 
+  it('REQ-019 says that pixels are left over when only the height does not fit', async () => {
+    const town = JSON.parse(TOWN_PROJECT);
+    town.images[1].height = 3;
+    for (const { cels } of town.images[1].frames) for (const cel of cels) cel.pixels = '00'.repeat(9);
+    await openTown(JSON.stringify(town));
+    openTiles();
+    fireEvent.click(openDialog().getByLabelText('Use this image as tiles'));
+    fillField('Tile width', '1');
+    fillField('Tile height', '2');
+    expect(openDialog().getByText('3 columns × 1 row · 3 tiles')).toBeDefined();
+    expect(openDialogText()).toContain('Pixels left over at the right and bottom are not used.');
+  });
+
   it('REQ-019 keeps the size of tiles on a map, and says in the dialog where they are', async () => {
     const { create } = downloads();
     await openTown(TOWN_WITH_MAP);
@@ -4017,9 +4030,13 @@ describe('REQ-032 and REQ-033 managing the images', () => {
         .getAllByRole('option')
         .map(({ textContent }) => textContent),
     ).toEqual(['2 × 1 px', '1 × 1 px']);
+    const refusal = () => [
+      openDialog().queryByRole('alert')?.textContent,
+      openDialog().getByRole<HTMLButtonElement>('button', { name: 'Add map' }).disabled,
+    ];
+    expect(refusal()).toEqual([undefined, false]);
     fillField('Width in tiles', '0');
-    fireEvent.click(openDialog().getByRole('button', { name: 'Add map' }));
-    expect((await openDialog().findByRole('alert')).textContent).toMatch(/from 1 to 1024 tiles/);
+    expect(refusal()).toEqual([expect.stringMatching(/from 1 to 1024 tiles/), true]);
     fillField('Name', 'Town');
     fillField('Width in tiles', '3');
     fillField('Height in tiles', '2');
@@ -4080,10 +4097,23 @@ it.each([
   expect(exportStem(editor, first)).toBe(stem);
 });
 
-async function openVillage(json = TOWN_WITH_MAP) {
+async function openVillage(json = TOWN_WITH_MAP, width = 3) {
   const { painted } = await openTown(json);
   fireEvent.click(card('Village').getByRole('link'));
-  return { painted, canvas: await shownCanvas(3) };
+  return { painted, canvas: await shownCanvas(width) };
+}
+
+function townWithTiles(width: number, height: number) {
+  const town = JSON.parse(TOWN_WITH_MAP);
+  const [{ cells }] = town.maps;
+  Object.assign(town.maps[0], { tile_width: width, tile_height: height });
+  cells[0].rows = [
+    [0, 0, 0],
+    [0, 0, 0],
+  ];
+  town.images[0].tiles = null;
+  town.images[1].tiles = { first: 1, width, height };
+  return town;
 }
 
 async function placedRows(create: ReturnType<typeof downloads>['create']) {
@@ -4131,13 +4161,18 @@ function toolStates() {
 
 function cellsToChange() {
   const found = screen.queryByLabelText('Cells to change');
-  return found && [found.style.left, found.style.width].map((length) => parseFloat(length) / 16);
+  if (!found) return null;
+  const { left, top, width, height } = found.style;
+  return [left, top, width, height].map((length) => parseFloat(length) / 16);
 }
 
 describe('REQ-020 the page of a map', () => {
-  it('shows the map and the images cut to tiles of its size', async () => {
+  it.each([
+    [2, 1],
+    [1, 2],
+  ])('shows the map and the images cut to tiles of its size, not one cut to %i × %i', async (width, height) => {
     const town = JSON.parse(TOWN_WITH_MAP);
-    town.images[0].tiles.width = 2;
+    Object.assign(town.images[0], { width, height, tiles: { first: 7, width, height } });
     town.maps[0].cells[0].rows = [
       [1, 0, 0],
       [0, 0, 2],
@@ -4175,11 +4210,11 @@ describe('REQ-020 the page of a map', () => {
   });
 
   it('draws again only the cells that a stroke changed', async () => {
-    const { canvas } = await openVillage();
+    const { canvas } = await openVillage(JSON.stringify(townWithTiles(2, 1)), 6);
     const draw = canvasApi();
-    fireEvent.pointerDown(canvas, at(2, 0));
-    expect(draw.mock.calls).toEqual([[expect.objectContaining({ width: 1 }), 2, 0]]);
-    fireEvent.pointerUp(canvas, at(2, 0));
+    fireEvent.pointerDown(canvas, at(1, 1));
+    expect(draw.mock.calls).toEqual([[expect.objectContaining({ width: 2 }), 2, 1]]);
+    fireEvent.pointerUp(canvas, at(1, 1));
   });
 
   it('places the tiles chosen by a drag in one step, with the pencil only', async () => {
@@ -4188,6 +4223,9 @@ describe('REQ-020 the page of a map', () => {
     fireEvent.click(button('Eraser'));
     chooseImage('Tree');
     expect(chosen()).toEqual(['Tree', `/images/${TREE}`, '1 tile, column 1, row 1']);
+    chooseTiles([0, 0], [0, 1]);
+    expect(toolStates()[0]).toBe('Pencil*');
+    fireEvent.click(button('Eraser'));
     chooseTiles([2, 1], [1, 0]);
     expect(chosen()[2]).toBe('2 × 2 tiles, column 2, row 1');
     expect(toolStates()).toEqual(['Pencil*', 'Eraser', 'Tile picker']);
@@ -4222,6 +4260,16 @@ describe('REQ-020 the page of a map', () => {
     await screen.findByRole('group', { name: /^Palette/ });
   });
 
+  it('chooses the tile under the pointer in an image with pixels left over at the bottom', async () => {
+    const town = townWithTiles(1, 2);
+    town.images[1].height = 5;
+    for (const { cels } of town.images[1].frames) for (const cel of cels) cel.pixels = '00'.repeat(15);
+    await openVillage(JSON.stringify(town));
+    const { height, top } = tileSheet().getBoundingClientRect();
+    fireEvent.pointerDown(tileSheet(), { ...at(0, 0), clientY: top + 0.45 * height });
+    expect(chosen()[2]).toBe('1 tile, column 1, row 2');
+  });
+
   it('chooses tiles with the arrow keys, and more of them with Shift', async () => {
     await openVillage();
     chooseImage('Tree');
@@ -4231,6 +4279,7 @@ describe('REQ-020 the page of a map', () => {
       return chosen()[2];
     };
     expect(press('ArrowRight')).toBe('1 tile, column 2, row 1');
+    expect(tileSheet().querySelector<HTMLElement>('.chosen-tiles')?.style.top).toBe('0px');
     expect(press('ArrowUp')).toBe('1 tile, column 2, row 1');
     expect(press('ArrowDown', true)).toBe('1 × 2 tiles, column 2, row 1');
     expect(press('ArrowLeft', true)).toBe('2 × 2 tiles, column 1, row 1');
@@ -4244,9 +4293,9 @@ describe('REQ-020 the page of a map', () => {
     chooseImage('Tree');
     chooseTiles([0, 0], [1, 0]);
     fireEvent.pointerMove(canvas, at(1, 1));
-    expect([cellsToChange(), screen.getByLabelText('Cell').textContent]).toEqual([[1, 2], '1, 1']);
+    expect([cellsToChange(), screen.getByLabelText('Cell').textContent]).toEqual([[1, 1, 2, 1], '1, 1']);
     fireEvent.click(button('Eraser'));
-    expect(cellsToChange()).toEqual([1, 1]);
+    expect(cellsToChange()).toEqual([1, 1, 1, 1]);
     fireEvent.pointerLeave(canvas);
     expect(cellsToChange()).toBeNull();
   });
@@ -4287,7 +4336,11 @@ describe('REQ-020 the page of a map', () => {
     const { canvas } = await openVillage();
     fireEvent.pointerDown(canvas, at(2, 0));
     drop(canvas);
-    if (location.pathname !== '/') manage();
+    if (location.pathname !== '/') {
+      expect(button('Undo')).toHaveProperty('disabled', true);
+      fireEvent.pointerUp(canvas, at(2, 0));
+      manage();
+    }
     expect(await savedMaps(create)).toEqual([VILLAGE]);
   });
 

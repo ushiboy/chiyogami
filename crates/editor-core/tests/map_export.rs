@@ -4,23 +4,17 @@
 mod blend;
 #[path = "common/png.rs"]
 mod png;
+#[path = "common/random.rs"]
+mod random;
 
 use blend::blended;
 use editor_core::{CelPosition, Command, Edit, Editor, EditorError, Image, LayerEdit, MapEdit, NewImage, NewMap, Project, Target};
 use png::decode;
+use random::random;
 use serde_json::{Value, json};
 
 const COLORS: [[u8; 4]; 5] = [[0; 4], [255, 0, 0, 255], [0, 80, 255, 128], [20, 200, 40, 7], [255, 255, 255, 250]];
 const TILE: (u32, u32) = (2, 3);
-
-fn random(mut seed: u32) -> impl FnMut(usize) -> usize {
-    move |below| {
-        seed ^= seed << 13;
-        seed ^= seed >> 17;
-        seed ^= seed << 5;
-        seed as usize % below
-    }
-}
 
 fn exported(project: &Project) -> (Value, Vec<(String, Vec<u8>)>) {
     let export = project.map_export(0).expect("an export");
@@ -183,20 +177,6 @@ fn req_021_an_empty_map_has_no_tileset_and_a_transparent_picture() {
     let (map, files) = exported(editor.project());
     assert_eq!((&map["tilesets"], &map["layers"][0]["data"]), (&json!([]), &json!([0, 0, 0, 0])));
     assert_eq!((files.len(), decode(&files[0].1).2), (1, vec![[0; 4]; 24]));
-}
-
-#[test]
-fn req_021_a_map_too_large_for_one_picture_is_refused_with_its_size() {
-    let mut editor = Editor::new(Project::new("Town", 32, 1, &COLORS).expect("a project"));
-    for (index, width) in [128, 129].into_iter().enumerate() {
-        editor.add_map(NewMap { name: "Wide", width, height: 1, tile_size: (32, 1), id: None, layer: None }).expect("a map");
-        let result = editor.project().map_export(index).expect("an export").contents("wide");
-        assert_eq!(result.is_ok(), width == 128, "4096 pixels are the limit");
-        if let Err(rejection) = result {
-            assert_eq!(rejection.error, EditorError::ResourceLimit);
-            assert!(rejection.message.contains("4128") && rejection.message.contains("4096"), "{}", rejection.message);
-        }
-    }
 }
 
 #[test]

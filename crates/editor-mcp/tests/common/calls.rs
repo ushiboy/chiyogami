@@ -1,7 +1,11 @@
+use std::path::Path;
+
 use rmcp::model::{CallToolRequestParams, CallToolResult};
 use serde_json::{Value, json};
 
-use crate::common::{Client, within};
+use tempfile::TempDir;
+
+use crate::common::{Client, connect, within};
 
 pub fn new_project() -> Value {
     json!({"name": "Star", "width": 3, "height": 2, "palette": ["#00000000", "#334455FF"]})
@@ -13,6 +17,16 @@ pub fn first_image(project: &Value) -> &Value {
 
 pub fn bottom(project: &Value) -> &Value {
     &first_image(project)["layers"][0]["id"]
+}
+
+pub async fn connect_in(folder: &Path) -> Client {
+    connect(&["--dir", folder.to_str().expect("UTF-8")]).await
+}
+
+pub async fn folder_and_client() -> (TempDir, Client) {
+    let folder = tempfile::tempdir().expect("a temporary directory");
+    let client = connect_in(folder.path()).await;
+    (folder, client)
 }
 
 pub async fn call(client: &Client, tool: &str, arguments: &Value) -> CallToolResult {
@@ -46,6 +60,29 @@ pub fn at_revision(mut arguments: Value, revision: &Value) -> Value {
 }
 
 pub async fn edit(client: &Client, tool: &str, arguments: Value) -> Value {
-    let revision = &success(client, "get_project", &json!({})).await["revision"];
+    let revision = &project(client).await["revision"];
     success(client, tool, &at_revision(arguments, revision)).await
+}
+
+pub async fn project(client: &Client) -> Value {
+    success(client, "get_project", &json!({})).await
+}
+
+pub async fn refused(client: &Client, tool: &str, mut arguments: Value) -> Value {
+    let before = project(client).await;
+    if tool != "open_project" {
+        arguments = at_revision(arguments, &before["revision"]);
+    }
+    let error = failure(client, tool, &arguments).await;
+    assert_eq!(error["revision"], before["revision"], "{tool} {arguments}: the refusal gives the current revision");
+    assert_eq!(project(client).await, before, "{tool} {arguments}: the open project is kept");
+    error
+}
+
+pub async fn refused_for(client: &Client, tool: &str, arguments: Value, error: &str, reasons: &[&str]) {
+    let refusal = refused(client, tool, arguments).await;
+    assert_eq!(refusal["error"], error, "{tool}: {refusal}");
+    for reason in reasons {
+        assert!(refusal["message"].as_str().is_some_and(|message| message.contains(reason)), "{tool}: {reason} is missing: {refusal}");
+    }
 }

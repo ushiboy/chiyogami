@@ -7,7 +7,7 @@ mod common;
 mod page;
 
 use base64::{Engine, engine::general_purpose::STANDARD};
-use calls::{at_revision, bottom, call, edit, failure, first_image, new_project, success, text};
+use calls::{at_revision, bottom, call, edit, failure, first_image, folder_and_client, new_project, project, refused_for, success, text};
 use common::{Client, connect, within};
 use page::{next_call, open_page_from_dev_server, send};
 use rmcp::{
@@ -76,7 +76,7 @@ fn example(tool: &str, project: &Value) -> Value {
 }
 
 async fn state(client: &Client) -> (Value, Value) {
-    let project = success(client, "get_project", &json!({})).await;
+    let project = project(client).await;
     let pixels = success(client, "get_pixels", &example("get_pixels", &project)).await;
     (project, pixels)
 }
@@ -140,7 +140,7 @@ async fn req_012_a_client_creates_draws_undoes_and_reads_back_a_project() {
     assert_eq!((rows().await, &undone["can_undo"]), (json!(["000000", "000000"]), &json!(false)), "one undo takes the whole call back");
     success(&client, "redo", &json!({"expected_revision": undone["revision"]})).await;
     assert_eq!(rows().await, json!(["010101", "000001"]), "redo brings it back");
-    assert_eq!(success(&client, "get_project", &json!({})).await["unsaved_changes"], true, "the project was edited");
+    assert_eq!(project(&client).await["unsaved_changes"], true, "the project was edited");
 }
 
 #[tokio::test]
@@ -149,14 +149,14 @@ async fn req_012_added_layers_and_colors_are_named_in_the_answer() {
     let created = success(&client, "create_project", &new_project()).await;
     let layer = edit(&client, "add_layer", json!({"above": bottom(&created)})).await;
     let color = edit(&client, "add_color", json!({"rgba": "#FF0000FF"})).await;
-    let layers = first_image(&success(&client, "get_project", &json!({})).await)["layers"].clone();
+    let layers = first_image(&project(&client).await)["layers"].clone();
     assert_eq!((&layer["layer_id"], &color["color_index"]), (&layers[1]["id"], &json!(2)), "ready to be used in the next call");
     let chosen = json!("5b0f7a52-3c1e-4f0a-9a57-0c5d1f0e6b11");
     let given = edit(&client, "add_layer", json!({"above": bottom(&created), "id": chosen})).await;
-    let layers = first_image(&success(&client, "get_project", &json!({})).await)["layers"].clone();
+    let layers = first_image(&project(&client).await)["layers"].clone();
     assert_eq!((&given["layer_id"], &layers[1]["id"], &layers[2]["id"]), (&chosen, &chosen, &layer["layer_id"]), "the caller's ID, directly above");
     let between = edit(&client, "add_layer", json!({"above": chosen})).await;
-    let layers = first_image(&success(&client, "get_project", &json!({})).await)["layers"].clone();
+    let layers = first_image(&project(&client).await)["layers"].clone();
     assert_eq!((&between["layer_id"], &layers[3]["id"]), (&layers[2]["id"], &layer["layer_id"]), "the third of four layers");
     let filled = edit(&client, "flood_fill", json!({"layer": layer["layer_id"], "at": [0, 0], "color": color["color_index"]})).await;
     assert_eq!((filled.get("layer_id"), filled.get("color_index")), (None, None), "other edits add nothing");
@@ -193,8 +193,7 @@ async fn req_012_additions_end_the_answer_with_the_new_id_or_index_and_history_s
 
 #[tokio::test]
 async fn req_028_every_changing_tool_refuses_revisions_that_are_not_the_current_one() {
-    let folder = tempfile::tempdir().expect("a temporary directory");
-    let client = connect(&["--dir", folder.path().to_str().expect("UTF-8")]).await;
+    let (folder, client) = folder_and_client().await;
     let changes: Vec<_> = tools(&client).await.into_iter().filter(is_change).collect();
     assert_eq!(changes.len(), 28, "twenty-three edits, undo, redo, save and two exports");
     for tool in changes {
@@ -232,8 +231,7 @@ async fn req_028_every_changing_tool_refuses_revisions_that_are_not_the_current_
 #[tokio::test]
 async fn req_028_editing_while_a_page_is_connected_is_refused_and_continues_after_it_closes() {
     const PAGE_REVISION: &str = "11111111-4";
-    let folder = tempfile::tempdir().expect("a temporary directory");
-    let client = connect(&["--dir", folder.path().to_str().expect("UTF-8")]).await;
+    let (folder, client) = folder_and_client().await;
     project_with_undo_and_redo(&client).await;
     edit(&client, "save_project", json!({"path": "star.chiyogami.json"})).await;
     edit(&client, "undo", json!({})).await;
@@ -304,7 +302,7 @@ async fn req_028_edits_sent_as_a_page_connects_and_leaves_are_made_once_or_refus
     let client = connect(&[]).await;
     let created = success(&client, "create_project", &new_project()).await;
     for round in 0..10 {
-        let before = success(&client, "get_project", &json!({})).await["revision"].clone();
+        let before = project(&client).await["revision"].clone();
         let fill = at_revision(json!({"layer": bottom(&created), "at": [0, 0], "color": (round + 1) % 2}), &before);
         let edits = async { tokio::join!(call(&client, "flood_fill", &fill), call(&client, "flood_fill", &fill), call(&client, "flood_fill", &fill)) };
         let visit = async { open_page_from_dev_server(&client).await.close(None).await.expect("the page closes") };
@@ -313,7 +311,7 @@ async fn req_028_edits_sent_as_a_page_connects_and_leaves_are_made_once_or_refus
 
         let (made, refused): (Vec<_>, Vec<_>) = [&first, &second, &third].into_iter().map(text).partition(|answer| answer.get("error").is_none());
         assert!(refused.iter().all(|answer| answer["error"] == "PageConnected" || answer["error"] == "RevisionConflict"), "{refused:?}");
-        let after = success(&client, "get_project", &json!({})).await["revision"].clone();
+        let after = project(&client).await["revision"].clone();
         assert!(made.len() <= 1, "one revision allows one edit");
         assert_eq!(&after, made.first().map_or(&before, |answer| &answer["revision"]), "only what was reported as made is there");
     }
@@ -430,12 +428,10 @@ async fn req_017_a_range_is_set_by_frame_id_read_back_and_named_when_it_is_in_th
     let created = success(&client, "create_project", &new_project()).await;
     let first = &first_image(&created)["frames"][0]["id"];
     let second = edit(&client, "add_frame", json!({"after": first})).await["frame_id"].clone();
-    let ranges = async || first_image(&success(&client, "get_project", &json!({})).await)["ranges"].clone();
+    let ranges = async || first_image(&project(&client).await)["ranges"].clone();
     edit(&client, "set_range", json!({"name": "walk", "from": first, "to": second})).await;
     assert_eq!(ranges().await, json!([{"name": "walk", "from": first, "to": second}]));
-    let current = success(&client, "get_project", &json!({})).await["revision"].clone();
-    let refused = failure(&client, "delete_frame", &at_revision(json!({"frame": first}), &current)).await;
-    assert!(refused["message"].as_str().is_some_and(|message| message.contains("\"walk\"")), "{refused}");
+    refused_for(&client, "delete_frame", json!({"frame": first}), "InvalidReference", &["\"walk\""]).await;
     edit(&client, "set_range", json!({"previous_name": "walk", "name": "stand", "from": second, "to": second})).await;
     assert_eq!(ranges().await, json!([{"name": "stand", "from": second, "to": second}]));
     edit(&client, "delete_frame", json!({"frame": first})).await;
@@ -479,7 +475,7 @@ async fn req_016_a_preview_of_every_frame_is_the_same_as_in_the_page() {
     edit(&client, "set_pixels", json!({"layer": bottom(&created), "x": 1, "y": 0, "rows": ["01"]})).await;
     let second = edit(&client, "add_frame", json!({"after": first})).await["frame_id"].clone();
     edit(&client, "update_frame", json!({"frame": second, "change": {"duration_ms": 250}})).await;
-    let revision = success(&client, "get_project", &json!({})).await["revision"].clone();
+    let revision = project(&client).await["revision"].clone();
     let result = call(&client, "preview_image", &json!({"frame": "all", "scale": 4})).await;
     assert_eq!(
         result.content[0].as_image().map(|image| image.data.as_str()),
@@ -620,6 +616,12 @@ async fn req_027_the_limits_in_the_descriptions_are_the_ones_that_are_kept() {
         ("add_map", "up to 300 bytes", add_map("name", "a".repeat(300).into()), add_map("name", "a".repeat(301).into())),
         ("add_map", "Width in tiles, 1 to 1024", add_map("width", 1024.into()), add_map("width", 1025.into())),
         ("add_map", "Height in tiles, 1 to 1024", add_map("height", 1024.into()), add_map("height", 1025.into())),
+        (
+            "add_map",
+            "at most 4096 pixels on each side",
+            add_map("tile_size", json!([1024, 1])),
+            json!({"name": "Sky", "width": 257, "height": 1, "tile_size": [16, 1]}),
+        ),
         ("create_project", "up to 300 bytes", create("name", "a".repeat(300).into()), create("name", "a".repeat(301).into())),
         ("create_project", "1 to 256 colors", create("palette", colors(256)), create("palette", colors(257))),
         ("create_project", "Width of the image in pixels, 1 to 1024", create("width", 1024.into()), create("width", 1025.into())),
@@ -628,7 +630,7 @@ async fn req_027_the_limits_in_the_descriptions_are_the_ones_that_are_kept() {
         let definition = tools.iter().find(|listed| listed.name == tool).expect("a listed tool");
         assert!(serde_json::to_string(definition).expect("JSON").contains(limit), "{tool} states {limit}");
         for (arguments, is_error) in [(within_limit, false), (over_limit, true)] {
-            let revision = success(&client, "get_project", &json!({})).await["revision"].clone();
+            let revision = project(&client).await["revision"].clone();
             let arguments = if is_change(definition) { at_revision(arguments, &revision) } else { arguments };
             assert_eq!(call(&client, tool, &arguments).await.is_error, Some(is_error), "{tool} keeps {limit}");
         }

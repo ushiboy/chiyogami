@@ -3,7 +3,7 @@ use super::{
     image::{check_room, check_unlocked, refused_name},
 };
 use crate::{
-    Added, EditorError, Image, NewMap, Project, Rect, Rejection, Tilemap, Tileset,
+    Added, EditorError, Image, Layer, NewMap, Project, Rect, Rejection, Tilemap, Tileset,
     history::Record,
     model::{LIMITS, TileUse, numbers_in_order},
 };
@@ -28,7 +28,8 @@ impl Editor {
     /// Adds an empty map after the others.
     pub fn add_map(&mut self, map: NewMap<'_>) -> Result<ChangeSet, Rejection> {
         self.require_idle()?;
-        let map = Tilemap::new(map).map_err(refused)?;
+        Layer::validate_name(map.name).map_err(|error| refused_name("a map", error))?;
+        let map = Tilemap::new(map)?;
         let added = Added::Map { map_id: map.id(), layer_id: map.layers()[0].id };
         self.project.insert_map(self.project.maps.len(), map, "another map")?;
         Ok(ChangeSet { added: Some(added), ..self.commit_project() })
@@ -111,10 +112,7 @@ impl Project {
 
     pub(super) fn has_tiles_of(&self, map: &Tilemap, other: &Self) -> Result<bool, EditorError> {
         for image in &other.images {
-            if let Some(numbers) = image.tile_numbers()?
-                && map.uses(&numbers).next().is_some()
-                && !self.has_tiles_as_in(image)
-            {
+            if image.numbers_used_on(map)?.is_some() && !self.has_tiles_as_in(image) {
                 return Ok(false);
             }
         }
@@ -175,15 +173,4 @@ impl Project {
 fn described(TileUse { layer, first: (x, y), count }: &TileUse<'_>) -> String {
     let cells = if *count == 1 { "cell" } else { "cells" };
     format!("{count} {cells} of layer {layer} (first at {x}, {y})")
-}
-
-fn refused(error: EditorError) -> Rejection {
-    match error {
-        EditorError::InvalidDimensions | EditorError::ResourceLimit => {
-            let message =
-                format!("the width and the height must be from 1 to {} tiles, and those of a tile from 1 to {} pixels", LIMITS.map_side_tiles, LIMITS.side_px);
-            Rejection::new(error, message)
-        }
-        _ => refused_name("a map", error),
-    }
 }

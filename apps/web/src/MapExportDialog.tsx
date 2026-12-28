@@ -24,9 +24,8 @@ export function MapExportDialog({ disabled, onOpen, ...form }: Props) {
 function MapForm({ editor, item, state, close }: Omit<Props, keyof DialogProps> & { close: () => void }) {
   const { id: map, name, size, width, height, pixels } = item;
   const { layers, revision } = state;
-  const names = editor.mapFileNames(map, STEM);
+  const [names, images] = editor.mapFileNames(map, STEM);
   const [picture] = names;
-  const images = editor.mapImages(map);
   const hidden = layers.filter(({ visible }) => !visible).map((layer) => layer.name);
   return (
     <ExportForm title={TITLE} editor={editor} item={map} files={() => editor.mapFiles(map, STEM)} close={close}>

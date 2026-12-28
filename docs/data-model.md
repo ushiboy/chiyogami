@@ -16,7 +16,7 @@
 | Tilemap | id, name, width, height, tile_width, tile_height, layers, cells |
 | LayerCells | layer_id, rows (u32の行の列) |
 
-RustではIDを種類ごとに別の型にする。中身はどれもUUIDで、形の検査は `uuid` クレートに任せる。新規作成と層の追加では、coreが版4（乱数）のUUIDを付ける。coreの `uuid` は乱数をOSから、Wasmでは `editor-wasm` が有効にする `js` 機能でブラウザから得る。読み込みではUUIDの版を問わない。読み込みや並べ替えでIDを振り直さない。画像・マップ・層・コマのIDは作品全体で重ならない。重複と、同じ画像の中にない参照先は拒否する。最初の画像の名前は、新規作成では `Image 1`、PNGの読み込みでは作品名と同じ（[ファイル名](ui-design.md#pngの取り込みreq-024)）。画像名とマップ名の決まりは層名と同じで、同じ名前があってもよい。[JSON](file-format.md) では形式を識別する `schema_version` も保存する。
+RustではIDを種類ごとに別の型にする。中身はどれもUUIDで、形の検査は `uuid` クレートに任せる。新規作成と層の追加では、coreが版4（乱数）のUUIDを付ける。coreの `uuid` は乱数をOSから、Wasmでは `editor-wasm` が有効にする `js` 機能でブラウザから得る。読み込みではUUIDの版を問わない。読み込みや並べ替えでIDを振り直さない。IDは、画像とマップ、画像とマップの層、コマの3組のそれぞれの中で、作品全体で重ならない。重複と、同じ画像の中にない参照先は拒否する。最初の画像の名前は、新規作成では `Image 1`、PNGの読み込みでは作品名と同じ（[ファイル名](ui-design.md#pngの取り込みreq-024)）。画像名とマップ名の決まりは層名と同じで、同じ名前があってもよい。[JSON](file-format.md) では形式を識別する `schema_version` も保存する。
 
 ### 色と座標
 
