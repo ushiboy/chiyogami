@@ -344,8 +344,7 @@ export function Workspace({ onRevision, editor, image, chosenConsole, onChooseCo
       next.ranges.length === ranges.length ? next.ranges[ranges.findIndex(isChosen)] : next.ranges.find(isChosen);
     setChosenRange(kept?.name ?? '');
     setLayer(layerAfter(action, layer, layers, next.layers));
-    setColor(Math.min(followed, next.colors.length - 1));
-    setState(next);
+    show(next, followed);
     if (next.frames[frame] === nextId) refresh();
     else editor.takeDirty(image);
     onError('');
@@ -370,11 +369,13 @@ export function Workspace({ onRevision, editor, image, chosenConsole, onChooseCo
     }
   }
   function colorChanged(index: number) {
-    const next = snapshot(editor, image);
-    setColor(Math.min(index, next.colors.length - 1));
-    setState(next);
+    show(snapshot(editor, image), index);
     refresh();
     onError('');
+  }
+  function show(next: ReturnType<typeof snapshot>, nextColor: number) {
+    setColor(Math.min(nextColor, next.colors.length - 1));
+    setState(next);
   }
 
   function pointer(event: PointerEvent<HTMLElement>, point: Point) {

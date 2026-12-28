@@ -359,8 +359,8 @@ impl WasmEditor {
         Ok(())
     }
 
-    /// The number that the last [`WasmEditor::delete_color`], [`WasmEditor::undo`] or [`WasmEditor::redo`] gave to a color. A color that is gone gives the
-    /// number of the one after it, which is outside the palette when it was the last.
+    /// The number that the last edit of the palette, [`WasmEditor::undo`] or [`WasmEditor::redo`] gave to a color. Call it right after that one, since the next
+    /// replaces the answer. A color that is gone gives the number of the one after it, which is outside the palette when it was the last.
     #[wasm_bindgen(js_name=followColor)]
     pub fn follow_color(&self, color: u8) -> u8 {
         self.color_change.map_or(color, |change| change.follow(color))
