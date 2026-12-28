@@ -15,5 +15,6 @@
 | [testing](testing.md) | テスト戦略・性能計測 |
 | [roadmap](roadmap.md) | 開発順序・各フェーズの結果と課題 |
 | [decisions](decisions.md) | 決定事項・未決事項 |
+| [dogfooding](dogfooding.md) | 試用で見つけ、P5の前に直す改善点 |
 
 要件変更時は requirements を更新し、関連設計とテストを追従させる。AIエージェントは実装前に対象REQと受入条件を確認する。未決事項を独断で確定しない。
