@@ -109,7 +109,7 @@ impl Project {
 
 fn only(owner: &str, count: usize, kind: &str) -> Result<usize, Rejection> {
     let message = match count {
-        0 => format!("the {owner} has no {kind}"),
+        0 => format!("the {owner} has no {kind}; add one with add_{kind} first"),
         1 => return Ok(0),
         _ => format!("the {owner} has {count} {kind}s; pass {kind}, an ID from get_project or validate"),
     };

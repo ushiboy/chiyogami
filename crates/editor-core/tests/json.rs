@@ -227,6 +227,19 @@ fn req_006_an_empty_project_with_no_images_round_trips_through_json_v5() {
 }
 
 #[test]
+fn req_006_a_zero_image_project_with_a_map_loads_only_when_every_cell_is_empty() {
+    let mut document = parse(documented_example());
+    document["images"] = json!([]);
+    document["maps"][0]["cells"][0]["rows"] = json!([[0, 0, 0], [0, 0, 0]]);
+    let loaded = Project::from_json(document.to_string()).expect("an empty map loads with zero images");
+    assert!(loaded.images().is_empty() && loaded.maps().len() == 1);
+    assert_eq!(Project::from_json(loaded.to_json().expect("save")), Ok(loaded), "round-trips with zero images and an empty map");
+
+    document["maps"][0]["cells"][0]["rows"] = json!([[1, 0, 0], [0, 0, 0]]);
+    assert_eq!(Project::from_json(document.to_string()), Err(EditorError::InvalidReference), "a non-zero tile with no images is dangling");
+}
+
+#[test]
 fn loading_json_rejects_duplicate_ids_and_missing_or_extra_objects() {
     let document = parse(documented_example());
     for path in ["/images/0/layers", "/images/0/frames", "/images/0/frames/0/cels", "/maps/0/layers", "/maps/0/cells"] {

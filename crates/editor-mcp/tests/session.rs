@@ -126,9 +126,12 @@ async fn req_012_a_client_creates_draws_undoes_and_reads_back_a_project() {
     for (tool, arguments) in [("preview_image", json!({})), ("check_console", json!({"console": "nes"}))] {
         let error = failure(&client, tool, &arguments).await;
         assert_eq!(error["error"], "InvalidInput", "{tool}: {error}");
-        assert!(error["message"].as_str().is_some_and(|message| message.contains("the project has no image")), "{tool}: {error}");
+        assert!(
+            error["message"].as_str().is_some_and(|message| message.contains("the project has no image") && message.contains("add_image")),
+            "{tool}: {error}"
+        );
     }
-    refused_for(&client, "add_color", json!({"rgba": "#FF0000FF"}), "InvalidInput", &["the project has no image"]).await;
+    refused_for(&client, "add_color", json!({"rgba": "#FF0000FF"}), "InvalidInput", &["the project has no image", "add_image"]).await;
     edit(&client, "add_image", json!({"name": "Image 1", "width": 3, "height": 2, "palette": ["#00000000", "#334455FF"]})).await;
     let created = project(&client).await;
     let image = first_image(&created);

@@ -199,7 +199,7 @@ fn req_021_the_map_may_be_left_out_only_while_the_project_has_one() {
     let mut editor = Editor::new(project::project_with_image("Town", 2, 3, &COLORS));
     let refused = |editor: &Editor, map| editor.project().map_position(map).expect_err("no map can be chosen");
     let none = refused(&editor, None);
-    assert_eq!((none.error, none.message.as_str()), (EditorError::InvalidInput, "the project has no map"));
+    assert_eq!((none.error, none.message.as_str()), (EditorError::InvalidInput, "the project has no map; add one with add_map first"));
     let add = |editor: &mut Editor| editor.add_map(NewMap { name: "Village", width: 1, height: 1, tile_size: TILE, id: None, layer: None }).expect("a map");
     add(&mut editor);
     assert_eq!(editor.project().map_position(None), Ok(0));

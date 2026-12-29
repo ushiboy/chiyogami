@@ -294,7 +294,8 @@ fn req_015_images_are_added_renamed_and_deleted_by_a_patch_and_exported_by_id() 
     {
         let error = failure(&run(directory.path(), arguments));
         assert_eq!(error["error"], "InvalidInput", "{arguments:?}: {error}");
-        assert!(error["message"].as_str().expect("message").contains("the project has no image"), "{arguments:?}: {error}");
+        let message = error["message"].as_str().expect("message");
+        assert!(message.contains("the project has no image") && message.contains("add_image"), "{arguments:?}: {error}");
     }
     let add = patch(&[r##"{"op":"add_image","name":"Fresh","width":2,"height":1,"palette":["#00000000","#FFFFFFFF"],"id":"image-1"}"##]);
     success(&run_with_input(directory.path(), &["apply", "empty", "--patch", "-", "--output", "added"], &add));

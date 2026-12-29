@@ -218,11 +218,11 @@ fn req_012_a_refused_change_to_the_list_of_images_says_what_to_do_next() {
         r##"{"op":"add_color","rgba":"#0000FFFF"}"##,
         r#"{"op":"delete_color","index":1}"#,
     ] {
-        assert_refused(&mut one, operation, EditorError::InvalidInput, &["the project has no image"]);
+        assert_refused(&mut one, operation, EditorError::InvalidInput, &["the project has no image", "add_image"]);
     }
     for read in [r#"{"op":"preview_image"}"#, r#"{"op":"preview_image","frame":"all"}"#, r#"{"op":"check_console","console":"nes"}"#] {
         let error = one.read(serde_json::from_str(read).expect("read")).expect_err("no image");
         assert_eq!(error.error, EditorError::InvalidInput, "{read}");
-        assert!(error.message.contains("the project has no image"), "{}: {}", read, error.message);
+        assert!(error.message.contains("the project has no image") && error.message.contains("add_image"), "{read}: {}", error.message);
     }
 }

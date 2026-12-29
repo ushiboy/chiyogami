@@ -170,7 +170,7 @@ async fn req_028_deleting_an_image_needs_a_saved_project_or_the_word_of_the_user
     assert_eq!(listed(&project(&client).await).len(), 1, "deleted on request");
     edit(&client, "delete_image", json!({"image": star["id"], "discard_changes": true})).await;
     assert_eq!(listed(&project(&client).await).len(), 0, "the last image can be deleted");
-    refused_for(&client, "export_sheet", json!({"path": "empty.png"}), "InvalidInput", &["the project has no image"]).await;
+    refused_for(&client, "export_sheet", json!({"path": "empty.png"}), "InvalidInput", &["the project has no image", "add_image"]).await;
 }
 
 #[tokio::test]
