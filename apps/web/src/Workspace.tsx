@@ -441,6 +441,7 @@ export function Workspace({ onRevision, editor, image, chosenConsole, onChooseCo
           />
         )}
       </Tools>
+      <ViewportStatus {...surface} positionLabel="Pixel" hint={area?.floating && 'Enter to apply · Esc to cancel'} />
       <Viewport {...surface}>
         {check?.outline && !isPlaying && <TileMarks outline={check.outline} size={size} placement={placement} />}
         {area && (
@@ -457,7 +458,6 @@ export function Workspace({ onRevision, editor, image, chosenConsole, onChooseCo
           </div>
         )}
       </Viewport>
-      <ViewportStatus {...surface} positionLabel="Pixel" hint={area?.floating && 'Enter to apply · Esc to cancel'} />
       <SidePanel
         {...panels.side}
         disabled={isDrawing}

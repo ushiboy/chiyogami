@@ -146,6 +146,7 @@ export function MapWorkspace({ onRevision, editor, items, item, panels, onError 
   return (
     <PanelLayout onClickCapture={surface.focusAfterClick}>
       <Tools {...toolbar} />
+      <ViewportStatus {...surface} positionLabel="Cell" />
       <Viewport {...surface}>
         {hovered && chosen && (
           <div className="selection-plane" style={placement}>
@@ -162,7 +163,6 @@ export function MapWorkspace({ onRevision, editor, items, item, panels, onError 
           </div>
         )}
       </Viewport>
-      <ViewportStatus {...surface} positionLabel="Cell" />
       <SidePanel
         {...panels.side}
         disabled={isDrawing}

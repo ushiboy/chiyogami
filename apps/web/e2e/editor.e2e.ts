@@ -207,7 +207,7 @@ for (const rootFontPx of [16, 24]) {
   });
 }
 
-test('REQ-009 shows the position, the hint and the zoom in one line under the image, which stays in place', async ({
+test('REQ-009 shows the zoom, the hint and the position in one line between the tools and the image, which stays in place', async ({
   page,
 }) => {
   await page.setViewportSize({ width: 640, height: 800 });
@@ -225,20 +225,23 @@ test('REQ-009 shows the position, the hint and the zoom in one line under the im
   await expect(position).toHaveText('16, 16');
   expect(await canvas.boundingBox()).toEqual(before);
   const parts = [
-    position,
-    hint,
     page.getByRole('button', { name: 'Zoom out' }),
     page.getByLabel('Zoom', { exact: true }),
     page.getByRole('button', { name: 'Zoom in' }),
+    page.getByRole('button', { name: 'Reset' }),
+    hint,
+    position,
   ];
   const boxes = await Promise.all(parts.map((part) => part.boundingBox()));
-  const [view, frames] = await Promise.all(
-    ['Viewport', 'Frames'].map((name) => page.getByRole('region', { name }).boundingBox()),
+  const [view, tools] = await Promise.all(
+    [page.getByRole('region', { name: 'Viewport' }), page.getByRole('group', { name: 'Tools', exact: true })].map(
+      (part) => part.boundingBox(),
+    ),
   );
   let left = view?.x ?? Infinity;
   for (const box of boxes) {
-    expect(box && view && box.y >= view.y + view.height).toBe(true);
-    expect(box && frames && box.y + box.height <= frames.y).toBe(true);
+    expect(box && tools && box.y >= tools.y + tools.height).toBe(true);
+    expect(box && view && box.y + box.height <= view.y).toBe(true);
     expect(box?.x).toBeGreaterThanOrEqual(left);
     left = (box?.x ?? 0) + (box?.width ?? 0);
   }
@@ -246,6 +249,76 @@ test('REQ-009 shows the position, the hint and the zoom in one line under the im
   await page.mouse.move(0, 0);
   await expect(position).toHaveText('');
   expect(await canvas.boundingBox()).toEqual(before);
+});
+
+for (const [width, height] of [
+  [640, 600],
+  [1280, 800],
+])
+  test(`REQ-009 pans by the scrollbars and the wheel without moving the viewport, ${width} pixels wide`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height });
+    await openImage(page);
+    const canvas = page.getByLabel('Canvas');
+    const viewport = page.getByRole('region', { name: 'Viewport' });
+    const [across, down] = ['Scroll horizontally', 'Scroll vertically'].map((name) =>
+      page.getByRole('scrollbar', { name }),
+    );
+    const box = async (part: typeof canvas) => {
+      const found = await part.boundingBox();
+      if (!found) throw new Error('A part of the page is hidden');
+      return found;
+    };
+    const view = await box(viewport);
+    await expect(across.locator('*')).toHaveCount(0);
+    for (let step = 0; step < 4; step++) await page.keyboard.press('+');
+    await expect(across.locator('*')).toHaveCount(1);
+    expect(await box(viewport)).toEqual(view);
+    const [row, column] = [await box(across), await box(down)];
+    const side = await box(page.getByRole('complementary'));
+    const frames = await box(page.getByRole('region', { name: 'Frames' }));
+    expect([row.x, row.y, row.width, row.height]).toEqual([view.x, view.y + view.height, view.width, 12]);
+    expect([column.x, column.y, column.width, column.height]).toEqual([view.x + view.width, view.y, 12, view.height]);
+    expect(column.x + column.width).toBeLessThanOrEqual(side.x);
+    expect(row.y + row.height).toBeLessThanOrEqual(frames.y);
+
+    await page.mouse.move(row.x + row.width / 2, row.y + 6);
+    await page.mouse.down();
+    await page.mouse.move(row.x + row.width + 200, row.y - 100, { steps: 3 });
+    await expect
+      .poll(async () => Math.round((await box(canvas)).x + (await box(canvas)).width - view.x))
+      .toBe(Math.round(view.width));
+    await page.mouse.up();
+    await page.mouse.click(column.x + 6, column.y + 2);
+    await expect.poll(async () => Math.round((await box(canvas)).y - view.y)).toBe(0);
+    await expect(page.getByRole('button', { name: 'Undo' })).toBeDisabled();
+
+    const before = await box(canvas);
+    await page.mouse.move(view.x + 50, view.y + 50);
+    await page.mouse.wheel(0, 40);
+    await expect.poll(async () => (await box(canvas)).y).toBe(before.y - 40);
+    await page.keyboard.down('Shift');
+    await page.mouse.wheel(0, -30);
+    await page.keyboard.up('Shift');
+    await expect.poll(async () => (await box(canvas)).x).toBe(before.x + 30);
+    expect((await box(canvas)).y).toBe(before.y - 40);
+    await page.keyboard.press('0');
+    await expect(across.locator('*')).toHaveCount(0);
+  });
+
+test('REQ-009 and REQ-011 show a problem below the zoom buttons', async ({ page }) => {
+  await openImage(page);
+  await page.evaluate(() => sessionStorage.setItem('chiyogami.bridgeCode:/some/path', '1-f00d'));
+  await page.reload();
+  const alert = page.getByRole('alert');
+  await expect(alert).toContainText('Could not connect');
+  const [problem, controls] = await Promise.all(
+    [alert, page.getByRole('group', { name: 'Zoom controls' })].map((part) => part.boundingBox()),
+  );
+  expect(problem && controls && problem.y > controls.y + controls.height).toBe(true);
+  await page.getByRole('button', { name: 'Zoom out' }).click();
+  await expect(page.getByLabel('Zoom', { exact: true })).toHaveText('12×');
 });
 
 test('REQ-004 keeps the floating pixels while Enter is held on a zoom button that reaches its limit', async ({
@@ -456,7 +529,7 @@ test('REQ-010 and REQ-031 keep the palette above the layers in one column beside
   expect(await current.boundingBox()).toEqual(row);
   const names = ['Edit color…', 'Color 255', 'Layer 1', 'Add layer', 'Move up', 'Move down'];
   for (const name of names) await expect(page.getByRole('button', { name, exact: true })).toBeInViewport({ ratio: 1 });
-  await page.getByRole('button', { name: 'Zoom in' }).focus();
+  await page.getByRole('button', { name: 'Reset' }).focus();
   await page.keyboard.press('Tab');
   await expect(page.getByRole('button', { name: 'Hide side panel' })).toBeFocused();
   await page.keyboard.press('Tab');
