@@ -186,6 +186,8 @@ export function Workspace({ onRevision, editor, image, chosenConsole, onChooseCo
     onError('');
   }
   const hasFrameList = frames.length > 1;
+  const isFirstFrame = frame === 0;
+  const isLastFrame = frame === frames.length - 1;
   const focusAfterDeletion = useFocusAfterDeletion(() =>
     hasFrameList ? undefined : frameButtons.current?.querySelector('button'),
   );
@@ -549,7 +551,7 @@ export function Workspace({ onRevision, editor, image, chosenConsole, onChooseCo
                 label="Previous frame"
                 shortcut=","
                 icon={LuChevronLeft}
-                disabled={isLocked || frame === 0}
+                disabled={isLocked || isFirstFrame}
                 onClick={() => chooseFrame(frame - 1)}
               />
               <IconButton
@@ -563,7 +565,7 @@ export function Workspace({ onRevision, editor, image, chosenConsole, onChooseCo
                 label="Next frame"
                 shortcut="."
                 icon={LuChevronRight}
-                disabled={isLocked || frame === frames.length - 1}
+                disabled={isLocked || isLastFrame}
                 onClick={() => chooseFrame(frame + 1)}
               />
             </div>
@@ -595,13 +597,13 @@ export function Workspace({ onRevision, editor, image, chosenConsole, onChooseCo
                 <IconButton
                   label="Move left"
                   icon={LuArrowLeft}
-                  disabled={frame === 0}
+                  disabled={isFirstFrame}
                   onClick={() => change('moveFrameLeft')}
                 />
                 <IconButton
                   label="Move right"
                   icon={LuArrowRight}
-                  disabled={frame === frames.length - 1}
+                  disabled={isLastFrame}
                   onClick={() => change('moveFrameRight')}
                 />
                 <FrameDialog

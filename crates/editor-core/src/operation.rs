@@ -310,9 +310,8 @@ impl Operation {
                 Edit::Frame(index, edit)
             }),
             Self::SetRange { name, from, to, previous_name } => {
-                let (image_index, _) = project.frame_position(None, Some(from))?;
+                let (image_index, _, _) = project.frame_span(from, to)?;
                 let image = &project.images[image_index];
-                project.frame_position(Some(image.id()), Some(to))?;
                 let index = previous_name.map_or(Ok(image.ranges.len()), |previous| image.range_position(&previous))?;
                 range_name = name;
                 (image_index, Edit::Range(index, RangeEdit::Set { name: &range_name, from, to }))

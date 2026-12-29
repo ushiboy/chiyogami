@@ -51,6 +51,13 @@ impl Project {
         }
     }
 
+    /// The positions of an image and of two frames in that image.
+    pub fn frame_span(&self, from: FrameId, to: FrameId) -> Result<(usize, usize, usize), Rejection> {
+        let (image_index, first) = self.frame_position(None, Some(from))?;
+        let (_, through) = self.frame_position(Some(self.images[image_index].id()), Some(to))?;
+        Ok((image_index, first, through))
+    }
+
     pub(crate) fn cel_position(&self, frame: Option<FrameId>, layer: LayerId) -> Result<(usize, CelPosition), Rejection> {
         let (Target::Image(image_index), index) = self.layer_position(layer)? else {
             return Err(other_kind(layer, "on a map", "set_tiles and get_tiles, which take tile numbers"));

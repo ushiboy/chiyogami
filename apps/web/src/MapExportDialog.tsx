@@ -1,4 +1,3 @@
-import { Dialog } from './DialogButton';
 import type { Item, itemSnapshot, WasmEditor } from './editor/core';
 import { ExportForm } from './ExportForm';
 import { PictureCanvas } from './PictureCanvas';
@@ -14,15 +13,7 @@ interface Props {
   state: ReturnType<typeof itemSnapshot>;
   close: () => void;
 }
-export function MapExportDialog(form: Props) {
-  return (
-    <Dialog title={TITLE} close={form.close}>
-      <MapForm {...form} />
-    </Dialog>
-  );
-}
-
-function MapForm({ editor, item, state, close }: Props) {
+export function MapExportDialog({ editor, item, state, close }: Props) {
   const { id: map, name, size, width, height, pixels } = item;
   const { layers, revision } = state;
   const [names, images] = editor.mapFileNames(map, STEM);

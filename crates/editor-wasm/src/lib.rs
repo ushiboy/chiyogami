@@ -427,10 +427,7 @@ impl WasmEditor {
     /// Gives every frame between two of an image the same time. `from` and `to` are their IDs, both included.
     #[wasm_bindgen(js_name=setDuration)]
     pub fn set_duration(&mut self, from: &str, to: &str, duration_ms: f64) -> Result<(), Error> {
-        let project = self.editor.project();
-        let (image_index, first) = project.frame_position(None, Some(parse_id(from)?)).map_err(error)?;
-        let image = project.images()[image_index].id();
-        let (_, through) = project.frame_position(Some(image), Some(parse_id(to)?)).map_err(error)?;
+        let (image_index, first, through) = self.editor.project().frame_span(parse_id(from)?, parse_id(to)?).map_err(error)?;
         let edit = FrameEdit::Duration { through, duration_ms: integer(duration_ms).unwrap_or_default() };
         self.editor.apply_with_reason(image_index, Edit::Frame(first, edit)).map(|_| ()).map_err(error)
     }

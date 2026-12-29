@@ -193,12 +193,13 @@ Meadow is used on map Town: 312 cells of layer Ground (first at 0, 0) and 67 cel
 |---|---|---|
 | `image_position` | 画像のID（省略可） | 画像の位置 |
 | `frame_position` | 画像とコマのID（どちらも省略可） | 画像の位置と、その中のコマの位置 |
+| `frame_span` | 同じ画像の始点と終点のコマのID | 画像の位置と、始点・終点のコマの位置 |
 | `map_position` | マップのID（省略可） | マップの位置 |
 | `layer_position` | 層のID | 画像かマップの位置（`Target`）と、その中の層の位置 |
 | `cel_position` | 層のIDと、コマのID（省略可） | 画像の位置と `CelPosition`。マップの層なら断る |
 | `map_layer` | 層のID | マップと層の位置（`MapLayer`）。画像の層なら断る |
 
-コマが別の画像にあるときに拒否するのは `frame_position` だけで、`cel_position` は層のある画像を渡してこれを呼ぶ。`set_range` は、先頭のコマの画像を渡して末尾のコマを引く。名前より先に両端を調べる。`check_block` は `set_tiles`・`get_tiles`・`get_pixels` の範囲と件数の上限を調べ、文の「画像とピクセル」「マップとタイル」を対象に合わせる。
+コマが別の画像にあるときに拒否するのは `frame_position` だけで、`cel_position` は層のある画像を渡してこれを呼ぶ。`frame_span` は先頭のコマの画像を渡して末尾のコマを引き、`set_range` と Wasm の `setDuration` が共用する。`set_range` は名前より先に両端を調べる。`check_block` は `set_tiles`・`get_tiles`・`get_pixels` の範囲と件数の上限を調べ、文の「画像とピクセル」「マップとタイル」を対象に合わせる。
 
 ### パッチ（REQ-015）
 

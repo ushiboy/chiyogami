@@ -1,7 +1,6 @@
 import { strToU8 } from 'fflate';
 import { useState } from 'react';
 
-import { Dialog } from './DialogButton';
 import type { WasmEditor } from './editor/core';
 import { ExportForm } from './ExportForm';
 import { messageOf } from './messageOf';
@@ -17,15 +16,7 @@ interface Props {
   frameCount: number;
   close: () => void;
 }
-export function SheetDialog(form: Props) {
-  return (
-    <Dialog title={TITLE} close={form.close}>
-      <SheetForm {...form} />
-    </Dialog>
-  );
-}
-
-function SheetForm({ editor, image, frameCount, close }: Props) {
+export function SheetDialog({ editor, image, frameCount, close }: Props) {
   const [text, setText] = useState('');
   const columns = text.trim() ? Number(text) : undefined;
   const { layout, refusal } = arrange(editor, image, columns);
