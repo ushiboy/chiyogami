@@ -4,10 +4,11 @@ import { tv } from 'tailwind-variants/lite';
 
 import { BridgeConnection } from './bridge/BridgeConnection';
 import { Autosave, type SaveState } from './editor/autosave';
-import { type Item, listItems, loadCore, type WasmEditor } from './editor/core';
+import { type Asset, listAssets, loadCore, type WasmEditor } from './editor/core';
 import { downloadBlob, downloadProject, Files, type FilesHandle, projectName } from './Files';
 import { ImageDrawer } from './ImageDrawer';
 import { ImagesPage } from './ImagesPage';
+import { AddImageDialog, AddMapDialog, type TileSizeOption, tileSizesOf } from './ItemDialogs';
 import { pathOf } from './ItemList';
 import { MapWorkspace } from './MapWorkspace';
 import { Menu } from './Menu';
@@ -35,7 +36,7 @@ const saveError = tv({
 interface Session {
   editor?: WasmEditor;
   save: Autosave;
-  items: Item[];
+  items: Asset[];
 }
 
 export function App() {
@@ -64,7 +65,7 @@ export function App() {
         pending.current?.free();
         pending.current = next;
       }
-      setSession({ editor: next, save, items: listItems(next) });
+      setSession({ editor: next, save, items: listAssets(next) });
     }
     let disposed = false;
     let unregister: (() => void) | undefined;
@@ -140,8 +141,29 @@ export function App() {
   const panels = usePanels();
   const [isListing, setListing] = useState(false);
   const files = useRef<FilesHandle>(null);
-  function openItem(next: Pick<Item, 'kind' | 'id'>) {
+  const [assetDialog, setAssetDialog] = useState<
+    | { kind: 'image'; opener: HTMLButtonElement | null }
+    | { kind: 'map'; opener: HTMLButtonElement | null; tiles: TileSizeOption[] }
+  >();
+  function openItem(next: Pick<Asset, 'kind' | 'id'>) {
+    setAssetDialog(undefined);
     void navigate(pathOf(next));
+  }
+  function openAddImage(opener: HTMLButtonElement | null) {
+    if (!editor) return;
+    setProblem('');
+    setAssetDialog({ kind: 'image', opener });
+  }
+  function openAddMap(opener: HTMLButtonElement | null) {
+    if (!editor) return;
+    const tiles = tileSizesOf(editor);
+    setProblem(tiles.length ? '' : 'No image is used as tiles yet. Choose Tiles… on an image first');
+    if (tiles.length) setAssetDialog({ kind: 'map', opener, tiles });
+  }
+  function closeAssetDialog() {
+    const opener = assetDialog?.opener;
+    setAssetDialog(undefined);
+    opener?.focus();
   }
   async function replace(next: WasmEditor, onlyIfEmpty = false) {
     return (await openSave?.replace(next, onlyIfEmpty)) ?? false;
@@ -192,14 +214,38 @@ export function App() {
                     ],
                   ]}
                 />
-                <Files
-                  ref={files}
-                  actions={[]}
-                  editor={editor}
-                  replace={replace}
-                  save={session.save}
-                  onError={setProblem}
+                <Menu
+                  label="Asset"
+                  trigger="Asset"
+                  disabled={!editor}
+                  groups={[
+                    [
+                      { label: 'Add Image…', onChoose: openAddImage },
+                      { label: 'Add Map…', onChoose: openAddMap },
+                    ],
+                    [{ label: 'Import PNG…', onChoose: (trigger) => files.current?.importPng(trigger) }],
+                  ]}
                 />
+                <Files ref={files} editor={editor} replace={replace} save={session.save} onError={setProblem} />
+                {editor && assetDialog?.kind === 'image' && (
+                  <AddImageDialog
+                    editor={editor}
+                    save={session.save}
+                    onError={setProblem}
+                    onAdd={openItem}
+                    close={closeAssetDialog}
+                  />
+                )}
+                {editor && assetDialog?.kind === 'map' && (
+                  <AddMapDialog
+                    editor={editor}
+                    save={session.save}
+                    tiles={assetDialog.tiles}
+                    onError={setProblem}
+                    onAdd={openItem}
+                    close={closeAssetDialog}
+                  />
+                )}
               </>
             )}
           </>
@@ -247,8 +293,8 @@ export function App() {
                 editor={editor}
                 save={session.save}
                 items={session.items}
-                onAdd={openItem}
-                replace={replace}
+                onAddImage={openAddImage}
+                onImportPng={(opener) => files.current?.importPng(opener)}
                 onError={setProblem}
               />
             ) : (
@@ -291,7 +337,7 @@ export function App() {
   );
 }
 
-function noticesOf(kind: Item['kind']) {
+function noticesOf(kind: Asset['kind']) {
   return {
     waiting: `This ${kind} is open in another tab. It will open here when you leave it there.`,
     missing: `This project has no ${kind} at that address.`,

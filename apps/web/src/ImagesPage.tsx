@@ -1,18 +1,21 @@
 import { useLayoutEffect, useRef } from 'react';
 
-import type { Item, WasmEditor } from './editor/core';
-import { Files, projectName, type Props as FilesProps } from './Files';
-import { AddImage, AddMap, CARD_PICTURE, DeleteItem, RenameItem } from './ItemDialogs';
+import type { Autosave } from './editor/autosave';
+import type { Asset, WasmEditor } from './editor/core';
+import { projectName } from './Files';
+import { CARD_PICTURE, DeleteItem, RenameItem } from './ItemDialogs';
 import { ItemList, summaryOf } from './ItemList';
 import { TilesDialog } from './TilesDialog';
 
-interface Props extends Omit<FilesProps, 'actions' | 'editor'> {
+interface Props {
   editor: WasmEditor;
-  items: Item[];
-  onAdd: (item: Pick<Item, 'kind' | 'id'>) => void;
+  save: Autosave;
+  items: Asset[];
+  onAddImage: (opener: HTMLButtonElement | null) => void;
+  onImportPng: (opener: HTMLButtonElement | null) => void;
+  onError: (message: string) => void;
 }
-export function ImagesPage({ items, onAdd, ...files }: Props) {
-  const { editor, save, onError } = files;
+export function ImagesPage({ editor, save, items, onAddImage, onImportPng, onError }: Props) {
   const name = projectName(editor);
   const page = useRef<HTMLDivElement>(null);
   const deleted = useRef<{ id: string; index: number } | undefined>(undefined);
@@ -20,10 +23,10 @@ export function ImagesPage({ items, onAdd, ...files }: Props) {
     if (!deleted.current || items.some(({ id }) => id === deleted.current?.id)) return;
     const links = page.current?.querySelectorAll('a');
     if (links && links.length > 0) links.item(Math.min(deleted.current.index, links.length - 1))?.focus();
-    else page.current?.querySelector<HTMLButtonElement>('.bar button:last-of-type')?.focus();
+    else page.current?.querySelector<HTMLButtonElement>('button')?.focus();
     deleted.current = undefined;
   }, [items]);
-  async function deleteItem(item: Item) {
+  async function deleteItem(item: Asset) {
     deleted.current = { id: item.id, index: items.indexOf(item) };
     try {
       await save.change((project) => project.deleteItem(item.id));
@@ -34,17 +37,22 @@ export function ImagesPage({ items, onAdd, ...files }: Props) {
   }
   return (
     <div ref={page} className="images-page">
-      <div className="bar">
-        <h2 title={name}>{name}</h2>
-        <span>{summaryOf(items)}</span>
-        <Files actions={['PNG']} {...files} />
-        <AddMap editor={editor} save={save} onError={onError} onAdd={onAdd} />
-        <AddImage editor={editor} save={save} onError={onError} onAdd={onAdd} />
+      <div className="mb-5 flex items-center gap-2 whitespace-nowrap">
+        <h2 className="m-0 overflow-hidden text-[22px] text-ellipsis" title={name}>
+          {name}
+        </h2>
+        <span className="mr-auto">{summaryOf(items)}</span>
       </div>
       {items.length === 0 ? (
-        <p className="m-0 py-12 text-center text-[#555c6e]">
-          This project has no images yet. Add an image or import a PNG to start drawing.
-        </p>
+        <div className="flex flex-col items-center justify-center gap-4 py-12 text-center">
+          <p className="m-0 text-[#555c6e]">
+            This project has no assets yet. Add an image or import a PNG to start drawing.
+          </p>
+          <div className="flex items-center gap-2">
+            <button onClick={({ currentTarget }) => onAddImage(currentTarget)}>Add Image…</button>
+            <button onClick={({ currentTarget }) => onImportPng(currentTarget)}>Import PNG…</button>
+          </div>
+        </div>
       ) : (
         <ItemList className="cards" items={items} picture={CARD_PICTURE} onError={onError}>
           {(item) => (

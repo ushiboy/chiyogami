@@ -7,7 +7,6 @@ body {
     sans-serif;
 }
 header > :is(form, p),
-.bar,
 .save-error {
   display: flex;
   align-items: center;
@@ -15,7 +14,6 @@ header > :is(form, p),
 }
 .project-name,
 .image-name,
-.bar > h2,
 :is(.cards, .rows) a > :is(strong, small) {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -149,9 +147,6 @@ main > .notice {
 main {
   display: contents;
 }
-.bar {
-  white-space: nowrap;
-}
 header > form input {
   width: 6rem;
 }
@@ -253,16 +248,6 @@ main > [role='status'] {
 }
 #root:has(.images-page) {
   grid-template-rows: auto auto minmax(0, 1fr);
-}
-.bar {
-  margin-bottom: 20px;
-}
-.bar > h2 {
-  margin: 0;
-  font-size: 22px;
-}
-.bar > span {
-  margin-right: auto;
 }
 .cards {
   display: grid;

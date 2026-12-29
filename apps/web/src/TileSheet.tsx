@@ -1,6 +1,6 @@
 import type { KeyboardEvent, PointerEvent } from 'react';
 
-import type { Item, WasmEditor } from './editor/core';
+import type { Asset, WasmEditor } from './editor/core';
 import { areaBetween, ARROWS, clampTo, imageCoordinate, type Point, type Size } from './editor/viewport';
 import { KEEPS_SCROLL_WHEN_CLOSED } from './Panels';
 import { reveal } from './reveal';
@@ -9,7 +9,7 @@ import { TilePicture } from './TilePicture';
 const TILE_SHOWN_PX = 32;
 
 export interface ChosenTiles {
-  image: Item;
+  image: Asset;
   from: Point;
   to: Point;
 }

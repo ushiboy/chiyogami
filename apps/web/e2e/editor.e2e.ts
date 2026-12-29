@@ -13,17 +13,23 @@ async function pixel(page: Page, column: number, row: number) {
   );
 }
 
+async function chooseAsset(page: Page, item: string) {
+  await page.getByRole('button', { name: 'Asset' }).click();
+  await expect(page.getByRole('menuitem', { name: 'Add Image…' })).toBeFocused();
+  await page.getByRole('menuitem', { name: item }).click();
+}
+
 async function createProject(page: Page, name = 'Untitled') {
   await page.goto('./');
   await page.getByRole('button', { name: 'New…' }).click();
   if (name !== 'Untitled') await page.getByLabel('Name').fill(name);
   await page.getByRole('button', { name: 'Create' }).click();
-  await expect(page.getByRole('button', { name: 'Add image…' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Add Image…' })).toBeVisible();
 }
 
 async function openImage(page: Page) {
   await createProject(page);
-  await page.getByRole('button', { name: 'Add image…' }).click();
+  await page.getByRole('button', { name: 'Add Image…' }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Add image' }).click();
   await expect(page.getByLabel('Canvas')).toBeVisible();
 }
@@ -54,6 +60,7 @@ test('REQ-001 starts on an empty screen, creates and renames a project via the P
   await page.goto('./');
   await expect(page.getByRole('button', { name: 'New…' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Open…' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Asset' })).toBeDisabled();
   await expect(page.getByRole('dialog')).toHaveCount(0);
 
   await page.getByRole('button', { name: 'Project' }).click();
@@ -65,7 +72,8 @@ test('REQ-001 starts on an empty screen, creates and renames a project via the P
   await page.getByLabel('Name').fill('Quest');
   await page.getByRole('button', { name: 'Create' }).click();
   await expect(page.getByRole('heading', { name: 'Quest' })).toBeVisible();
-  await expect(page.getByText(/no images yet/i)).toBeVisible();
+  await expect(page.getByText(/no assets yet/i)).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Asset' })).toBeEnabled();
 
   await page.getByRole('button', { name: 'Project' }).click();
   await expect(page.getByRole('menuitem', { name: 'New…' })).toBeFocused();
@@ -75,14 +83,14 @@ test('REQ-001 starts on an empty screen, creates and renames a project via the P
   await page.getByRole('dialog').getByRole('button', { name: 'Rename' }).click();
   await expect(page.getByRole('heading', { name: 'Odyssey' })).toBeVisible();
 
-  await page.getByRole('button', { name: 'Add image…' }).click();
+  await page.getByRole('button', { name: 'Add Image…' }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Add image' }).click();
   await expect(page.getByLabel('Canvas')).toBeVisible();
   await page.getByRole('link', { name: 'Odyssey' }).click();
   await page.getByRole('button', { name: 'Delete…' }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Delete' }).click();
-  await expect(page.getByText(/no images yet/i)).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Add image…' })).toBeFocused();
+  await expect(page.getByText(/no assets yet/i)).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Add Image…' })).toBeFocused();
 });
 
 test('REQ-026 loads the editor and its assets from the deployment directory', async ({ page, baseURL }) => {
@@ -131,7 +139,7 @@ test('REQ-024 and REQ-007 export the imported PNG pixels at their original dimen
     return [...new Uint8Array(await (await canvas.convertToBlob()).arrayBuffer())];
   }, rgba);
   const chooser = page.waitForEvent('filechooser');
-  await page.getByRole('button', { name: 'Import PNG' }).click();
+  await chooseAsset(page, 'Import PNG…');
   await (await chooser).setFiles({ name: 'sprite.png', mimeType: 'image/png', buffer: Buffer.from(png) });
   await page.getByRole('button', { name: 'Add to this project' }).click();
   await page.getByRole('link', { name: /^sprite/ }).click();
@@ -249,7 +257,7 @@ test('REQ-031 scrolls only the colors when there are 256, and gives the focus ba
   page,
 }) => {
   await createProject(page);
-  await page.getByRole('button', { name: 'Add image…' }).click();
+  await page.getByRole('button', { name: 'Add Image…' }).click();
   const colors = Array.from({ length: 255 }, (_, index) => `0000${index.toString(16).padStart(2, '0')}ff`);
   await page.getByLabel('Palette (RRGGBBAA)').fill(['00000000', ...colors].join(' '));
   await page.getByRole('dialog').getByRole('button', { name: 'Add image' }).click();
@@ -296,7 +304,7 @@ test('REQ-031 focuses the transparent color after the only other one is deleted 
   page,
 }) => {
   await createProject(page);
-  await page.getByRole('button', { name: 'Add image…' }).click();
+  await page.getByRole('button', { name: 'Add Image…' }).click();
   await page.getByLabel('Palette (RRGGBBAA)').fill('00000000 ff0000ff');
   await page.getByRole('dialog').getByRole('button', { name: 'Add image' }).click();
   const edit = page.getByRole('button', { name: 'Edit color…' });
@@ -400,7 +408,7 @@ test('REQ-010 and REQ-031 keep the palette above the layers in one column beside
 }) => {
   await page.setViewportSize({ width: 640, height: 600 });
   await createProject(page);
-  await page.getByRole('button', { name: 'Add image…' }).click();
+  await page.getByRole('button', { name: 'Add Image…' }).click();
   const colors = Array.from({ length: 255 }, (_, index) => `0000${index.toString(16).padStart(2, '0')}ff`);
   await page.getByLabel('Palette (RRGGBBAA)').fill(['00000000', ...colors].join(' '));
   await page.getByRole('dialog').getByRole('button', { name: 'Add image' }).click();
@@ -453,7 +461,7 @@ test('REQ-010 and REQ-020 put the tiles above the layers of a map in the same co
   await page.getByRole('button', { name: 'Tiles…' }).click();
   await page.getByRole('dialog').getByRole('checkbox').check();
   await page.getByRole('dialog').getByRole('button', { name: 'Save tiles' }).click();
-  await page.getByRole('button', { name: 'Add map…' }).click();
+  await chooseAsset(page, 'Add Map…');
   await page.getByRole('dialog').getByRole('button', { name: 'Add map' }).click();
   await expect(column).toHaveCount(1);
   expect(await column.boundingBox()).toEqual(before);
@@ -580,7 +588,7 @@ test('REQ-011 keeps what two tabs draw on different images, while a tab waits fo
 }) => {
   await openImage(page);
   await page.getByRole('link', { name: 'Untitled' }).click();
-  await page.getByRole('button', { name: 'Add image…' }).click();
+  await chooseAsset(page, 'Add Image…');
   await page.getByRole('dialog').getByRole('button', { name: 'Add image' }).click();
   await page.getByLabel('Canvas').click({ position: { x: 16 * 2 + 8, y: 8 } });
   const other = await context.newPage();

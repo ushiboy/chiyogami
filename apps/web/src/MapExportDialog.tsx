@@ -1,4 +1,4 @@
-import type { Item, itemSnapshot, WasmEditor } from './editor/core';
+import type { Asset, itemSnapshot, WasmEditor } from './editor/core';
 import { ExportForm } from './ExportForm';
 import { PictureCanvas } from './PictureCanvas';
 
@@ -9,7 +9,7 @@ const LIST = new Intl.ListFormat('en');
 
 interface Props {
   editor: WasmEditor;
-  item: Item;
+  item: Asset;
   state: ReturnType<typeof itemSnapshot>;
   close: () => void;
 }

@@ -135,7 +135,7 @@ function projectLink() {
 }
 
 function openDrawer() {
-  fireEvent.click(button('Images and maps'));
+  fireEvent.click(button('Assets'));
 }
 
 function shownProject() {
@@ -305,7 +305,17 @@ it('REQ-001 opens an empty screen when nothing is saved, lets the user create, r
   expect(document.title).toBe('chiyogami');
   expect(screen.queryByRole('dialog')).toBeNull();
   expect(button('Project').getAttribute('aria-haspopup')).toBe('menu');
-  expect(menuItems().map(({ textContent }) => textContent)).toEqual(['New…', 'Open…', 'Rename…', 'Download']);
+  expect(button('Asset').getAttribute('aria-haspopup')).toBe('menu');
+  expect(button('Asset')).toHaveProperty('disabled', true);
+  expect(menuItems().map(({ textContent }) => textContent)).toEqual([
+    'New…',
+    'Open…',
+    'Rename…',
+    'Download',
+    'Add Image…',
+    'Add Map…',
+    'Import PNG…',
+  ]);
   expect(menuItem('New…')).toHaveProperty('disabled', false);
   expect(menuItem('Open…')).toHaveProperty('disabled', false);
   expect(menuItem('Rename…')).toHaveProperty('disabled', true);
@@ -323,9 +333,13 @@ it('REQ-001 opens an empty screen when nothing is saved, lets the user create, r
   expect(screen.queryByRole('button', { name: 'Replace' })).toBeNull();
   expect(shownProject()).toBe('Fresh');
   expect(document.title).toBe('Fresh – chiyogami');
+  expect(button('Asset')).toHaveProperty('disabled', false);
   expect(menuItem('Rename…')).toHaveProperty('disabled', false);
   expect(menuItem('Download')).toHaveProperty('disabled', false);
-  expect(screen.getByText(/no images yet/i)).toBeDefined();
+  expect(screen.getByText(/no assets yet/i)).toBeDefined();
+  expect(button('Add Image…')).toBeDefined();
+  expect(button('Import PNG…')).toBeDefined();
+  expect(screen.queryByRole('button', { name: 'Add Map…' })).toBeNull();
   expect(call('get_project').answer).toMatchObject({ name: 'Fresh', images: [] });
 
   chooseMenuItem('Rename…');
@@ -341,7 +355,7 @@ it('REQ-001 opens an empty screen when nothing is saved, lets the user create, r
   expect(document.title).toBe('Renamed – chiyogami');
   expect(call('get_project').answer).toMatchObject({ name: 'Renamed', images: [] });
 
-  fireEvent.click(button('Add image…'));
+  fireEvent.click(button('Add Image…'));
   const add = within(screen.getByRole('dialog', { name: 'Add image' }));
   expect(add.getByText(/default palette/i)).toBeDefined();
   fireEvent.click(add.getByRole('button', { name: 'Add image' }));
@@ -350,8 +364,8 @@ it('REQ-001 opens an empty screen when nothing is saved, lets the user create, r
   fireEvent.click(button('Delete…'));
   await screen.findByRole('button', { name: 'Delete' });
   await confirm('Delete');
-  expect(screen.getByText(/no images yet/i)).toBeDefined();
-  expect(document.activeElement).toBe(button('Add image…'));
+  expect(screen.getByText(/no assets yet/i)).toBeDefined();
+  expect(document.activeElement).toBe(button('Add Image…'));
 });
 
 it('REQ-001 opens a JSON file directly from the empty screen without replacement confirmation', async () => {
@@ -697,7 +711,7 @@ it('REQ-013 reads the project opened last through the tools registered once, and
   chooseMenuItem('Open…');
   fireEvent.change(screen.getByLabelText('Project JSON'), { target: { files: [new File([json], 'a.json')] } });
   await replaced();
-  fireEvent.click(button('Import PNG'));
+  chooseMenuItem('Import PNG…');
   fireEvent.change(screen.getByLabelText('Project PNG'), { target: { files: [new File([png], 'From PNG.png')] } });
   fireEvent.click(await screen.findByRole('button', { name: 'Open as new project…' }));
   await replaced();
@@ -734,7 +748,7 @@ it('REQ-013 keeps reading the open project while another file is read, refused o
   choose('Project JSON', new File(['{'], 'bad.json'));
   await screen.findByRole('alert');
   expect(everything()).toEqual(before);
-  fireEvent.click(button('Import PNG'));
+  chooseMenuItem('Import PNG…');
   choose('Project PNG', new File([], 'bad.png'));
   expect((await screen.findByText(/corrupt/)).textContent).toBeDefined();
   expect(everything()).toEqual(before);
@@ -1825,7 +1839,7 @@ async function confirm(action: string) {
 }
 
 function importPng(name: string) {
-  fireEvent.click(button('Import PNG'));
+  chooseMenuItem('Import PNG…');
   fireEvent.change(screen.getByLabelText('Project PNG'), {
     target: { files: [new File([indexedPng(2, [0])], name)] },
   });
@@ -1844,7 +1858,7 @@ it('REQ-001 and REQ-009 create a project by name and add a rectangular image wit
   await confirm('Replace');
   expect(shownProject()).toBe('背景');
   expect(document.title).toBe('背景 – chiyogami');
-  fireEvent.click(button('Add image…'));
+  chooseMenuItem('Add Image…');
   const dialog = within(screen.getByRole('dialog', { name: 'Add image' }));
   fireEvent.change(dialog.getByLabelText('Width'), { target: { value: '3' } });
   fireEvent.change(dialog.getByLabelText('Height'), { target: { value: '1' } });
@@ -1923,7 +1937,7 @@ it.each([
   fillField('Name', name);
   fireEvent.click(button('Create'));
   await confirm('Replace');
-  fireEvent.click(button('Add image…'));
+  chooseMenuItem('Add Image…');
   fireEvent.click(within(screen.getByRole('dialog', { name: 'Add image' })).getByRole('button', { name: 'Add image' }));
   await screen.findByLabelText('Canvas');
   chooseMenuItem('Export PNG');
@@ -2102,7 +2116,7 @@ it('REQ-009 fits each newly mounted project once and preserves manual zoom on re
   resizeViewport();
   expect(canvas.style.width).toBe('256px');
   manage();
-  fireEvent.click(button('Add image…'));
+  chooseMenuItem('Add Image…');
   const dialog = within(screen.getByRole('dialog', { name: 'Add image' }));
   fireEvent.change(dialog.getByLabelText('Width'), { target: { value: '256' } });
   fireEvent.change(dialog.getByLabelText('Height'), { target: { value: '240' } });
@@ -2225,10 +2239,11 @@ it('REQ-024 and REQ-027 preserve edits on refused or cancelled PNGs and autosave
   fireEvent.pointerUp(canvas, { pointerId: 1, clientX: 15, clientY: 25 });
   manage();
   const before = everything();
-  const opener = button('Import PNG');
+  const opener = button('Asset');
+  const input = screen.getByLabelText('Project PNG');
   const choose = (file: File) => {
-    fireEvent.click(opener);
-    fireEvent.change(screen.getByLabelText('Project PNG'), { target: { files: [file] } });
+    chooseMenuItem('Import PNG…');
+    fireEvent.change(input, { target: { files: [file] } });
   };
   const huge = new File([], 'large.png');
   Object.defineProperty(huge, 'size', { value: 16 * 1024 * 1024 + 1 });
@@ -2303,7 +2318,7 @@ it.each([
 ])('REQ-024 explains how a %i-color indexed PNG was converted', async (count, alpha, text) => {
   await workspace();
   manage();
-  fireEvent.click(button('Import PNG'));
+  chooseMenuItem('Import PNG…');
   fireEvent.change(screen.getByLabelText('Project PNG'), {
     target: { files: [new File([indexedPng(count, alpha)], 'sprite.png')] },
   });
@@ -3585,7 +3600,7 @@ describe('REQ-033 pages', () => {
     expect(location.pathname).toBe(href);
     expect(href).toMatch(/^\/images\/[0-9a-f-]{36}$/);
     expect(screen.getByRole('banner').textContent).toMatch(/^☰Untitled\/Image 132 × 32 px/);
-    for (const name of ['Project', 'Import PNG']) expect(screen.queryByRole('button', { name })).toBeNull();
+    for (const name of ['Project', 'Asset']) expect(screen.queryByRole('button', { name })).toBeNull();
     expect(call('get_project').isError).toBe(false);
   });
 
@@ -3723,15 +3738,14 @@ describe('REQ-033 pages', () => {
     expect(thumbnail()).toEqual([1, []]);
   });
 
-  it.each(['New…', 'Open…', 'Rename…', 'Import PNG'])(
+  it.each(['New…', 'Open…', 'Rename…', 'Import PNG…'])(
     'drops the reason an unreadable file was refused when %s starts',
     async (name) => {
       await workspace();
       manage();
       fireEvent.change(screen.getByLabelText('Project JSON'), { target: { files: [new File(['{'], 'bad.json')] } });
       await screen.findByRole('alert');
-      if (name === 'Import PNG') fireEvent.click(button(name));
-      else chooseMenuItem(name);
+      chooseMenuItem(name);
       expect(screen.queryByRole('alert')).toBeNull();
       await act(async () => {});
     },
@@ -3830,11 +3844,11 @@ describe('REQ-033 pages', () => {
 });
 
 function drawer() {
-  return screen.getByRole('navigation', { name: 'Images and maps' });
+  return screen.getByRole('navigation', { name: 'Assets' });
 }
 
 function shownDrawer() {
-  return screen.queryByRole('navigation', { name: 'Images and maps' });
+  return screen.queryByRole('navigation', { name: 'Assets' });
 }
 
 function drawerEntries() {
@@ -3945,7 +3959,7 @@ describe('REQ-033 folding the panels', () => {
 describe('REQ-033 the list of images on the page of one', () => {
   it('shows the project and its images as they are drawn now, and leads to another one', async () => {
     const { painted } = await openTown();
-    expect(screen.queryByRole('button', { name: 'Images and maps' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Assets' })).toBeNull();
     fireEvent.click(card('Hero').getByRole('link'));
     const canvas = await shownCanvas(2);
     expect(shownDrawer()).toBeNull();
@@ -3991,7 +4005,7 @@ describe('REQ-033 the list of images on the page of one', () => {
     visit(TREE);
     await shownCanvas(3);
     openDrawer();
-    fireEvent.click(within(drawer()).getByRole('link', { name: 'Manage images and maps' }));
+    fireEvent.click(within(drawer()).getByRole('link', { name: 'Manage assets' }));
     expect([location.pathname, cardNames()]).toEqual(['/', ['Hero', 'Tree']]);
   });
 
@@ -4000,7 +4014,7 @@ describe('REQ-033 the list of images on the page of one', () => {
     openDrawer();
     within(drawer()).getByRole('link', { name: /^Hero/ }).focus();
     drawer().hidePopover();
-    expect(document.activeElement).toBe(button('Images and maps'));
+    expect(document.activeElement).toBe(button('Assets'));
   });
 
   it('leaves the images page usable when the name of the project is followed from under the open list', async () => {
@@ -4028,7 +4042,7 @@ describe('REQ-033 the list of images on the page of one', () => {
 
   it.each([
     ['Escape or a click outside', () => drawer().hidePopover()],
-    ['its button', () => fireEvent.click(button('Images and maps'))],
+    ['its button', () => fireEvent.click(button('Assets'))],
     ['the image shown', () => fireEvent.click(within(drawer()).getByText('Tree'))],
   ])('closes by %s without leaving the image', async (_way, close) => {
     const { canvas } = await openTree();
@@ -4054,7 +4068,7 @@ describe('REQ-033 the list of images on the page of one', () => {
     const [, tree] = drawerPictures();
     scroll(tree, false);
     expect(painted(tree)).toBe('blank');
-    fireEvent.click(button('Images and maps'));
+    fireEvent.click(button('Assets'));
     expect(observers.size).toBe(0);
   });
 });
@@ -4286,7 +4300,7 @@ describe('REQ-032 and REQ-033 managing the images', () => {
     const { create } = downloads();
     await openTown();
     await saved();
-    fireEvent.click(button('Add image…'));
+    chooseMenuItem('Add Image…');
     const field = (label: string) => openDialog().getByLabelText<HTMLInputElement>(label).value;
     expect(['Name', 'Width', 'Height', 'Palette (RRGGBBAA)'].map(field)).toEqual([
       'Image 3',
@@ -4321,15 +4335,15 @@ describe('REQ-032 and REQ-033 managing the images', () => {
   });
 
   it.each([
-    ['Add image…', 'Add image', () => screen],
-    ['Rename…', 'Rename', () => card('Tree')],
+    ['Add Image…', 'Add image', () => chooseMenuItem('Add Image…')],
+    ['Rename…', 'Rename', () => fireEvent.click(card('Tree').getByRole('button', { name: 'Rename…' }))],
   ])(
     'keeps the %s dialog open with the reason of the core, and changes nothing when cancelled',
-    async (opener, action, where) => {
+    async (_opener, action, open) => {
       const { call } = agent();
       await openTown();
       const before = call('get_project').answer;
-      fireEvent.click(where().getByRole('button', { name: opener }));
+      open();
       fillField('Name', ' ');
       fireEvent.click(openDialog().getByRole('button', { name: action }));
       expect((await openDialog().findByRole('alert')).textContent).toBe('an image name needs non-whitespace text');
@@ -4414,7 +4428,7 @@ describe('REQ-032 and REQ-033 managing the images', () => {
     await confirm('Add to this project');
     expect([screen.queryByRole('dialog'), location.pathname]).toEqual([null, '/']);
     expect([cardNames(), screen.getByText('3 images').tagName]).toEqual([['Hero', 'Tree', 'village'], 'SPAN']);
-    expect(document.activeElement).toBe(button('Import PNG'));
+    expect(document.activeElement).toBe(button('Asset'));
     expect([warnsOnClose(), read.mock.calls.length]).toEqual([false, 1]);
     const images = await savedImages(create);
     expect([images.slice(0, 2), images[2].name]).toEqual([TOWN, 'village']);
@@ -4510,7 +4524,7 @@ describe('REQ-032 and REQ-033 managing the images', () => {
         .getAllByRole('button')
         .map(({ textContent }) => textContent),
     ).toEqual(['Rename…', 'Tiles…', 'Delete…']);
-    expect(button('Add map…')).toBeDefined();
+    expect(menuItem('Add Map…')).toBeDefined();
   });
 
   it('REQ-020 and REQ-033 list the maps after the images, each with its picture and size and leading to its page', async () => {
@@ -4647,7 +4661,7 @@ describe('REQ-032 and REQ-033 managing the images', () => {
     town.maps = [];
     await openTown(JSON.stringify(town));
     await saved();
-    fireEvent.click(button('Add map…'));
+    chooseMenuItem('Add Map…');
     const field = (label: string) => openDialog().getByLabelText<HTMLInputElement>(label);
     expect(['Name', 'Width in tiles', 'Height in tiles'].map((label) => field(label).value)).toEqual([
       'Map 1',
@@ -4685,7 +4699,7 @@ describe('REQ-032 and REQ-033 managing the images', () => {
       Object.assign(town.images[1], { width: 16, height: 16, tiles: { first: 1, width: 16, height: 16 } });
       for (const { cels } of town.images[1].frames) for (const cel of cels) cel.pixels = '00'.repeat(256);
       await openTown(JSON.stringify(town));
-      fireEvent.click(button('Add map…'));
+      chooseMenuItem('Add Map…');
       fillField(side, '256');
       expect(addMapRefusal()).toEqual([undefined, false]);
       fillField(side, '257');
@@ -4700,7 +4714,7 @@ describe('REQ-032 and REQ-033 managing the images', () => {
 
   it('REQ-020 says how to get tiles instead of asking for a map without them', async () => {
     await openTown();
-    fireEvent.click(button('Add map…'));
+    chooseMenuItem('Add Map…');
     expect([screen.getByRole('alert').textContent, screen.queryByRole('dialog')]).toEqual([
       'No image is used as tiles yet. Choose Tiles… on an image first',
       null,
@@ -5468,7 +5482,7 @@ describe('REQ-011 another tab', () => {
     town.images[0].tiles = { first: 7, width: 2, height: 1 };
     town.maps = [];
     const other = await townInTwoTabs(JSON.stringify(town));
-    fireEvent.click(button('Add map…'));
+    chooseMenuItem('Add Map…');
     const { value } = openDialog().getByRole<HTMLOptionElement>('option', { name: '1 × 1 px' });
     fireEvent.change(openDialog().getByLabelText('Tile size'), { target: { value } });
     fillField('Width in tiles', '3');

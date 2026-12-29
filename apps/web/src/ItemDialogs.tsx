@@ -1,8 +1,8 @@
 import { type FormEvent, type MouseEvent, type ReactNode, useState } from 'react';
 
-import { DialogButton } from './DialogButton';
+import { Dialog, DialogButton } from './DialogButton';
 import type { Autosave } from './editor/autosave';
-import { hexColors, type Item, listImages, WasmEditor } from './editor/core';
+import { type Asset, hexColors, listImages, WasmEditor } from './editor/core';
 import { Confirmation, DEFAULTS, ImageFields, imageFields } from './Files';
 import { messageOf } from './messageOf';
 import { PictureCanvas } from './PictureCanvas';
@@ -16,14 +16,15 @@ const KINDS = {
 
 export interface Props {
   editor: WasmEditor;
-  item: Item;
+  item: Asset;
   save: Autosave;
   onError: (message: string) => void;
 }
 interface AddProps extends Omit<Props, 'item'> {
-  onAdd: (item: Pick<Item, 'kind' | 'id'>) => void;
+  onAdd: (item: Pick<Asset, 'kind' | 'id'>) => void;
+  close: () => void;
 }
-export function AddImage({ editor, save, onError, onAdd }: AddProps) {
+export function AddImageDialog({ editor, save, onError, onAdd, close }: AddProps) {
   const images = listImages(editor);
   const [first] = images;
   async function add(form: FormData) {
@@ -36,49 +37,40 @@ export function AddImage({ editor, save, onError, onAdd }: AddProps) {
     onAdd({ kind: 'image', id });
   }
   return (
-    <DialogButton title="Add image" onOpen={clearing(onError)}>
-      {(close) => (
-        <ItemForm title="Add image" action="Add image" onSubmit={add} close={close} onError={onError}>
-          <ImageFields
-            name={`Image ${images.length + 1}`}
-            colors={first ? hexColors(editor, first.id) : DEFAULTS.colors}
-          />
-          <p>
-            {first
-              ? `Starts with the colors of ${first.name}, the first image. Each image keeps its own palette.`
-              : 'Starts with the default palette. Each image keeps its own palette.'}
-          </p>
-        </ItemForm>
-      )}
-    </DialogButton>
+    <Dialog title="Add image" close={close}>
+      <ItemForm title="Add image" action="Add image" onSubmit={add} close={close} onError={onError}>
+        <ImageFields
+          name={`Image ${images.length + 1}`}
+          colors={first ? hexColors(editor, first.id) : DEFAULTS.colors}
+        />
+        <p>
+          {first
+            ? `Starts with the colors of ${first.name}, the first image. Each image keeps its own palette.`
+            : 'Starts with the default palette. Each image keeps its own palette.'}
+        </p>
+      </ItemForm>
+    </Dialog>
   );
 }
 
-export function AddMap(props: AddProps) {
-  const { editor, onError } = props;
-  const sizes = new Map(
-    editor
-      .images()
-      .map((id) => editor.tiles(id))
-      .filter((tiles) => tiles.length > 0)
-      .map(([, width, height]) => [`${width} × ${height} px`, [width, height] as const]),
-  );
-  function openWithTiles(open: () => void) {
-    onError(sizes.size ? '' : 'No image is used as tiles yet. Choose Tiles… on an image first');
-    if (sizes.size) open();
-  }
-  return (
-    <DialogButton title="Add map" onOpen={openWithTiles}>
-      {(close) => <AddMapForm {...props} tiles={[...sizes]} close={close} />}
-    </DialogButton>
-  );
+export type TileSizeOption = [label: string, size: readonly [width: number, height: number]];
+
+export function tileSizesOf(editor: WasmEditor): TileSizeOption[] {
+  return [
+    ...new Map(
+      editor
+        .images()
+        .map((id) => editor.tiles(id))
+        .filter((tiles) => tiles.length > 0)
+        .map(([, width, height]) => [`${width} × ${height} px`, [width, height] as const]),
+    ),
+  ];
 }
 
-interface AddMapFormProps extends AddProps {
-  tiles: [label: string, size: readonly [width: number, height: number]][];
-  close: () => void;
+interface AddMapDialogProps extends AddProps {
+  tiles: TileSizeOption[];
 }
-function AddMapForm({ editor, save, onError, onAdd, tiles: offered, close }: AddMapFormProps) {
+export function AddMapDialog({ editor, save, onError, onAdd, tiles: offered, close }: AddMapDialogProps) {
   const [tiles] = useState(offered);
   const [width, setWidth] = useState(String(DEFAULTS.width));
   const [height, setHeight] = useState(String(DEFAULTS.height));
@@ -94,34 +86,36 @@ function AddMapForm({ editor, save, onError, onAdd, tiles: offered, close }: Add
     onAdd({ kind: 'map', id });
   }
   return (
-    <ItemForm title="Add map" action="Add map" disabled={!!issue} onSubmit={add} close={close} onError={onError}>
-      <label>
-        Name
-        <input autoFocus name="name" defaultValue={`Map ${editor.maps().length + 1}`} />
-      </label>
-      <div className="pair">
+    <Dialog title="Add map" close={close}>
+      <ItemForm title="Add map" action="Add map" disabled={!!issue} onSubmit={add} close={close} onError={onError}>
         <label>
-          Width in tiles
-          <input type="number" step="any" value={width} onChange={(event) => setWidth(event.target.value)} />
+          Name
+          <input autoFocus name="name" defaultValue={`Map ${editor.maps().length + 1}`} />
         </label>
+        <div className="pair">
+          <label>
+            Width in tiles
+            <input type="number" step="any" value={width} onChange={(event) => setWidth(event.target.value)} />
+          </label>
+          <label>
+            Height in tiles
+            <input type="number" step="any" value={height} onChange={(event) => setHeight(event.target.value)} />
+          </label>
+        </div>
         <label>
-          Height in tiles
-          <input type="number" step="any" value={height} onChange={(event) => setHeight(event.target.value)} />
+          Tile size
+          <select value={tile} onChange={(event) => setTile(Number(event.target.value))}>
+            {tiles.map(([label], index) => (
+              <option key={label} value={index}>
+                {label}
+              </option>
+            ))}
+          </select>
         </label>
-      </div>
-      <label>
-        Tile size
-        <select value={tile} onChange={(event) => setTile(Number(event.target.value))}>
-          {tiles.map(([label], index) => (
-            <option key={label} value={index}>
-              {label}
-            </option>
-          ))}
-        </select>
-      </label>
-      {issue && <p role="alert">{issue}</p>}
-      <p>Takes the tiles of every image cut to this size.</p>
-    </ItemForm>
+        {issue && <p role="alert">{issue}</p>}
+        <p>Takes the tiles of every image cut to this size.</p>
+      </ItemForm>
+    </Dialog>
   );
 }
 

@@ -8,7 +8,6 @@ import {
   type FormEvent,
   type ReactNode,
   type Ref,
-  type RefObject,
 } from 'react';
 
 import type { Autosave } from './editor/autosave';
@@ -38,10 +37,10 @@ const COLORS = [
 export const DEFAULTS = { name: 'Untitled', width: 32, height: 32, colors: COLORS };
 const LONGEST_STEM = 60;
 const FORMATS = {
-  JSON: { label: 'Open project', accept: '.json,application/json', check: WasmEditor.checkJsonSize },
-  PNG: { label: 'Import PNG', accept: '.png,image/png', check: WasmEditor.checkPngSize },
+  JSON: { accept: '.json,application/json', check: WasmEditor.checkJsonSize },
+  PNG: { accept: '.png,image/png', check: WasmEditor.checkPngSize },
 } as const;
-const TITLES = { import: FORMATS.PNG.label, rename: 'Rename project', replace: 'Replace project' };
+const TITLES = { import: 'Import PNG', rename: 'Rename project', replace: 'Replace project' };
 const IMPORT_PICTURE = { width: 446, height: 192 };
 type Format = keyof typeof FORMATS;
 type Imported = { kind: 'import'; png: WasmEditor; change: string; removed: string | undefined };
@@ -52,22 +51,23 @@ export interface FilesHandle {
   newProject: (opener: HTMLButtonElement | null) => void;
   openJson: (opener: HTMLButtonElement | null) => void;
   renameProject: (opener: HTMLButtonElement | null) => void;
+  importPng: (opener: HTMLButtonElement | null) => void;
 }
 export interface Props {
-  actions: readonly ('new' | Format)[];
   ref?: Ref<FilesHandle>;
   replace: (next: WasmEditor, onlyIfEmpty?: boolean) => Promise<boolean>;
   editor?: WasmEditor;
   save: Autosave;
   onError: (message: string) => void;
 }
-export function Files({ actions, ref, editor, save, onError, replace }: Props) {
+export function Files({ ref, editor, save, onError, replace }: Props) {
   const request = useRef(0);
   const cancel = useRef<HTMLButtonElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   const opener = useRef<HTMLButtonElement | null>(null);
   const candidate = useRef<WasmEditor | null>(null);
   const jsonInput = useRef<HTMLInputElement>(null);
+  const pngInput = useRef<HTMLInputElement>(null);
   const [mode, setMode] = useState<'new' | 'Reading JSON' | 'Reading PNG' | Imported | Renaming | Replacement>();
   const [issue, setIssue] = useState('');
   const { attempt, isBusy } = useAttempt(onError);
@@ -92,6 +92,12 @@ export function Files({ actions, ref, editor, save, onError, replace }: Props) {
       },
       renameProject: (button) => {
         if (editor) openDialog({ kind: 'rename', projectId: editor.projectId() }, button);
+      },
+      importPng: (button) => {
+        if (!editor) return;
+        onError('');
+        opener.current = button;
+        pngInput.current?.click();
       },
     }),
     [editor, onError, openDialog],
@@ -212,39 +218,26 @@ export function Files({ actions, ref, editor, save, onError, replace }: Props) {
   }
   return (
     <>
-      {actions.map((action) =>
-        action === 'new' ? (
-          <button key={action} onClick={({ currentTarget }) => openDialog('new', currentTarget)}>
-            New project
-          </button>
-        ) : (
-          <FileButton
-            key={action}
-            format={action}
-            inputRef={action === 'JSON' ? jsonInput : undefined}
-            onStart={(button, choose) => {
-              onError('');
-              opener.current = button;
-              choose();
-            }}
-            onFile={(file) => void open(file, action)}
-          />
-        ),
-      )}
-      {ref && !actions.includes('JSON') && (
+      {(
+        [
+          ['JSON', jsonInput],
+          ['PNG', pngInput],
+        ] as const
+      ).map(([format, inputRef]) => (
         <input
+          key={format}
           hidden
           type="file"
-          aria-label="Project JSON"
-          accept={FORMATS.JSON.accept}
-          ref={jsonInput}
+          aria-label={`Project ${format}`}
+          accept={FORMATS[format].accept}
+          ref={inputRef}
           onChange={(event) => {
             const file = event.currentTarget.files?.[0];
             event.currentTarget.value = '';
-            if (file) void open(file, 'JSON');
+            if (file) void open(file, format);
           }}
         />
-      )}
+      ))}
       <dialog
         ref={dialog}
         aria-label={typeof mode === 'object' ? TITLES[mode.kind] : mode === 'new' ? 'New project' : mode}
@@ -397,35 +390,6 @@ export function SaveProject({ editor, onError }: SaveProps) {
     <button disabled={!editor} onClick={() => editor && downloadProject(editor, onError)}>
       Download
     </button>
-  );
-}
-
-interface FileButtonProps {
-  format: Format;
-  inputRef?: RefObject<HTMLInputElement | null>;
-  onStart: (button: HTMLButtonElement, choose: () => void) => void;
-  onFile: (file: File) => void;
-}
-function FileButton({ format, inputRef, onStart, onFile }: FileButtonProps) {
-  const ownInput = useRef<HTMLInputElement>(null);
-  const input = inputRef ?? ownInput;
-  const { label, accept } = FORMATS[format];
-  return (
-    <>
-      <button onClick={(event) => onStart(event.currentTarget, () => input.current?.click())}>{label}</button>
-      <input
-        hidden
-        type="file"
-        aria-label={`Project ${format}`}
-        accept={accept}
-        ref={input}
-        onChange={(event) => {
-          const file = event.currentTarget.files?.[0];
-          event.currentTarget.value = '';
-          if (file) onFile(file);
-        }}
-      />
-    </>
   );
 }
 
