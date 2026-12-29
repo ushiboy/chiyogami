@@ -33,10 +33,8 @@ interface Props {
 export function FrameList(props: Props) {
   const { list, frames, durationsMs, frame, playingFrame, isSideOpen, bands, chosenRange, disabled } = props;
   const { pictureOf, onChooseFrame, onChooseRange, onError } = props;
-  useLayoutEffect(() => reveal(list.current, list.current?.children[frame]), [list, frame]);
-  useLayoutEffect(() => {
-    if (isSideOpen) reveal(list.current, list.current?.children[frame]);
-  }, [list, frame, isSideOpen]);
+  // oxlint-disable-next-line react/exhaustive-effect-dependencies
+  useLayoutEffect(() => reveal(list.current, list.current?.children[frame]), [list, frame, isSideOpen]);
   useVisiblePictures(list, pictureOf, onError);
   const rows = bandRows(bands);
   const frameRow = Math.max(0, ...rows) + 1;

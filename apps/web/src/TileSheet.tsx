@@ -1,4 +1,4 @@
-import { type KeyboardEvent, type PointerEvent, useCallback, useLayoutEffect, useRef } from 'react';
+import type { KeyboardEvent, PointerEvent } from 'react';
 
 import type { Item, WasmEditor } from './editor/core';
 import { areaBetween, ARROWS, clampTo, imageCoordinate, type Point, type Size } from './editor/viewport';
@@ -24,14 +24,6 @@ interface Props {
 }
 export function TileSheet({ editor, chosen, tile, isSideOpen, onChoose, onError }: Props) {
   const { image, from, to } = chosen;
-  const marker = useRef<HTMLSpanElement>(null);
-  const attachMarker = useCallback((node: HTMLSpanElement | null) => {
-    marker.current = node;
-    revealInSheet(node);
-  }, []);
-  useLayoutEffect(() => {
-    if (isSideOpen) revealInSheet(marker.current);
-  }, [isSideOpen]);
   const [columns, rows] = editor.tileGrid(image.id, tile.width, tile.height);
   const grid = { width: columns, height: rows };
   const scale = Math.max(1, Math.floor(TILE_SHOWN_PX / Math.max(tile.width, tile.height)));
@@ -87,8 +79,8 @@ export function TileSheet({ editor, chosen, tile, isSideOpen, onChoose, onError 
           }}
         />
         <span
-          key={`${to.x},${to.y}`}
-          ref={attachMarker}
+          key={`${to.x},${to.y},${isSideOpen}`}
+          ref={revealInSheet}
           style={{ left: to.x * width, top: to.y * height, width, height }}
         />
       </div>
