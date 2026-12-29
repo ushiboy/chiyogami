@@ -4,6 +4,7 @@ import { installWebMCP } from '@w3c/webmcp-polyfill';
 import { beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 
 import { WasmEditor } from '../editor/core';
+import { projectWithImage } from '../editor/townForTests';
 import { editorTools, registerEditorTools } from './tools';
 
 const NAMES = ['get_project', 'get_pixels', 'get_tiles', 'preview_image', 'check_console'];
@@ -57,7 +58,7 @@ describe('editorTools', () => {
   });
 
   beforeEach(() => {
-    const editor = new WasmEditor('Test', 2, 1, PALETTE);
+    const editor = projectWithImage('Test', 2, 1, PALETTE);
     editor.begin(editor.images()[0], 0, 0, 'pencil', [1, 0], 1);
     editor.commit();
     open = editor;

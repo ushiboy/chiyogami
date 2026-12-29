@@ -53,7 +53,7 @@ P3で、CLI、MCPの独立編集、ページの読み取り、接続中の拒否
 
 - `set_pixels` から `redo` までの行と、`save_project`、`export_sheet`、`export_map` は、ほかに `expected_revision` を必須とする。
 - openWorldHintはすべてfalse。編集のdestructiveがfalseなのは、[履歴の上限](requirements.md#非機能要件)まではUndoで戻せるため。`add_image` は `delete_image` で、`rename_image` は元の名前への改名で戻せる。タイルの大きさとマップも同じように戻せる。`delete_image` と `delete_map` は戻せないのでtrueにする。
-- 知らない引数は無視せず拒否する。引数の誤りは、プロジェクトを開いていなくても先に `InvalidInput` を返す。ただし、ページの接続中の拒否（`PageConnected`）は引数より先に決める。ページは、プロジェクトを開いていない切替中だけ、引数の誤りより先に `NoProject` を返す。
+- 知らない引数は無視せず拒否する。引数の誤りは、プロジェクトを開いていなくても先に `InvalidInput` を返す。ただし、ページの接続中の拒否（`PageConnected`）は引数より先に決める。ページは、プロジェクトを開いていない間（空の画面や切替中）は引数の誤りより先に `NoProject` を返す。
 
 ### 引数の形
 
@@ -217,7 +217,7 @@ MCPは `isError: true` で返し、知らないツール名だけをJSON-RPCの�
 
 ### WebMCP（実装済み）
 
-`document.modelContext.registerTool` で、[読み取りツール](#ツール)だけを登録する。ツールは呼び出し時に開いているプロジェクトを読む。ファイルの読み込み中や、置き換えの確認中は、まだ開いている元のプロジェクトを読む。Replaceを押してから新しいプロジェクトが表示されるまでの切替中は `NoProject` を返す。仕様の草案は `window.toolManager` へ移りつつあるが、Chrome 159にはまだない（2026-12-25に確認）。安定版に入ってから対応する。Chrome 159の `document.modelContext` も既定では無効で、機能フラグが要る（[実機確認](testing.md#webmcpの実機確認2026-12-26)）。ブラウザのエージェントが返した画像を画像として扱うかは未確認。
+`document.modelContext.registerTool` で、[読み取りツール](#ツール)だけを登録する。ツールは呼び出し時に開いているプロジェクトを読む。プロジェクトを開いていない空の画面や、Replaceを押してから新しいプロジェクトが表示されるまでの切替中は `NoProject` を返す。ファイルの読み込み中や、置き換えの確認中は、まだ開いている元のプロジェクトを読む。仕様の草案は `window.toolManager` へ移りつつあるが、Chrome 159にはまだない（2026-12-25に確認）。安定版に入ってから対応する。Chrome 159の `document.modelContext` も既定では無効で、機能フラグが要る（[実機確認](testing.md#webmcpの実機確認2026-12-26)）。ブラウザのエージェントが返した画像を画像として扱うかは未確認。
 
 WebMCPが使えなくても、画面の編集と独立編集は動く。
 

@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Autosave } from './autosave';
 import { WasmEditor } from './core';
 import { closeTabs, failWrites, openTab } from './tabsForTests';
-import { HERO, TOWN_PROJECT, TOWN_WITH_MAP, TREE, VILLAGE } from './townForTests';
+import { HERO, projectWithImage, TOWN_PROJECT, TOWN_WITH_MAP, TREE, VILLAGE } from './townForTests';
 
 const PALETTE = new Uint8Array([0, 0, 0, 0]);
 
@@ -177,7 +177,7 @@ describe('REQ-011 two tabs', () => {
       const [one, two] = [await savedTown(), await openTab()];
       await one.open(HERO);
       if (edit) await two.save.change(edit);
-      else await two.save.replace(new WasmEditor('Next', 1, 1, PALETTE));
+      else await two.save.replace(projectWithImage('Next', 1, 1, PALETTE));
       await two.settled('clean');
       const after = await record();
       one.draw(HERO, 1);
@@ -259,11 +259,11 @@ describe('REQ-011 two tabs', () => {
     expect([await row(0), await row(1)]).toEqual(['0100', '010200000000']);
   });
 
-  it('share the first project, which is saved as the page opens', async () => {
+  it('share a newly created project across tabs that started empty', async () => {
     const [one, two] = [await openTab(), await openTab()];
-    await vi.waitFor(() => expect(two.editor.images()).toEqual(one.editor.images()));
-    const [first] = one.editor.images();
-    expect((await record()).images[0].id).toBe(first);
+    await one.save.replace(new WasmEditor('First'));
+    await vi.waitFor(() => expect(two.editor.name()).toBe('First'));
+    expect((await record()).name).toBe('First');
   });
 });
 
@@ -471,7 +471,7 @@ describe('REQ-011 any mix of edits, page moves and failed saves in two tabs', ()
 
 describe('REQ-011 a save that does not fit or fails', () => {
   it('tells that both tabs together exceed the limit, keeps the drawing, and saves it once it is smaller', async () => {
-    const file = new WasmEditor('Large', 1024, 1024, PALETTE);
+    const file = projectWithImage('Large', 1024, 1024, PALETTE);
     const [large] = file.images();
     for (let layer = 0; layer < 5; layer++) file.layer(large, 0, 'add');
     file.addImage('Other', 1000, 900, PALETTE);
@@ -562,9 +562,9 @@ describe('REQ-011 a save that does not fit or fails', () => {
     const writes = failWrites();
     one.save.leave();
     await one.settled('failed');
-    await one.save.replace(new WasmEditor('Next', 1, 1, PALETTE));
+    await one.save.replace(projectWithImage('Next', 1, 1, PALETTE));
     await one.settled('failed');
-    await one.save.replace(new WasmEditor('Later', 1, 1, PALETTE));
+    await one.save.replace(projectWithImage('Later', 1, 1, PALETTE));
     await one.settled('failed');
     writes.mockRestore();
     await one.save.retry();
@@ -576,7 +576,7 @@ describe('REQ-011 a save that does not fit or fails', () => {
     vi.stubGlobal('BroadcastChannel', undefined);
     const [one, two] = [await savedTown(), await openTab()];
     await two.save.change(rename(HERO, 'Knight'));
-    await one.save.replace(new WasmEditor('Next', 1, 1, PALETTE));
+    await one.save.replace(projectWithImage('Next', 1, 1, PALETTE));
     await one.settled('clean');
     expect([one.editor.name(), (await record()).name]).toEqual(['Next', 'Next']);
   });

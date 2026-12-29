@@ -142,8 +142,20 @@ export class Autosave {
     this.inTurn(async () => {
       if (this.problem?.kind === 'unavailable') {
         const raw = await this.look();
-        const reason = 'Saved data found. Download it before continuing.';
-        if (raw !== undefined) this.problem = { kind: 'recovery', reason, raw };
+        if (raw !== undefined) {
+          if (!this.editor) {
+            try {
+              const restored = WasmEditor.openJson(checked(raw));
+              this.attach(restored);
+              this.events.onProject(restored);
+            } catch (error) {
+              this.problem = { kind: 'recovery', reason: messageOf(error), raw };
+            }
+          } else {
+            const reason = 'Saved data found. Download it before continuing.';
+            this.problem = { kind: 'recovery', reason, raw };
+          }
+        }
       }
       await this.sync();
     });
@@ -151,6 +163,20 @@ export class Autosave {
   discard = () =>
     this.inTurn(async () => {
       this.problem = undefined;
+      if (!this.editor) {
+        try {
+          await transact('readwrite', async (store) => {
+            store.delete('latest');
+            store.delete('serial');
+          });
+          this.seen = undefined;
+          this.isListChanged = false;
+        } catch (error) {
+          this.problem = { kind: 'failed', reason: messageOf(error) };
+        }
+        this.publish();
+        return;
+      }
       this.isListChanged = true;
       await this.sync();
     });
@@ -176,7 +202,7 @@ export class Autosave {
     try {
       const { serial, bytes } = await transact('readonly', (store) => read(store));
       this.seen = serial;
-      this.isListChanged = bytes === undefined;
+      this.isListChanged = false;
       this.problem = undefined;
       return bytes;
     } catch (error) {
@@ -209,7 +235,7 @@ export class Autosave {
   }
 
   private async sync(edit?: Edit) {
-    if (!this.editor) return false;
+    if (this.listeners.signal.aborted) return false;
     this.clear();
     if (this.problem && this.problem.kind !== 'failed') {
       if (edit) this.apply(edit);
@@ -241,20 +267,28 @@ export class Autosave {
     const { serial, bytes } = await read(store, this.seen);
     if (bytes !== undefined && serial !== this.seen && !this.isReplaced) {
       await pause(store);
-      const editor = this.current();
-      const item = this.page?.isEditing ? this.page.item : undefined;
-      if (item && editor.images().includes(item)) {
-        if (!this.isDirty()) return;
-        step.strokes = this.strokes;
-        step.merged = editor.openWith(checked(bytes), [...this.drawn.keys()]);
-      } else {
-        const own = new Set(this.drawn.keys());
-        if (item) own.add(item);
-        editor.takeSaved(checked(bytes), [...own]);
+      if (!this.editor) {
+        const opened = WasmEditor.openJson(checked(bytes));
         this.seen = serial;
         this.isListChanged = false;
-        this.attach(editor);
-        this.events.onProject(editor);
+        this.attach(opened);
+        this.events.onProject(opened);
+      } else {
+        const editor = this.editor;
+        const item = this.page?.isEditing ? this.page.item : undefined;
+        if (item && editor.images().includes(item)) {
+          if (!this.isDirty()) return;
+          step.strokes = this.strokes;
+          step.merged = editor.openWith(checked(bytes), [...this.drawn.keys()]);
+        } else {
+          const own = new Set(this.drawn.keys());
+          if (item) own.add(item);
+          editor.takeSaved(checked(bytes), [...own]);
+          this.seen = serial;
+          this.isListChanged = false;
+          this.attach(editor);
+          this.events.onProject(editor);
+        }
       }
       await pause(store);
     }
@@ -264,7 +298,7 @@ export class Autosave {
     } catch (refusal) {
       step.refusal = refusal;
     }
-    if (!this.isDirty()) return;
+    if (!this.editor || !this.isDirty()) return;
     if (!step.merged) step.strokes = this.strokes;
     const json = (step.merged ?? this.current()).json();
     await pause(store);

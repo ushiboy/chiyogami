@@ -4,8 +4,8 @@ import { tv } from 'tailwind-variants/lite';
 
 import { BridgeConnection } from './bridge/BridgeConnection';
 import { Autosave, type SaveState } from './editor/autosave';
-import { type Item, listItems, loadCore, WasmEditor } from './editor/core';
-import { downloadBlob, Files, DEFAULTS, projectName, SaveProject } from './Files';
+import { type Item, listItems, loadCore, type WasmEditor } from './editor/core';
+import { downloadBlob, Files, projectName, SaveProject } from './Files';
 import { ImageDrawer } from './ImageDrawer';
 import { ImagesPage } from './ImagesPage';
 import { pathOf } from './ItemList';
@@ -32,7 +32,7 @@ const saveError = tv({
 });
 
 interface Session {
-  editor: WasmEditor;
+  editor?: WasmEditor;
   save: Autosave;
   items: Item[];
 }
@@ -75,11 +75,12 @@ export function App() {
           restored?.free();
           return;
         }
-        const first =
-          restored ??
-          new WasmEditor(DEFAULTS.name, DEFAULTS.width, DEFAULTS.height, Uint8Array.fromHex(DEFAULTS.colors.join('')));
-        show(first);
-        save.start(first);
+        if (restored) {
+          show(restored);
+          save.start(restored);
+        } else {
+          setSession({ save, items: [] });
+        }
         const pageTools = editorTools(() => (pending.current ? null : open.current));
         setTools(pageTools);
         if (document.modelContext) unregister = registerEditorTools(document.modelContext, pageTools);
@@ -120,7 +121,7 @@ export function App() {
       setPage(undefined);
     };
   }, [openSave, kind, itemId, navigate]);
-  const isReady = editor !== undefined;
+  const isReady = session !== undefined;
   useLayoutEffect(() => {
     if (!isReady) return;
     if (!itemId && location.pathname !== '/') void navigate('/', { replace: true });
@@ -129,7 +130,8 @@ export function App() {
       arrivalNotice.current = '';
     };
   }, [isReady, itemId, location, navigate]);
-  const title = editor && [item?.name, projectName(editor), 'chiyogami'].filter(Boolean).join(' – ');
+  const title =
+    session && (editor ? [item?.name, projectName(editor), 'chiyogami'].filter(Boolean).join(' – ') : 'chiyogami');
   useLayoutEffect(() => {
     if (title) document.title = title;
   }, [title]);
@@ -139,19 +141,17 @@ export function App() {
   function openItem(next: Pick<Item, 'kind' | 'id'>) {
     void navigate(pathOf(next));
   }
-  async function replace(next: WasmEditor, opensImage: boolean) {
-    const [id] = next.images();
+  async function replace(next: WasmEditor) {
     await openSave?.replace(next);
-    if (opensImage) openItem({ kind: 'image', id });
   }
   return (
     <>
       <header>
-        {session && item ? (
+        {session && editor && item ? (
           <>
-            <ImageDrawer isOpen={isListing} setOpen={setListing} editor={session.editor} onError={setProblem} />
-            <Link className="project-name" to="/" title={projectName(session.editor)}>
-              {projectName(session.editor)}
+            <ImageDrawer isOpen={isListing} setOpen={setListing} editor={editor} onError={setProblem} />
+            <Link className="project-name" to="/" title={projectName(editor)}>
+              {projectName(editor)}
             </Link>
             <span aria-hidden="true">/</span>
             <h1 className="image-name" title={item.name}>
@@ -168,12 +168,12 @@ export function App() {
               <>
                 <Files
                   actions={['new', 'JSON']}
-                  editor={session.editor}
+                  editor={editor}
                   replace={replace}
                   save={session.save}
                   onError={setProblem}
                 />
-                <SaveProject editor={session.editor} onError={setProblem} />
+                <SaveProject editor={editor} onError={setProblem} />
               </>
             )}
           </>
@@ -216,21 +216,39 @@ export function App() {
         {!session && !problem && <p role="status">Loading…</p>}
         {session &&
           (!itemId ? (
-            <ImagesPage
-              editor={session.editor}
-              save={session.save}
-              items={session.items}
-              onAdd={openItem}
-              replace={replace}
-              onError={setProblem}
-            />
-          ) : page?.item !== itemId || page.kind === 'waiting' ? (
+            editor ? (
+              <ImagesPage
+                editor={editor}
+                save={session.save}
+                items={session.items}
+                onAdd={openItem}
+                replace={replace}
+                onError={setProblem}
+              />
+            ) : (
+              <div className="images-page flex flex-col items-center justify-center gap-4 text-center">
+                <p className="m-0 text-[#555c6e]">
+                  No project open. Create a new project or open an existing file to get started.
+                </p>
+                <div className="flex items-center gap-2">
+                  <Files
+                    actions={['new', 'JSON']}
+                    labels={{ new: 'New…', JSON: 'Open…' }}
+                    editor={undefined}
+                    replace={replace}
+                    save={session.save}
+                    onError={setProblem}
+                  />
+                </div>
+              </div>
+            )
+          ) : !editor || page?.item !== itemId || page.kind === 'waiting' ? (
             <p role="status">{page?.item === itemId ? NOTICES[kind].waiting : 'Loading…'}</p>
           ) : item?.kind === 'map' ? (
             <MapWorkspace
               onRevision={session.save.changed}
               key={itemId}
-              editor={session.editor}
+              editor={editor}
               items={session.items}
               item={item}
               panels={panels}
@@ -240,7 +258,7 @@ export function App() {
             <Workspace
               onRevision={session.save.changed}
               key={itemId}
-              editor={session.editor}
+              editor={editor}
               image={itemId}
               chosenConsole={chosenConsole}
               onChooseConsole={setChosenConsole}

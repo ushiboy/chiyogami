@@ -1,3 +1,15 @@
+import { WasmEditor } from './core';
+
+export function projectWithImage(name: string, width: number, height: number, palette: Uint8Array) {
+  const editor = new WasmEditor(name);
+  try {
+    editor.addImage('Image 1', width, height, palette);
+    return WasmEditor.openJson(editor.json());
+  } finally {
+    editor.free();
+  }
+}
+
 export const TOWN = [
   {
     id: '00000000-0000-4000-8000-000000000001',

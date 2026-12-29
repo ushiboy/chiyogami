@@ -39,8 +39,15 @@ export function AddImage({ editor, save, onError, onAdd }: AddProps) {
     <DialogButton title="Add image" onOpen={clearing(onError)}>
       {(close) => (
         <ItemForm title="Add image" action="Add image" onSubmit={add} close={close} onError={onError}>
-          <ImageFields name={`Image ${images.length + 1}`} colors={hexColors(editor, first.id)} />
-          <p>Starts with the colors of {first.name}, the first image. Each image keeps its own palette.</p>
+          <ImageFields
+            name={`Image ${images.length + 1}`}
+            colors={first ? hexColors(editor, first.id) : DEFAULTS.colors}
+          />
+          <p>
+            {first
+              ? `Starts with the colors of ${first.name}, the first image. Each image keeps its own palette.`
+              : 'Starts with the default palette. Each image keeps its own palette.'}
+          </p>
         </ItemForm>
       )}
     </DialogButton>
