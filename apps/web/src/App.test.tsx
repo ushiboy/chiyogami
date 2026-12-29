@@ -11,6 +11,7 @@ import { beforeEach, afterEach, describe, expect, it, type MockInstance, onTestF
 
 import { App } from './App';
 import * as bridge from './bridge/connectBridge';
+import { Autosave } from './editor/autosave';
 import * as core from './editor/core';
 import { closeTabs, failWrites, openTab } from './editor/tabsForTests';
 import { HERO, projectWithImage, TOWN, TOWN_PROJECT, TOWN_WITH_MAP, TREE } from './editor/townForTests';
@@ -337,26 +338,31 @@ it('REQ-001 opens an empty screen when nothing is saved, lets the user create or
 it('REQ-001 opens a JSON file directly from the empty screen without replacement confirmation', async () => {
   canvasApi();
   render(<Page />);
-  await screen.findByRole('button', { name: 'Open…' });
-  const input = screen.getAllByLabelText('Project JSON')[1];
+  const openBtn = await screen.findByRole('button', { name: 'Open…' });
+  const input = screen.getByLabelText('Project JSON');
+  const clickSpy = vi.spyOn(input, 'click');
+  fireEvent.click(openBtn);
+  expect(clickSpy).toHaveBeenCalledTimes(1);
   fireEvent.change(input, { target: { files: [new File([PROJECT_WITH_UUIDS], 'star.chiyogami.json')] } });
   await screen.findByText('1 image');
   expect(screen.queryByRole('button', { name: 'Replace' })).toBeNull();
   expect(shownProject()).toBe('Star');
 });
 
-it('REQ-001 asks for replacement confirmation if another tab saves a project while an async JSON open is reading', async () => {
+it('REQ-001 asks for replacement confirmation if another tab saves a project while an async JSON open from the empty screen is reading', async () => {
   canvasApi();
   render(<Page />);
-  await screen.findByRole('button', { name: 'Open…' });
+  const openBtn = await screen.findByRole('button', { name: 'Open…' });
   const deferred = Promise.withResolvers<ArrayBuffer>();
   const file = new File([PROJECT_WITH_UUIDS], 'star.chiyogami.json');
   vi.spyOn(file, 'arrayBuffer').mockReturnValue(deferred.promise);
-  const input = screen.getAllByLabelText('Project JSON')[0];
+  fireEvent.click(openBtn);
+  const input = screen.getByLabelText('Project JSON');
   fireEvent.change(input, { target: { files: [file] } });
   const other = await openTab();
   try {
     await other.save.replace(new core.WasmEditor('FromOtherTab'));
+    await vi.waitFor(() => expect(shownProject()).toBe('FromOtherTab'));
     deferred.resolve(new TextEncoder().encode(PROJECT_WITH_UUIDS).buffer);
     expect(await screen.findByRole('button', { name: 'Replace' })).toBeDefined();
     expect(shownProject()).toBe('FromOtherTab');
@@ -365,6 +371,28 @@ it('REQ-001 asks for replacement confirmation if another tab saves a project whi
   } finally {
     closeTabs();
   }
+});
+
+it('REQ-001 ignores Cancel while an empty-screen JSON replacement is committing', async () => {
+  canvasApi();
+  render(<Page />);
+  await screen.findByRole('button', { name: 'Open…' });
+  const deferred = Promise.withResolvers<boolean>();
+  const origReplace = Autosave.prototype.replace;
+  let pending: Promise<boolean> | undefined;
+  vi.spyOn(Autosave.prototype, 'replace').mockImplementationOnce(function (this: Autosave, next, onlyIfEmpty) {
+    pending = origReplace.call(this, next, onlyIfEmpty);
+    return deferred.promise;
+  });
+  const input = screen.getByLabelText('Project JSON');
+  fireEvent.change(input, { target: { files: [new File([PROJECT_WITH_UUIDS], 'star.chiyogami.json')] } });
+  await vi.waitFor(() => expect(pending).toBeDefined());
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  expect(screen.getByRole('dialog').hasAttribute('open')).toBe(true);
+  if (!pending) throw new Error('Expected replace to run');
+  deferred.resolve(await pending);
+  await screen.findByText('1 image');
+  expect(shownProject()).toBe('Star');
 });
 
 it('REQ-008 opens a 32 by 32 canvas and releases the StrictMode session exactly once', async () => {

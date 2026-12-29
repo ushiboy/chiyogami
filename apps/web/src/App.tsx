@@ -5,7 +5,7 @@ import { tv } from 'tailwind-variants/lite';
 import { BridgeConnection } from './bridge/BridgeConnection';
 import { Autosave, type SaveState } from './editor/autosave';
 import { type Item, listItems, loadCore, type WasmEditor } from './editor/core';
-import { downloadBlob, Files, projectName, SaveProject } from './Files';
+import { downloadBlob, Files, type FilesHandle, projectName, SaveProject } from './Files';
 import { ImageDrawer } from './ImageDrawer';
 import { ImagesPage } from './ImagesPage';
 import { pathOf } from './ItemList';
@@ -138,6 +138,7 @@ export function App() {
   const [chosenConsole, setChosenConsole] = useState('');
   const panels = usePanels();
   const [isListing, setListing] = useState(false);
+  const files = useRef<FilesHandle>(null);
   function openItem(next: Pick<Item, 'kind' | 'id'>) {
     void navigate(pathOf(next));
   }
@@ -167,6 +168,7 @@ export function App() {
             {session && (
               <>
                 <Files
+                  ref={files}
                   actions={['new', 'JSON']}
                   editor={editor}
                   replace={replace}
@@ -231,14 +233,8 @@ export function App() {
                   No project open. Create a new project or open an existing file to get started.
                 </p>
                 <div className="flex items-center gap-2">
-                  <Files
-                    actions={['new', 'JSON']}
-                    labels={{ new: 'New…', JSON: 'Open…' }}
-                    editor={undefined}
-                    replace={replace}
-                    save={session.save}
-                    onError={setProblem}
-                  />
+                  <button onClick={({ currentTarget }) => files.current?.newProject(currentTarget)}>New…</button>
+                  <button onClick={({ currentTarget }) => files.current?.openJson(currentTarget)}>Open…</button>
                 </div>
               </div>
             )

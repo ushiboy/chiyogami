@@ -328,3 +328,28 @@ it('REQ-011 handles the no-project state: clean on empty, deletes corrupt data o
     opened?.free();
   }
 });
+
+it('REQ-011 replace with onlyIfEmpty checks and writes in one transaction and refuses when verification fails', async () => {
+  let state: SaveState = { isDirty: false };
+  const onProject = vi.fn();
+  const fresh = new Autosave({ onState: (next) => (state = next), onProject });
+  const candidate = new WasmEditor('Candidate');
+  try {
+    expect(await fresh.restore()).toBeUndefined();
+    const openSpy = vi.spyOn(indexedDB, 'open').mockImplementationOnce(() => {
+      throw new Error('Storage offline');
+    });
+    expect(await fresh.replace(candidate, true)).toBe(false);
+    expect(onProject).not.toHaveBeenCalled();
+    expect(state.problem?.kind).toBe('failed');
+    openSpy.mockRestore();
+
+    const txSpy = vi.spyOn(indexedDB, 'open');
+    expect(await fresh.replace(candidate, true)).toBe(true);
+    expect(txSpy).toHaveBeenCalledTimes(1);
+    expect(onProject).toHaveBeenCalledWith(candidate);
+  } finally {
+    fresh.dispose();
+    candidate.free();
+  }
+});

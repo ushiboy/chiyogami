@@ -80,14 +80,14 @@ export class Autosave {
     this.flush();
   }
 
-  /** Puts another project in the place of the open one and of the saved one. When `onlyIfEmpty` is set, syncs first and returns `false` if a project is already open or saved. */
+  get hasProject() {
+    return this.editor !== undefined;
+  }
+
+  /** Puts another project in the place of the open one and of the saved one. When `onlyIfEmpty` is set, checks and writes in one transaction and returns `false` if a project is already open or saved or cannot be verified. */
   replace(editor: WasmEditor, onlyIfEmpty = false) {
     return this.inTurn(async () => {
-      if (onlyIfEmpty) {
-        if (this.editor) return false;
-        await this.sync();
-        if (this.editor) return false;
-      }
+      if (onlyIfEmpty) return this.replaceIfEmpty(editor);
       this.attach(editor);
       this.drawn.clear();
       this.isDiscarding = false;
@@ -227,6 +227,56 @@ export class Autosave {
       if (item === this.page?.item || this.drawn.has(item)) continue;
       this.held.delete(item);
       release();
+    }
+  }
+
+  private async replaceIfEmpty(editor: WasmEditor) {
+    if (this.listeners.signal.aborted || this.editor) return false;
+    this.clear();
+    if (this.problem && this.problem.kind !== 'failed') {
+      this.attach(editor);
+      this.drawn.clear();
+      this.isDiscarding = false;
+      this.isReplaced = true;
+      this.events.onProject(editor);
+      this.publish();
+      return true;
+    }
+    let opened: WasmEditor | undefined;
+    try {
+      const result = await transact('readwrite', async (store) => {
+        const { serial, bytes } = await read(store);
+        if (bytes !== undefined) {
+          opened = WasmEditor.openJson(checked(bytes));
+          return { kind: 'existing' as const, serial };
+        }
+        const next = Math.max(serial ?? 0, this.seen ?? 0) + 1;
+        store.put(editor.json(), 'latest');
+        store.put(next, 'serial');
+        return { kind: 'saved' as const, serial: next };
+      });
+      if (result.kind === 'existing' && opened) {
+        this.seen = result.serial;
+        this.isListChanged = this.isDiscarding = false;
+        this.attach(opened);
+        this.problem = undefined;
+        this.events.onProject(opened);
+        return false;
+      }
+      this.attach(editor);
+      this.drawn.clear();
+      this.seen = result.serial;
+      this.isListChanged = this.isReplaced = this.isDiscarding = false;
+      this.problem = undefined;
+      this.channel?.postMessage(result.serial);
+      this.events.onProject(editor);
+      return true;
+    } catch (error) {
+      opened?.free();
+      this.problem = { kind: 'failed', reason: messageOf(error) };
+      return false;
+    } finally {
+      this.publish();
     }
   }
 

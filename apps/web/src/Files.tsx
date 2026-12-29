@@ -1,4 +1,15 @@
-import { useCallback, useEffect, useRef, useState, useLayoutEffect, type FormEvent, type ReactNode } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+  type Ref,
+  type RefObject,
+} from 'react';
 
 import type { Autosave } from './editor/autosave';
 import { listImages, WasmEditor } from './editor/core';
@@ -36,23 +47,49 @@ type Format = keyof typeof FORMATS;
 type Imported = { kind: 'import'; png: WasmEditor; change: string; removed: string | undefined };
 type Replacement = { kind: 'replace'; name: string };
 type SaveProps = Pick<Props, 'editor' | 'onError'>;
+export interface FilesHandle {
+  newProject: (opener: HTMLButtonElement) => void;
+  openJson: (opener: HTMLButtonElement) => void;
+}
 export interface Props {
   actions: readonly ('new' | Format)[];
-  labels?: Partial<Record<'new' | Format, string>>;
+  ref?: Ref<FilesHandle>;
   replace: (next: WasmEditor, onlyIfEmpty?: boolean) => Promise<boolean>;
   editor?: WasmEditor;
   save: Autosave;
   onError: (message: string) => void;
 }
-export function Files({ actions, labels, editor, save, onError, replace }: Props) {
+export function Files({ actions, ref, editor, save, onError, replace }: Props) {
   const request = useRef(0);
   const cancel = useRef<HTMLButtonElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   const opener = useRef<HTMLButtonElement | null>(null);
   const candidate = useRef<WasmEditor | null>(null);
+  const jsonInput = useRef<HTMLInputElement>(null);
   const [mode, setMode] = useState<'new' | 'Reading JSON' | 'Reading PNG' | Imported | Replacement>();
   const [issue, setIssue] = useState('');
   const { attempt, isBusy } = useAttempt(onError);
+  const startNew = useCallback(
+    (button: HTMLButtonElement) => {
+      onError('');
+      opener.current = button;
+      setMode('new');
+      dialog.current?.showModal();
+    },
+    [onError],
+  );
+  useImperativeHandle(
+    ref,
+    () => ({
+      newProject: startNew,
+      openJson: (button) => {
+        onError('');
+        opener.current = button;
+        jsonInput.current?.click();
+      },
+    }),
+    [onError, startNew],
+  );
   useLayoutEffect(() => {
     if (mode !== 'new') cancel.current?.focus();
   }, [mode]);
@@ -93,7 +130,14 @@ export function Files({ actions, labels, editor, save, onError, replace }: Props
         if (editor) confirmReplacing(next);
         else {
           candidate.current = next;
-          await handOver((taken) => replace(taken, true));
+          await attempt(
+            () => handOver((taken) => replace(taken, true)),
+            (message) => {
+              if (!message) return;
+              close();
+              onError(message);
+            },
+          );
         }
       }
     } catch (error) {
@@ -138,8 +182,11 @@ export function Files({ actions, labels, editor, save, onError, replace }: Props
       throw error;
     }
     if (done === false) {
-      if (id === request.current) confirmReplacing(next);
-      else next.free();
+      if (id === request.current && save.hasProject) confirmReplacing(next);
+      else {
+        next.free();
+        if (id === request.current) close();
+      }
       return;
     }
     close();
@@ -148,22 +195,14 @@ export function Files({ actions, labels, editor, save, onError, replace }: Props
     <>
       {actions.map((action) =>
         action === 'new' ? (
-          <button
-            key={action}
-            onClick={({ currentTarget }) => {
-              onError('');
-              opener.current = currentTarget;
-              setMode('new');
-              dialog.current?.showModal();
-            }}
-          >
-            {labels?.new ?? 'New project'}
+          <button key={action} onClick={({ currentTarget }) => startNew(currentTarget)}>
+            New project
           </button>
         ) : (
           <FileButton
             key={action}
             format={action}
-            label={labels?.[action]}
+            inputRef={action === 'JSON' ? jsonInput : undefined}
             onStart={(button, choose) => {
               onError('');
               opener.current = button;
@@ -315,18 +354,17 @@ export function SaveProject({ editor, onError }: SaveProps) {
 
 interface FileButtonProps {
   format: Format;
-  label?: string;
+  inputRef?: RefObject<HTMLInputElement | null>;
   onStart: (button: HTMLButtonElement, choose: () => void) => void;
   onFile: (file: File) => void;
 }
-function FileButton({ format, label: customLabel, onStart, onFile }: FileButtonProps) {
-  const input = useRef<HTMLInputElement>(null);
+function FileButton({ format, inputRef, onStart, onFile }: FileButtonProps) {
+  const ownInput = useRef<HTMLInputElement>(null);
+  const input = inputRef ?? ownInput;
   const { label, accept } = FORMATS[format];
   return (
     <>
-      <button onClick={(event) => onStart(event.currentTarget, () => input.current?.click())}>
-        {customLabel ?? label}
-      </button>
+      <button onClick={(event) => onStart(event.currentTarget, () => input.current?.click())}>{label}</button>
       <input
         hidden
         type="file"
