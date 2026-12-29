@@ -46,18 +46,10 @@ a {
 }
 .workspace {
   display: grid;
-  grid-template-columns: var(--palette-width) minmax(0, 1fr) var(--layers-width);
+  grid-template-columns: minmax(0, 1fr) var(--side-width);
   grid-template-rows: auto minmax(0, 1fr) auto auto;
   gap: var(--workspace-gap);
   padding: var(--workspace-gap);
-}
-aside,
-fieldset {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  overflow: auto;
-  padding: 6px;
 }
 button,
 .button {
@@ -82,7 +74,9 @@ button:focus-visible {
   outline-offset: 3px;
 }
 fieldset {
-  overflow: visible;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
   border: 0;
   padding: 0;
   margin: 0;
@@ -137,12 +131,6 @@ canvas {
     linear-gradient(to right, #26324730 1px, transparent 1px),
     linear-gradient(to bottom, #26324730 1px, transparent 1px);
 }
-.workspace > aside {
-  grid-row: 2 / -1;
-}
-.workspace > aside:last-of-type {
-  grid-column: 3;
-}
 .tile-marks {
   pointer-events: none;
   overflow: visible;
@@ -158,7 +146,6 @@ canvas {
   stroke-width: 4px;
 }
 .frames {
-  grid-column: 2;
   flex-wrap: wrap;
   border-top: 1px solid var(--color-line);
   padding-top: 10px;
@@ -221,9 +208,6 @@ canvas {
 }
 .play {
   min-width: 62px;
-}
-.playing > aside {
-  opacity: 0.53;
 }
 .playing > .frames > :is(button, form) {
   visibility: hidden;
@@ -304,8 +288,7 @@ main > .notice {
 #root {
   --header-height: 61px;
   --toolbar-height: 41px;
-  --palette-width: 232px;
-  --layers-width: 168px;
+  --side-width: 280px;
   --workspace-gap: 24px;
   position: relative;
   height: 100dvh;
@@ -335,8 +318,7 @@ header > p > span {
 }
 #root {
   @variant narrow {
-    --palette-width: 202px;
-    --layers-width: 156px;
+    --side-width: 236px;
     --workspace-gap: 12px;
   }
 }
@@ -493,8 +475,6 @@ main > [role='status'] {
   position: absolute;
   grid-row: 2;
   top: calc(var(--toolbar-height) + 4px);
-  left: calc(var(--palette-width) + 2 * var(--workspace-gap));
-  right: calc(var(--layers-width) + 2 * var(--workspace-gap));
   max-height: 25%;
   z-index: 1;
   flex-wrap: wrap;

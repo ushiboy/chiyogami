@@ -9,6 +9,7 @@ import { changeLayer, type LayerAction, layerAfter, Layers } from './Layers';
 import { MapExportDialog } from './MapExportDialog';
 import { additionIssue, messageOf } from './messageOf';
 import { PictureCanvas } from './PictureCanvas';
+import { SideColumn } from './SideColumn';
 import { TileSheet, type ChosenTiles } from './TileSheet';
 import { DRAWING_TOOLS, pickerTool, pressToolKey, type Step, Tools } from './Tools';
 import { useStroke } from './useStroke';
@@ -142,42 +143,6 @@ export function MapWorkspace({ onRevision, editor, items, item, onError }: Props
   return (
     <div className="workspace" onClickCapture={surface.focusAfterClick}>
       <Tools {...toolbar} />
-      <aside>
-        {area && (
-          <fieldset>
-            <legend>Tiles to place</legend>
-            <div className="tile">
-              <PictureCanvas
-                key={[chosen.image.id, listed, area.x, area.y, area.width, area.height].join()}
-                label="Chosen tiles"
-                width={area.width * tile.width}
-                height={area.height * tile.height}
-                box={CHOSEN_PICTURE}
-                pixels={() =>
-                  editor.rgba(
-                    chosen.image.id,
-                    0,
-                    area.x * tile.width,
-                    area.y * tile.height,
-                    area.width * tile.width,
-                    area.height * tile.height,
-                  )
-                }
-                onError={onError}
-              />
-              <div>
-                <Link to={pathOf(chosen.image)} title={`Edit image ${chosen.image.name}`}>
-                  {chosen.image.name}
-                </Link>
-                <small role="status">
-                  {hasManyTiles ? `${area.width} × ${area.height} tiles` : counted(1, 'tile')}
-                  <span className="unseen">{`, column ${area.x + 1}, row ${area.y + 1}`}</span>
-                </small>
-              </div>
-            </div>
-          </fieldset>
-        )}
-      </aside>
       <Viewport {...surface}>
         {hovered && chosen && (
           <div className="selection-plane" style={placement}>
@@ -195,7 +160,44 @@ export function MapWorkspace({ onRevision, editor, items, item, onError }: Props
         )}
       </Viewport>
       <ViewportStatus {...surface} positionLabel="Cell" />
-      <aside>
+      <SideColumn
+        top={
+          area && (
+            <fieldset>
+              <legend>Tiles to place</legend>
+              <div className="tile">
+                <PictureCanvas
+                  key={[chosen.image.id, listed, area.x, area.y, area.width, area.height].join()}
+                  label="Chosen tiles"
+                  width={area.width * tile.width}
+                  height={area.height * tile.height}
+                  box={CHOSEN_PICTURE}
+                  pixels={() =>
+                    editor.rgba(
+                      chosen.image.id,
+                      0,
+                      area.x * tile.width,
+                      area.y * tile.height,
+                      area.width * tile.width,
+                      area.height * tile.height,
+                    )
+                  }
+                  onError={onError}
+                />
+                <div>
+                  <Link to={pathOf(chosen.image)} title={`Edit image ${chosen.image.name}`}>
+                    {chosen.image.name}
+                  </Link>
+                  <small role="status">
+                    {hasManyTiles ? `${area.width} × ${area.height} tiles` : counted(1, 'tile')}
+                    <span className="unseen">{`, column ${area.x + 1}, row ${area.y + 1}`}</span>
+                  </small>
+                </div>
+              </div>
+            </fieldset>
+          )
+        }
+      >
         <Layers
           layers={layers}
           layer={layer}
@@ -207,7 +209,7 @@ export function MapWorkspace({ onRevision, editor, items, item, onError }: Props
           onEdit={apply}
           onError={onError}
         />
-      </aside>
+      </SideColumn>
       <section className="frames" aria-label="Tiles">
         <strong>Tiles</strong>
         {chosen ? (

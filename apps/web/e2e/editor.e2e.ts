@@ -348,6 +348,62 @@ test('REQ-010 scrolls only the list of layers, which takes the free height, and 
   expect(await add.boundingBox()).toEqual(bottom);
 });
 
+test('REQ-010 and REQ-031 keep the palette above the layers in one column beside the canvas, both usable in a low window', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 640, height: 600 });
+  await page.goto('./');
+  await page.getByRole('button', { name: 'Add image…' }).click();
+  const colors = Array.from({ length: 255 }, (_, index) => `0000${index.toString(16).padStart(2, '0')}ff`);
+  await page.getByLabel('Palette (RRGGBBAA)').fill(['00000000', ...colors].join(' '));
+  await page.getByRole('dialog').getByRole('button', { name: 'Add image' }).click();
+  await page.getByRole('button', { name: 'Duplicate' }).click();
+  const add = page.getByRole('button', { name: 'Add layer' });
+  for (let count = 0; count < 15; count++) await add.click();
+  const column = page.getByRole('complementary');
+  await expect(column).toHaveCount(1);
+  const current = page.getByRole('group', { name: 'Current color' });
+  const tabs = page.getByRole('tablist');
+  const [view, side, row, tabRow] = await Promise.all(
+    [page.getByRole('region', { name: 'Viewport' }), column, current, tabs].map((part) => part.boundingBox()),
+  );
+  if (!view || !side || !row || !tabRow) throw new Error('A part of the page is hidden');
+  expect(side.x).toBeGreaterThanOrEqual(view.x + view.width);
+  expect(tabRow.y - row.y).toBeLessThanOrEqual(side.height / 2);
+  await page.getByRole('button', { name: 'Color 255', exact: true }).click();
+  await page.getByRole('button', { name: 'Layer 1', exact: true }).click();
+  await expect(current).toHaveText('255#0000FEFF');
+  expect(await column.evaluate((node) => node.scrollTop)).toBe(0);
+  const names = ['Edit color…', 'Color 255', 'Layer 1', 'Add layer', 'Move up', 'Move down'];
+  for (const name of names) await expect(page.getByRole('button', { name, exact: true })).toBeInViewport({ ratio: 1 });
+  await page.getByRole('button', { name: 'Zoom in' }).focus();
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('button', { name: 'Edit color…' })).toBeFocused();
+});
+
+test('REQ-010 and REQ-020 put the tiles above the layers of a map in the same column, wide enough for a layer name', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 800 });
+  await openImage(page);
+  const column = page.getByRole('complementary');
+  const before = await column.boundingBox();
+  await page.getByRole('link', { name: 'Untitled' }).click();
+  await page.getByRole('button', { name: 'Tiles…' }).click();
+  await page.getByRole('dialog').getByRole('checkbox').check();
+  await page.getByRole('dialog').getByRole('button', { name: 'Save tiles' }).click();
+  await page.getByRole('button', { name: 'Add map…' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Add map' }).click();
+  await expect(column).toHaveCount(1);
+  expect(await column.boundingBox()).toEqual(before);
+  await expect(column).toHaveText(/^Tiles to place.*Layers/);
+  await page.getByRole('button', { name: 'Edit — Layer 1…' }).click();
+  await page.getByRole('dialog').getByLabel('Name').fill('Character outline');
+  await page.getByRole('dialog').getByRole('button', { name: 'Save changes' }).click();
+  const name = page.getByRole('button', { name: 'Character outline', exact: true });
+  expect(await name.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+});
+
 test('REQ-011 keeps what two tabs draw on different images, while a tab waits for an image open in the other', async ({
   page,
   context,

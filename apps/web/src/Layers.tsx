@@ -31,7 +31,7 @@ export function Layers({ layers, layer, legend, disabled, onOpen, onSelect, onCh
   );
   const editing = 'Edit layer';
   return (
-    <fieldset disabled={disabled} className="min-h-32 flex-initial">
+    <fieldset disabled={disabled} className="min-h-0 flex-initial">
       <legend>{legend}</legend>
       <div ref={list} className="flex min-h-0 flex-col gap-1.5 overflow-auto px-0.5 py-1">
         {layers

@@ -37,7 +37,7 @@ export function Palette({ colors, color, note, disabled, onOpen, onSelect, onAdd
   const value = colors[color];
   const dialog = { value, onOpen, onError };
   return (
-    <fieldset disabled={disabled} className="min-h-32 flex-initial">
+    <fieldset disabled={disabled} className="min-h-0 flex-initial">
       <legend>
         Palette
         {note}
@@ -63,7 +63,10 @@ export function Palette({ colors, color, note, disabled, onOpen, onSelect, onAdd
           }}
         />
       </div>
-      <div ref={list} className="grid min-h-0 grid-cols-8 content-start gap-1.5 overflow-auto p-1.5">
+      <div
+        ref={list}
+        className="grid min-h-0 grid-cols-[repeat(auto-fill,minmax(21px,1fr))] content-start gap-1.5 overflow-auto p-1.5"
+      >
         {colors.map((entry, index) => (
           <button
             key={index}

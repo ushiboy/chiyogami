@@ -22,6 +22,7 @@ import { Palette } from './Palette';
 import { RangeDialog } from './RangeDialog';
 import { reveal } from './reveal';
 import { SheetDialog } from './SheetDialog';
+import { SideColumn } from './SideColumn';
 import { Tabs } from './Tabs';
 import { DRAWING_TOOLS, nameOf, pickerTool, pressToolKey, SelectionTools, shortcutOf, type Step, Tools } from './Tools';
 import { useStroke } from './useStroke';
@@ -421,39 +422,6 @@ export function Workspace({ onRevision, editor, image, chosenConsole, onChooseCo
           />
         )}
       </Tools>
-      <aside>
-        <Palette
-          colors={colors}
-          color={color}
-          note={
-            hasFrameList && (
-              <>
-                {' '}
-                <small>· all frames</small>
-              </>
-            )
-          }
-          disabled={isLocked}
-          onOpen={prepareAction}
-          onSelect={(index) => {
-            settle();
-            setColor(index);
-          }}
-          onAdd={(...channels) => {
-            editor.appendColor(image, ...channels);
-            colorChanged(colors.length);
-          }}
-          onEdit={(...channels) => {
-            editor.setColor(image, color, ...channels);
-            colorChanged(color);
-          }}
-          onDelete={() => {
-            editor.deleteColor(image, color);
-            colorChanged(editor.followColor(color));
-          }}
-          onError={onError}
-        />
-      </aside>
       <Viewport {...surface}>
         {check?.outline && !isPlaying && <TileMarks outline={check.outline} size={size} placement={placement} />}
         {area && (
@@ -471,7 +439,42 @@ export function Workspace({ onRevision, editor, image, chosenConsole, onChooseCo
         )}
       </Viewport>
       <ViewportStatus {...surface} positionLabel="Pixel" hint={area?.floating && 'Enter to apply · Esc to cancel'} />
-      <aside>
+      <SideColumn
+        isDimmed={isPlaying}
+        top={
+          <Palette
+            colors={colors}
+            color={color}
+            note={
+              hasFrameList && (
+                <>
+                  {' '}
+                  <small>· all frames</small>
+                </>
+              )
+            }
+            disabled={isLocked}
+            onOpen={prepareAction}
+            onSelect={(index) => {
+              settle();
+              setColor(index);
+            }}
+            onAdd={(...channels) => {
+              editor.appendColor(image, ...channels);
+              colorChanged(colors.length);
+            }}
+            onEdit={(...channels) => {
+              editor.setColor(image, color, ...channels);
+              colorChanged(color);
+            }}
+            onDelete={() => {
+              editor.deleteColor(image, color);
+              colorChanged(editor.followColor(color));
+            }}
+            onError={onError}
+          />
+        }
+      >
         <Tabs
           label="Layers and console check"
           tabs={[
@@ -518,7 +521,7 @@ export function Workspace({ onRevision, editor, image, chosenConsole, onChooseCo
             },
           ]}
         />
-      </aside>
+      </SideColumn>
       <section className="frames" aria-label="Frames">
         <strong>Frames</strong>
         {hasFrameList && (
