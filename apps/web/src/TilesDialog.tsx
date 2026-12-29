@@ -1,19 +1,19 @@
 import { useState } from 'react';
 
-import { DialogButton } from './DialogButton';
+import { Dialog } from './DialogButton';
 import { counted, type WasmEditor } from './editor/core';
-import { clearing, ItemForm, type Props } from './ItemDialogs';
+import { ItemForm, type Props } from './ItemDialogs';
 import { messageOf } from './messageOf';
 import { TilePicture } from './TilePicture';
 
 const PICTURE = { width: 416, height: 192 };
 const TILE_PX = 16;
 
-export function TilesDialog(props: Props) {
+export function TilesDialog(props: Props & { close: () => void }) {
   return (
-    <DialogButton title={`Tiles of ${props.item.name}`} label="Tiles" onOpen={clearing(props.onError)}>
-      {(close) => <TilesForm {...props} close={close} />}
-    </DialogButton>
+    <Dialog title={`Tiles of ${props.item.name}`} close={props.close}>
+      <TilesForm {...props} />
+    </Dialog>
   );
 }
 

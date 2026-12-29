@@ -10,7 +10,7 @@ use std::{
     process::{Command, Output, Stdio},
 };
 
-use editor_core::Project;
+use editor_core::{Editor, NewImage, Project};
 use ids::{known_ids, known_project};
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -68,7 +68,11 @@ fn workspace() -> TempDir {
 }
 
 fn project(width: u32, height: u32) -> Project {
-    known_project(&Project::new("Hero", width, height, &[[0; 4], [0x1D, 0x2B, 0x53, 0xFF]]).expect("a project"))
+    let mut editor = Editor::new(Project::new("Hero").expect("a project"));
+    editor
+        .add_image(NewImage { name: "Image 1", width, height, colors: &[[0; 4], [0x1D, 0x2B, 0x53, 0xFF]], id: None, layer: None, frame: None })
+        .expect("first image");
+    known_project(editor.project())
 }
 
 fn names(directory: &TempDir) -> Vec<String> {
@@ -243,13 +247,16 @@ fn req_018_export_sheet_writes_the_png_and_its_coordinates_with_or_without_colum
 fn req_015_images_are_added_renamed_and_deleted_by_a_patch_and_exported_by_id() {
     let directory = workspace();
     let operations = patch(&[
+        r#"{"op":"rename_project","name":"Forest"}"#,
         r##"{"op":"add_image","name":"Tree","width":3,"height":1,"palette":["#00000000","#00FF00FF"],"id":"image-2","layer_id":"layer-2","frame_id":"frame-2"}"##,
         r#"{"op":"flood_fill","layer":"layer-2","at":[0,0],"color":1}"#,
         r#"{"op":"rename_image","image":"image-2","name":"Oak"}"#,
     ]);
     let apply = |project: &str, operations: &[u8]| run_with_input(directory.path(), &["apply", project, "--patch", "-", "--output", "town"], operations);
     success(&apply(PROJECT, &operations));
-    let images = success(&run(directory.path(), &["validate", "town"]))["images"].clone();
+    let validated = success(&run(directory.path(), &["validate", "town"]));
+    let images = validated["images"].clone();
+    assert_eq!(validated["name"], "Forest");
     assert_eq!(json!([images[0]["name"], images[1]["name"], images[1]["id"]]), json!(["Image 1", "Oak", known_ids("image-2")]));
 
     let project = project(2, 1).apply_patch(&operations).expect("a valid patch");
@@ -283,6 +290,20 @@ fn req_015_images_are_added_renamed_and_deleted_by_a_patch_and_exported_by_id() 
     assert_eq!(failure(&apply("town", &discard))["error"], "InvalidInput", "only the server keeps unsaved changes");
     success(&run_with_input(directory.path(), &["apply", "town", "--patch", "-", "--output", "one"], &patch(&[r#"{"op":"delete_image","image":"image-1"}"#])));
     assert_eq!(success(&run(directory.path(), &["validate", "one"]))["images"].as_array().map(Vec::len), Some(1));
+    success(&run_with_input(directory.path(), &["apply", "one", "--patch", "-", "--output", "empty"], &patch(&[r#"{"op":"delete_image","image":"image-2"}"#])));
+    assert_eq!(success(&run(directory.path(), &["validate", "empty"])), json!({"name": "Forest", "images": []}));
+    for arguments in
+        [&["check", "empty", "--console", "nes"][..], &["export", "empty", "--output", "none.png"], &["export-sheet", "empty", "--output", "none.png"]]
+    {
+        let error = failure(&run(directory.path(), arguments));
+        assert_eq!(error["error"], "InvalidInput", "{arguments:?}: {error}");
+        let message = error["message"].as_str().expect("message");
+        assert!(message.contains("the project has no image") && message.contains("add_image"), "{arguments:?}: {error}");
+    }
+    let add = patch(&[r##"{"op":"add_image","name":"Fresh","width":2,"height":1,"palette":["#00000000","#FFFFFFFF"],"id":"image-1"}"##]);
+    success(&run_with_input(directory.path(), &["apply", "empty", "--patch", "-", "--output", "added"], &add));
+    let added = success(&run(directory.path(), &["validate", "added"]))["images"].clone();
+    assert_eq!(json!([added.as_array().map(Vec::len), added[0]["name"], added[0]["id"]]), json!([1, "Fresh", known_ids("image-1")]));
 }
 
 #[test]
@@ -473,7 +494,7 @@ fn req_015_the_version_is_printed_on_request() {
 fn req_015_control_characters_never_reach_the_terminal() {
     let directory = workspace();
     let name = "Hero\u{1b}[2J\u{7f}\u{9b}31m星";
-    let json = Project::new(name, 1, 1, &[[0; 4]]).expect("a project").to_json().expect("save");
+    let json = Project::new(name).expect("a project").to_json().expect("save");
     fs::write(directory.path().join(PROJECT), json).expect("write");
     let valid = run(directory.path(), &["validate", PROJECT]);
     let absent = "no\u{1b}]0;title\u{7}\u{9c}";

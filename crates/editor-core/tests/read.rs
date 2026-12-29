@@ -4,10 +4,12 @@
 mod ids;
 #[path = "common/png.rs"]
 mod picture;
+#[path = "common/project.rs"]
+mod project;
 
 use editor_core::{
-    Block, CelPosition, Command, Direction, Edit, Editor, EditorError, FrameEdit, LayerEdit, Operation, Project, READ_TOOLS, Read, Reading, Rect, Region,
-    Rejection, Tool,
+    Block, CelPosition, Command, Direction, Edit, Editor, EditorError, FrameEdit, LayerEdit, Operation, READ_TOOLS, Read, Reading, Rect, Region, Rejection,
+    Tool,
 };
 use ids::{known_ids, known_project};
 use picture::decode;
@@ -20,7 +22,7 @@ const UNPAINTED: &[(u32, u32)] = &[];
 const COLORS: [[u8; 4]; 3] = [[7, 8, 9, 0], RED, [200, 0, 100, 128]];
 
 fn editor(width: u32, height: u32, pixels: &[u8]) -> Editor {
-    let mut editor = Editor::with_session(known_project(&Project::new("Star", width, height, &COLORS).expect("a project")), 0x7f3a_91c2);
+    let mut editor = Editor::with_session(known_project(&project::project_with_image("Star", width, height, &COLORS)), 0x7f3a_91c2);
     let points: Vec<_> = (0..).zip(pixels).map(|(at, &color)| Command::point((at % width, at / width), color)).collect();
     editor.apply(0, Edit::Draw(CelPosition::FIRST, &points)).expect("draw");
     editor

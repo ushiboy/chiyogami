@@ -2,8 +2,10 @@
 
 #[path = "common/ids.rs"]
 mod ids;
+#[path = "common/project.rs"]
+mod project;
 
-use editor_core::{ChangeSet, Direction, Editor, EditorError, Operation, Project, Read, Reading, Rejection};
+use editor_core::{ChangeSet, Direction, Editor, EditorError, Operation, Read, Reading, Rejection};
 use ids::{known_ids, known_project};
 use serde_json::{Value, json};
 
@@ -12,7 +14,7 @@ const SECOND: &str =
     r##"{"op":"add_image","name":"Tree","width":3,"height":1,"palette":["#00000000","#00FF00FF"],"id":"image-2","layer_id":"layer-2","frame_id":"frame-2"}"##;
 
 fn one_image() -> Editor {
-    Editor::new(known_project(&Project::new("Town", 2, 1, &COLORS).expect("a project")))
+    Editor::new(known_project(&project::project_with_image("Town", 2, 1, &COLORS)))
 }
 
 fn two_images() -> Editor {
@@ -207,5 +209,20 @@ fn req_012_a_refused_change_to_the_list_of_images_says_what_to_do_next() {
         apply(&mut editor, &add("name", "Moon".into()));
     }
     assert_refused(&mut editor, &add("name", "Moon".into()), EditorError::ResourceLimit, &["at most 64 images", "delete one first"]);
-    assert_refused(&mut one_image(), &delete("image-1"), EditorError::LastImage, &["add another image first"]);
+    let mut one = one_image();
+    apply(&mut one, &delete("image-1"));
+    assert!(one.project().images().is_empty(), "the last image can be deleted");
+    for operation in [
+        r#"{"op":"delete_range","name":"walk"}"#,
+        r##"{"op":"set_color","index":1,"rgba":"#0000FFFF"}"##,
+        r##"{"op":"add_color","rgba":"#0000FFFF"}"##,
+        r#"{"op":"delete_color","index":1}"#,
+    ] {
+        assert_refused(&mut one, operation, EditorError::InvalidInput, &["the project has no image", "add_image"]);
+    }
+    for read in [r#"{"op":"preview_image"}"#, r#"{"op":"preview_image","frame":"all"}"#, r#"{"op":"check_console","console":"nes"}"#] {
+        let error = one.read(serde_json::from_str(read).expect("read")).expect_err("no image");
+        assert_eq!(error.error, EditorError::InvalidInput, "{read}");
+        assert!(error.message.contains("the project has no image") && error.message.contains("add_image"), "{read}: {}", error.message);
+    }
 }

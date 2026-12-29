@@ -2,6 +2,8 @@
 
 #[path = "common/png.rs"]
 mod picture;
+#[path = "common/project.rs"]
+mod project;
 
 use editor_core::{CelPosition, Command, Edit, Editor, EditorError, FrameEdit, LayerEdit, Project, RangeEdit, SheetLayout};
 use picture::decode;
@@ -13,7 +15,7 @@ const RED: [u8; 4] = [255, 0, 0, 128];
 const RED_OVER_BLUE: [u8; 4] = [170, 0, 85, 192];
 
 fn frames(width: u32, height: u32, count: usize) -> Editor {
-    let mut editor = Editor::new(Project::new("Walk", width, height, &[CLEAR, BLUE, RED]).expect("a project"));
+    let mut editor = Editor::new(project::project_with_image("Walk", width, height, &[CLEAR, BLUE, RED]));
     for frame in 1..count {
         editor.apply(0, Edit::Frame(frame - 1, FrameEdit::AddAfter { id: None, duplicate: false })).expect("another frame");
     }

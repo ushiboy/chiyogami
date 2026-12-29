@@ -7,7 +7,8 @@ use editor_files::{Existing, Failure, Place, write_map, write_sheet};
 use tempfile::TempDir;
 
 fn project() -> Project {
-    let mut editor = Editor::new(Project::new("Walk", 2, 1, &[[0; 4]]).expect("a project"));
+    let mut editor = Editor::new(Project::new("Walk").expect("a project"));
+    editor.add_image(NewImage { name: "Image 1", width: 2, height: 1, colors: &[[0; 4]], id: None, layer: None, frame: None }).expect("an image");
     editor.apply(0, Edit::Frame(0, FrameEdit::AddAfter { id: None, duplicate: false })).expect("a second frame");
     editor.project().clone()
 }
@@ -46,7 +47,8 @@ fn told(directory: &TempDir, failure: &Failure) -> (String, String) {
 }
 
 fn town_with_tiles_of(images: usize) -> Project {
-    let mut editor = Editor::new(Project::new("Town", 2, 1, &[[0; 4]]).expect("a project"));
+    let mut editor = Editor::new(Project::new("Town").expect("a project"));
+    editor.add_image(NewImage { name: "Image 1", width: 2, height: 1, colors: &[[0; 4]], id: None, layer: None, frame: None }).expect("an image");
     editor.add_image(NewImage { name: "Sea", width: 2, height: 1, colors: &[[0; 4]], id: None, layer: None, frame: None }).expect("an image");
     editor.add_map(NewMap { name: "Village", width: 2, height: 1, tile_size: (1, 1), id: None, layer: None }).expect("a map");
     for image in 0..2 {

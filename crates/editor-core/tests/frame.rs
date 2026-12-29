@@ -2,6 +2,8 @@
 
 #[path = "common/ids.rs"]
 mod ids;
+#[path = "common/project.rs"]
+mod project;
 
 use editor_core::{Added, ChangeSet, Direction, Edit, Editor, EditorError, FrameEdit, Operation, Project, Rejection};
 use ids::{known_ids, known_project};
@@ -54,7 +56,7 @@ fn with_names_filling_the_file(editor: &Editor) -> Editor {
 }
 
 fn editor(width: u32, height: u32) -> Editor {
-    Editor::new(known_project(&Project::new("Walk", width, height, &COLORS).expect("a four-color project")))
+    Editor::new(known_project(&project::project_with_image("Walk", width, height, &COLORS)))
 }
 
 fn answer(editor: &mut Editor, json: &str) -> Result<ChangeSet, Rejection> {

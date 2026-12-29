@@ -1,7 +1,16 @@
 import { describe, expect, it, onTestFinished } from 'vitest';
 
 import { itemSnapshot, listImages, listMaps, loadCore, snapshot, WasmEditor } from './core';
-import { HERO, TOWN, TOWN_PROJECT, TOWN_WITH_MAP, TREE, TREE_FRAME, TREE_LAST_FRAME } from './townForTests';
+import {
+  HERO,
+  projectWithImage,
+  TOWN,
+  TOWN_PROJECT,
+  TOWN_WITH_MAP,
+  TREE,
+  TREE_FRAME,
+  TREE_LAST_FRAME,
+} from './townForTests';
 
 const PALETTE = new Uint8Array([0, 0, 0, 0, 0x33, 0x44, 0x55, 0xff]);
 
@@ -15,8 +24,15 @@ function releasing(editor: WasmEditor) {
   return editor;
 }
 
+it('REQ-001 creates an empty project by name and refuses addFirstImageOf from an empty project', () => {
+  const empty = releasing(new WasmEditor('Empty'));
+  expect([empty.name(), empty.images(), empty.revision()]).toEqual(['Empty', [], 0n]);
+  const target = town();
+  refused(() => target.addFirstImageOf(empty), 'InvalidReference', /./);
+});
+
 it('REQ-008 paints one pixel through the Wasm editor', () => {
-  const editor = releasing(new WasmEditor('Test', 2, 1, PALETTE));
+  const editor = releasing(projectWithImage('Test', 2, 1, PALETTE));
   const [image] = editor.images();
   editor.begin(image, 0, 0, 'pencil', [1, 0], 1);
   editor.commit();
@@ -24,14 +40,16 @@ it('REQ-008 paints one pixel through the Wasm editor', () => {
 });
 
 it('REQ-008 refuses invalid numbers before conversion to unsigned coordinates or colors', () => {
-  const editor = releasing(new WasmEditor('Test', 2, 1, PALETTE));
+  const editor = releasing(projectWithImage('Test', 2, 1, PALETTE));
   const [image] = editor.images();
   for (const bad of [-1, Number.NaN, Infinity, -Infinity, 0.5, 2 ** 32, 2 ** 32 + 1]) {
     expect(() => editor.begin(image, 0, 0, 'pencil', [bad, 0], 1)).toThrow(
       expect.objectContaining({ name: 'InvalidNumber' }),
     );
     expect(() => editor.rgba(image, 0, 0, bad, 1, 1)).toThrow(expect.objectContaining({ name: 'InvalidNumber' }));
-    expect(() => new WasmEditor('Test', bad, 1, PALETTE)).toThrow(expect.objectContaining({ name: 'InvalidNumber' }));
+    expect(() => editor.addImage('Image 1', bad, 1, PALETTE)).toThrow(
+      expect.objectContaining({ name: 'InvalidNumber' }),
+    );
     expect(() => editor.begin(image, 0, 0, 'pencil', [0, 0], bad)).toThrow(
       expect.objectContaining({ name: 'InvalidNumber' }),
     );
@@ -46,7 +64,7 @@ it('REQ-008 refuses invalid numbers before conversion to unsigned coordinates or
 });
 
 it('REQ-008 transfers only changed pixels during a stroke and reports history availability', () => {
-  const editor = releasing(new WasmEditor('Test', 4, 2, PALETTE));
+  const editor = releasing(projectWithImage('Test', 4, 2, PALETTE));
   const [image] = editor.images();
   editor.begin(image, 0, 0, 'pencil', [0, 0], 1);
   expect([...editor.takeDirty(image)]).toEqual([0, 0, 1, 1]);
@@ -67,7 +85,7 @@ it('REQ-008 transfers only changed pixels during a stroke and reports history av
 
 it('REQ-008 keeps JS-owned RGBA across real Wasm memory growth', async () => {
   const { memory } = await loadCore();
-  const editor = releasing(new WasmEditor('Test', 1, 1, PALETTE));
+  const editor = releasing(projectWithImage('Test', 1, 1, PALETTE));
   const [image] = editor.images();
   editor.begin(image, 0, 0, 'pencil', [0, 0], 1);
   const rgba = editor.rgba(image, 0, 0, 0, 1, 1);
@@ -81,7 +99,7 @@ it('REQ-008 keeps JS-owned RGBA across real Wasm memory growth', async () => {
 });
 
 it('REQ-008 uses the selected drawing tool including erase and fill through Wasm', () => {
-  const editor = releasing(new WasmEditor('Test', 3, 3, PALETTE));
+  const editor = releasing(projectWithImage('Test', 3, 3, PALETTE));
   const [image] = editor.images();
   for (const [tool, expected] of [
     ['rectangle', [1, 1, 1, 1, 0, 1, 1, 1, 1]],
@@ -100,7 +118,8 @@ it('REQ-008 uses the selected drawing tool including erase and fill through Wasm
 });
 
 it('REQ-008 rejects untyped palette arrays before Wasm can truncate their components', () => {
-  expect(() => Reflect.construct(WasmEditor, ['Test', 1, 1, [0, 0, 0, 0, 256, -1, 1.2, 255]])).toThrow(
+  const editor = releasing(new WasmEditor('Test'));
+  expect(() => Reflect.apply(editor.addImage, editor, ['Image 1', 1, 1, [0, 0, 0, 0, 256, -1, 1.2, 255]])).toThrow(
     expect.objectContaining({ name: 'InvalidPalette' }),
   );
 });
@@ -109,11 +128,12 @@ it.each([
   ['a stray byte', new Uint8Array([0, 0, 0, 0, 0x33])],
   ['no entry', new Uint8Array()],
 ])('REQ-001 refuses a palette with %s', (_, palette) => {
-  expect(() => new WasmEditor('Test', 1, 1, palette)).toThrow(expect.objectContaining({ name: 'InvalidPalette' }));
+  const editor = releasing(new WasmEditor('Test'));
+  expect(() => editor.addImage('Image 1', 1, 1, palette)).toThrow(expect.objectContaining({ name: 'InvalidPalette' }));
 });
 
 it('REQ-008 keeps only unpainted segments dirty when committing a long stroke', () => {
-  const editor = releasing(new WasmEditor('Test', 32, 32, PALETTE));
+  const editor = releasing(projectWithImage('Test', 32, 32, PALETTE));
   const [image] = editor.images();
   editor.begin(image, 0, 0, 'pencil', [0, 0], 1);
   editor.drag(31, 31);
@@ -124,7 +144,7 @@ it('REQ-008 keeps only unpainted segments dirty when committing a long stroke', 
 });
 
 it('REQ-010 and REQ-031 reject invalid layer positions and RGBA bytes without changing the project or history', () => {
-  const editor = releasing(new WasmEditor('Test', 1, 1, PALETTE));
+  const editor = releasing(projectWithImage('Test', 1, 1, PALETTE));
   const [image] = editor.images();
   editor.layer(image, 0, 'add');
   editor.undo();
@@ -155,7 +175,7 @@ it('REQ-010 and REQ-031 reject invalid layer positions and RGBA bytes without ch
 });
 
 it('REQ-004 floats a copied block beyond the image and redraws only changed pixels until one commit', () => {
-  const e = releasing(new WasmEditor('Test', 4, 1, PALETTE));
+  const e = releasing(projectWithImage('Test', 4, 1, PALETTE));
   const [image] = e.images();
   e.begin(image, 0, 0, 'pencil', [1, 0], 1);
   e.commit();
@@ -174,7 +194,7 @@ it('REQ-004 floats a copied block beyond the image and redraws only changed pixe
 });
 
 it('REQ-004 transforms the full floating selection before clipping and restores both ends on undo', () => {
-  const e = releasing(new WasmEditor('Test', 4, 2, PALETTE));
+  const e = releasing(projectWithImage('Test', 4, 2, PALETTE));
   const [image] = e.images();
   e.begin(image, 0, 0, 'pencil', [0, 0], 1);
   e.commit();
@@ -193,7 +213,7 @@ it('REQ-004 transforms the full floating selection before clipping and restores 
 });
 
 it('REQ-004 preserves the clipboard and project when cut is rejected and replaces it on success', () => {
-  const e = releasing(new WasmEditor('Test', 2, 1, PALETTE));
+  const e = releasing(projectWithImage('Test', 2, 1, PALETTE));
   const [image] = e.images();
   e.begin(image, 0, 0, 'pencil', [0, 0], 1);
   e.commit();
@@ -223,7 +243,7 @@ it('REQ-004 preserves the clipboard and project when cut is rejected and replace
 });
 
 it('REQ-004 checks unsigned source rectangles and signed origins before replacing a preview', () => {
-  const e = releasing(new WasmEditor('Test', 2, 1, PALETTE));
+  const e = releasing(projectWithImage('Test', 2, 1, PALETTE));
   const [image] = e.images();
   e.begin(image, 0, 0, 'pencil', [0, 0], 1);
   e.commit();
@@ -255,7 +275,7 @@ it('REQ-004 checks unsigned source rectangles and signed origins before replacin
 });
 
 it('REQ-004 forgets what was copied when Undo takes away a color in it, even in a part that would be clipped', () => {
-  const e = releasing(new WasmEditor('Test', 2, 1, PALETTE));
+  const e = releasing(projectWithImage('Test', 2, 1, PALETTE));
   const [image] = e.images();
   e.begin(image, 0, 0, 'pencil', [0, 0], 1);
   e.commit();
@@ -280,7 +300,7 @@ describe('REQ-031 deleting a color', () => {
   const SHADES = Uint8Array.of(0, 0, 0, 0, 10, 0, 0, 255, 20, 0, 0, 255, 30, 0, 0, 255, 40, 0, 0, 255);
 
   function painted(...colors: number[]) {
-    const editor = releasing(new WasmEditor('Test', 4, 1, SHADES));
+    const editor = releasing(projectWithImage('Test', 4, 1, SHADES));
     const [image] = editor.images();
     colors.forEach((color, x) => {
       editor.begin(image, 0, 0, 'pencil', [x, 0], color);
@@ -377,7 +397,7 @@ describe('REQ-031 deleting a color', () => {
 });
 
 it('REQ-006 and REQ-027 reopen only valid UTF-8 JSON v5 without history and check size before reading', () => {
-  const e = releasing(new WasmEditor('空', 3, 1, PALETTE));
+  const e = releasing(projectWithImage('空', 3, 1, PALETTE));
   const [image] = e.images();
   e.begin(image, 0, 0, 'pencil', [2, 0], 1);
   e.commit();
@@ -403,7 +423,7 @@ it('REQ-006 and REQ-027 reopen only valid UTF-8 JSON v5 without history and chec
 
 it('REQ-025 and REQ-007 export the visible composite at the original background dimensions', () => {
   const colors = new Uint8Array([0, 0, 0, 0, 0, 0, 255, 255, 255, 0, 0, 128]);
-  const e = releasing(new WasmEditor('Scene', 3, 1, colors));
+  const e = releasing(projectWithImage('Scene', 3, 1, colors));
   const [image] = e.images();
   e.begin(image, 0, 0, 'fill', [0, 0], 1);
   e.commit();
@@ -425,7 +445,7 @@ it('REQ-006 and REQ-025 round-trip boundary sizes and export the last pixel', ()
     [1024, 1],
     [1024, 1024],
   ]) {
-    const e = releasing(new WasmEditor('Scene', width, height, PALETTE));
+    const e = releasing(projectWithImage('Scene', width, height, PALETTE));
     const [image] = e.images();
     e.begin(image, 0, 0, 'pencil', [width - 1, height - 1], 1);
     e.commit();
@@ -436,7 +456,7 @@ it('REQ-006 and REQ-025 round-trip boundary sizes and export the last pixel', ()
 });
 
 it('REQ-011 serializes only committed pixels during a stroke and a floating move without disturbing either preview', () => {
-  const e = releasing(new WasmEditor('Test', 2, 1, PALETTE));
+  const e = releasing(projectWithImage('Test', 2, 1, PALETTE));
   const [image] = e.images();
   const empty = e.json();
   e.begin(image, 0, 0, 'pencil', [0, 0], 1);
@@ -462,7 +482,7 @@ it('REQ-027 checks PNG lengths before Wasm integer conversion and before decodin
 });
 
 it('REQ-017 lists the persisted frame IDs in display order', () => {
-  const editor = releasing(new WasmEditor('Test', 2, 1, PALETTE));
+  const editor = releasing(projectWithImage('Test', 2, 1, PALETTE));
   const [image] = editor.images();
   const ids = snapshot(editor, image).frames;
   expect(ids).toHaveLength(1);
@@ -471,7 +491,7 @@ it('REQ-017 lists the persisted frame IDs in display order', () => {
 });
 
 it('REQ-017 refuses a missing frame on every pixel path without changing the project', () => {
-  const e = releasing(new WasmEditor('Test', 2, 1, PALETTE));
+  const e = releasing(projectWithImage('Test', 2, 1, PALETTE));
   const [image] = e.images();
   const before = e.json();
   const missing = expect.objectContaining({ name: 'InvalidReference' });
@@ -491,7 +511,7 @@ it('REQ-017 refuses a missing frame on every pixel path without changing the pro
 });
 
 it('REQ-017 draws, saves and undoes only the requested frame of a project with several', () => {
-  const source = releasing(new WasmEditor('Walk', 2, 1, PALETTE));
+  const source = releasing(projectWithImage('Walk', 2, 1, PALETTE));
   const project = JSON.parse(new TextDecoder().decode(source.json()));
   const [walk] = project.images;
   const [first] = walk.frames;
@@ -515,7 +535,7 @@ it('REQ-017 draws, saves and undoes only the requested frame of a project with s
 });
 
 it('REQ-017 adds, duplicates and deletes frames, one undo each, and says why a deletion is refused', () => {
-  const editor = releasing(new WasmEditor('Walk', 2, 1, PALETTE));
+  const editor = releasing(projectWithImage('Walk', 2, 1, PALETTE));
   const [image] = editor.images();
   const [first] = editor.frames(image);
   editor.begin(image, 0, 0, 'pencil', [0, 0], 1);
@@ -553,7 +573,7 @@ it('REQ-017 adds, duplicates and deletes frames, one undo each, and says why a d
 });
 
 it('REQ-017 moves a frame and changes its time through the core, one undo each', () => {
-  const editor = releasing(new WasmEditor('Walk', 1, 1, PALETTE));
+  const editor = releasing(projectWithImage('Walk', 1, 1, PALETTE));
   const [image] = editor.images();
   const [first] = editor.frames(image);
   editor.frame(first, 'addFrame');
@@ -589,7 +609,7 @@ it('REQ-017 moves a frame and changes its time through the core, one undo each',
 });
 
 it('REQ-017 gives every frame between two of an image one time, in one undo', () => {
-  const editor = releasing(new WasmEditor('Walk', 1, 1, PALETTE));
+  const editor = releasing(projectWithImage('Walk', 1, 1, PALETTE));
   const [image] = editor.images();
   for (let count = 1; count < 4; count++) editor.frame(editor.frames(image)[0], 'addFrame');
   const [, second, third] = editor.frames(image);
@@ -601,7 +621,7 @@ it('REQ-017 gives every frame between two of an image one time, in one undo', ()
 });
 
 it('REQ-017 adds, changes and deletes a named range by frame ID and lists it, one undo each', () => {
-  const editor = releasing(new WasmEditor('Walk', 1, 1, PALETTE));
+  const editor = releasing(projectWithImage('Walk', 1, 1, PALETTE));
   const [image] = editor.images();
   const [first] = editor.frames(image);
   editor.frame(first, 'addFrame');
@@ -635,7 +655,7 @@ it('REQ-017 adds, changes and deletes a named range by frame ID and lists it, on
 });
 
 it('REQ-017 answers the frame shown at a time of playback, dropping parts of a millisecond, and changes nothing', () => {
-  const editor = releasing(new WasmEditor('Walk', 1, 1, PALETTE));
+  const editor = releasing(projectWithImage('Walk', 1, 1, PALETTE));
   const [image] = editor.images();
   const [first] = editor.frames(image);
   editor.frame(first, 'addFrame');
@@ -655,7 +675,7 @@ it('REQ-017 answers the frame shown at a time of playback, dropping parts of a m
 });
 
 it('REQ-018 arranges every frame by the core and refuses columns with its reason', () => {
-  const editor = releasing(new WasmEditor('Walk', 2, 1, PALETTE));
+  const editor = releasing(projectWithImage('Walk', 2, 1, PALETTE));
   const [image] = editor.images();
   editor.begin(image, 0, 0, 'pencil', [1, 0], 1);
   editor.commit();
@@ -842,7 +862,7 @@ it('REQ-032 and REQ-033 settle a floating selection of the second image when it 
 });
 
 it('REQ-033 forgets what was copied when the image is left', () => {
-  const editor = releasing(new WasmEditor('Test', 2, 1, PALETTE));
+  const editor = releasing(projectWithImage('Test', 2, 1, PALETTE));
   const [image] = editor.images();
   editor.selection(image, 0, 0, 'copy', [0, 0, 1, 1]);
   editor.leave();
@@ -867,7 +887,7 @@ it.each([
     1n,
   ],
 ] as const)('REQ-033 leaves the image with %s settled, without history', (_what, start, expected, raised) => {
-  const editor = releasing(new WasmEditor('Test', 4, 1, PALETTE));
+  const editor = releasing(projectWithImage('Test', 4, 1, PALETTE));
   const [image] = editor.images();
   for (const x of [0, 1]) {
     editor.begin(image, 0, 0, 'pencil', [x, 0], 1);
@@ -916,7 +936,7 @@ it('REQ-032 lists the images in order and adds, renames and deletes one, each as
 
 it('REQ-024 adds the image of a decoded PNG to a project, or refuses it and keeps both', () => {
   const editor = town();
-  const source = releasing(new WasmEditor('', 2, 1, PALETTE));
+  const source = releasing(projectWithImage('', 2, 1, PALETTE));
   const [picture] = source.images();
   source.begin(picture, 0, 0, 'pencil', [1, 0], 1);
   source.commit();
@@ -954,9 +974,12 @@ it('REQ-032 refuses a bad image, name or deletion with the reason of the core an
     refused(ask, 'LayerLocked', /locked \("?Leaves/);
   expect([editor.revision(), editor.canUndo()]).toEqual(locked);
   editor.deleteItem(HERO);
-  editor.layer(TREE, 1, 'lock');
   for (const ask of [() => editor.checkDeletion(TREE), () => editor.deleteItem(TREE)])
-    refused(ask, 'LastImage', /add another image first/);
+    refused(ask, 'LayerLocked', /locked \("?Leaves/);
+  editor.layer(TREE, 1, 'lock');
+  editor.checkDeletion(TREE);
+  editor.deleteItem(TREE);
+  expect(editor.images()).toEqual([]);
 });
 
 it('REQ-019 and REQ-020 cut an image into tiles and manage maps, each as one revision without undo', () => {
@@ -1114,7 +1137,7 @@ it('REQ-020 refuses tiles and cells that are not there with the reason of the co
 
 it('REQ-022 checks one frame against a console as the reading tool does, with the area of every tile', () => {
   const colors = Array.from({ length: 5 }, (_, index) => [index, 0, 0, 255]);
-  const editor = releasing(new WasmEditor('Test', 86, 81, new Uint8Array([[0, 0, 0, 0], ...colors].flat())));
+  const editor = releasing(projectWithImage('Test', 86, 81, new Uint8Array([[0, 0, 0, 0], ...colors].flat())));
   const [image] = editor.images();
   for (let x = 0; x < 86; x++) {
     editor.begin(image, 0, 0, 'pencil', [x, 0], (x % 5) + 1);
@@ -1142,7 +1165,7 @@ it('REQ-022 checks one frame against a console as the reading tool does, with th
 
 it('REQ-022 gives the page the first 100 missing colors and the number of the rest', () => {
   const colors = Array.from({ length: 102 }, (_, index) => [index, 1, 2, 255]);
-  const editor = releasing(new WasmEditor('Test', 102, 1, new Uint8Array([[0, 0, 0, 0], ...colors].flat())));
+  const editor = releasing(projectWithImage('Test', 102, 1, new Uint8Array([[0, 0, 0, 0], ...colors].flat())));
   const [image] = editor.images();
   for (let x = 0; x < 102; x++) {
     editor.begin(image, 0, 0, 'pencil', [x, 0], x + 1);

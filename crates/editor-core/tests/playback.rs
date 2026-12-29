@@ -1,10 +1,13 @@
 #![cfg(test)]
 
-use editor_core::{Direction, Editor, EditorError, Operation, Project};
+#[path = "common/project.rs"]
+mod project;
+
+use editor_core::{Direction, Editor, EditorError, Operation};
 use serde_json::{Value, json};
 
 fn animation(durations_ms: &[u32], ranges: &[(&str, usize, usize)]) -> Editor {
-    let mut editor = Editor::new(Project::new("Walk", 1, 1, &[[0; 4]]).expect("a project"));
+    let mut editor = Editor::new(project::project_with_image("Walk", 1, 1, &[[0; 4]]));
     let first = editor.project().images()[0].frame_ids().next().expect("a frame");
     for _ in 1..durations_ms.len() {
         apply(&mut editor, json!({"op": "add_frame", "after": first}));

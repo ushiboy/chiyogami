@@ -4,12 +4,14 @@ import { tv } from 'tailwind-variants/lite';
 
 import { BridgeConnection } from './bridge/BridgeConnection';
 import { Autosave, type SaveState } from './editor/autosave';
-import { type Item, listItems, loadCore, WasmEditor } from './editor/core';
-import { downloadBlob, Files, DEFAULTS, projectName, SaveProject } from './Files';
+import { type Asset, listAssets, loadCore, type WasmEditor } from './editor/core';
+import { downloadBlob, downloadProject, Files, type FilesHandle, projectName } from './Files';
 import { ImageDrawer } from './ImageDrawer';
 import { ImagesPage } from './ImagesPage';
+import { AddImageDialog, AddMapDialog, type TileSizeOption, tileSizesOf } from './ItemDialogs';
 import { pathOf } from './ItemList';
 import { MapWorkspace } from './MapWorkspace';
+import { Menu } from './Menu';
 import { messageOf } from './messageOf';
 import { usePanels } from './Panels';
 import { editorTools, registerEditorTools } from './webmcp/tools';
@@ -32,9 +34,9 @@ const saveError = tv({
 });
 
 interface Session {
-  editor: WasmEditor;
+  editor?: WasmEditor;
   save: Autosave;
-  items: Item[];
+  items: Asset[];
 }
 
 export function App() {
@@ -42,6 +44,7 @@ export function App() {
   const [session, setSession] = useState<Session>();
   const { editor, save: openSave } = session ?? {};
   const [problem, setProblem] = useState('');
+  const [bridgeProblem, setBridgeProblem] = useState('');
   const pending = useRef<WasmEditor | null>(null);
   const open = useRef<WasmEditor | null>(null);
   useLayoutEffect(() => {
@@ -63,7 +66,7 @@ export function App() {
         pending.current?.free();
         pending.current = next;
       }
-      setSession({ editor: next, save, items: listItems(next) });
+      setSession({ editor: next, save, items: listAssets(next) });
     }
     let disposed = false;
     let unregister: (() => void) | undefined;
@@ -75,11 +78,12 @@ export function App() {
           restored?.free();
           return;
         }
-        const first =
-          restored ??
-          new WasmEditor(DEFAULTS.name, DEFAULTS.width, DEFAULTS.height, Uint8Array.fromHex(DEFAULTS.colors.join('')));
-        show(first);
-        save.start(first);
+        if (restored) {
+          show(restored);
+          save.start(restored);
+        } else {
+          setSession({ save, items: [] });
+        }
         const pageTools = editorTools(() => (pending.current ? null : open.current));
         setTools(pageTools);
         if (document.modelContext) unregister = registerEditorTools(document.modelContext, pageTools);
@@ -120,90 +124,189 @@ export function App() {
       setPage(undefined);
     };
   }, [openSave, kind, itemId, navigate]);
-  const isReady = editor !== undefined;
+  const [assetDialog, setAssetDialog] = useState<
+    | { kind: 'image'; opener: HTMLButtonElement | null }
+    | { kind: 'map'; opener: HTMLButtonElement | null; tiles: TileSizeOption[] }
+  >();
+  const isReady = session !== undefined;
   useLayoutEffect(() => {
     if (!isReady) return;
     if (!itemId && location.pathname !== '/') void navigate('/', { replace: true });
     return () => {
+      setAssetDialog(undefined);
       setProblem(arrivalNotice.current);
       arrivalNotice.current = '';
     };
   }, [isReady, itemId, location, navigate]);
-  const title = editor && [item?.name, projectName(editor), 'chiyogami'].filter(Boolean).join(' – ');
+  const title =
+    session && (editor ? [item?.name, projectName(editor), 'chiyogami'].filter(Boolean).join(' – ') : 'chiyogami');
   useLayoutEffect(() => {
     if (title) document.title = title;
   }, [title]);
   const [chosenConsole, setChosenConsole] = useState('');
   const panels = usePanels();
   const [isListing, setListing] = useState(false);
-  function openItem(next: Pick<Item, 'kind' | 'id'>) {
+  const files = useRef<FilesHandle>(null);
+  const assetButton = useRef<HTMLButtonElement>(null);
+  function openItem(next: Pick<Asset, 'kind' | 'id'>) {
+    setAssetDialog(undefined);
     void navigate(pathOf(next));
   }
-  async function replace(next: WasmEditor, opensImage: boolean) {
-    const [id] = next.images();
-    await openSave?.replace(next);
-    if (opensImage) openItem({ kind: 'image', id });
+  function openAddImage(opener: HTMLButtonElement | null) {
+    if (!editor) return;
+    setProblem('');
+    setAssetDialog({ kind: 'image', opener });
+  }
+  function openAddMap(opener: HTMLButtonElement | null) {
+    if (!editor) return;
+    const tiles = tileSizesOf(editor);
+    setProblem(tiles.length ? '' : 'No image is used as tiles yet. Choose Tiles… on an image first');
+    if (tiles.length) setAssetDialog({ kind: 'map', opener, tiles });
+  }
+  function closeAssetDialog() {
+    const opener = assetDialog?.opener;
+    setAssetDialog(undefined);
+    opener?.focus();
+  }
+  async function replace(next: WasmEditor, onlyIfEmpty = false) {
+    return (await openSave?.replace(next, onlyIfEmpty)) ?? false;
   }
   return (
     <>
-      <header>
-        {session && item ? (
-          <>
-            <ImageDrawer isOpen={isListing} setOpen={setListing} editor={session.editor} onError={setProblem} />
-            <Link className="project-name" to="/" title={projectName(session.editor)}>
-              {projectName(session.editor)}
-            </Link>
-            <span aria-hidden="true">/</span>
-            <h1 className="image-name" title={item.name}>
-              {item.name}
-            </h1>
-            <small>{item.size}</small>
-          </>
-        ) : (
-          <>
-            <h1>
-              <Link to="/">chiyogami</Link>
-            </h1>
-            {session && (
-              <>
-                <Files
-                  actions={['new', 'JSON']}
-                  editor={session.editor}
-                  replace={replace}
-                  save={session.save}
-                  onError={setProblem}
-                />
-                <SaveProject editor={session.editor} onError={setProblem} />
-              </>
-            )}
-          </>
-        )}
-        {tools && <BridgeConnection tools={tools} />}
+      <header className="box-border flex min-h-(--header-height) items-center gap-2 border-b border-[#bfc1c7] bg-white px-6 py-3 whitespace-nowrap narrow:px-3">
+        <div className="flex min-w-0 items-center gap-2 overflow-x-auto">
+          {session && editor && item ? (
+            <>
+              <ImageDrawer isOpen={isListing} setOpen={setListing} editor={editor} onError={setProblem} />
+              <Link
+                className="flex-none max-w-[calc(25vw-5rem)] overflow-hidden text-ellipsis whitespace-nowrap hover:underline focus-visible:underline"
+                to="/"
+                title={projectName(editor)}
+              >
+                {projectName(editor)}
+              </Link>
+              <span aria-hidden="true">/</span>
+              <h1 className="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-[16px]" title={item.name}>
+                {item.name}
+              </h1>
+              <small className="text-small text-[#555a66] narrow:flex-1 narrow:overflow-hidden narrow:text-ellipsis">
+                {item.size}
+              </small>
+            </>
+          ) : (
+            <>
+              <h1>
+                <Link to="/">chiyogami</Link>
+              </h1>
+              {session && (
+                <>
+                  <Menu
+                    label="Project"
+                    trigger="Project"
+                    groups={[
+                      [
+                        { label: 'New…', onChoose: (trigger) => files.current?.newProject(trigger) },
+                        { label: 'Open…', onChoose: (trigger) => files.current?.openJson(trigger) },
+                      ],
+                      [
+                        {
+                          label: 'Rename…',
+                          disabled: !editor,
+                          onChoose: (trigger) => files.current?.renameProject(trigger),
+                        },
+                      ],
+                      [
+                        {
+                          label: 'Download',
+                          disabled: !editor,
+                          onChoose: () => editor && downloadProject(editor, setProblem),
+                        },
+                      ],
+                    ]}
+                  />
+                  <Menu
+                    label="Asset"
+                    trigger="Asset"
+                    triggerRef={assetButton}
+                    disabled={!editor}
+                    groups={[
+                      [
+                        { label: 'Add Image…', onChoose: openAddImage },
+                        { label: 'Add Map…', onChoose: openAddMap },
+                      ],
+                      [{ label: 'Import PNG…', onChoose: (trigger) => files.current?.importPng(trigger) }],
+                    ]}
+                  />
+                  <Files
+                    ref={files}
+                    editor={editor}
+                    replace={replace}
+                    save={session.save}
+                    fallbackFocus={() => assetButton.current}
+                    onError={setProblem}
+                  />
+                  {editor && assetDialog?.kind === 'image' && (
+                    <AddImageDialog
+                      editor={editor}
+                      save={session.save}
+                      onError={setProblem}
+                      onAdd={openItem}
+                      close={closeAssetDialog}
+                    />
+                  )}
+                  {editor && assetDialog?.kind === 'map' && (
+                    <AddMapDialog
+                      editor={editor}
+                      save={session.save}
+                      tiles={assetDialog.tiles}
+                      onError={setProblem}
+                      onAdd={openItem}
+                      close={closeAssetDialog}
+                    />
+                  )}
+                </>
+              )}
+            </>
+          )}
+        </div>
+        {tools && <BridgeConnection tools={tools} onError={setBridgeProblem} />}
       </header>
       <main inert={isListing}>
-        {session && saveProblem && (
+        {((session && saveProblem) || bridgeProblem) && (
           <div className={saveError({ isBesideOpen: panels.side.isOpen })}>
-            <p role="alert" tabIndex={0}>
-              <strong>{SAVE_PROBLEMS[saveProblem.kind]}</strong> <span>{saveProblem.reason}</span>
-            </p>
-            {saveProblem.kind !== 'recovery' ? (
-              <button onClick={() => void session.save.retry()}>Retry</button>
-            ) : (
+            {session && saveProblem && (
               <>
-                <button
-                  onClick={() => {
-                    try {
-                      downloadBlob(recoveryBlob(saveProblem.raw), 'autosave.chiyogami.json');
-                    } catch (error) {
-                      setProblem(messageOf(error));
-                    }
-                  }}
-                >
-                  Download saved data
-                </button>
-                <button onClick={() => void session.save.discard()}>
-                  {isDirty ? 'Delete saved data and keep current edits' : 'Delete saved data and start fresh'}
-                </button>
+                <p role="alert" tabIndex={0}>
+                  <strong>{SAVE_PROBLEMS[saveProblem.kind]}</strong> <span>{saveProblem.reason}</span>
+                </p>
+                {saveProblem.kind !== 'recovery' ? (
+                  <button onClick={() => void session.save.retry()}>Retry</button>
+                ) : (
+                  <>
+                    <button
+                      onClick={() => {
+                        try {
+                          downloadBlob(recoveryBlob(saveProblem.raw), 'autosave.chiyogami.json');
+                        } catch (error) {
+                          setProblem(messageOf(error));
+                        }
+                      }}
+                    >
+                      Download saved data
+                    </button>
+                    <button onClick={() => void session.save.discard()}>
+                      {isDirty ? 'Delete saved data and keep current edits' : 'Delete saved data and start fresh'}
+                    </button>
+                  </>
+                )}
+              </>
+            )}
+            {bridgeProblem && (
+              <>
+                <p role="alert" tabIndex={0}>
+                  {bridgeProblem}
+                </p>
+                <button onClick={() => setBridgeProblem('')}>Dismiss</button>
               </>
             )}
           </div>
@@ -216,21 +319,33 @@ export function App() {
         {!session && !problem && <p role="status">Loading…</p>}
         {session &&
           (!itemId ? (
-            <ImagesPage
-              editor={session.editor}
-              save={session.save}
-              items={session.items}
-              onAdd={openItem}
-              replace={replace}
-              onError={setProblem}
-            />
-          ) : page?.item !== itemId || page.kind === 'waiting' ? (
+            editor ? (
+              <ImagesPage
+                editor={editor}
+                save={session.save}
+                items={session.items}
+                onAddImage={openAddImage}
+                onImportPng={(opener) => files.current?.importPng(opener)}
+                onError={setProblem}
+              />
+            ) : (
+              <div className="images-page flex flex-col items-center justify-center gap-4 text-center">
+                <p className="m-0 text-[#555c6e]">
+                  No project open. Create a new project or open an existing file to get started.
+                </p>
+                <div className="flex items-center gap-2">
+                  <button onClick={({ currentTarget }) => files.current?.newProject(currentTarget)}>New…</button>
+                  <button onClick={({ currentTarget }) => files.current?.openJson(currentTarget)}>Open…</button>
+                </div>
+              </div>
+            )
+          ) : !editor || page?.item !== itemId || page.kind === 'waiting' ? (
             <p role="status">{page?.item === itemId ? NOTICES[kind].waiting : 'Loading…'}</p>
           ) : item?.kind === 'map' ? (
             <MapWorkspace
               onRevision={session.save.changed}
               key={itemId}
-              editor={session.editor}
+              editor={editor}
               items={session.items}
               item={item}
               panels={panels}
@@ -240,7 +355,7 @@ export function App() {
             <Workspace
               onRevision={session.save.changed}
               key={itemId}
-              editor={session.editor}
+              editor={editor}
               image={itemId}
               chosenConsole={chosenConsole}
               onChooseConsole={setChosenConsole}
@@ -253,7 +368,7 @@ export function App() {
   );
 }
 
-function noticesOf(kind: Item['kind']) {
+function noticesOf(kind: Asset['kind']) {
   return {
     waiting: `This ${kind} is open in another tab. It will open here when you leave it there.`,
     missing: `This project has no ${kind} at that address.`,

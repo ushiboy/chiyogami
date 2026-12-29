@@ -13,9 +13,30 @@ async function pixel(page: Page, column: number, row: number) {
   );
 }
 
-async function openImage(page: Page) {
+async function chooseAsset(page: Page, item: string) {
+  await page.getByRole('button', { name: 'Asset' }).click();
+  await expect(page.getByRole('menuitem', { name: 'Add Image…' })).toBeFocused();
+  await page.getByRole('menuitem', { name: item }).click();
+}
+
+async function chooseCardAction(page: Page, card: string, item: string) {
+  await page.getByRole('button', { name: `${card} menu` }).click();
+  await expect(page.getByRole('menuitem', { name: 'Rename…' })).toBeFocused();
+  await page.getByRole('menuitem', { name: item }).click();
+}
+
+async function createProject(page: Page, name = 'Untitled') {
   await page.goto('./');
-  await page.getByRole('link', { name: / px · / }).click();
+  await page.getByRole('button', { name: 'New…' }).click();
+  if (name !== 'Untitled') await page.getByLabel('Name').fill(name);
+  await page.getByRole('button', { name: 'Create' }).click();
+  await expect(page.getByRole('button', { name: 'Add Image…' })).toBeVisible();
+}
+
+async function openImage(page: Page) {
+  await createProject(page);
+  await page.getByRole('button', { name: 'Add Image…' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Add image' }).click();
   await expect(page.getByLabel('Canvas')).toBeVisible();
 }
 
@@ -38,6 +59,55 @@ async function savedPixels(page: Page) {
   );
   return saved && JSON.parse(saved).images[0].frames[0].cels[0].pixels;
 }
+
+test('REQ-001 starts on an empty screen, creates and renames a project via the Project menu, adds an image, and deletes the last image', async ({
+  page,
+}) => {
+  await page.goto('./');
+  await expect(page.getByRole('button', { name: 'New…' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Open…' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Asset' })).toBeDisabled();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+
+  await page.getByRole('button', { name: 'Project' }).click();
+  await expect(page.getByRole('menuitem', { name: 'New…' })).toBeFocused();
+  await expect(page.getByRole('menuitem', { name: 'Rename…' })).toBeDisabled();
+  await expect(page.getByRole('menuitem', { name: 'Download' })).toBeDisabled();
+  await page.getByRole('menuitem', { name: 'New…' }).click();
+  await expect(page.getByLabel('Width')).toHaveCount(0);
+  await page.getByLabel('Name').fill('Quest');
+  await page.getByRole('button', { name: 'Create' }).click();
+  await expect(page.getByRole('heading', { name: 'Quest' })).toBeVisible();
+  await expect(page.getByText(/no assets yet/i)).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Asset' })).toBeEnabled();
+
+  await page.getByRole('button', { name: 'Project' }).click();
+  await expect(page.getByRole('menuitem', { name: 'New…' })).toBeFocused();
+  await expect(page.getByRole('menuitem', { name: 'Download' })).toBeEnabled();
+  await page.getByRole('menuitem', { name: 'Rename…' }).click();
+  await page.getByRole('textbox', { name: 'Name' }).fill('Odyssey');
+  await page.getByRole('dialog').getByRole('button', { name: 'Rename' }).click();
+  await expect(page.getByRole('heading', { name: 'Odyssey' })).toBeVisible();
+
+  await page.getByRole('button', { name: 'Add Image…' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Add image' }).click();
+  await expect(page.getByLabel('Canvas')).toBeVisible();
+
+  await page.getByRole('button', { name: 'MCP' }).click();
+  await expect(page.getByRole('menuitem', { name: 'Connect…' })).toBeFocused();
+  await expect(page.getByRole('menuitem', { name: 'Disconnect' })).toBeDisabled();
+  await page.getByRole('menuitem', { name: 'Connect…' }).click();
+  await expect(page.getByRole('dialog', { name: 'Connect to MCP' })).toBeVisible();
+  await expect(page.getByText(/read this project, not edit it/)).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('button', { name: 'MCP' })).toBeFocused();
+
+  await page.getByRole('link', { name: 'Odyssey' }).click();
+  await chooseCardAction(page, 'Image 1', 'Delete…');
+  await page.getByRole('dialog').getByRole('button', { name: 'Delete' }).click();
+  await expect(page.getByText(/no assets yet/i)).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Add Image…' })).toBeFocused();
+});
 
 test('REQ-026 loads the editor and its assets from the deployment directory', async ({ page, baseURL }) => {
   const requests: string[] = [];
@@ -75,7 +145,7 @@ test('REQ-008, REQ-011 and REQ-026 restore a saved stroke on reload, at index.ht
 });
 
 test('REQ-024 and REQ-007 export the imported PNG pixels at their original dimensions', async ({ page }) => {
-  await page.goto('./');
+  await createProject(page);
   const rgba = [255, 0, 0, 255, 0, 0, 0, 0, 0, 255, 0, 128];
   const png = await page.evaluate(async (data) => {
     const canvas = new OffscreenCanvas(3, 1);
@@ -85,7 +155,7 @@ test('REQ-024 and REQ-007 export the imported PNG pixels at their original dimen
     return [...new Uint8Array(await (await canvas.convertToBlob()).arrayBuffer())];
   }, rgba);
   const chooser = page.waitForEvent('filechooser');
-  await page.getByRole('button', { name: 'Import PNG' }).click();
+  await chooseAsset(page, 'Import PNG…');
   await (await chooser).setFiles({ name: 'sprite.png', mimeType: 'image/png', buffer: Buffer.from(png) });
   await page.getByRole('button', { name: 'Add to this project' }).click();
   await page.getByRole('link', { name: /^sprite/ }).click();
@@ -202,8 +272,8 @@ test('REQ-004 keeps the floating pixels while Enter is held on a zoom button tha
 test('REQ-031 scrolls only the colors when there are 256, and gives the focus back to the button of the dialog', async ({
   page,
 }) => {
-  await page.goto('./');
-  await page.getByRole('button', { name: 'Add image…' }).click();
+  await createProject(page);
+  await page.getByRole('button', { name: 'Add Image…' }).click();
   const colors = Array.from({ length: 255 }, (_, index) => `0000${index.toString(16).padStart(2, '0')}ff`);
   await page.getByLabel('Palette (RRGGBBAA)').fill(['00000000', ...colors].join(' '));
   await page.getByRole('dialog').getByRole('button', { name: 'Add image' }).click();
@@ -249,8 +319,8 @@ test('REQ-031 deletes a color with the keys alone, keeps the picture and leaves 
 test('REQ-031 focuses the transparent color after the only other one is deleted from the keyboard', async ({
   page,
 }) => {
-  await page.goto('./');
-  await page.getByRole('button', { name: 'Add image…' }).click();
+  await createProject(page);
+  await page.getByRole('button', { name: 'Add Image…' }).click();
   await page.getByLabel('Palette (RRGGBBAA)').fill('00000000 ff0000ff');
   await page.getByRole('dialog').getByRole('button', { name: 'Add image' }).click();
   const edit = page.getByRole('button', { name: 'Edit color…' });
@@ -353,8 +423,8 @@ test('REQ-010 and REQ-031 keep the palette above the layers in one column beside
   page,
 }) => {
   await page.setViewportSize({ width: 640, height: 600 });
-  await page.goto('./');
-  await page.getByRole('button', { name: 'Add image…' }).click();
+  await createProject(page);
+  await page.getByRole('button', { name: 'Add Image…' }).click();
   const colors = Array.from({ length: 255 }, (_, index) => `0000${index.toString(16).padStart(2, '0')}ff`);
   await page.getByLabel('Palette (RRGGBBAA)').fill(['00000000', ...colors].join(' '));
   await page.getByRole('dialog').getByRole('button', { name: 'Add image' }).click();
@@ -401,13 +471,14 @@ test('REQ-010 and REQ-020 put the tiles above the layers of a map in the same co
   const column = page.getByRole('complementary');
   const before = await column.boundingBox();
   await page.getByRole('link', { name: 'Untitled' }).click();
-  await page.getByRole('button', { name: 'Rename…' }).click();
-  await page.getByRole('dialog').getByLabel('Name').fill('Forest stage '.repeat(24).slice(0, 300));
+  await chooseCardAction(page, 'Image 1', 'Rename…');
+  const longName = 'Forest stage '.repeat(24).slice(0, 300);
+  await page.getByRole('dialog').getByLabel('Name').fill(longName);
   await page.getByRole('dialog').getByRole('button', { name: 'Rename' }).click();
-  await page.getByRole('button', { name: 'Tiles…' }).click();
+  await chooseCardAction(page, longName, 'Tiles…');
   await page.getByRole('dialog').getByRole('checkbox').check();
   await page.getByRole('dialog').getByRole('button', { name: 'Save tiles' }).click();
-  await page.getByRole('button', { name: 'Add map…' }).click();
+  await chooseAsset(page, 'Add Map…');
   await page.getByRole('dialog').getByRole('button', { name: 'Add map' }).click();
   await expect(column).toHaveCount(1);
   expect(await column.boundingBox()).toEqual(before);
@@ -532,8 +603,9 @@ test('REQ-011 keeps what two tabs draw on different images, while a tab waits fo
   page,
   context,
 }) => {
-  await page.goto('./');
-  await page.getByRole('button', { name: 'Add image…' }).click();
+  await openImage(page);
+  await page.getByRole('link', { name: 'Untitled' }).click();
+  await chooseAsset(page, 'Add Image…');
   await page.getByRole('dialog').getByRole('button', { name: 'Add image' }).click();
   await page.getByLabel('Canvas').click({ position: { x: 16 * 2 + 8, y: 8 } });
   const other = await context.newPage();
@@ -558,4 +630,48 @@ test('REQ-011 keeps what two tabs draw on different images, while a tab waits fo
   await page.getByRole('link', { name: /^Image 1/ }).click();
   await expect(page.getByLabel('Canvas')).toBeVisible();
   expect(await pixel(page, 5, 0)).toEqual([24, 24, 24, 255]);
+});
+
+test('REQ-028 shows reload reconnect failure near the top of main on both pages and keeps MCP Connected visible on narrow headers', async ({
+  page,
+}) => {
+  await openImage(page);
+  await page.evaluate(() => sessionStorage.setItem('chiyogami.bridgeCode:/some/path', '1-f00d'));
+  await page.reload();
+  const alert = page.getByRole('alert');
+  await expect(alert).toContainText('Could not connect');
+  const headerBox = await page.getByRole('banner').boundingBox();
+  const editAlertBox = await alert.boundingBox();
+  expect(headerBox && editAlertBox && editAlertBox.y >= headerBox.y + headerBox.height - 2).toBe(true);
+  expect(editAlertBox && editAlertBox.y < 200).toBe(true);
+
+  await page.getByRole('link', { name: 'Untitled' }).click();
+  const manageAlertBox = await alert.boundingBox();
+  expect(headerBox && manageAlertBox && manageAlertBox.y >= headerBox.y + headerBox.height - 2).toBe(true);
+  expect(manageAlertBox && manageAlertBox.y < 200).toBe(true);
+  await page.getByRole('button', { name: 'Dismiss' }).click();
+  await expect(alert).toHaveCount(0);
+
+  await page.addInitScript(() => {
+    class FakeSocket extends EventTarget {
+      constructor() {
+        super();
+        setTimeout(() => this.dispatchEvent(new Event('open')), 0);
+      }
+      send() {}
+      close() {}
+    }
+    Object.defineProperty(window, 'WebSocket', { value: FakeSocket });
+  });
+  await page.setViewportSize({ width: 420, height: 600 });
+  await page.goto('./');
+  await page.getByRole('button', { name: 'MCP' }).click();
+  await expect(page.getByRole('menuitem', { name: 'Connect…' })).toBeFocused();
+  await page.getByRole('menuitem', { name: 'Connect…' }).click();
+  await page.getByRole('textbox', { name: 'Connection code' }).fill('1-f00d');
+  await page.getByRole('dialog').getByRole('button', { name: 'Connect' }).click();
+  const indicator = page.getByText('MCP Connected');
+  await expect(indicator).toBeVisible();
+  const box = await indicator.boundingBox();
+  expect(box && box.x >= 0 && box.x + box.width <= 420).toBe(true);
 });

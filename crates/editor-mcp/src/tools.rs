@@ -29,7 +29,7 @@ pub enum Kind {
 impl Kind {
     fn of_operation(tool: &str) -> Self {
         match tool {
-            "add_image" | "rename_image" | "set_tile_size" | "add_map" | "rename_map" => Self::EditWithoutUndo,
+            "rename_project" | "add_image" | "rename_image" | "set_tile_size" | "add_map" | "rename_map" => Self::EditWithoutUndo,
             "delete_image" | "delete_map" => Self::Deletion,
             _ => Self::Edit,
         }
@@ -59,7 +59,7 @@ impl Kind {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum HistoryTool {
-    /// Take back the latest step of the history. That is one edit call with everything it changed, or a run of update_layer calls on visible or locked of one layer. Only the image or map edited last has steps: editing another one, adding, renaming or deleting one, or set_tile_size clears them. The answer gives what changed as image_id or map_id.
+    /// Take back the latest step of the history. That is one edit call with everything it changed, or a run of update_layer calls on visible or locked of one layer. Only the image or map edited last has steps: editing another one, renaming the project, adding, renaming or deleting an image or map, or set_tile_size clears them. The answer gives what changed as image_id or map_id.
     Undo {},
     /// Make the step undone last again. Possible until the next edit.
     Redo {},
@@ -102,18 +102,10 @@ pub enum SaveTool {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum OpenTool {
-    /// Create a project with one image, which has one empty layer, and open it in place of the open one. Answers like get_project. Only one project is open at a time.
+    /// Create an empty project with no images, and open it in place of the open one. Add images with add_image. Answers like get_project. Only one project is open at a time.
     CreateProject {
         /// Name of the project, up to 300 bytes
         name: String,
-        /// Width of the image in pixels, 1 to 1024
-        width: u32,
-        /// Height of the image in pixels, 1 to 1024
-        height: u32,
-        /// 1 to 256 colors as #RRGGBBAA. The first is index 0, the transparent one, and must have alpha 00, such as #00000000
-        #[serde(deserialize_with = "editor_core::deserialize_colors")]
-        #[schemars(with = "Vec<String>")]
-        palette: Vec<[u8; 4]>,
     },
     /// Open a project file from the directory the server was started with (--dir), in place of the open project. Answers like get_project. Undo cannot go back to before opening.
     OpenProject {

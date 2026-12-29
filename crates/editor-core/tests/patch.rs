@@ -2,6 +2,8 @@
 
 #[path = "common/ids.rs"]
 mod ids;
+#[path = "common/project.rs"]
+mod project;
 
 use editor_core::{CelPosition, Command, Edit, Editor, EditorError, Project, Rejection};
 use ids::{known_ids, known_project};
@@ -10,7 +12,7 @@ const FILL: &str = r#"{"op":"flood_fill","layer":"layer-1","at":[0,0],"color":0}
 const POINT: &str = r#"{"op":"draw_line","layer":"layer-1","from":[0,0],"to":[0,0],"color":0}"#;
 
 fn blank(width: u32, height: u32) -> Project {
-    known_project(&Project::new("Star", width, height, &[[0; 4], [255; 4]]).expect("a two-color project"))
+    known_project(&project::project_with_image("Star", width, height, &[[0; 4], [255; 4]]))
 }
 
 fn patch(operations: &[&str]) -> String {
@@ -43,7 +45,7 @@ fn req_015_each_operation_of_a_patch_sees_the_results_of_those_before_it() {
 
 #[test]
 fn req_031_operations_after_a_deleted_color_use_the_new_numbers() {
-    let project = Project::new("Star", 2, 1, &[[0; 4], [1; 4], [2; 4], [3; 4]]).expect("four colors");
+    let project = project::project_with_image("Star", 2, 1, &[[0; 4], [1; 4], [2; 4], [3; 4]]);
     let patched = known_project(&project)
         .apply_patch(patch(&[
             r#"{"op":"draw_line","layer":"layer-1","from":[0,0],"to":[0,0],"color":3}"#,

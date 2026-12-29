@@ -1,8 +1,8 @@
 import { type FormEvent, type MouseEvent, type ReactNode, useState } from 'react';
 
-import { DialogButton } from './DialogButton';
+import { Dialog } from './DialogButton';
 import type { Autosave } from './editor/autosave';
-import { hexColors, type Item, listImages, WasmEditor } from './editor/core';
+import { type Asset, hexColors, listImages, WasmEditor } from './editor/core';
 import { Confirmation, DEFAULTS, ImageFields, imageFields } from './Files';
 import { messageOf } from './messageOf';
 import { PictureCanvas } from './PictureCanvas';
@@ -16,14 +16,15 @@ const KINDS = {
 
 export interface Props {
   editor: WasmEditor;
-  item: Item;
+  item: Asset;
   save: Autosave;
   onError: (message: string) => void;
 }
 interface AddProps extends Omit<Props, 'item'> {
-  onAdd: (item: Pick<Item, 'kind' | 'id'>) => void;
+  onAdd: (item: Pick<Asset, 'kind' | 'id'>) => void;
+  close: () => void;
 }
-export function AddImage({ editor, save, onError, onAdd }: AddProps) {
+export function AddImageDialog({ editor, save, onError, onAdd, close }: AddProps) {
   const images = listImages(editor);
   const [first] = images;
   async function add(form: FormData) {
@@ -36,43 +37,40 @@ export function AddImage({ editor, save, onError, onAdd }: AddProps) {
     onAdd({ kind: 'image', id });
   }
   return (
-    <DialogButton title="Add image" onOpen={clearing(onError)}>
-      {(close) => (
-        <ItemForm title="Add image" action="Add image" onSubmit={add} close={close} onError={onError}>
-          <ImageFields name={`Image ${images.length + 1}`} colors={hexColors(editor, first.id)} />
-          <p>Starts with the colors of {first.name}, the first image. Each image keeps its own palette.</p>
-        </ItemForm>
-      )}
-    </DialogButton>
+    <Dialog title="Add image" close={close}>
+      <ItemForm title="Add image" action="Add image" onSubmit={add} close={close} onError={onError}>
+        <ImageFields
+          name={`Image ${images.length + 1}`}
+          colors={first ? hexColors(editor, first.id) : DEFAULTS.colors}
+        />
+        <p>
+          {first
+            ? `Starts with the colors of ${first.name}, the first image. Each image keeps its own palette.`
+            : 'Starts with the default palette. Each image keeps its own palette.'}
+        </p>
+      </ItemForm>
+    </Dialog>
   );
 }
 
-export function AddMap(props: AddProps) {
-  const { editor, onError } = props;
-  const sizes = new Map(
-    editor
-      .images()
-      .map((id) => editor.tiles(id))
-      .filter((tiles) => tiles.length > 0)
-      .map(([, width, height]) => [`${width} × ${height} px`, [width, height] as const]),
-  );
-  function openWithTiles(open: () => void) {
-    onError(sizes.size ? '' : 'No image is used as tiles yet. Choose Tiles… on an image first');
-    if (sizes.size) open();
-  }
-  return (
-    <DialogButton title="Add map" onOpen={openWithTiles}>
-      {(close) => <AddMapForm {...props} tiles={[...sizes]} close={close} />}
-    </DialogButton>
-  );
+export type TileSizeOption = [label: string, size: readonly [width: number, height: number]];
+
+export function tileSizesOf(editor: WasmEditor): TileSizeOption[] {
+  return [
+    ...new Map(
+      editor
+        .images()
+        .map((id) => editor.tiles(id))
+        .filter((tiles) => tiles.length > 0)
+        .map(([, width, height]) => [`${width} × ${height} px`, [width, height] as const]),
+    ),
+  ];
 }
 
-interface AddMapFormProps extends AddProps {
-  tiles: [label: string, size: readonly [width: number, height: number]][];
-  close: () => void;
+interface AddMapDialogProps extends AddProps {
+  tiles: TileSizeOption[];
 }
-function AddMapForm({ editor, save, onError, onAdd, tiles: offered, close }: AddMapFormProps) {
-  const [tiles] = useState(offered);
+export function AddMapDialog({ editor, save, onError, onAdd, tiles, close }: AddMapDialogProps) {
   const [width, setWidth] = useState(String(DEFAULTS.width));
   const [height, setHeight] = useState(String(DEFAULTS.height));
   const [tile, setTile] = useState(0);
@@ -87,34 +85,36 @@ function AddMapForm({ editor, save, onError, onAdd, tiles: offered, close }: Add
     onAdd({ kind: 'map', id });
   }
   return (
-    <ItemForm title="Add map" action="Add map" disabled={!!issue} onSubmit={add} close={close} onError={onError}>
-      <label>
-        Name
-        <input autoFocus name="name" defaultValue={`Map ${editor.maps().length + 1}`} />
-      </label>
-      <div className="pair">
+    <Dialog title="Add map" close={close}>
+      <ItemForm title="Add map" action="Add map" disabled={!!issue} onSubmit={add} close={close} onError={onError}>
         <label>
-          Width in tiles
-          <input type="number" step="any" value={width} onChange={(event) => setWidth(event.target.value)} />
+          Name
+          <input autoFocus name="name" defaultValue={`Map ${editor.maps().length + 1}`} />
         </label>
+        <div className="pair">
+          <label>
+            Width in tiles
+            <input type="number" step="any" value={width} onChange={(event) => setWidth(event.target.value)} />
+          </label>
+          <label>
+            Height in tiles
+            <input type="number" step="any" value={height} onChange={(event) => setHeight(event.target.value)} />
+          </label>
+        </div>
         <label>
-          Height in tiles
-          <input type="number" step="any" value={height} onChange={(event) => setHeight(event.target.value)} />
+          Tile size
+          <select value={tile} onChange={(event) => setTile(Number(event.target.value))}>
+            {tiles.map(([label], index) => (
+              <option key={label} value={index}>
+                {label}
+              </option>
+            ))}
+          </select>
         </label>
-      </div>
-      <label>
-        Tile size
-        <select value={tile} onChange={(event) => setTile(Number(event.target.value))}>
-          {tiles.map(([label], index) => (
-            <option key={label} value={index}>
-              {label}
-            </option>
-          ))}
-        </select>
-      </label>
-      {issue && <p role="alert">{issue}</p>}
-      <p>Takes the tiles of every image cut to this size.</p>
-    </ItemForm>
+        {issue && <p role="alert">{issue}</p>}
+        <p>Takes the tiles of every image cut to this size.</p>
+      </ItemForm>
+    </Dialog>
   );
 }
 
@@ -126,73 +126,63 @@ function sizeIssue(...size: Parameters<typeof WasmEditor.checkMapSize>) {
   }
 }
 
-export function RenameItem({ item, save, onError }: Omit<Props, 'editor'>) {
+export function RenameItemDialog({ item, save, onError, close }: Omit<Props, 'editor'> & { close: () => void }) {
   const title = `Rename ${item.kind}`;
   function rename(form: FormData) {
     return save.change((project) => project.renameItem(item.id, String(form.get('name'))));
   }
   return (
-    <DialogButton title={title} label="Rename" onOpen={clearing(onError)}>
-      {(close) => (
-        <ItemForm title={title} action="Rename" onSubmit={rename} close={close} onError={onError}>
-          <label>
-            Name
-            <input autoFocus name="name" defaultValue={item.name} />
-          </label>
-        </ItemForm>
-      )}
-    </DialogButton>
+    <Dialog title={title} close={close}>
+      <ItemForm title={title} action="Rename" onSubmit={rename} close={close} onError={onError}>
+        <label>
+          Name
+          <input autoFocus name="name" defaultValue={item.name} />
+        </label>
+      </ItemForm>
+    </Dialog>
   );
 }
 
 interface DeleteProps extends Omit<Props, 'save'> {
   onDelete: () => Promise<void>;
+  close: () => void;
 }
-export function DeleteItem({ editor, item, onError, onDelete }: DeleteProps) {
-  const { kind, id, name, width, height, facts, pixels } = item;
+export function DeleteItemDialog({ editor, item, onError, onDelete, close }: DeleteProps) {
+  const { kind, name, width, height, facts, pixels } = item;
   const { preview, loss } = KINDS[kind];
   const [issue, setIssue] = useState('');
   const { attempt } = useAttempt(onError);
-  function openIfDeletable(open: () => void) {
-    void attempt(() => {
-      editor.checkDeletion(id);
-      setIssue('');
-      open();
-    }, onError);
-  }
   return (
-    <DialogButton title={`Delete ${kind}`} label="Delete" onOpen={openIfDeletable}>
-      {(close) => (
-        <Confirmation
-          question={`Delete ${kind}?`}
-          action="Delete"
-          editor={editor}
-          onConfirm={() =>
-            void attempt(async () => {
-              await onDelete();
-              close();
-            }, setIssue)
-          }
-          onCancel={close}
-        >
-          <PictureCanvas
-            label={preview}
-            width={width}
-            height={height}
-            box={CARD_PICTURE}
-            pixels={pixels}
-            onError={setIssue}
-          />
-          {issue && <p role="alert">{issue}</p>}
-          <p className="facts">
-            <strong>{name}</strong> · {facts}
-          </p>
-          <p>
-            {loss} can’t be undone. Save project downloads the project as it is now, with this {kind}.
-          </p>
-        </Confirmation>
-      )}
-    </DialogButton>
+    <Dialog title={`Delete ${kind}`} close={close}>
+      <Confirmation
+        question={`Delete ${kind}?`}
+        action="Delete"
+        editor={editor}
+        onConfirm={() =>
+          void attempt(async () => {
+            await onDelete();
+            close();
+          }, setIssue)
+        }
+        onCancel={close}
+      >
+        <PictureCanvas
+          label={preview}
+          width={width}
+          height={height}
+          box={CARD_PICTURE}
+          pixels={pixels}
+          onError={setIssue}
+        />
+        {issue && <p role="alert">{issue}</p>}
+        <p className="facts">
+          <strong>{name}</strong> · {facts}
+        </p>
+        <p>
+          {loss} can’t be undone. Download saves the project as it is now, with this {kind}.
+        </p>
+      </Confirmation>
+    </Dialog>
   );
 }
 

@@ -47,6 +47,7 @@ export class Autosave {
   private strokes = 0;
   private isListChanged = false;
   private isReplaced = false;
+  private isDiscarding = false;
   private problem?: SaveProblem;
   private turn?: Promise<void>;
   private page?: { item: string; opening: AbortController; isEditing: boolean };
@@ -79,14 +80,21 @@ export class Autosave {
     this.flush();
   }
 
-  /** Puts another project in the place of the open one and of the saved one. */
-  replace(editor: WasmEditor) {
+  get hasProject() {
+    return this.editor !== undefined;
+  }
+
+  /** Puts another project in the place of the open one and of the saved one. When `onlyIfEmpty` is set, checks and writes in one transaction and returns `false` if a project is already open or saved or cannot be verified. */
+  replace(editor: WasmEditor, onlyIfEmpty = false) {
     return this.inTurn(async () => {
+      if (onlyIfEmpty) return this.replaceIfEmpty(editor);
       this.attach(editor);
       this.drawn.clear();
+      this.isDiscarding = false;
       this.isReplaced = true;
       this.events.onProject(editor);
       await this.sync();
+      return true;
     });
   }
 
@@ -142,8 +150,20 @@ export class Autosave {
     this.inTurn(async () => {
       if (this.problem?.kind === 'unavailable') {
         const raw = await this.look();
-        const reason = 'Saved data found. Download it before continuing.';
-        if (raw !== undefined) this.problem = { kind: 'recovery', reason, raw };
+        if (raw !== undefined) {
+          if (!this.editor) {
+            try {
+              const restored = WasmEditor.openJson(checked(raw));
+              this.attach(restored);
+              this.events.onProject(restored);
+            } catch (error) {
+              this.problem = { kind: 'recovery', reason: messageOf(error), raw };
+            }
+          } else {
+            const reason = 'Saved data found. Download it before continuing.';
+            this.problem = { kind: 'recovery', reason, raw };
+          }
+        }
       }
       await this.sync();
     });
@@ -151,7 +171,8 @@ export class Autosave {
   discard = () =>
     this.inTurn(async () => {
       this.problem = undefined;
-      this.isListChanged = true;
+      if (this.editor) this.isListChanged = true;
+      else this.isDiscarding = true;
       await this.sync();
     });
 
@@ -163,6 +184,7 @@ export class Autosave {
     this.page?.opening.abort();
     this.page = undefined;
     this.editor = undefined;
+    this.isDiscarding = false;
     this.drawn.clear();
     this.releaseHeld();
   }
@@ -176,7 +198,7 @@ export class Autosave {
     try {
       const { serial, bytes } = await transact('readonly', (store) => read(store));
       this.seen = serial;
-      this.isListChanged = bytes === undefined;
+      this.isListChanged = false;
       this.problem = undefined;
       return bytes;
     } catch (error) {
@@ -208,8 +230,58 @@ export class Autosave {
     }
   }
 
+  private async replaceIfEmpty(editor: WasmEditor) {
+    if (this.listeners.signal.aborted || this.editor) return false;
+    this.clear();
+    if (this.problem && this.problem.kind !== 'failed') {
+      this.attach(editor);
+      this.drawn.clear();
+      this.isDiscarding = false;
+      this.isReplaced = true;
+      this.events.onProject(editor);
+      this.publish();
+      return true;
+    }
+    let opened: WasmEditor | undefined;
+    try {
+      const result = await transact('readwrite', async (store) => {
+        const { serial, bytes } = await read(store);
+        if (bytes !== undefined) {
+          opened = WasmEditor.openJson(checked(bytes));
+          return { kind: 'existing' as const, serial };
+        }
+        const next = Math.max(serial ?? 0, this.seen ?? 0) + 1;
+        store.put(editor.json(), 'latest');
+        store.put(next, 'serial');
+        return { kind: 'saved' as const, serial: next };
+      });
+      if (result.kind === 'existing' && opened) {
+        this.seen = result.serial;
+        this.isListChanged = this.isDiscarding = false;
+        this.attach(opened);
+        this.problem = undefined;
+        this.events.onProject(opened);
+        return false;
+      }
+      this.attach(editor);
+      this.drawn.clear();
+      this.seen = result.serial;
+      this.isListChanged = this.isReplaced = this.isDiscarding = false;
+      this.problem = undefined;
+      this.channel?.postMessage(result.serial);
+      this.events.onProject(editor);
+      return true;
+    } catch (error) {
+      opened?.free();
+      this.problem = { kind: 'failed', reason: messageOf(error) };
+      return false;
+    } finally {
+      this.publish();
+    }
+  }
+
   private async sync(edit?: Edit) {
-    if (!this.editor) return false;
+    if (this.listeners.signal.aborted) return false;
     this.clear();
     if (this.problem && this.problem.kind !== 'failed') {
       if (edit) this.apply(edit);
@@ -222,7 +294,7 @@ export class Autosave {
       if (serial !== undefined) {
         if (!step.merged) this.seen = serial;
         for (const [item, stroke] of this.drawn) if (stroke <= step.strokes) this.drawn.delete(item);
-        this.isListChanged = this.isReplaced = false;
+        this.isListChanged = this.isReplaced = this.isDiscarding = false;
         this.channel?.postMessage(serial);
       }
       this.problem = undefined;
@@ -241,20 +313,29 @@ export class Autosave {
     const { serial, bytes } = await read(store, this.seen);
     if (bytes !== undefined && serial !== this.seen && !this.isReplaced) {
       await pause(store);
-      const editor = this.current();
-      const item = this.page?.isEditing ? this.page.item : undefined;
-      if (item && editor.images().includes(item)) {
-        if (!this.isDirty()) return;
-        step.strokes = this.strokes;
-        step.merged = editor.openWith(checked(bytes), [...this.drawn.keys()]);
-      } else {
-        const own = new Set(this.drawn.keys());
-        if (item) own.add(item);
-        editor.takeSaved(checked(bytes), [...own]);
+      if (!this.editor) {
+        const opened = WasmEditor.openJson(checked(bytes));
         this.seen = serial;
         this.isListChanged = false;
-        this.attach(editor);
-        this.events.onProject(editor);
+        this.isDiscarding = false;
+        this.attach(opened);
+        this.events.onProject(opened);
+      } else {
+        const editor = this.editor;
+        const item = this.page?.isEditing ? this.page.item : undefined;
+        if (item && editor.images().includes(item)) {
+          if (!this.isDirty()) return;
+          step.strokes = this.strokes;
+          step.merged = editor.openWith(checked(bytes), [...this.drawn.keys()]);
+        } else {
+          const own = new Set(this.drawn.keys());
+          if (item) own.add(item);
+          editor.takeSaved(checked(bytes), [...own]);
+          this.seen = serial;
+          this.isListChanged = false;
+          this.attach(editor);
+          this.events.onProject(editor);
+        }
       }
       await pause(store);
     }
@@ -263,6 +344,13 @@ export class Autosave {
       if (edit) this.apply(edit);
     } catch (refusal) {
       step.refusal = refusal;
+    }
+    if (!this.editor) {
+      if (!this.isDiscarding) return;
+      const next = Math.max(serial ?? 0, this.seen ?? 0) + 1;
+      store.delete('latest');
+      store.put(next, 'serial');
+      return next;
     }
     if (!this.isDirty()) return;
     if (!step.merged) step.strokes = this.strokes;

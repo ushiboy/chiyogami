@@ -1,7 +1,7 @@
 import { Fragment, type ReactNode, useCallback, useRef } from 'react';
 import { NavLink } from 'react-router';
 
-import { counted, type Item } from './editor/core';
+import { counted, type Asset } from './editor/core';
 import { fittedSize, type Size } from './editor/viewport';
 import { useVisiblePictures } from './useVisiblePictures';
 
@@ -11,11 +11,11 @@ const SECTIONS = [
 ] as const;
 
 interface Props {
-  items: Item[];
+  items: Asset[];
   className: string;
   picture: Size;
   onError: (message: string) => void;
-  children?: (item: Item) => ReactNode;
+  children?: (item: Asset) => ReactNode;
 }
 export function ItemList({ items, className, picture, onError, children }: Props) {
   const lists = useRef<HTMLDivElement>(null);
@@ -28,11 +28,12 @@ export function ItemList({ items, className, picture, onError, children }: Props
   );
   useVisiblePictures(lists, pictureOf, onError);
   const sections = sectionsOf(items);
+  const showHeadings = sections.some(({ kind }) => kind === 'map');
   return (
     <div ref={lists} className="lists">
       {sections.map(({ kind, heading, shown }) => (
         <Fragment key={kind}>
-          {sections.length > 1 && <h3>{heading}</h3>}
+          {showHeadings && <h3>{heading}</h3>}
           <ul className={className}>
             {shown.map((item) => (
               <li key={item.id}>
@@ -59,17 +60,17 @@ export function ItemList({ items, className, picture, onError, children }: Props
   );
 }
 
-export function pathOf({ kind, id }: Pick<Item, 'kind' | 'id'>) {
+export function pathOf({ kind, id }: Pick<Asset, 'kind' | 'id'>) {
   return `/${kind}s/${id}`;
 }
 
-export function summaryOf(items: Item[]) {
+export function summaryOf(items: Asset[]) {
   return sectionsOf(items)
     .map(({ kind, shown }) => counted(shown.length, kind))
     .join(' · ');
 }
 
-function sectionsOf(items: Item[]) {
+function sectionsOf(items: Asset[]) {
   return SECTIONS.map(([kind, heading]) => ({
     kind,
     heading,

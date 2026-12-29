@@ -2,10 +2,8 @@ import { IDBObjectStore } from 'fake-indexeddb';
 import { expect, vi } from 'vitest';
 
 import { Autosave, type SaveState } from './autosave';
-import { listImages, WasmEditor } from './core';
+import { listImages, type WasmEditor } from './core';
 import { TREE } from './townForTests';
-
-const PALETTE = new Uint8Array([0, 0, 0, 0]);
 
 const cleanups: (() => void)[] = [];
 
@@ -21,9 +19,11 @@ export async function openTab() {
     onState: (next) => (state = next),
     onProject: show,
   });
-  const first = (await save.restore()) ?? new WasmEditor('Untitled', 1, 1, PALETTE);
-  show(first);
-  save.start(first);
+  const first = await save.restore();
+  if (first) {
+    show(first);
+    save.start(first);
+  }
   cleanups.push(() => {
     save.dispose();
     for (const each of editors) each.free();
@@ -31,7 +31,8 @@ export async function openTab() {
   const tab = {
     save,
     get editor() {
-      return shown ?? first;
+      if (!shown) throw new Error('No project open in tab');
+      return shown;
     },
     get state() {
       return { kind: state.problem?.kind ?? (state.isDirty ? 'dirty' : 'clean'), reason: state.problem?.reason };

@@ -4,10 +4,12 @@
 mod ids;
 #[path = "common/png.rs"]
 mod picture;
+#[path = "common/project.rs"]
+mod project;
 #[path = "common/room.rs"]
 mod room;
 
-use editor_core::{ChangeSet, Direction, Editor, EditorError, LayerEdit, MapEdit, Operation, Project, Read, Reading, Rejection};
+use editor_core::{ChangeSet, Direction, Editor, EditorError, LayerEdit, MapEdit, Operation, Read, Reading, Rejection};
 use ids::{known_ids, known_project};
 use picture::decode;
 use room::editor_with_json_room;
@@ -25,7 +27,7 @@ const TOWN: [&str; 4] = [
 ];
 
 fn one_image() -> Editor {
-    Editor::new(known_project(&Project::new("Star", 5, 3, &[[0; 4], RED, BLUE]).expect("a project")))
+    Editor::new(known_project(&project::project_with_image("Star", 5, 3, &[[0; 4], RED, BLUE])))
 }
 
 fn town() -> Editor {

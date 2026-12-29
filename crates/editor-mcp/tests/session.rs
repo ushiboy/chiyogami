@@ -7,7 +7,7 @@ mod common;
 mod page;
 
 use base64::{Engine, engine::general_purpose::STANDARD};
-use calls::{at_revision, bottom, call, edit, failure, first_image, folder_and_client, new_project, project, refused_for, success, text};
+use calls::{at_revision, bottom, call, create_with_image, edit, failure, first_image, folder_and_client, new_project, project, refused_for, success, text};
 use common::{Client, connect, within};
 use page::{next_call, open_page_from_dev_server, send};
 use rmcp::{
@@ -20,12 +20,13 @@ const CODEX_DEFINITION_BYTES: usize = 5_000;
 const PNG_IN_THE_PAGE: &str =
     "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAECAYAAACzzX7wAAAANklEQVR4nIXMOw0AMBACUNKcI0TVQi1UAqLQ1M/QpMMl9xYWICQtHCRvoI+JX0Mh3tJ2WigfNgNHB9hM0gMeAAAAAElFTkSuQmCC";
 const EVERY_FRAME_IN_THE_PAGE: &str = "iVBORw0KGgoAAAANSUhEUgAAABAAAAAECAYAAACHtL/sAAAARElEQVR4nKWOywkAIAxDg3SjruAKrqAruIIjdKjO5Ocg1IKnvksIgSQkIhMbZj6C1gcstWTYXFUfnxCEfLPnt3x9+MEC7BEScDEy6X4AAAAASUVORK5CYII=";
-const WITHOUT_UNDO_STEP: [&str; 12] = [
+const WITHOUT_UNDO_STEP: [&str; 13] = [
     "undo",
     "redo",
     "save_project",
     "export_sheet",
     "export_map",
+    "rename_project",
     "add_image",
     "rename_image",
     "delete_image",
@@ -65,6 +66,7 @@ fn example(tool: &str, project: &Value) -> Value {
         "set_color" => json!({"image": image, "index": 1, "rgba": "#FF0000FF"}),
         "add_color" => json!({"image": image, "rgba": "#FF0000FF"}),
         "delete_color" => json!({"image": image, "index": 2}),
+        "rename_project" => json!({"name": "Galaxy"}),
         "add_image" => json!({"name": "Moon", "width": 1, "height": 1, "palette": ["#00000000"], "id": null, "layer_id": null, "frame_id": null}),
         "rename_image" => json!({"image": image, "name": "Moon"}),
         "delete_image" => json!({"image": image, "discard_changes": true}),
@@ -84,9 +86,7 @@ async fn state(client: &Client) -> (Value, Value) {
 }
 
 async fn project_with_undo_and_redo(client: &Client) -> (Value, Value) {
-    let mut create = new_project();
-    create["discard_changes"] = true.into();
-    let created = success(client, "create_project", &create).await;
+    let created = create_with_image(client, true).await;
     let layer = bottom(&created);
     edit(client, "add_color", json!({"rgba": "#FF0000FF"})).await;
     edit(client, "add_image", example("add_image", &created)).await;
@@ -122,14 +122,26 @@ async fn until_the_server_answers_itself(client: &Client) {
 #[tokio::test]
 async fn req_012_a_client_creates_draws_undoes_and_reads_back_a_project() {
     let client = connect(&[]).await;
-    let created = success(&client, "create_project", &new_project()).await;
+    let empty = success(&client, "create_project", &new_project()).await;
+    assert_eq!(json!([empty["name"], empty["images"]]), json!(["Star", []]), "the new project starts empty");
+    assert_eq!(json!([empty["can_undo"], empty["can_redo"], empty["unsaved_changes"]]), json!([false, false, false]), "nothing is drawn yet");
+    for (tool, arguments) in [("preview_image", json!({})), ("check_console", json!({"console": "nes"}))] {
+        let error = failure(&client, tool, &arguments).await;
+        assert_eq!(error["error"], "InvalidInput", "{tool}: {error}");
+        assert!(
+            error["message"].as_str().is_some_and(|message| message.contains("the project has no image") && message.contains("add_image")),
+            "{tool}: {error}"
+        );
+    }
+    refused_for(&client, "add_color", json!({"rgba": "#FF0000FF"}), "InvalidInput", &["the project has no image", "add_image"]).await;
+    edit(&client, "add_image", json!({"name": "Image 1", "width": 3, "height": 2, "palette": ["#00000000", "#334455FF"]})).await;
+    let created = project(&client).await;
     let image = first_image(&created);
     assert_eq!(
         json!([created["name"], created["images"].as_array().map(Vec::len), image["name"], image["width"], image["height"], image["palette"]]),
         json!(["Star", 1, "Image 1", 3, 2, ["#00000000", "#334455FF"]]),
-        "the new project"
+        "the added image"
     );
-    assert_eq!(json!([created["can_undo"], created["can_redo"], created["unsaved_changes"]]), json!([false, false, false]), "nothing is drawn yet");
     let revision = created["revision"].as_str().expect("a revision");
 
     let drawn =
@@ -149,7 +161,7 @@ async fn req_012_a_client_creates_draws_undoes_and_reads_back_a_project() {
 #[tokio::test]
 async fn req_012_added_layers_and_colors_are_named_in_the_answer() {
     let client = connect(&[]).await;
-    let created = success(&client, "create_project", &new_project()).await;
+    let created = create_with_image(&client, false).await;
     let layer = edit(&client, "add_layer", json!({"above": bottom(&created)})).await;
     let color = edit(&client, "add_color", json!({"rgba": "#FF0000FF"})).await;
     let layers = first_image(&project(&client).await)["layers"].clone();
@@ -168,7 +180,7 @@ async fn req_012_added_layers_and_colors_are_named_in_the_answer() {
 #[tokio::test]
 async fn req_012_additions_end_the_answer_with_the_new_id_or_index_and_history_steps_with_the_image() {
     let client = connect(&[]).await;
-    let created = success(&client, "create_project", &new_project()).await;
+    let created = create_with_image(&client, false).await;
     let layer = bottom(&created);
     let id = "5b0f7a52-3c1e-4f0a-9a57-0c5d1f0e6b11";
     let changed = format!(r#","image_id":{}"#, first_image(&created)["id"]);
@@ -198,7 +210,7 @@ async fn req_012_additions_end_the_answer_with_the_new_id_or_index_and_history_s
 async fn req_028_every_changing_tool_refuses_revisions_that_are_not_the_current_one() {
     let (folder, client) = folder_and_client().await;
     let changes: Vec<_> = tools(&client).await.into_iter().filter(is_change).collect();
-    assert_eq!(changes.len(), 29, "twenty-four edits, undo, redo, save and two exports");
+    assert_eq!(changes.len(), 30, "twenty-five edits, undo, redo, save and two exports");
     for tool in changes {
         let name = tool.name.as_ref();
         let other_session = project_with_undo_and_redo(&client).await.0["revision"].clone();
@@ -208,7 +220,7 @@ async fn req_028_every_changing_tool_refuses_revisions_that_are_not_the_current_
         let files_before = file_count();
         let number = |revision: &Value| revision.as_str().and_then(|text| text.split_once('-')).expect("session-number").1.to_owned();
         assert_eq!(number(&other_session), number(current), "both sessions are at the same number");
-        let earlier = json!(current.as_str().expect("a revision").replace("-10", "-9"));
+        let earlier = json!(current.as_str().expect("a revision").replace("-11", "-10"));
         assert_ne!(&earlier, current, "an earlier revision");
         for stale in [&earlier, &other_session, &json!("7"), &json!("")] {
             let error = failure(&client, name, &at_revision(example(name, &before.0), stale)).await;
@@ -245,7 +257,7 @@ async fn req_028_editing_while_a_page_is_connected_is_refused_and_continues_afte
 
     let tools = tools(&client).await;
     let refused: Vec<_> = tools.iter().filter(|tool| !is_read_only(tool) && tool.name != "connect_browser").collect();
-    assert_eq!(refused.len(), 31, "twenty-four edits, undo, redo, save, two exports, create and open");
+    assert_eq!(refused.len(), 32, "twenty-five edits, undo, redo, save, two exports, create and open");
     for tool in refused {
         let mut possible = example(&tool.name, &before.0);
         possible[if is_change(tool) { "expected_revision" } else { "discard_changes" }] =
@@ -285,7 +297,7 @@ async fn req_028_editing_while_a_page_is_connected_is_refused_and_continues_afte
 #[tokio::test]
 async fn req_028_a_read_the_page_leaves_unanswered_fails_when_the_page_closes() {
     let client = connect(&[]).await;
-    success(&client, "create_project", &new_project()).await;
+    create_with_image(&client, false).await;
     let before = state(&client).await;
     let mut page = open_page_from_dev_server(&client).await;
     let page_side = async {
@@ -303,7 +315,7 @@ async fn req_028_a_read_the_page_leaves_unanswered_fails_when_the_page_closes() 
 #[tokio::test]
 async fn req_028_edits_sent_as_a_page_connects_and_leaves_are_made_once_or_refused() {
     let client = connect(&[]).await;
-    let created = success(&client, "create_project", &new_project()).await;
+    let created = create_with_image(&client, false).await;
     for round in 0..10 {
         let before = project(&client).await["revision"].clone();
         let fill = at_revision(json!({"layer": bottom(&created), "at": [0, 0], "color": (round + 1) % 2}), &before);
@@ -323,7 +335,7 @@ async fn req_028_edits_sent_as_a_page_connects_and_leaves_are_made_once_or_refus
 #[tokio::test]
 async fn req_028_of_two_edits_sent_with_one_revision_only_one_is_made() {
     let client = connect(&[]).await;
-    let created = success(&client, "create_project", &new_project()).await;
+    let created = create_with_image(&client, false).await;
     let edit = at_revision(json!({"layer": bottom(&created), "at": [0, 0], "color": 1}), &created["revision"]);
     let (first, second) = tokio::join!(call(&client, "flood_fill", &edit), call(&client, "flood_fill", &edit));
     let mut refused = [first.is_error, second.is_error];
@@ -335,7 +347,7 @@ async fn req_028_of_two_edits_sent_with_one_revision_only_one_is_made() {
 async fn req_012_every_project_tool_says_when_no_project_is_open() {
     let client = connect(&[]).await;
     let tools: Vec<_> = tools(&client).await.into_iter().filter(|tool| !WITHOUT_PROJECT.contains(&tool.name.as_ref())).collect();
-    assert_eq!(tools.len(), 34, "five reads, twenty-four edits, undo, redo, save and two exports");
+    assert_eq!(tools.len(), 35, "five reads, twenty-five edits, undo, redo, save and two exports");
     for tool in &tools {
         let id = json!("5b0f7a52-3c1e-4f0a-9a57-0c5d1f0e6b11");
         let mut arguments =
@@ -352,29 +364,31 @@ async fn req_012_every_project_tool_says_when_no_project_is_open() {
 async fn req_028_creating_a_project_keeps_unsaved_changes_unless_told_to_discard_them() {
     let client = connect(&[]).await;
     success(&client, "create_project", &new_project()).await;
-    let create = |name: &str, width: u32, discard: Option<bool>| {
-        let mut arguments = new_project();
-        arguments["name"] = name.into();
-        arguments["width"] = width.into();
+    let create = |name: &str, discard: Option<bool>| {
+        let mut arguments = json!({"name": name});
         if let Some(discard) = discard {
             arguments["discard_changes"] = discard.into();
         }
         arguments
     };
-    let replaced = success(&client, "create_project", &create("Second", 3, None)).await;
+    let replaced = success(&client, "create_project", &create("Second", None)).await;
     assert_eq!(replaced["name"], "Second", "an untouched project is replaced");
-    edit(&client, "flood_fill", example("flood_fill", &replaced)).await;
+    edit(&client, "add_image", json!({"name": "Image 1", "width": 3, "height": 2, "palette": ["#00000000", "#334455FF"]})).await;
     let before = state(&client).await;
     for discard in [None, Some(false)] {
-        let error = failure(&client, "create_project", &create("Third", 3, discard)).await;
+        let error = failure(&client, "create_project", &create("Third", discard)).await;
         assert_eq!((&error["error"], &error["revision"]), (&json!("UnsavedChanges"), &before.0["revision"]), "the drawing would be lost");
         assert!(error["message"].as_str().is_some_and(|message| message.contains("discard_changes")), "the way out: {error}");
     }
-    let error = failure(&client, "create_project", &create("Third", 0, Some(true))).await;
-    assert_eq!(error["error"], "InvalidDimensions", "an impossible size");
+    let error = failure(&client, "create_project", &create(&"a".repeat(301), Some(true))).await;
+    assert_eq!(error["error"], "NameTooLong", "an overlong project name");
     assert_eq!(state(&client).await, before, "every refusal keeps the open project");
-    let created = success(&client, "create_project", &create("Third", 3, Some(true))).await;
-    assert_eq!(json!([created["name"], created["unsaved_changes"], created["can_undo"]]), json!(["Third", false, false]), "a fresh project");
+    let created = success(&client, "create_project", &create("Third", Some(true))).await;
+    assert_eq!(
+        json!([created["name"], created["images"], created["unsaved_changes"], created["can_undo"]]),
+        json!(["Third", [], false, false]),
+        "a fresh empty project"
+    );
 }
 
 #[tokio::test]
@@ -416,7 +430,7 @@ async fn req_012_arguments_that_do_not_match_the_definition_change_nothing() {
 #[tokio::test]
 async fn req_012_a_refused_edit_gives_the_core_reason_and_the_current_revision() {
     let client = connect(&[]).await;
-    let created = success(&client, "create_project", &new_project()).await;
+    let created = create_with_image(&client, false).await;
     let edit = at_revision(json!({"layer": bottom(&created), "change": {"position": 3}}), &created["revision"]);
     assert_eq!(
         failure(&client, "update_layer", &edit).await,
@@ -428,7 +442,7 @@ async fn req_012_a_refused_edit_gives_the_core_reason_and_the_current_revision()
 #[tokio::test]
 async fn req_017_a_range_is_set_by_frame_id_read_back_and_named_when_it_is_in_the_way() {
     let client = connect(&[]).await;
-    let created = success(&client, "create_project", &new_project()).await;
+    let created = create_with_image(&client, false).await;
     let first = &first_image(&created)["frames"][0]["id"];
     let second = edit(&client, "add_frame", json!({"after": first})).await["frame_id"].clone();
     let ranges = async || first_image(&project(&client).await)["ranges"].clone();
@@ -452,7 +466,7 @@ async fn req_012_only_an_unknown_tool_is_a_protocol_error() {
 #[tokio::test]
 async fn req_016_a_preview_puts_the_image_before_its_description() {
     let client = connect(&[]).await;
-    let created = success(&client, "create_project", &new_project()).await;
+    let created = create_with_image(&client, false).await;
     let result = call(&client, "preview_image", &json!({"x": 1, "scale": 4})).await;
     assert_eq!((result.is_error, result.content.len()), (Some(false), 2), "an image and a text");
     let image = result.content[0].as_image().expect("the image comes first");
@@ -464,8 +478,9 @@ async fn req_016_a_preview_puts_the_image_before_its_description() {
 #[tokio::test]
 async fn req_016_a_preview_is_the_same_png_as_in_the_page() {
     let client = connect(&[]).await;
-    let created = success(&client, "create_project", &json!({"name": "Test", "width": 2, "height": 1, "palette": ["#00000000", "#334455FF"]})).await;
-    edit(&client, "set_pixels", json!({"layer": bottom(&created), "x": 1, "y": 0, "rows": ["01"]})).await;
+    success(&client, "create_project", &json!({"name": "Test"})).await;
+    let added = edit(&client, "add_image", json!({"name": "Image 1", "width": 2, "height": 1, "palette": ["#00000000", "#334455FF"]})).await;
+    edit(&client, "set_pixels", json!({"layer": added["layer_id"], "x": 1, "y": 0, "rows": ["01"]})).await;
     let result = call(&client, "preview_image", &json!({"scale": 4})).await;
     assert_eq!(result.content[0].as_image().map(|image| image.data.as_str()), Some(PNG_IN_THE_PAGE), "apps/web/src/webmcp/tools.test.ts expects it too");
 }
@@ -473,9 +488,10 @@ async fn req_016_a_preview_is_the_same_png_as_in_the_page() {
 #[tokio::test]
 async fn req_016_a_preview_of_every_frame_is_the_same_as_in_the_page() {
     let client = connect(&[]).await;
-    let created = success(&client, "create_project", &json!({"name": "Test", "width": 2, "height": 1, "palette": ["#00000000", "#334455FF"]})).await;
-    let first = &first_image(&created)["frames"][0]["id"];
-    edit(&client, "set_pixels", json!({"layer": bottom(&created), "x": 1, "y": 0, "rows": ["01"]})).await;
+    success(&client, "create_project", &json!({"name": "Test"})).await;
+    let added = edit(&client, "add_image", json!({"name": "Image 1", "width": 2, "height": 1, "palette": ["#00000000", "#334455FF"]})).await;
+    let first = &added["frame_id"];
+    edit(&client, "set_pixels", json!({"layer": added["layer_id"], "x": 1, "y": 0, "rows": ["01"]})).await;
     let second = edit(&client, "add_frame", json!({"after": first})).await["frame_id"].clone();
     edit(&client, "update_frame", json!({"frame": second, "change": {"duration_ms": 250}})).await;
     let revision = project(&client).await["revision"].clone();
@@ -516,6 +532,7 @@ async fn req_012_the_tool_list_states_what_each_tool_changes_and_stays_small() {
         "set_color",
         "add_color",
         "delete_color",
+        "rename_project",
         "add_image",
         "rename_image",
         "set_tile_size",
@@ -572,7 +589,9 @@ async fn req_027_the_limits_in_the_descriptions_are_the_ones_that_are_kept() {
         arguments
     };
     let colors = |count: usize| json!(vec!["#00000000"; count]);
-    let created = success(&client, "create_project", &json!({"name": "Star", "width": 137, "height": 100, "palette": colors(255)})).await;
+    success(&client, "create_project", &json!({"name": "Star"})).await;
+    edit(&client, "add_image", json!({"name": "Image 1", "width": 137, "height": 100, "palette": colors(255)})).await;
+    let created = project(&client).await;
     let area = |width: u32, height: u32| json!({"layer": bottom(&created), "x": 0, "y": 0, "width": width, "height": height});
     let block = |width: usize, height: usize| json!({"layer": bottom(&created), "x": 0, "y": 0, "rows": vec!["01".repeat(width); height]});
     let rename = |bytes: usize| json!({"layer": bottom(&created), "change": {"name": "a".repeat(bytes)}});
@@ -613,6 +632,7 @@ async fn req_027_the_limits_in_the_descriptions_are_the_ones_that_are_kept() {
         ("add_image", "1 to 256 colors", add("palette", colors(256)), add("palette", colors(257))),
         ("add_image", "Width in pixels, 1 to 1024", add("width", 1024.into()), add("width", 1025.into())),
         ("add_image", "Height in pixels, 1 to 1024", add("height", 1024.into()), add("height", 1025.into())),
+        ("rename_project", "up to 300 bytes", json!({"name": "a".repeat(300)}), json!({"name": "a".repeat(301)})),
         ("rename_image", "up to 300 bytes", rename_image(300), rename_image(301)),
         ("get_tiles", "at most 10000 tiles", tiles_area(100, 100), tiles_area(137, 73)),
         ("set_tiles", "up to 10000 tiles", tiles_block(100, 100), tiles_block(137, 73)),
@@ -627,9 +647,6 @@ async fn req_027_the_limits_in_the_descriptions_are_the_ones_that_are_kept() {
             json!({"name": "Sky", "width": 257, "height": 1, "tile_size": [16, 1]}),
         ),
         ("create_project", "up to 300 bytes", create("name", "a".repeat(300).into()), create("name", "a".repeat(301).into())),
-        ("create_project", "1 to 256 colors", create("palette", colors(256)), create("palette", colors(257))),
-        ("create_project", "Width of the image in pixels, 1 to 1024", create("width", 1024.into()), create("width", 1025.into())),
-        ("create_project", "Height of the image in pixels, 1 to 1024", create("height", 1024.into()), create("height", 1025.into())),
     ] {
         let definition = tools.iter().find(|listed| listed.name == tool).expect("a listed tool");
         assert!(serde_json::to_string(definition).expect("JSON").contains(limit), "{tool} states {limit}");

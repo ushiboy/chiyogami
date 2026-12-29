@@ -1,4 +1,14 @@
-import { useCallback, useEffect, useRef, useState, useLayoutEffect, type FormEvent, type ReactNode } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useImperativeHandle,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type FormEvent,
+  type ReactNode,
+  type Ref,
+} from 'react';
 
 import type { Autosave } from './editor/autosave';
 import { listImages, WasmEditor } from './editor/core';
@@ -27,33 +37,74 @@ const COLORS = [
 export const DEFAULTS = { name: 'Untitled', width: 32, height: 32, colors: COLORS };
 const LONGEST_STEM = 60;
 const FORMATS = {
-  JSON: { label: 'Open project', accept: '.json,application/json', check: WasmEditor.checkJsonSize },
-  PNG: { label: 'Import PNG', accept: '.png,image/png', check: WasmEditor.checkPngSize },
+  JSON: { accept: '.json,application/json', check: WasmEditor.checkJsonSize },
+  PNG: { accept: '.png,image/png', check: WasmEditor.checkPngSize },
 } as const;
-const TITLES = { import: FORMATS.PNG.label, replace: 'Replace project' };
+const TITLES = { import: 'Import PNG', rename: 'Rename project', replace: 'Replace project' };
 const IMPORT_PICTURE = { width: 446, height: 192 };
 type Format = keyof typeof FORMATS;
 type Imported = { kind: 'import'; png: WasmEditor; change: string; removed: string | undefined };
-type Replacement = { kind: 'replace'; name: string; opensImage: boolean };
+type Renaming = { kind: 'rename'; projectId: string };
+type Replacement = { kind: 'replace'; name: string };
 type SaveProps = Pick<Props, 'editor' | 'onError'>;
+export interface FilesHandle {
+  newProject: (opener: HTMLButtonElement | null) => void;
+  openJson: (opener: HTMLButtonElement | null) => void;
+  renameProject: (opener: HTMLButtonElement | null) => void;
+  importPng: (opener: HTMLButtonElement | null) => void;
+}
 export interface Props {
-  actions: readonly ('new' | Format)[];
-  replace: (next: WasmEditor, opensImage: boolean) => Promise<void>;
-  editor: WasmEditor;
+  ref?: Ref<FilesHandle>;
+  replace: (next: WasmEditor, onlyIfEmpty?: boolean) => Promise<boolean>;
+  editor?: WasmEditor;
   save: Autosave;
+  fallbackFocus?: () => HTMLElement | null;
   onError: (message: string) => void;
 }
-export function Files({ actions, editor, save, onError, replace }: Props) {
+export function Files({ ref, editor, save, fallbackFocus, onError, replace }: Props) {
   const request = useRef(0);
   const cancel = useRef<HTMLButtonElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   const opener = useRef<HTMLButtonElement | null>(null);
   const candidate = useRef<WasmEditor | null>(null);
-  const [mode, setMode] = useState<'new' | 'Reading JSON' | 'Reading PNG' | Imported | Replacement>();
+  const jsonInput = useRef<HTMLInputElement>(null);
+  const pngInput = useRef<HTMLInputElement>(null);
+  const [mode, setMode] = useState<'new' | 'Reading JSON' | 'Reading PNG' | Imported | Renaming | Replacement>();
   const [issue, setIssue] = useState('');
   const { attempt, isBusy } = useAttempt(onError);
+  const openDialog = useCallback(
+    (nextMode: 'new' | Renaming, button: HTMLButtonElement | null) => {
+      onError('');
+      opener.current = button;
+      setIssue('');
+      setMode(nextMode);
+      dialog.current?.showModal();
+    },
+    [onError],
+  );
+  useImperativeHandle(
+    ref,
+    () => ({
+      newProject: (button) => openDialog('new', button),
+      openJson: (button) => {
+        onError('');
+        opener.current = button;
+        jsonInput.current?.click();
+      },
+      renameProject: (button) => {
+        if (editor) openDialog({ kind: 'rename', projectId: editor.projectId() }, button);
+      },
+      importPng: (button) => {
+        if (!editor) return;
+        onError('');
+        opener.current = button;
+        pngInput.current?.click();
+      },
+    }),
+    [editor, onError, openDialog],
+  );
   useLayoutEffect(() => {
-    if (mode !== 'new') cancel.current?.focus();
+    if (mode !== 'new' && (typeof mode !== 'object' || mode.kind !== 'rename')) cancel.current?.focus();
   }, [mode]);
   const drop = useCallback(() => {
     request.current++;
@@ -66,7 +117,7 @@ export function Files({ actions, editor, save, onError, replace }: Props) {
     dialog.current?.close();
     setMode(undefined);
     setIssue('');
-    opener.current?.focus();
+    (opener.current?.isConnected ? opener.current : fallbackFocus?.())?.focus();
   }
   function cancelUnlessBusy() {
     if (!isBusy.current) close();
@@ -87,7 +138,21 @@ export function Files({ actions, editor, save, onError, replace }: Props) {
         const png = result.intoEditor();
         candidate.current = png;
         setMode({ kind: 'import', png, change, removed });
-      } else confirmReplacing(WasmEditor.openJson(data), false);
+      } else {
+        const next = WasmEditor.openJson(data);
+        if (editor) confirmReplacing(next);
+        else {
+          candidate.current = next;
+          await attempt(
+            () => handOver((taken) => replace(taken, true)),
+            (message) => {
+              if (!message) return;
+              close();
+              onError(message);
+            },
+          );
+        }
+      }
     } catch (error) {
       if (id !== request.current) return;
       close();
@@ -97,62 +162,83 @@ export function Files({ actions, editor, save, onError, replace }: Props) {
   function create(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     try {
-      confirmReplacing(new WasmEditor(...imageFields(new FormData(event.currentTarget))), true);
+      const next = new WasmEditor(String(new FormData(event.currentTarget).get('name')));
+      if (editor) confirmReplacing(next);
+      else {
+        candidate.current = next;
+        void attempt(() => handOver((taken) => replace(taken, true)), setIssue);
+      }
     } catch (error) {
       setIssue(messageOf(error));
     }
   }
-  function confirmReplacing(next: WasmEditor, opensImage: boolean) {
+  function rename(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (typeof mode !== 'object' || mode.kind !== 'rename') return;
+    const expectedId = mode.projectId;
+    const name = String(new FormData(event.currentTarget).get('name'));
+    void attempt(async () => {
+      await save.change((project) => {
+        if (project.projectId() !== expectedId) throw new Error('another project was saved in the place of this one');
+        project.renameProject(name);
+      });
+      close();
+    }, setIssue);
+  }
+  function confirmReplacing(next: WasmEditor) {
     candidate.current = next;
     setIssue('');
-    setMode({ kind: 'replace', name: projectName(next), opensImage });
+    setMode({ kind: 'replace', name: projectName(next) });
   }
   async function add(png: WasmEditor) {
     await save.change((project) => project.addFirstImageOf(png));
     png.free();
   }
-  async function handOver(take: (next: WasmEditor) => Promise<void>) {
+  async function handOver(take: (next: WasmEditor) => Promise<boolean | void>) {
     const id = request.current;
     const next = candidate.current;
     if (!next) return;
     candidate.current = null;
+    let done: boolean | void;
     try {
-      await take(next);
+      done = await take(next);
     } catch (error) {
       if (id === request.current) candidate.current = next;
       else next.free();
       throw error;
     }
+    if (done === false) {
+      if (id === request.current && save.hasProject) confirmReplacing(next);
+      else {
+        next.free();
+        if (id === request.current) close();
+      }
+      return;
+    }
     close();
   }
   return (
     <>
-      {actions.map((action) =>
-        action === 'new' ? (
-          <button
-            key={action}
-            onClick={({ currentTarget }) => {
-              onError('');
-              opener.current = currentTarget;
-              setMode('new');
-              dialog.current?.showModal();
-            }}
-          >
-            New project
-          </button>
-        ) : (
-          <FileButton
-            key={action}
-            format={action}
-            onStart={(button, choose) => {
-              onError('');
-              opener.current = button;
-              choose();
-            }}
-            onFile={(file) => void open(file, action)}
-          />
-        ),
-      )}
+      {(
+        [
+          ['JSON', jsonInput],
+          ['PNG', pngInput],
+        ] as const
+      ).map(([format, inputRef]) => (
+        <input
+          key={format}
+          hidden
+          type="file"
+          aria-label={`Project ${format}`}
+          accept={FORMATS[format].accept}
+          ref={inputRef}
+          onChange={(event) => {
+            const file = event.currentTarget.files?.[0];
+            event.currentTarget.value = '';
+            if (file) void open(file, format);
+          }}
+        />
+      ))}
       <dialog
         ref={dialog}
         aria-label={typeof mode === 'object' ? TITLES[mode.kind] : mode === 'new' ? 'New project' : mode}
@@ -165,8 +251,27 @@ export function Files({ actions, editor, save, onError, replace }: Props) {
         {mode === 'new' && (
           <form onSubmit={create}>
             <h2>New project</h2>
-            <ImageFields name={DEFAULTS.name} colors={DEFAULTS.colors} />
+            <label>
+              Name
+              <input autoFocus name="name" defaultValue={DEFAULTS.name} />
+            </label>
             <button type="submit">Create</button>
+          </form>
+        )}
+        {typeof mode === 'object' && mode.kind === 'rename' && editor && (
+          <form onSubmit={rename}>
+            <h2>Rename project</h2>
+            <label>
+              Name
+              <input autoFocus name="name" defaultValue={editor.name()} />
+            </label>
+            {issue && <p role="alert">{issue}</p>}
+            <div className="dialog-actions">
+              <button type="button" onClick={cancelUnlessBusy}>
+                Cancel
+              </button>
+              <button>Rename</button>
+            </div>
           </form>
         )}
         {typeof mode === 'object' && mode.kind === 'import' && (
@@ -175,7 +280,7 @@ export function Files({ actions, editor, save, onError, replace }: Props) {
             <PngPreview {...mode} onError={setIssue} />
             <p>Adding it keeps the other images as they are. It has its own palette.</p>
             <div className="dialog-actions">
-              <button onClick={() => confirmReplacing(mode.png, false)}>Open as new project…</button>
+              <button onClick={() => confirmReplacing(mode.png)}>Open as new project…</button>
               <button onClick={cancelUnlessBusy}>Cancel</button>
               <button autoFocus onClick={() => void attempt(() => handOver(add), setIssue)}>
                 Add to this project
@@ -183,12 +288,12 @@ export function Files({ actions, editor, save, onError, replace }: Props) {
             </div>
           </>
         )}
-        {typeof mode === 'object' && mode.kind === 'replace' && (
+        {typeof mode === 'object' && mode.kind === 'replace' && editor && (
           <Confirmation
             question="Replace current project?"
             action="Replace"
             editor={editor}
-            onConfirm={() => void attempt(() => handOver((next) => replace(next, mode.opensImage)), setIssue)}
+            onConfirm={() => void attempt(() => handOver(replace), setIssue)}
             onCancel={cancelUnlessBusy}
           >
             <dl>
@@ -198,12 +303,11 @@ export function Files({ actions, editor, save, onError, replace }: Props) {
               <dd dir="auto">{mode.name}</dd>
             </dl>
             <p>
-              Replacing the current project can’t be undone. Save project downloads the current project without
-              replacing it.
+              Replacing the current project can’t be undone. Download saves the current project without replacing it.
             </p>
           </Confirmation>
         )}
-        {issue && <p role="alert">{issue}</p>}
+        {issue && (typeof mode !== 'object' || mode.kind !== 'rename') && <p role="alert">{issue}</p>}
         {typeof mode === 'string' && (
           <button ref={cancel} onClick={cancelUnlessBusy}>
             Cancel
@@ -237,7 +341,7 @@ export function ImageFields({ name, colors }: { name: string; colors: string[] }
   );
 }
 
-export function imageFields(form: FormData): ConstructorParameters<typeof WasmEditor> {
+export function imageFields(form: FormData): Parameters<WasmEditor['addImage']> {
   return [
     String(form.get('name')),
     Number(form.get('width')),
@@ -272,43 +376,21 @@ export function Confirmation({ question, action, editor, onConfirm, onCancel, ch
   );
 }
 
-export function SaveProject({ editor, onError }: SaveProps) {
-  function save() {
-    try {
-      const blob = new Blob([new Uint8Array(editor.json())], { type: 'application/json' });
-      downloadBlob(blob, fileStem(editor.name()) + '.chiyogami.json');
-      onError('');
-    } catch (error) {
-      onError(messageOf(error));
-    }
+export function downloadProject(editor: WasmEditor, onError: (message: string) => void) {
+  try {
+    const blob = new Blob([new Uint8Array(editor.json())], { type: 'application/json' });
+    downloadBlob(blob, fileStem(editor.name()) + '.chiyogami.json');
+    onError('');
+  } catch (error) {
+    onError(messageOf(error));
   }
-  return <button onClick={save}>Save project</button>;
 }
 
-interface FileButtonProps {
-  format: Format;
-  onStart: (button: HTMLButtonElement, choose: () => void) => void;
-  onFile: (file: File) => void;
-}
-function FileButton({ format, onStart, onFile }: FileButtonProps) {
-  const input = useRef<HTMLInputElement>(null);
-  const { label, accept } = FORMATS[format];
+export function SaveProject({ editor, onError }: SaveProps) {
   return (
-    <>
-      <button onClick={(event) => onStart(event.currentTarget, () => input.current?.click())}>{label}</button>
-      <input
-        hidden
-        type="file"
-        aria-label={`Project ${format}`}
-        accept={accept}
-        ref={input}
-        onChange={(event) => {
-          const file = event.currentTarget.files?.[0];
-          event.currentTarget.value = '';
-          if (file) onFile(file);
-        }}
-      />
-    </>
+    <button disabled={!editor} onClick={() => editor && downloadProject(editor, onError)}>
+      Download
+    </button>
   );
 }
 

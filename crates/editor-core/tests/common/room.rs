@@ -1,9 +1,12 @@
-use editor_core::{Edit, Editor, LayerEdit, Project};
+use editor_core::{Edit, Editor, LayerEdit, NewImage, Project};
 
 pub const LARGEST_JSON: usize = 16 * 1024 * 1024;
 
 pub fn editor_with_json_room(room: usize) -> Editor {
-    let mut editor = Editor::new(Project::new("Star", 1004, 928, &[[0; 4], [255, 0, 0, 255]]).expect("a large project"));
+    let mut editor = Editor::new(Project::new("Star").expect("a large project"));
+    editor
+        .add_image(NewImage { name: "Image 1", width: 1004, height: 928, colors: &[[0; 4], [255, 0, 0, 255]], id: None, layer: None, frame: None })
+        .expect("a large image");
     for _ in 1..9 {
         editor.apply(0, Edit::Layer(0, LayerEdit::AddAbove(None))).expect("nine layers of 931,712 pixels");
     }

@@ -1,7 +1,7 @@
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 // @vitest-environment jsdom
 import { StrictMode } from 'react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { BridgeConnection } from './BridgeConnection';
 import { type BridgeEvents, connectBridge } from './connectBridge';
@@ -27,10 +27,38 @@ function connectedWith(code: string) {
   };
 }
 
-function pasteAndConnect(code: string) {
-  fireEvent.change(screen.getByRole('textbox', { name: 'Connection code' }), { target: { value: code } });
-  fireEvent.click(screen.getByRole('button', { name: 'Connect' }));
+function menuItem(name: string) {
+  const item = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(
+    ({ textContent }) => textContent === name,
+  );
+  if (!item) throw new Error(`No menu item ${name}`);
+  return item;
 }
+
+function openConnectDialog() {
+  fireEvent.click(menuItem('Connect…'));
+  return within(screen.getByRole('dialog', { name: 'Connect to MCP' }));
+}
+
+function pasteAndConnect(code: string) {
+  const dialog = screen.queryByRole('dialog', { name: 'Connect to MCP' })
+    ? within(screen.getByRole('dialog', { name: 'Connect to MCP' }))
+    : openConnectDialog();
+  fireEvent.change(dialog.getByRole('textbox', { name: 'Connection code' }), { target: { value: code } });
+  fireEvent.click(dialog.getByRole('button', { name: 'Connect' }));
+}
+
+beforeEach(() => {
+  Object.assign(HTMLDialogElement.prototype, {
+    showModal(this: HTMLDialogElement) {
+      this.open = true;
+    },
+    close(this: HTMLDialogElement) {
+      this.open = false;
+    },
+  });
+  HTMLElement.prototype.hidePopover = () => {};
+});
 
 afterEach(() => {
   cleanup();
@@ -40,15 +68,34 @@ afterEach(() => {
 });
 
 describe('BridgeConnection', () => {
-  it('connects with a pasted code, lends the editor tools and says when it is connected', () => {
+  it('shows MCP menu with Connect… and Disconnect separated, disabled states, and connects via dialog', () => {
     const bridge = connectedWith(CODE);
     render(<BridgeConnection tools={TOOLS} />);
 
+    const trigger = screen.getByRole('button', { name: 'MCP' });
+    expect(trigger.getAttribute('aria-haspopup')).toBe('menu');
+    expect(
+      [...document.querySelectorAll('[role="menu"] [role="group"]')].map((group) =>
+        [...group.querySelectorAll('[role="menuitem"]')].map(({ textContent }) => textContent),
+      ),
+    ).toEqual([['Connect…'], ['Disconnect']]);
+    expect(menuItem('Connect…').disabled).toBe(false);
+    expect(menuItem('Disconnect').disabled).toBe(true);
+    expect(screen.queryByText('MCP Connected')).toBeNull();
+
+    const dialog = openConnectDialog();
+    expect(dialog.getByText(/read this project, not edit it/)).toBeDefined();
     pasteAndConnect(CODE);
+    expect(dialog.getByText('Connecting…')).toBeDefined();
     bridge.open();
 
     expect(connectBridge).toHaveBeenCalledWith(CODE, TOOLS, expect.anything());
-    expect(screen.getByText(/^Connected to chiyogami-mcp/)).toBeDefined();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+    expect(menuItem('Connect…').disabled).toBe(true);
+    expect(menuItem('Disconnect').disabled).toBe(false);
+    const indicator = screen.getByText('MCP Connected');
+    expect(indicator.title).toMatch(/read this project, not edit it/);
   });
 
   it('connects again with the same code after the page reloads', () => {
@@ -58,7 +105,7 @@ describe('BridgeConnection', () => {
     render(<BridgeConnection tools={TOOLS} />);
     bridge.open();
 
-    expect(screen.getByText(/^Connected to chiyogami-mcp/)).toBeDefined();
+    expect(screen.getByText('MCP Connected')).toBeDefined();
   });
 
   it('disconnects on request and forgets the code, even if the page reloads before the connection has closed', () => {
@@ -67,13 +114,14 @@ describe('BridgeConnection', () => {
     pasteAndConnect(CODE);
     bridge.open();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Disconnect' }));
+    fireEvent.click(menuItem('Disconnect'));
     expect(bridge.disconnect).toHaveBeenCalled();
     unmount();
     bridge.close();
     render(<BridgeConnection tools={TOOLS} />);
 
-    expect(screen.getByRole('button', { name: 'Connect' })).toBeDefined();
+    expect(menuItem('Connect…').disabled).toBe(false);
+    expect(menuItem('Disconnect').disabled).toBe(true);
     expect(connectBridge).toHaveBeenCalledOnce();
   });
 
@@ -85,7 +133,9 @@ describe('BridgeConnection', () => {
 
     bridge.close();
 
-    expect(screen.getByRole('button', { name: 'Connect' })).toBeDefined();
+    expect(screen.queryByText('MCP Connected')).toBeNull();
+    expect(menuItem('Connect…').disabled).toBe(false);
+    expect(menuItem('Disconnect').disabled).toBe(true);
     expect(sessionStorage.getItem(STORED_CODE_KEY)).toBeNull();
   });
 
@@ -111,7 +161,7 @@ describe('BridgeConnection', () => {
 
     vi.stubEnv('BASE_URL', '/two/');
     const two = render(<BridgeConnection tools={TOOLS} />);
-    expect(screen.getByRole('button', { name: 'Connect' })).toBeDefined();
+    expect(menuItem('Connect…').disabled).toBe(false);
     expect(connectBridge).toHaveBeenCalledOnce();
     two.unmount();
 
@@ -135,34 +185,48 @@ describe('BridgeConnection', () => {
     replaced.close();
 
     expect(replaced.disconnect).toHaveBeenCalled();
-    expect(screen.getByText(/^Connected to chiyogami-mcp/)).toBeDefined();
+    expect(screen.getByText('MCP Connected')).toBeDefined();
     expect(sessionStorage.getItem(STORED_CODE_KEY)).toBe(CODE);
   });
 
-  it('REQ-013 says while connected that agents can read but not edit the project', () => {
+  it('REQ-013 explains read-only access in both the Connect dialog and the connected indicator tooltip', () => {
     const bridge = connectedWith(CODE);
     render(<BridgeConnection tools={TOOLS} />);
     pasteAndConnect(CODE);
-    expect(screen.queryByText(/read/)).toBeNull();
+    expect(screen.queryByText('MCP Connected')).toBeNull();
     bridge.open();
 
-    expect(screen.getByText(/read this project, not edit it/)).toBeDefined();
-    fireEvent.click(screen.getByRole('button', { name: 'Disconnect' }));
-    expect(screen.queryByText(/read this project/)).toBeNull();
+    expect(screen.getByText('MCP Connected').title).toMatch(/read this project, not edit it/);
+    fireEvent.click(menuItem('Disconnect'));
+    expect(screen.queryByText('MCP Connected')).toBeNull();
   });
 
-  it.each(['pasted', 'stored'])('REQ-028 says what to check when a %s code does not connect', (origin) => {
+  it('REQ-028 shows failure in the dialog and keeps the pasted code for retry', () => {
     const bridge = connectedWith(CODE);
-    if (origin === 'stored') sessionStorage.setItem(STORED_CODE_KEY, CODE);
     render(<BridgeConnection tools={TOOLS} />);
-    if (origin === 'pasted') pasteAndConnect(CODE);
+    pasteAndConnect(CODE);
     expect(screen.queryByRole('alert')).toBeNull();
 
     bridge.close();
 
-    const reason = screen.getByRole('alert').textContent;
+    const dialog = within(screen.getByRole('dialog', { name: 'Connect to MCP' }));
+    const reason = dialog.getByRole('alert').textContent;
     for (const check of [/connection code/, /chiyogami-mcp is running/, /browser allows/])
       expect(reason).toMatch(check);
+    expect(dialog.getByRole<HTMLInputElement>('textbox', { name: 'Connection code' }).value).toBe(CODE);
+    expect(sessionStorage.getItem(STORED_CODE_KEY)).toBeNull();
+  });
+
+  it('REQ-028 reports stored reload reconnect failure through onError when the dialog is closed', () => {
+    const bridge = connectedWith(CODE);
+    const onError = vi.fn();
+    sessionStorage.setItem(STORED_CODE_KEY, CODE);
+    render(<BridgeConnection tools={TOOLS} onError={onError} />);
+
+    bridge.close();
+
+    expect(onError).toHaveBeenCalledWith(expect.stringMatching(/connection code/));
+    expect(screen.queryByRole('dialog')).toBeNull();
     expect(sessionStorage.getItem(STORED_CODE_KEY)).toBeNull();
   });
 
@@ -173,24 +237,45 @@ describe('BridgeConnection', () => {
     refused.close();
     const allowed = connectedWith(CODE);
 
-    fireEvent.click(screen.getByRole('button', { name: 'Connect' }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Connect' }));
     expect(screen.queryByRole('alert')).toBeNull();
     allowed.open();
 
-    expect(screen.getByText(/^Connected to chiyogami-mcp/)).toBeDefined();
+    expect(screen.getByText('MCP Connected')).toBeDefined();
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 
-  it.each(['waiting', 'connected'])('REQ-028 shows no reason after the user stops a %s connection', (state) => {
+  it.each(['Cancel', 'Escape'])('REQ-028 aborts a pending connection when closing the dialog via %s', (way) => {
     const bridge = connectedWith(CODE);
-    render(<BridgeConnection tools={TOOLS} />);
+    const onError = vi.fn();
+    render(<BridgeConnection tools={TOOLS} onError={onError} />);
     pasteAndConnect(CODE);
-    if (state === 'connected') bridge.open();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Disconnect' }));
+    if (way === 'Cancel') fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+    else fireEvent(screen.getByRole('dialog'), new Event('cancel', { cancelable: true }));
+
+    expect(bridge.disconnect).toHaveBeenCalled();
+    expect(sessionStorage.getItem(STORED_CODE_KEY)).toBeNull();
+    bridge.open();
+    bridge.close();
+    expect(screen.queryByText('MCP Connected')).toBeNull();
+    expect(onError).not.toHaveBeenCalledWith(expect.stringMatching(/Could not connect/));
+    expect(openConnectDialog().getByRole<HTMLInputElement>('textbox', { name: 'Connection code' }).value).toBe(CODE);
+  });
+
+  it('REQ-028 shows no reason after the user stops a connected connection', () => {
+    const bridge = connectedWith(CODE);
+    const onError = vi.fn();
+    render(<BridgeConnection tools={TOOLS} onError={onError} />);
+    pasteAndConnect(CODE);
+    bridge.open();
+
+    fireEvent.click(menuItem('Disconnect'));
     bridge.close();
 
-    expect(screen.getByRole('button', { name: 'Connect' })).toBeDefined();
+    expect(menuItem('Connect…').disabled).toBe(false);
     expect(screen.queryByRole('alert')).toBeNull();
+    expect(onError).not.toHaveBeenCalledWith(expect.stringMatching(/Could not connect/));
   });
 
   it('says what is wrong with a code that is not a connection code', () => {
@@ -201,7 +286,7 @@ describe('BridgeConnection', () => {
 
     pasteAndConnect('hello');
 
-    expect(screen.getByRole('alert').textContent).toMatch(/port, a hyphen and a token/);
+    expect(within(screen.getByRole('dialog')).getByRole('alert').textContent).toMatch(/port, a hyphen and a token/);
     expect(sessionStorage.getItem(STORED_CODE_KEY)).toBeNull();
   });
 });

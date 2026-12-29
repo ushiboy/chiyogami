@@ -21,8 +21,8 @@ export function readToolDefinitions() {
   return parseList<ToolDefinition>('tool', readTools(), { name: 'string', description: 'string' });
 }
 
-export type Item = ReturnType<typeof listItems>[number];
-export function listItems(editor: WasmEditor) {
+export type Asset = ReturnType<typeof listAssets>[number];
+export function listAssets(editor: WasmEditor) {
   return [...listImages(editor), ...listMaps(editor)];
 }
 

@@ -22,6 +22,10 @@ impl Editor {
         Ok(ChangeSet { added: Some(added), ..self.commit_project() })
     }
 
+    pub fn rename_project(&mut self, name: &str) -> Result<ChangeSet, Rejection> {
+        self.rename("a project", name, |project| &mut project.name)
+    }
+
     pub fn rename_image(&mut self, image_index: usize, name: &str) -> Result<ChangeSet, Rejection> {
         self.rename("an image", name, |project| &mut project.images[image_index].name)
     }
@@ -34,13 +38,8 @@ impl Editor {
 
     pub fn check_image_deletion(&self, image_index: usize) -> Result<(), Rejection> {
         self.require_idle()?;
-        let images = self.project.images();
-        let unused = self.project.check_unused(image_index);
-        if images.len() == 1 && unused.is_ok() {
-            return Err(EditorError::LastImage.into());
-        }
-        check_unlocked("an image", images[image_index].layers())?;
-        unused
+        check_unlocked("an image", self.project.images()[image_index].layers())?;
+        self.project.check_unused(image_index)
     }
 
     /// Goes on in `project`, another state of this one that has the contents of the image or the map edited last as they are here. The undos, the redos and
@@ -58,11 +57,11 @@ impl Editor {
 
     pub(super) fn rename(&mut self, kind: &str, name: &str, owner: impl Fn(&mut Project) -> &mut String) -> Result<ChangeSet, Rejection> {
         self.require_idle()?;
-        Layer::validate_name(name).map_err(|error| refused_name(kind, error))?;
-        let previous = std::mem::replace(owner(&mut self.project), name.to_owned());
-        if previous == name {
+        if owner(&mut self.project) == name {
             return Ok(self.change_set());
         }
+        Layer::validate_name(name).map_err(|error| refused_name(kind, error))?;
+        let previous = std::mem::replace(owner(&mut self.project), name.to_owned());
         self.project.keep_if_it_fits("a longer name", |project| *owner(project) = previous)?;
         Ok(self.commit_project())
     }

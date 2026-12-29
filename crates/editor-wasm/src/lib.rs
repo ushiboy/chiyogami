@@ -51,8 +51,8 @@ pub struct WasmEditor {
 #[wasm_bindgen]
 impl WasmEditor {
     #[wasm_bindgen(constructor)]
-    pub fn new(name: &str, width: f64, height: f64, palette: &js_sys::Uint8Array) -> Result<Self, Error> {
-        Project::new(name, integer(width)?, integer(height)?, &colors(palette)?).map(Self::from).map_err(error)
+    pub fn new(name: &str) -> Result<Self, Error> {
+        Project::new(name).map(Self::from).map_err(error)
     }
 
     /// Answers a call to one of [`read_tools`] from the committed project, without what is being drawn or floats.
@@ -87,7 +87,8 @@ impl WasmEditor {
     /// Adds a copy of the first image of another project, such as an imported PNG, as [`WasmEditor::add_image`] does.
     #[wasm_bindgen(js_name=addFirstImageOf)]
     pub fn add_first_image_of(&mut self, other: &Self) -> Result<(), Error> {
-        self.editor.add_drawn_image(other.editor.project().images()[0].clone()).map(|_| ()).map_err(error)
+        let image = other.editor.project().images().first().ok_or_else(|| error(EditorError::InvalidReference))?.clone();
+        self.editor.add_drawn_image(image).map(|_| ()).map_err(error)
     }
     /// The IDs of the maps, in the order they are saved.
     pub fn maps(&self) -> Vec<String> {
@@ -156,6 +157,14 @@ impl WasmEditor {
             Target::Map(index) => project.maps()[index].name(),
         };
         Ok(name.to_owned())
+    }
+    #[wasm_bindgen(js_name=projectId)]
+    pub fn project_id(&self) -> String {
+        self.editor.project().id().to_string()
+    }
+    #[wasm_bindgen(js_name=renameProject)]
+    pub fn rename_project(&mut self, name: &str) -> Result<(), Error> {
+        self.editor.rename_project(name).map(|_| ()).map_err(error)
     }
     #[wasm_bindgen(js_name=renameItem)]
     pub fn rename_item(&mut self, item: &str, name: &str) -> Result<(), Error> {

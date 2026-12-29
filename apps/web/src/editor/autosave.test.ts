@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { Autosave, type SaveState } from './autosave';
 import { WasmEditor } from './core';
+import { projectWithImage } from './townForTests';
 
 const palette = new Uint8Array([0, 0, 0, 0, 1, 2, 3, 255]);
 let editor: WasmEditor;
@@ -12,7 +13,7 @@ let status: SaveState = { isDirty: false };
 beforeEach(async () => {
   vi.stubGlobal('indexedDB', new IDBFactory());
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
-  editor = new WasmEditor('Test', 2, 1, palette);
+  editor = projectWithImage('Test', 2, 1, palette);
   save = new Autosave({ onState: (state) => (status = state), onProject: () => {} });
   save.start(editor);
   await save.retry();
@@ -84,7 +85,7 @@ it('REQ-011 serializes the next edit after transaction completion and replaces t
         vi.advanceTimersByTime(500);
       } else if (events.length === 4) {
         const old = editor;
-        editor = new WasmEditor('Replacement', 1, 1, palette);
+        editor = projectWithImage('Replacement', 1, 1, palette);
         void save.replace(editor).then(() => old.free());
         this.transaction.abort();
         events.push('abort');
@@ -197,7 +198,7 @@ it('REQ-011 saves a second replacement made while the first is being written', a
     const request = put.apply(this, args);
     request.addEventListener('success', () => {
       const previous = editor;
-      editor = new WasmEditor('Later', 1, 1, palette);
+      editor = projectWithImage('Later', 1, 1, palette);
       void save.replace(editor).then(() => previous.free());
     });
     return request;
@@ -248,3 +249,107 @@ it.each(['edit', 'replacement'])(
     expect(await savedJson()).toEqual(editor.json());
   },
 );
+
+it('REQ-011 handles the no-project state: clean on empty, deletes corrupt data on discard, restores on retry, and picks up another tab', async () => {
+  vi.stubGlobal('indexedDB', new IDBFactory());
+  let state: SaveState = { isDirty: false };
+  let opened: WasmEditor | undefined;
+  const fresh = new Autosave({
+    onState: (next) => (state = next),
+    onProject: (next) => {
+      if (opened && opened !== next) opened.free();
+      opened = next;
+    },
+  });
+  try {
+    expect(await fresh.restore()).toBeUndefined();
+    expect(state).toEqual({ isDirty: false });
+    expect(await fresh.open('missing-id', () => {})).toBe('missing');
+
+    await new Promise<void>((resolve, reject) => {
+      const req = indexedDB.open('chiyogami:');
+      req.addEventListener('upgradeneeded', () => req.result.createObjectStore('projects'));
+      req.addEventListener('error', () => reject(req.error));
+      req.addEventListener('success', () => {
+        const db = req.result;
+        const tx = db.transaction('projects', 'readwrite');
+        tx.objectStore('projects').put(new TextEncoder().encode('{bad'), 'latest');
+        tx.addEventListener('complete', () => {
+          db.close();
+          resolve();
+        });
+      });
+    });
+    expect(await fresh.restore()).toBeUndefined();
+    expect(state.problem?.kind).toBe('recovery');
+    await fresh.discard();
+    expect(state).toEqual({ isDirty: false, problem: undefined });
+    expect(await fresh.restore()).toBeUndefined();
+
+    await new Promise<void>((resolve, reject) => {
+      const req = indexedDB.open('chiyogami:');
+      req.addEventListener('error', () => reject(req.error));
+      req.addEventListener('success', () => {
+        const db = req.result;
+        const tx = db.transaction('projects', 'readwrite');
+        tx.objectStore('projects').put(new TextEncoder().encode('{bad'), 'latest');
+        tx.addEventListener('complete', () => {
+          db.close();
+          resolve();
+        });
+      });
+    });
+    expect(await fresh.restore()).toBeUndefined();
+    expect(state.problem?.kind).toBe('recovery');
+    const del = IDBObjectStore.prototype.delete;
+    vi.spyOn(IDBObjectStore.prototype, 'delete').mockImplementationOnce(function (this: IDBObjectStore, key) {
+      const req = del.call(this, key);
+      req.addEventListener('success', () => this.transaction.abort());
+      return req;
+    });
+    await fresh.discard();
+    expect(state.problem?.kind).toBe('failed');
+    await fresh.retry();
+    expect(state).toEqual({ isDirty: false, problem: undefined });
+    expect(await fresh.restore()).toBeUndefined();
+
+    const other = new Autosave({ onState: () => {}, onProject: () => {} });
+    const created = new WasmEditor('FromOther');
+    try {
+      await other.replace(created);
+      window.dispatchEvent(new Event('focus'));
+      await vi.waitFor(() => expect(opened?.name()).toBe('FromOther'));
+    } finally {
+      other.dispose();
+      created.free();
+    }
+  } finally {
+    fresh.dispose();
+    opened?.free();
+  }
+});
+
+it('REQ-011 replace with onlyIfEmpty checks and writes in one transaction and refuses when verification fails', async () => {
+  let state: SaveState = { isDirty: false };
+  const onProject = vi.fn();
+  const fresh = new Autosave({ onState: (next) => (state = next), onProject });
+  const candidate = new WasmEditor('Candidate');
+  try {
+    expect(await fresh.restore()).toBeUndefined();
+    const openSpy = vi.spyOn(indexedDB, 'open').mockImplementationOnce(() => {
+      throw new Error('Storage offline');
+    });
+    expect(await fresh.replace(candidate, true)).toBe(false);
+    expect(onProject).not.toHaveBeenCalled();
+    expect(state.problem?.kind).toBe('failed');
+    openSpy.mockRestore();
+
+    const txSpy = vi.spyOn(indexedDB, 'open');
+    expect(await fresh.replace(candidate, true)).toBe(true);
+    expect(txSpy).toHaveBeenCalledTimes(1);
+    expect(onProject).toHaveBeenCalledWith(candidate);
+  } finally {
+    fresh.dispose();
+    candidate.free();
+  }
+});

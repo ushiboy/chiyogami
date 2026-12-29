@@ -1,7 +1,7 @@
 import { type PointerEvent, useLayoutEffect, useState } from 'react';
 import { Link } from 'react-router';
 
-import { counted, type Item, itemSnapshot, paint, type WasmEditor } from './editor/core';
+import { counted, type Asset, itemSnapshot, paint, type WasmEditor } from './editor/core';
 import { areaBetween, clampTo, type Point, type Size } from './editor/viewport';
 import { clearing } from './ItemDialogs';
 import { pathOf } from './ItemList';
@@ -25,8 +25,8 @@ const CHOSEN_PICTURE = { width: 64, height: 64 };
 interface Props {
   onRevision: (revision: bigint, map: string) => void;
   editor: WasmEditor;
-  items: Item[];
-  item: Item;
+  items: Asset[];
+  item: Asset;
   panels: Panels;
   onError: (message: string) => void;
 }

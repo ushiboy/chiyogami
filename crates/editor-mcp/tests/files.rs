@@ -12,9 +12,9 @@ use std::{
     process::{Command, Stdio},
 };
 
-use calls::{bottom, connect_in, edit, failure, first_image, folder_and_client, new_project, project, refused, refused_for, success};
+use calls::{bottom, connect_in, create_with_image, edit, failure, first_image, folder_and_client, project, refused, refused_for, success};
 use common::{Client, connect};
-use editor_core::Project;
+use editor_core::{Editor, NewImage, Project};
 use editor_files::{Existing, Place, read_project, write_sheet};
 use ids::known_project;
 use serde_json::{Value, json};
@@ -24,9 +24,7 @@ const WALK: &str = "walk.png";
 const LIMIT: usize = 16 * 1024 * 1024;
 
 async fn create(client: &Client) {
-    let mut arguments = new_project();
-    arguments["discard_changes"] = true.into();
-    success(client, "create_project", &arguments).await;
+    create_with_image(client, true).await;
 }
 
 async fn draw(client: &Client, x: u32) {
@@ -73,7 +71,11 @@ fn mapped() -> &'static str {
 }
 
 fn stored(name: &str) -> String {
-    known_project(&Project::new(name, 3, 2, &[[0; 4], [9, 9, 9, 255]]).expect("a project")).to_json().expect("JSON")
+    let mut editor = Editor::new(Project::new(name).expect("a project"));
+    editor
+        .add_image(NewImage { name: "Image 1", width: 3, height: 2, colors: &[[0; 4], [9, 9, 9, 255]], id: None, layer: None, frame: None })
+        .expect("an image");
+    known_project(editor.project()).to_json().expect("JSON")
 }
 
 #[tokio::test]
@@ -357,9 +359,10 @@ async fn req_018_a_sheet_goes_only_to_png_names_in_existing_directories() {
 #[tokio::test]
 async fn req_018_a_sheet_keeps_the_limit_in_its_description() {
     let (folder, client) = folder_and_client().await;
-    let created = success(&client, "create_project", &json!({"name": "Wide", "width": 1024, "height": 1, "palette": ["#00000000"]})).await;
+    success(&client, "create_project", &json!({"name": "Wide"})).await;
+    let added = edit(&client, "add_image", json!({"name": "Image 1", "width": 1024, "height": 1, "palette": ["#00000000"]})).await;
     for _ in 0..4 {
-        edit(&client, "add_frame", json!({"after": first_image(&created)["frames"][0]["id"]})).await;
+        edit(&client, "add_frame", json!({"after": added["frame_id"]})).await;
     }
     assert_eq!(export(&client, json!({"path": WALK, "columns": 4})).await["width"], 4096, "exactly the limit");
     let before = contents(folder.path());

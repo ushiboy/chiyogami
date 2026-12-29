@@ -186,6 +186,11 @@ pub enum Operation {
         /// Palette index, 1 or more
         index: u8,
     },
+    /// Rename the project. This is not an undo step and clears the undo steps; giving it the name it has changes nothing.
+    RenameProject {
+        /// New name, up to 300 bytes
+        name: String,
+    },
     /// Add an image to the project, with one empty layer, one frame and a palette of its own. The other images stay as they are. This is not an undo step and clears the undo steps; delete_image removes the image again.
     AddImage {
         /// Name of the image, up to 300 bytes; several images may have the same one
@@ -212,7 +217,7 @@ pub enum Operation {
         /// New name, up to 300 bytes
         name: String,
     },
-    /// Delete an image with its layers, frames, ranges and palette. The only image, one with a locked layer, and one whose tiles are on a map cannot be deleted. This cannot be undone and clears the undo steps. Until the project is saved again, the saved file still has the image.
+    /// Delete an image with its layers, frames, ranges and palette. An image with a locked layer, or one whose tiles are on a map, cannot be deleted. This cannot be undone and clears the undo steps. Until the project is saved again, the saved file still has the image.
     DeleteImage {
         /// ID of the image
         image: ImageId,
@@ -331,6 +336,7 @@ impl Operation {
             Self::SetColor { image, index, rgba } => (project.image_position(image)?, Edit::SetColor(index, rgba)),
             Self::AddColor { image, rgba } => (project.image_position(image)?, Edit::AppendColor(rgba)),
             Self::DeleteColor { image, index } => (project.image_position(image)?, Edit::DeleteColor(index)),
+            Self::RenameProject { name } => return Ok((editor.rename_project(&name)?, 0)),
             Self::AddImage { name, width, height, palette, id, layer_id, frame_id } => {
                 let image = NewImage { name: &name, width, height, colors: &palette, id, layer: layer_id, frame: frame_id };
                 return Ok((editor.add_image(image)?, (width * height) as usize));

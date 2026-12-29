@@ -1,11 +1,11 @@
 import { type MouseEvent, useId, useLayoutEffect } from 'react';
 import { Link } from 'react-router';
 
-import { listItems, type WasmEditor } from './editor/core';
+import { listAssets, type WasmEditor } from './editor/core';
 import { projectName } from './Files';
 import { ItemList, summaryOf } from './ItemList';
 
-const NAME = 'Images and maps';
+const NAME = 'Assets';
 const PICTURE = { width: 48, height: 48 };
 
 interface Props extends ContentsProps {
@@ -43,7 +43,7 @@ interface ContentsProps {
   onError: (message: string) => void;
 }
 function Contents({ editor, onError }: ContentsProps) {
-  const items = listItems(editor);
+  const items = listAssets(editor);
   return (
     <>
       <h2>{projectName(editor)}</h2>
