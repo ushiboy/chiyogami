@@ -355,6 +355,20 @@ it('REQ-001 opens an empty screen when nothing is saved, lets the user create, r
   expect(document.title).toBe('Renamed – chiyogami');
   expect(call('get_project').answer).toMatchObject({ name: 'Renamed', images: [] });
 
+  fireEvent.click(button('Import PNG…'));
+  fireEvent.change(screen.getByLabelText('Project PNG'), {
+    target: { files: [new File([indexedPng(2, [0])], 'sprite.png')] },
+  });
+  await screen.findByRole('button', { name: 'Add to this project' });
+  await confirm('Add to this project');
+  expect(cardNames()).toEqual(['sprite']);
+  expect(document.activeElement).toBe(button('Asset'));
+  fireEvent.click(button('Delete…'));
+  await screen.findByRole('button', { name: 'Delete' });
+  await confirm('Delete');
+  expect(screen.getByText(/no assets yet/i)).toBeDefined();
+  expect(document.activeElement).toBe(button('Add Image…'));
+
   fireEvent.click(button('Add Image…'));
   const add = within(screen.getByRole('dialog', { name: 'Add image' }));
   expect(add.getByText(/default palette/i)).toBeDefined();
@@ -3841,6 +3855,18 @@ describe('REQ-033 pages', () => {
     manage();
     expect(screen.queryByRole('alert')).toBeNull();
   });
+
+  it('closes an open Add Image dialog when browser navigation leaves the management page', async () => {
+    await workspace();
+    manage();
+    chooseMenuItem('Add Image…');
+    expect(screen.getByRole('dialog', { name: 'Add image' })).toBeDefined();
+    act(() => history.back());
+    await screen.findByLabelText('Canvas');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    manage();
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
 });
 
 function drawer() {
@@ -4545,6 +4571,22 @@ describe('REQ-032 and REQ-033 managing the images', () => {
         .getAllByRole('button')
         .map(({ textContent }) => textContent),
     ).toEqual(['Rename…', 'Delete…']);
+  });
+
+  it('REQ-020 keeps the Maps heading when the last image is deleted while a map remains', async () => {
+    const emptyMap = structuredClone(JSON.parse(TOWN_WITH_MAP));
+    emptyMap.images = [emptyMap.images[0]];
+    emptyMap.maps[0].cells[0].rows = [
+      [0, 0, 0],
+      [0, 0, 0],
+    ];
+    await openTown(JSON.stringify(emptyMap));
+    expect(headings()).toEqual(['Images', 'Maps']);
+    await askToDelete('Hero');
+    await confirm('Delete');
+    expect(headings()).toEqual(['Maps']);
+    expect(screen.getByText('1 map').tagName).toBe('SPAN');
+    expect(document.activeElement).toBe(card('Village').getByRole('link'));
   });
 
   it('REQ-020 renames a map alone, saves it, and deletes it after asking', async () => {

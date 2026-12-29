@@ -1,4 +1,4 @@
-import { type KeyboardEvent, type ToggleEvent, useId, useRef } from 'react';
+import { type KeyboardEvent, type RefObject, type ToggleEvent, useId, useRef } from 'react';
 import { LuChevronDown, LuEllipsisVertical } from 'react-icons/lu';
 import { tv } from 'tailwind-variants/lite';
 
@@ -23,12 +23,14 @@ interface Item {
 interface Props {
   label: string;
   trigger?: string;
+  triggerRef?: RefObject<HTMLButtonElement | null>;
   disabled?: boolean;
   groups: Item[][];
 }
-export function Menu({ label, trigger, disabled = false, groups }: Props) {
+export function Menu({ label, trigger, triggerRef, disabled = false, groups }: Props) {
   const id = useId();
-  const button = useRef<HTMLButtonElement>(null);
+  const ownButton = useRef<HTMLButtonElement>(null);
+  const button = triggerRef ?? ownButton;
   return (
     <>
       {trigger ? (

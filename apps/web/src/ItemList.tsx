@@ -28,11 +28,12 @@ export function ItemList({ items, className, picture, onError, children }: Props
   );
   useVisiblePictures(lists, pictureOf, onError);
   const sections = sectionsOf(items);
+  const showHeadings = sections.some(({ kind }) => kind === 'map');
   return (
     <div ref={lists} className="lists">
       {sections.map(({ kind, heading, shown }) => (
         <Fragment key={kind}>
-          {sections.length > 1 && <h3>{heading}</h3>}
+          {showHeadings && <h3>{heading}</h3>}
           <ul className={className}>
             {shown.map((item) => (
               <li key={item.id}>

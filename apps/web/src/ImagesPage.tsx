@@ -41,7 +41,7 @@ export function ImagesPage({ editor, save, items, onAddImage, onImportPng, onErr
         <h2 className="m-0 overflow-hidden text-[22px] text-ellipsis" title={name}>
           {name}
         </h2>
-        <span className="mr-auto">{summaryOf(items)}</span>
+        <span className="mr-auto text-small text-[#555a66]">{summaryOf(items)}</span>
       </div>
       {items.length === 0 ? (
         <div className="flex flex-col items-center justify-center gap-4 py-12 text-center">

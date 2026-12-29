@@ -123,11 +123,16 @@ export function App() {
       setPage(undefined);
     };
   }, [openSave, kind, itemId, navigate]);
+  const [assetDialog, setAssetDialog] = useState<
+    | { kind: 'image'; opener: HTMLButtonElement | null }
+    | { kind: 'map'; opener: HTMLButtonElement | null; tiles: TileSizeOption[] }
+  >();
   const isReady = session !== undefined;
   useLayoutEffect(() => {
     if (!isReady) return;
     if (!itemId && location.pathname !== '/') void navigate('/', { replace: true });
     return () => {
+      setAssetDialog(undefined);
       setProblem(arrivalNotice.current);
       arrivalNotice.current = '';
     };
@@ -141,10 +146,7 @@ export function App() {
   const panels = usePanels();
   const [isListing, setListing] = useState(false);
   const files = useRef<FilesHandle>(null);
-  const [assetDialog, setAssetDialog] = useState<
-    | { kind: 'image'; opener: HTMLButtonElement | null }
-    | { kind: 'map'; opener: HTMLButtonElement | null; tiles: TileSizeOption[] }
-  >();
+  const assetButton = useRef<HTMLButtonElement>(null);
   function openItem(next: Pick<Asset, 'kind' | 'id'>) {
     setAssetDialog(undefined);
     void navigate(pathOf(next));
@@ -217,6 +219,7 @@ export function App() {
                 <Menu
                   label="Asset"
                   trigger="Asset"
+                  triggerRef={assetButton}
                   disabled={!editor}
                   groups={[
                     [
@@ -226,7 +229,14 @@ export function App() {
                     [{ label: 'Import PNG…', onChoose: (trigger) => files.current?.importPng(trigger) }],
                   ]}
                 />
-                <Files ref={files} editor={editor} replace={replace} save={session.save} onError={setProblem} />
+                <Files
+                  ref={files}
+                  editor={editor}
+                  replace={replace}
+                  save={session.save}
+                  fallbackFocus={() => assetButton.current}
+                  onError={setProblem}
+                />
                 {editor && assetDialog?.kind === 'image' && (
                   <AddImageDialog
                     editor={editor}

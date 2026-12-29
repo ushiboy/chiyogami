@@ -58,9 +58,10 @@ export interface Props {
   replace: (next: WasmEditor, onlyIfEmpty?: boolean) => Promise<boolean>;
   editor?: WasmEditor;
   save: Autosave;
+  fallbackFocus?: () => HTMLElement | null;
   onError: (message: string) => void;
 }
-export function Files({ ref, editor, save, onError, replace }: Props) {
+export function Files({ ref, editor, save, fallbackFocus, onError, replace }: Props) {
   const request = useRef(0);
   const cancel = useRef<HTMLButtonElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
@@ -116,7 +117,7 @@ export function Files({ ref, editor, save, onError, replace }: Props) {
     dialog.current?.close();
     setMode(undefined);
     setIssue('');
-    opener.current?.focus();
+    (opener.current?.isConnected ? opener.current : fallbackFocus?.())?.focus();
   }
   function cancelUnlessBusy() {
     if (!isBusy.current) close();

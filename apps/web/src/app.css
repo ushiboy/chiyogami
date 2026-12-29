@@ -234,7 +234,7 @@ header > p > span {
   font-size: 16px;
 }
 header > small,
-.images-page :is(.bar span, small) {
+.images-page small {
   font-size: var(--text-small);
   color: #555a66;
 }
@@ -499,8 +499,7 @@ dialog .check {
 .dialog-actions > :last-child {
   margin: 0;
 }
-.dialog-actions > :last-child,
-.bar > button:last-of-type {
+.dialog-actions > :last-child {
   background: var(--color-accent);
   color: white;
 }

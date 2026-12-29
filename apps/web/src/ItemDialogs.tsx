@@ -70,8 +70,7 @@ export function tileSizesOf(editor: WasmEditor): TileSizeOption[] {
 interface AddMapDialogProps extends AddProps {
   tiles: TileSizeOption[];
 }
-export function AddMapDialog({ editor, save, onError, onAdd, tiles: offered, close }: AddMapDialogProps) {
-  const [tiles] = useState(offered);
+export function AddMapDialog({ editor, save, onError, onAdd, tiles, close }: AddMapDialogProps) {
   const [width, setWidth] = useState(String(DEFAULTS.width));
   const [height, setHeight] = useState(String(DEFAULTS.height));
   const [tile, setTile] = useState(0);
