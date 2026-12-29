@@ -477,7 +477,7 @@ impl Editor {
                 if !LIMITS.duration_ms.contains(&duration_ms) {
                     return Err(EditorError::InvalidInput);
                 }
-                let frames = image.frames.get(index..=through).ok_or(EditorError::InvalidReference)?;
+                let frames = image.frames.get(index..=through).filter(|frames| !frames.is_empty()).ok_or(EditorError::InvalidReference)?;
                 if frames.iter().all(|frame| frame.duration_ms == duration_ms) {
                     return Ok((self.change_set(), 0));
                 }

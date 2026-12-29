@@ -2508,11 +2508,11 @@ it('REQ-017 gives a time to the selected frame, the chosen range or every frame,
   };
   expect(offered()).toEqual(['This frame', 'All frames']);
   fireEvent.click(button('walk · 2–3'));
-  expect(offered()).toEqual(['This frame', 'walk', 'All frames']);
+  expect(offered()).toEqual(['This frame', 'walk · 2–3', 'All frames']);
   fireEvent.click(button('Frame 2'));
   await setTime(80);
   expect(listedTimes()).toEqual([100, 80, 100, 100]);
-  await setTime(250, 'walk');
+  await setTime(250, 'walk · 2–3');
   expect(listedTimes()).toEqual([100, 250, 250, 100]);
   await setTime(60, 'All frames');
   expect([listedTimes(), selectedFrame(), chosenBands()]).toEqual([[60, 60, 60, 60], '2', ['walk · 2–3']]);

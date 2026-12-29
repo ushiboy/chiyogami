@@ -17,9 +17,9 @@ interface Props extends Pick<DialogProps, 'onOpen'> {
 export function FrameDialog({ frame, durationMs, range, editor, frames, onOpen, onChange, onError }: Props) {
   const title = `Edit frame ${frame + 1}`;
   const spans = [
-    { name: 'This frame', first: frame, last: frame },
+    { label: 'This frame', first: frame, last: frame },
     ...(range ? [range] : []),
-    { name: 'All frames', first: 0, last: frames.length - 1 },
+    { label: 'All frames', first: 0, last: frames.length - 1 },
   ];
   function save(form: FormData) {
     const { first, last } = spans[Number(form.get('span'))];
@@ -38,9 +38,9 @@ export function FrameDialog({ frame, durationMs, range, editor, frames, onOpen, 
             <label>
               Apply to
               <select name="span">
-                {spans.map(({ name }, index) => (
+                {spans.map(({ label }, index) => (
                   <option key={index} value={index}>
-                    {name}
+                    {label}
                   </option>
                 ))}
               </select>

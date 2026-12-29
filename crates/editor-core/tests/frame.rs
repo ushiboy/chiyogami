@@ -367,9 +367,12 @@ fn req_017_one_edit_gives_frames_in_a_row_one_time_and_one_undo_gives_each_its_o
     editor.step(Direction::Undo).expect("leave a redo");
     let before = (editor.project().clone(), editor.change_set());
     editor.apply(0, time(0, 1, 100)).expect("the time they have");
-    for (edit, error) in
-        [(time(2, 4, 90), EditorError::InvalidReference), (time(4, 4, 90), EditorError::InvalidReference), (time(0, 3, 0), EditorError::InvalidInput)]
-    {
+    for (edit, error) in [
+        (time(2, 1, 90), EditorError::InvalidReference),
+        (time(2, 4, 90), EditorError::InvalidReference),
+        (time(4, 4, 90), EditorError::InvalidReference),
+        (time(0, 3, 0), EditorError::InvalidInput),
+    ] {
         assert_eq!(editor.apply(0, edit), Err(error));
     }
     assert_eq!((editor.project(), editor.change_set()), (&before.0, before.1));

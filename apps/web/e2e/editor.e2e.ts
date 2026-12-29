@@ -496,8 +496,20 @@ test('REQ-017 opens the menu of the frames within the window and gives the keys 
     await page.getByRole('button', { name: toggle }).click();
   }
   await opener.click();
+  await menu.click({ position: { x: 2, y: 2 } });
+  await page.keyboard.press('p');
+  await expect(menu).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Play' })).toBeVisible();
   await page.getByRole('region', { name: 'Viewport' }).click({ position: { x: 2, y: 2 } });
   await expect(menu).toBeHidden();
+  for (const key of ['Tab', 'Shift+Tab']) {
+    await opener.focus();
+    await page.keyboard.press('Enter');
+    await expect(item('Add range…')).toBeFocused();
+    await page.keyboard.press(key);
+    await expect(menu).toBeHidden();
+    await expect(opener).toBeFocused();
+  }
   await opener.focus();
   await page.keyboard.press('Enter');
   await expect(item('Add range…')).toBeFocused();

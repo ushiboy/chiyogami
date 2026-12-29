@@ -27,6 +27,7 @@ export function Menu({ label, disabled, groups }: Props) {
         className="inset-auto m-0 min-w-42 rounded-md border border-line bg-white px-0 py-1 shadow-lg [color:inherit] [position-area:bottom_span-left] [position-try-fallbacks:flip-block]"
         onToggle={focusFirstItem}
         onKeyDown={pressKey}
+        onMouseDown={(event) => event.preventDefault()}
       >
         {groups.map((items) => (
           <div
@@ -63,7 +64,11 @@ function focusFirstItem({ newState, currentTarget }: ToggleEvent<HTMLElement>) {
 function pressKey(event: KeyboardEvent<HTMLElement>) {
   event.stopPropagation();
   const menu = event.currentTarget;
-  if (event.key === 'Tab') menu.hidePopover();
+  if (event.key === 'Tab') {
+    event.preventDefault();
+    menu.hidePopover();
+    return;
+  }
   const step = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0;
   if (!step) return;
   event.preventDefault();

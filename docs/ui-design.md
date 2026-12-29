@@ -194,7 +194,7 @@ Add frame と Duplicate は、編集しているコマの直後に空のコマ�
 
 Move left と Move right は編集しているコマを1つずつ動かし、選んだまま見える位置まで送る。端では押せない。範囲の端のコマを外へ動かそうとしたら、[その範囲の名前](editor-core.md#コマの並べ替えと表示時間req-017)を示して動かさない。外へ出すには、先にその範囲を選び、Edit range… で両端を直す。
 
-Edit frame… は「Edit frame 2」のダイアログを開き、表示時間（Duration、ミリ秒）と、付ける先（Apply to）を決める。付ける先は This frame、選んでいる範囲の名前、All frames で、初めは This frame。範囲を選んでいなければ、範囲の選択肢は出さない。Duration の初めの値は、編集しているコマの時間。どの付ける先でも、保存は1回のUndoで戻る。使えない値なら、使える範囲をダイアログに示して入力を残す。
+Edit frame… は「Edit frame 2」のダイアログを開き、表示時間（Duration、ミリ秒）と、付ける先（Apply to）を決める。付ける先は This frame、選んでいる範囲（名前と番号）、All frames で、初めは This frame。範囲を選んでいなければ、範囲の選択肢は出さない。Duration の初めの値は、編集しているコマの時間。どの付ける先でも、保存は1回のUndoで戻る。使えない値なら、使える範囲をダイアログに示して入力を残す。
 
 キーボードでコマを消して1コマになり、Delete frame がなくなったら、フォーカスを Add frame に移す。
 
