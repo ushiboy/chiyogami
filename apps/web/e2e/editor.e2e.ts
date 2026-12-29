@@ -90,7 +90,8 @@ test('REQ-024 and REQ-007 export the imported PNG pixels at their original dimen
   await page.getByRole('button', { name: 'Add to this project' }).click();
   await page.getByRole('link', { name: /^sprite/ }).click();
   const download = page.waitForEvent('download');
-  await page.getByRole('button', { name: 'Export PNG' }).click();
+  await page.getByRole('button', { name: 'Frames menu' }).click();
+  await page.getByRole('menuitem', { name: 'Export PNG' }).click();
   const file = await readFile(await (await download).path());
   const result = await page.evaluate(
     async (bytes) => {
@@ -454,12 +455,12 @@ test('REQ-033 folds the panels away from the canvas, keeps what they show and le
   await expect(lists[1]).toBeHidden();
   const row = await bottom.boundingBox();
   const [view, strip] = await boxes();
-  expect(view && before[0] && view.width > before[0].width + 150 && view.height > before[0].height + 150).toBe(true);
+  expect(view && before[0] && view.width > before[0].width + 150 && view.height > before[0].height + 100).toBe(true);
   expect(view && strip && row && view.x + view.width <= strip.x && view.y + view.height <= row.y).toBe(true);
   expect(row?.height).toBeLessThan(60);
   await page.keyboard.press('Tab');
   await expect(page.getByRole('button', { name: 'Previous frame' })).toBeFocused();
-  await page.getByRole('button', { name: 'Play' }).focus();
+  await page.getByRole('button', { name: 'Frames menu' }).focus();
   await page.keyboard.press('Tab');
   expect(await page.evaluate(() => !document.activeElement?.closest('main'))).toBe(true);
   await page.getByRole('button', { name: 'Show frames' }).click();
@@ -468,6 +469,44 @@ test('REQ-033 folds the panels away from the canvas, keeps what they show and le
   await page.getByRole('button', { name: 'Play' }).click();
   await hideSide.click({ timeout: 3000 });
   await expect(page.getByRole('button', { name: 'Stop' })).toBeVisible();
+});
+
+test('REQ-017 opens the menu of the frames within the window and gives the keys back to it', async ({ page }) => {
+  await page.setViewportSize({ width: 640, height: 600 });
+  await openImage(page);
+  await page.getByRole('button', { name: 'Duplicate' }).click();
+  const opener = page.getByRole('button', { name: 'Frames menu' });
+  const menu = page.getByRole('menu', { name: 'Frames menu' });
+  const item = (name: string) => page.getByRole('menuitem', { name });
+  for (const toggle of ['Hide frames', 'Show frames']) {
+    await opener.focus();
+    await page.keyboard.press('Enter');
+    await expect(item('Add range…')).toBeFocused();
+    await expect(menu).toBeInViewport({ ratio: 1 });
+    await page.keyboard.press('Escape');
+    await expect(menu).toBeHidden();
+    await expect(opener).toBeFocused();
+    await page.getByRole('button', { name: toggle }).click();
+  }
+  await opener.click();
+  await page.getByRole('region', { name: 'Viewport' }).click({ position: { x: 2, y: 2 } });
+  await expect(menu).toBeHidden();
+  await opener.focus();
+  await page.keyboard.press('Enter');
+  await expect(item('Add range…')).toBeFocused();
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('walk');
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('button', { name: 'walk · 2' })).toBeVisible();
+  await expect(opener).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(item('Add range…')).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  await page.getByRole('button', { name: 'Delete range' }).focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('button', { name: 'walk · 2' })).toHaveCount(0);
+  await expect(opener).toBeFocused();
 });
 
 test('REQ-011 keeps what two tabs draw on different images, while a tab waits for an image open in the other', async ({

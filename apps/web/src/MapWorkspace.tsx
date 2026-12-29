@@ -7,8 +7,9 @@ import { clearing } from './ItemDialogs';
 import { pathOf } from './ItemList';
 import { changeLayer, type LayerAction, layerAfter, Layers } from './Layers';
 import { MapExportDialog } from './MapExportDialog';
+import { Menu } from './Menu';
 import { additionIssue, messageOf } from './messageOf';
-import { BottomPanel, PanelLayout, type Panels, SidePanel } from './Panels';
+import { BottomPanel, PANEL_SELECT, PanelLayout, type Panels, SidePanel } from './Panels';
 import { PictureCanvas } from './PictureCanvas';
 import { TileSheet, type ChosenTiles } from './TileSheet';
 import { DRAWING_TOOLS, pickerTool, pressToolKey, type Step, Tools } from './Tools';
@@ -32,6 +33,7 @@ interface Props {
 export function MapWorkspace({ onRevision, editor, items, item, panels, onError }: Props) {
   const { id: map, revision: listed, pixels } = item;
   const [{ columns, rows, tile, size }] = useState(() => layoutOf(editor, map));
+  const [isExporting, setExporting] = useState(false);
   const images = items.filter(({ kind, id }) => kind === 'image' && hasTilesOf(editor, id, tile));
   const [choice, setChosen] = useState<ChosenTiles>();
   const source = images.find(({ id }) => id === choice?.image.id) ?? images[0];
@@ -221,7 +223,7 @@ export function MapWorkspace({ onRevision, editor, items, item, panels, onError 
         {chosen ? (
           <ViewportSelect
             aria-label="Tiles"
-            className="closed:hidden"
+            className={`${PANEL_SELECT} closed:hidden`}
             value={chosen.image.id}
             onChoose={(id) => {
               const image = images.find((entry) => entry.id === id);
@@ -238,9 +240,14 @@ export function MapWorkspace({ onRevision, editor, items, item, panels, onError 
         ) : (
           <p className="closed:hidden">{`No image is cut into ${tile.width} × ${tile.height} px tiles.`}</p>
         )}
-        <div className="count closed:hidden">
-          <MapExportDialog editor={editor} item={item} state={state} disabled={isDrawing} onOpen={clearing(onError)} />
+        <div className="ml-auto">
+          <Menu
+            label="Tiles menu"
+            disabled={isDrawing}
+            groups={[[{ label: 'Export map…', onChoose: () => clearing(onError)(() => setExporting(true)) }]]}
+          />
         </div>
+        {isExporting && <MapExportDialog editor={editor} item={item} state={state} close={() => setExporting(false)} />}
         {chosen && <TileSheet editor={editor} chosen={chosen} tile={tile} onChoose={choose} onError={onError} />}
       </BottomPanel>
     </PanelLayout>

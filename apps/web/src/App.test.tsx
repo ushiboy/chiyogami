@@ -188,6 +188,26 @@ function button(name: string) {
   return screen.getByRole('button', { name });
 }
 
+function menuItems() {
+  return [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+}
+
+function menuItem(name: string) {
+  const item = menuItems().find(({ textContent }) => textContent === name);
+  if (!item) throw new Error(`No menu has ${name}`);
+  return item;
+}
+
+function menuButton(item: HTMLElement) {
+  return document.querySelector<HTMLElement>(`[popovertarget="${item.closest('[popover]')?.id}"]`);
+}
+
+function chooseMenuItem(name: string) {
+  const item = menuItem(name);
+  menuButton(item)?.click();
+  fireEvent.click(item);
+}
+
 function selectionPosition() {
   const { left, top } = screen.getByLabelText('Selection').style;
   return [left, top];
@@ -1606,7 +1626,7 @@ it('REQ-025 and REQ-006 download the committed project and its native PNG and re
   fireEvent.keyDown(document, { key: 'a', ctrlKey: true });
   fireEvent.click(button('Rotate'));
   const commit = vi.spyOn(core.WasmEditor.prototype, 'commit');
-  fireEvent.click(button('Export PNG'));
+  chooseMenuItem('Export PNG');
   expect(commit).toHaveBeenCalledTimes(1);
   manage();
   fireEvent.click(button('Save project'));
@@ -1754,12 +1774,12 @@ it.each([
   fireEvent.click(button('Create'));
   await confirm('Replace');
   await screen.findByLabelText('Canvas');
-  fireEvent.click(button('Export PNG'));
+  chooseMenuItem('Export PNG');
   manage();
   fireEvent.click(button('Save project'));
   await openImage();
   fireEvent.click(button('Add frame'));
-  fireEvent.click(button('Export sheet…'));
+  chooseMenuItem('Export sheet…');
   fireEvent.click(button('Export ZIP'));
   await vi.waitFor(() => expect(names).toEqual([`${stem}.png`, `${stem}.chiyogami.json`, `${stem}.zip`]));
 });
@@ -1919,12 +1939,10 @@ it('REQ-008 blocks the export until a pointer stroke ends', async () => {
   const { canvas } = await workspace();
   const point = { button: 0, pointerId: 7, clientX: 15, clientY: 25 };
   fireEvent.pointerDown(canvas, point);
-  expect(button('Export PNG')).toHaveProperty('disabled', true);
-  fireEvent.click(button('Export PNG'));
+  expect(button('Frames menu')).toHaveProperty('disabled', true);
   expect(names).toEqual([]);
   fireEvent.pointerUp(canvas, point);
-  expect(button('Export PNG')).toHaveProperty('disabled', false);
-  fireEvent.click(button('Export PNG'));
+  chooseMenuItem('Export PNG');
   expect(names).toEqual(['Untitled.png']);
 });
 
@@ -2150,11 +2168,14 @@ it.each([
 it('REQ-017 shows one compact frame row without controls for unavailable actions', async () => {
   await workspace();
   expect(screen.getByRole('region', { name: 'Frames' }).textContent).toContain('1 of 1');
-  expect(
-    screen.queryByRole('button', {
-      name: /^(Delete frame|Move left|Move right|Play|Edit range|Add range|Export sheet)/,
-    }),
-  ).toBeNull();
+  const row = within(screen.getByRole('region', { name: 'Frames' }));
+  expect(row.getAllByRole('button').map(({ title }) => title)).toEqual([
+    'Hide frames',
+    'Add frame',
+    'Duplicate',
+    'Frames menu',
+  ]);
+  expect(menuItems().map(({ textContent }) => textContent)).toEqual(['Export PNG']);
   expect(screen.queryByRole('button', { name: 'Frame 1' })).toBeNull();
   fireEvent.keyDown(document, { key: 'p' });
   expect(button('Add frame').matches(':disabled')).toBe(false);
@@ -2241,12 +2262,16 @@ function listedFrames() {
   return screen.getAllByRole('button', { name: /^Frame \d/ }).map((entry) => entry.textContent);
 }
 
+function listedTimes() {
+  return listedFrames().map((text) => Number(text?.split(' ')[2]));
+}
+
+function bandButtons() {
+  return [...(button('Frame 1').parentElement?.querySelectorAll<HTMLElement>('button:not([aria-label])') ?? [])];
+}
+
 function bands() {
-  return [...document.querySelectorAll<HTMLElement>('.band')].map(({ title, style }) => [
-    title,
-    style.gridRow,
-    style.gridColumn,
-  ]);
+  return bandButtons().map(({ title, style }) => [title, style.gridRow, style.gridColumn]);
 }
 
 function bandTitles() {
@@ -2262,7 +2287,9 @@ function rangeOptions() {
 }
 
 function chosenBands() {
-  return [...document.querySelectorAll('.band[aria-pressed="true"]')].map((band) => band.textContent);
+  return bandButtons()
+    .filter((band) => band.getAttribute('aria-pressed') === 'true')
+    .map((band) => band.textContent);
 }
 
 function rangesAfter(pressed: string) {
@@ -2290,15 +2317,24 @@ function fillRange(name: string, from: number, through: number) {
   }
 }
 
-function durationInput() {
-  return screen.getByLabelText<HTMLInputElement>('Duration');
+function openFrameEdit() {
+  fireEvent.click(button('Edit frame…'));
+  return screen.getByLabelText<HTMLInputElement>('Duration (ms)');
+}
+
+async function setTime(milliseconds: number, span = 'This frame') {
+  openFrameEdit().valueAsNumber = milliseconds;
+  const list = screen.getByLabelText<HTMLSelectElement>('Apply to');
+  fireEvent.change(list, { target: { value: [...list.options].find(({ text }) => text === span)?.value } });
+  fireEvent.click(button('Save changes'));
+  await dialogClosed();
 }
 
 it('REQ-017 draws on the selected frame only, and shows and exports each frame of an opened project', async () => {
   const { canvas, painted, thumbnail } = await openFrames(2);
   const { create } = downloads();
   const exported = async () => {
-    fireEvent.click(button('Export PNG'));
+    chooseMenuItem('Export PNG');
     const png = new Uint8Array((await create.mock.lastCall?.[0].arrayBuffer()) ?? []);
     const image = core.WasmEditor.importPng('sprite', png).intoEditor();
     const alphas = [...image.rgba(image.images()[0], 0, 0, 0, 32, 1)].filter((_, index) => index % 4 === 3);
@@ -2402,20 +2438,12 @@ it('REQ-017 a failed commit keeps a floating edit on its frame and stops what wa
   fireEvent.click(button('Flip horizontal'));
   const commit = vi.spyOn(core.WasmEditor.prototype, 'commit');
   const png = vi.spyOn(core.WasmEditor.prototype, 'png');
-  const buttons = [
-    'Next frame',
-    'Add frame',
-    'Duplicate',
-    'Move right',
-    'Apply',
-    'Delete frame',
-    'Export PNG',
-    'Play',
-    'Export sheet…',
-    'Add range…',
-    'Edit range…',
+  const buttons = ['Next frame', 'Add frame', 'Duplicate', 'Move right', 'Edit frame…', 'Delete frame', 'Play'];
+  const actions = [
+    ...buttons.map((name) => () => fireEvent.click(button(name))),
+    ...['Export PNG', 'Export sheet…', 'Add range…', 'Edit range…'].map((name) => () => chooseMenuItem(name)),
+    () => pressKey('p'),
   ];
-  const actions = [...buttons.map((name) => () => fireEvent.click(button(name))), () => pressKey('p')];
   for (const attempt of actions) {
     commit.mockImplementationOnce(() => {
       throw new Error('Cannot commit');
@@ -2470,49 +2498,85 @@ it('REQ-017 names the range that keeps a frame from moving out and leaves it in 
   expect(selectedFrame()).toBe('1');
 });
 
-it('REQ-017 applies a time to the selected frame only and shows the time of each frame', async () => {
-  await openFrames(2);
-  expect(listedFrames()).toEqual(['1 · 100 ms', '2 · 100 ms']);
-  fillField('Duration', '250');
+it('REQ-017 gives a time to the selected frame, the chosen range or every frame, one undo each', async () => {
+  await openFrames(4, [{ name: 'walk', first: 1, last: 2 }]);
+  const offered = () => {
+    openFrameEdit();
+    const { options } = screen.getByLabelText<HTMLSelectElement>('Apply to');
+    fireEvent.click(button('Cancel'));
+    return [...options].map(({ text }) => text);
+  };
+  expect(offered()).toEqual(['This frame', 'All frames']);
+  fireEvent.click(button('walk · 2–3'));
+  expect(offered()).toEqual(['This frame', 'walk', 'All frames']);
   fireEvent.click(button('Frame 2'));
-  expect(durationInput().value).toBe('100');
-  fireEvent.click(button('Frame 1'));
-  fillField('Duration', '80');
-  fireEvent.click(button('Apply'));
-  expect(listedFrames()).toEqual(['1 · 80 ms', '2 · 100 ms']);
-  fillField('Duration', '250');
-  fireEvent.click(button('Frame 2'));
-  expect(durationInput().value).toBe('100');
-  fireEvent.click(button('Frame 1'));
-  expect(durationInput().value).toBe('80');
-  fireEvent.click(button('Undo'));
-  expect([durationInput().value, listedFrames()]).toEqual(['100', ['1 · 100 ms', '2 · 100 ms']]);
-  fireEvent.click(button('Apply'));
+  await setTime(80);
+  expect(listedTimes()).toEqual([100, 80, 100, 100]);
+  await setTime(250, 'walk');
+  expect(listedTimes()).toEqual([100, 250, 250, 100]);
+  await setTime(60, 'All frames');
+  expect([listedTimes(), selectedFrame(), chosenBands()]).toEqual([[60, 60, 60, 60], '2', ['walk · 2–3']]);
+  for (const before of [
+    [100, 250, 250, 100],
+    [100, 80, 100, 100],
+    [100, 100, 100, 100],
+  ]) {
+    fireEvent.click(button('Undo'));
+    expect(listedTimes()).toEqual(before);
+  }
+  await setTime(100);
   expect(button('Redo').hasAttribute('disabled')).toBe(false);
-  fillField('Duration', '60000');
-  durationInput().focus();
-  fireEvent.submit(durationInput());
-  expect(listedFrames()[0]).toBe('1 · 60000 ms');
-  expect(document.activeElement).toBe(durationInput());
 });
 
-it('REQ-017 explains a time out of range, keeps what was typed and leaves the shortcuts to the page', async () => {
+it('REQ-017 explains a time out of range in the dialog, keeps what was typed and changes nothing', async () => {
   await openFrames(2);
+  fireEvent.click(button('Frame 2'));
+  const input = openFrameEdit();
+  expect([screen.getByRole('dialog', { name: 'Edit frame 2' }), input.value]).toEqual([expect.anything(), '100']);
   for (const typed of ['0', '60001', '1.5', '']) {
-    fillField('Duration', typed);
-    fireEvent.click(button('Apply'));
-    expect(screen.getByRole('alert').textContent).toContain('from 1 to 60000');
-    expect([durationInput().value, listedFrames()[0]]).toEqual([typed, '1 · 100 ms']);
+    fireEvent.change(input, { target: { value: typed } });
+    fireEvent.click(button('Save changes'));
+    expect((await within(screen.getByRole('dialog')).findByRole('alert')).textContent).toContain('from 1 to 60000');
+    expect([input.value, listedFrames()[1]]).toEqual([typed, '2 · 100 ms']);
   }
-  fillField('Duration', '80');
-  fireEvent.compositionStart(durationInput());
-  fireEvent.submit(durationInput());
-  expect(listedFrames()[0]).toBe('1 · 100 ms');
-  fireEvent.compositionEnd(durationInput());
-  durationInput().focus();
-  for (const key of ['.', 'l', '1', 'Delete']) expect(fireEvent.keyDown(durationInput(), { key })).toBe(true);
-  expect(selectedFrame()).toBe('1');
-  expect(button('Pencil').getAttribute('aria-pressed')).toBe('true');
+  fireEvent.click(button('Cancel'));
+  expect([openFrameEdit().value, screen.queryByRole('alert')]).toEqual(['100', null]);
+  expect(button('Undo').hasAttribute('disabled')).toBe(true);
+});
+
+it('REQ-017 moves the keys through the menu of the frames, away from the shortcuts of the page', async () => {
+  const { waiting } = await openPlayable(2);
+  const [opener, items] = [button('Frames menu'), ['Add range…', 'Edit range…', 'Export PNG', 'Export sheet…']];
+  expect(menuItems().map(({ textContent }) => textContent)).toEqual(items);
+  fireEvent.click(opener);
+  const seen = ['', 'ArrowDown', 'ArrowDown', 'ArrowDown', 'ArrowUp', 'p', '.'].map((key) => {
+    if (key) pressKey(key);
+    return document.activeElement?.textContent;
+  });
+  expect(seen).toEqual([
+    'Add range…',
+    'Export PNG',
+    'Export sheet…',
+    'Add range…',
+    'Export sheet…',
+    'Export sheet…',
+    'Export sheet…',
+  ]);
+  expect([waiting.size, selectedFrame()]).toEqual([0, '1']);
+  pressKey('Tab');
+  expect(document.activeElement).toBe(opener);
+});
+
+it('REQ-017 leaves the keys where frames can be added when the last but one frame is deleted', async () => {
+  await openFrames(3);
+  const press = () => {
+    const pressed = button('Delete frame');
+    pressed.focus();
+    fireEvent.click(pressed);
+    return document.activeElement;
+  };
+  expect(press()).toBe(button('Delete frame'));
+  expect(press()).toBe(button('Add frame'));
 });
 
 it('REQ-017 adds or duplicates a frame after the selected one and draws on the new frame', async () => {
@@ -2553,8 +2617,7 @@ it('REQ-017 selects the frame before a deleted one, or the first, and keeps it w
   fireEvent.click(button('Delete frame'));
   expect([selectedFrame(), painted(canvas)]).toEqual([undefined, [2]]);
   expect(screen.getByLabelText('Frames').textContent).toContain('1 of 1');
-  expect(screen.queryByRole('button', { name: /^(Delete frame|Move left|Move right|Apply)$/ })).toBeNull();
-  expect(screen.queryByLabelText('Duration')).toBeNull();
+  expect(screen.queryByRole('button', { name: /^(Delete frame|Move left|Move right|Edit frame…)$/ })).toBeNull();
   fireEvent.click(button('Undo'));
   expect([selectedFrame(), painted(canvas)]).toEqual(['2', [2]]);
   fireEvent.click(button('Undo'));
@@ -2728,9 +2791,9 @@ it('REQ-017 chooses a range by its band and lets it go by the same band, without
 
 it('REQ-017 adds a range at the edited frame, then changes and deletes the chosen one, one undo each', async () => {
   await openFrames(4, [{ name: 'stand', first: 3, last: 3 }]);
-  expect(button('Edit range…')).toHaveProperty('disabled', true);
+  expect(menuItem('Edit range…')).toHaveProperty('disabled', true);
   fireEvent.click(button('Frame 2'));
-  fireEvent.click(button('Add range…'));
+  chooseMenuItem('Add range…');
   expect(rangeFields()).toEqual(['', '2', '2']);
   expect(screen.queryByRole('button', { name: 'Delete range' })).toBeNull();
   fillRange('walk', 1, 3);
@@ -2738,14 +2801,14 @@ it('REQ-017 adds a range at the edited frame, then changes and deletes the chose
   await dialogClosed();
   expect([bandTitles(), chosenBands(), selectedFrame()]).toEqual([['stand · 4', 'walk · 1–3'], ['walk · 1–3'], '2']);
 
-  fireEvent.click(button('Edit range…'));
+  chooseMenuItem('Edit range…');
   expect(rangeFields()).toEqual(['walk', '1', '3']);
   fillRange('run', 2, 4);
   fireEvent.click(button('Save changes'));
   await dialogClosed();
   expect([bandTitles(), chosenBands()]).toEqual([['stand · 4', 'run · 2–4'], ['run · 2–4']]);
 
-  fireEvent.click(button('Edit range…'));
+  chooseMenuItem('Edit range…');
   fireEvent.click(button('Delete range'));
   await dialogClosed();
   expect([bandTitles(), chosenBands(), rangeSelect().value]).toEqual([['stand · 4'], [], '']);
@@ -2769,12 +2832,12 @@ it('REQ-017 adds a range at the edited frame, then changes and deletes the chose
 it('REQ-017 forgets a chosen range once it is gone, even when a range takes its name later', async () => {
   await openFrames(2, [{ name: 'walk', first: 0, last: 0 }]);
   rangesAfter('walk · 1');
-  rangesAfter('Edit range…');
+  chooseMenuItem('Edit range…');
   fillRange('run', 1, 1);
   rangesAfter('Save changes');
   await dialogClosed();
   rangesAfter('Frame 2');
-  rangesAfter('Add range…');
+  chooseMenuItem('Add range…');
   fillRange('walk', 2, 2);
   expect(rangesAfter('Add range')).toEqual([['run · 1', 'walk · 2'], ['walk · 2'], 'walk']);
   await dialogClosed();
@@ -2790,7 +2853,7 @@ it('REQ-017 keeps the chosen range while another one is added or deleted before 
     { name: 'run', first: 1, last: 1 },
   ]);
   fireEvent.click(button('walk · 1'));
-  fireEvent.click(button('Edit range…'));
+  chooseMenuItem('Edit range…');
   fireEvent.click(button('Delete range'));
   await dialogClosed();
   fireEvent.click(button('run · 2'));
@@ -2801,7 +2864,7 @@ it('REQ-017 keeps the chosen range while another one is added or deleted before 
     fireEvent.click(button(direction));
     expect([bandTitles(), chosenBands()]).toEqual([bandsLeft, ['run · 2']]);
   }
-  fireEvent.click(button('Edit range…'));
+  chooseMenuItem('Edit range…');
   fireEvent.click(button('Delete range'));
   await dialogClosed();
   expect(chosenBands()).toEqual([]);
@@ -2816,14 +2879,14 @@ it('REQ-017 explains a refused range inside the dialog, and cancelling changes n
     ['Edit range…', 'Save changes', ['walk', 3, 2], 'starts after it ends', ['walk', '1', '2']],
     ['Add range…', 'Add range', ['walk', 1, 1], 'already has the name "walk"', ['', '1', '1']],
   ] as const) {
-    fireEvent.click(button(open));
+    chooseMenuItem(open);
     fillRange(name, from, through);
     fireEvent.click(button(save));
     expect((await screen.findByRole('alert')).textContent).toContain(reason);
     expect(rangeFields()).toEqual([name, `${from}`, `${through}`]);
     fireEvent.click(button('Cancel'));
     expect(screen.queryByRole('dialog')).toBeNull();
-    fireEvent.click(button(open));
+    chooseMenuItem(open);
     expect(screen.queryByRole('alert')).toBeNull();
     expect(rangeFields()).toEqual(reopened);
     fillRange('other', 2, 2);
@@ -2839,7 +2902,7 @@ it('REQ-017 lets a frame that ended a range be deleted once its ends are changed
   fireEvent.click(button('Delete frame'));
   expect(screen.getByRole('alert').textContent).toContain('"walk"');
   fireEvent.click(button('walk · 1–2'));
-  fireEvent.click(button('Edit range…'));
+  chooseMenuItem('Edit range…');
   fillRange('walk', 2, 3);
   fireEvent.click(button('Save changes'));
   expect(screen.queryByRole('alert')).toBeNull();
@@ -2853,7 +2916,7 @@ it.each(['Add range…', 'Edit range…'])('REQ-017 applies a floating edit befo
   dot(canvas, 0);
   fireEvent.keyDown(document, { key: 'a', ctrlKey: true });
   fireEvent.click(button('Flip horizontal'));
-  fireEvent.click(button(open));
+  chooseMenuItem(open);
   fillRange('run', 1, 2);
   fireEvent.click(button(open === 'Add range…' ? 'Add range' : 'Save changes'));
   expect(bandTitles()).toContain('run · 1–2');
@@ -2887,8 +2950,7 @@ async function openPlayable(count: number, ranges: Parameters<typeof openFrames>
   const frames = await openFrames(count, ranges);
   for (const [index, milliseconds] of durationsMs.entries()) {
     fireEvent.click(button(`Frame ${index + 1}`));
-    durationInput().valueAsNumber = milliseconds;
-    fireEvent.click(button('Apply'));
+    await setTime(milliseconds);
   }
   if (durationsMs.length) fireEvent.click(button('Frame 1'));
   return { ...frames, ...animationFrames() };
@@ -3001,7 +3063,8 @@ describe('REQ-017 playback', () => {
       'Layers',
       'Console check',
       'Hide frames',
-      '■ Stop',
+      'Stop (P)',
+      'Frames menu',
       'Export PNG',
       'Export sheet…',
     ]);
@@ -3050,10 +3113,10 @@ describe('REQ-017 playback', () => {
     }
     pressKey('p', { ctrlKey: true });
     pressKey('p', { isComposing: true });
-    durationInput().focus();
+    screen.getByLabelText('Connection code').focus();
     pressKey('p');
-    durationInput().blur();
-    fireEvent.click(button('Add range…'));
+    screen.getByLabelText('Connection code').blur();
+    chooseMenuItem('Add range…');
     pressKey('p');
     fireEvent.click(button('Cancel'));
     expect([played(), waiting.size]).toEqual([undefined, 0]);
@@ -3073,7 +3136,7 @@ describe('REQ-017 playback', () => {
     fireEvent.click(button('Play'));
     pass(0);
     expect(waiting.size).toBe(1);
-    fireEvent.click(button('Export PNG'));
+    chooseMenuItem('Export PNG');
     expect([played(), waiting.size, names]).toEqual([undefined, 0, ['Walk.png']]);
   });
 
@@ -3198,7 +3261,7 @@ describe('REQ-018 Export sheet', () => {
     fireEvent.click(button('Undo'));
     fireEvent.click(button('歩く · 2–3'));
     const before = tools.everything();
-    fireEvent.click(button('Export sheet…'));
+    chooseMenuItem('Export sheet…');
     expect(screen.getByRole('dialog').textContent).toContain('3 frames · 32 × 32 px each');
     expect(screen.getByRole('dialog').textContent).toContain('Walk.zip · PNG + JSON');
     expect(columns().value).toBe('');
@@ -3230,7 +3293,7 @@ describe('REQ-018 Export sheet', () => {
       dot(canvas, column);
     }
     const png = vi.spyOn(core.WasmEditor.prototype, 'sheetFiles');
-    fireEvent.click(button('Export sheet…'));
+    chooseMenuItem('Export sheet…');
     const oneRow = [4, 32 + 7, 64 + 9];
     for (const [typed, shown, width, height, dots] of [
       ['', '3 columns × 1 row · 96 × 32 px', 96, 32, oneRow],
@@ -3263,7 +3326,7 @@ describe('REQ-018 Export sheet', () => {
 
   it('refuses columns that make the sheet too large, with a number that fits', async () => {
     await openFrames(130);
-    fireEvent.click(button('Export sheet…'));
+    chooseMenuItem('Export sheet…');
     expect(sheetSummary()).toBe('128 columns × 2 rows · 4096 × 64 px');
     fireEvent.change(columns(), { target: { value: '129' } });
     expect(screen.getByRole('alert').textContent).toContain('128 columns');
@@ -3274,7 +3337,7 @@ describe('REQ-018 Export sheet', () => {
     const { pass } = await openPlayable(2);
     const { names } = downloads();
     const files = vi.spyOn(core.WasmEditor.prototype, 'sheetFiles');
-    fireEvent.click(button('Export sheet…'));
+    chooseMenuItem('Export sheet…');
     fireEvent.click(button('Export ZIP'));
     expect([button('Exporting…'), columns()].map((entry) => entry.matches(':disabled'))).toEqual([true, true]);
     fireEvent.click(button('Exporting…'));
@@ -3284,7 +3347,7 @@ describe('REQ-018 Export sheet', () => {
     expect(files).not.toHaveBeenCalled();
     await vi.waitFor(() => expect(names).toEqual(['Walk.zip']));
     expect(files).toHaveBeenCalledTimes(1);
-    fireEvent.click(button('Export sheet…'));
+    chooseMenuItem('Export sheet…');
     expect([columns().value, button('Export ZIP').matches(':disabled')]).toEqual(['', false]);
   });
 
@@ -3293,7 +3356,7 @@ describe('REQ-018 Export sheet', () => {
     const { names } = downloads();
     const files = vi.spyOn(core.WasmEditor.prototype, 'sheetFiles');
     for (const isAsked of [false, true]) {
-      fireEvent.click(button('Export sheet…'));
+      chooseMenuItem('Export sheet…');
       fireEvent.change(columns(), { target: { value: '1' } });
       if (isAsked) fireEvent.click(button('Export ZIP'));
       if (way === 'Cancel') fireEvent.click(button('Cancel'));
@@ -3301,7 +3364,7 @@ describe('REQ-018 Export sheet', () => {
       expect([screen.queryByRole('dialog'), waiting.size]).toEqual([null, 0]);
       pass(0);
     }
-    fireEvent.click(button('Export sheet…'));
+    chooseMenuItem('Export sheet…');
     fireEvent.click(button('Export ZIP'));
     pass(0);
     cleanup();
@@ -3313,7 +3376,7 @@ describe('REQ-018 Export sheet', () => {
     const { pass } = await openPlayable(2);
     const { names } = downloads();
     const files = vi.spyOn(core.WasmEditor.prototype, 'sheetFiles');
-    fireEvent.click(button('Export sheet…'));
+    chooseMenuItem('Export sheet…');
     for (const next of [() => fillField('Columns', '1'), () => fireEvent.click(button('Export ZIP'))]) {
       files.mockImplementationOnce(() => {
         throw new Error('no memory');
@@ -3331,18 +3394,18 @@ describe('REQ-018 Export sheet', () => {
   it('stops playback and settles a floating edit first', async () => {
     const { canvas, painted, waiting } = await openPlayable(2);
     fireEvent.click(button('Play'));
-    fireEvent.click(button('Export sheet…'));
+    chooseMenuItem('Export sheet…');
     expect([played(), waiting.size, screen.queryByRole('dialog') !== null]).toEqual([undefined, 0, true]);
     fireEvent.click(button('Cancel'));
     dot(canvas, 0);
     fireEvent.keyDown(document, { key: 'a', ctrlKey: true });
     fireEvent.click(button('Flip horizontal'));
-    fireEvent.click(button('Export sheet…'));
+    chooseMenuItem('Export sheet…');
     const sheet = sheetPreview();
     expect(sheet && painted(sheet)).toEqual([31]);
     fireEvent.click(button('Cancel'));
     fireEvent.pointerDown(canvas, { button: 0, pointerId: 1, clientX: 15, clientY: 25 });
-    expect(button('Export sheet…')).toHaveProperty('disabled', true);
+    expect(button('Frames menu')).toHaveProperty('disabled', true);
   });
 
   it('says that layers and colors belong to every frame only while there are several', async () => {
@@ -3528,9 +3591,10 @@ describe('REQ-033 pages', () => {
     vi.spyOn(core.WasmEditor.prototype, output).mockImplementationOnce(() => {
       throw new Error('Out of memory');
     });
-    fireEvent.click(button(name));
+    const save = () => (name === 'Export PNG' ? chooseMenuItem(name) : fireEvent.click(button(name)));
+    save();
     expect([screen.getByRole('alert').textContent, names]).toEqual(['Out of memory', []]);
-    fireEvent.click(button(name));
+    save();
     expect([screen.queryByRole('alert'), names]).toEqual([null, [file]]);
   });
 
@@ -4832,7 +4896,7 @@ describe('REQ-021 Export map', () => {
     const files = vi.spyOn(core.WasmEditor.prototype, 'mapFiles');
     click(canvas, 2, 0);
     const before = tools.everything();
-    fireEvent.click(button('Export map…'));
+    chooseMenuItem('Export map…');
     expect(exportDialog()).toEqual([
       'map.tmj: the map for Tiled, with its layer',
       'map.png: the visible layers as one picture',
@@ -4859,7 +4923,7 @@ describe('REQ-021 Export map', () => {
     [['Roofs', 'Notes', 'Signs'], 'Layers Roofs, Notes, and Signs are hidden, so they are not in map.png.'],
   ])('says which layers are hidden: %j', async (hidden, sentence) => {
     await openVillage(hiding(...hidden));
-    fireEvent.click(button('Export map…'));
+    chooseMenuItem('Export map…');
     expect(exportDialog()[0]).toBe('map.tmj: the map for Tiled, with all 4 layers');
     expect(exportDialog()[6]).toBe(sentence);
   });
@@ -4868,7 +4932,7 @@ describe('REQ-021 Export map', () => {
     const town = JSON.parse(TOWN_WITH_MAP);
     town.maps[0].cells[0].rows = EMPTY_ROWS;
     await openVillage(JSON.stringify(town));
-    fireEvent.click(button('Export map…'));
+    chooseMenuItem('Export map…');
     expect(exportDialog().slice(1)).toEqual([
       'map.png: the visible layers as one picture',
       'Village · 3 × 2 tiles · 3 × 2 px',
@@ -4885,7 +4949,7 @@ describe('REQ-021 Export map', () => {
       [0, 0, 0],
     ];
     await openVillage(JSON.stringify(town));
-    fireEvent.click(button('Export map…'));
+    chooseMenuItem('Export map…');
     expect(openDialogText()).toContain('Town-Village.zip contains:');
   });
 
@@ -4896,7 +4960,7 @@ describe('REQ-021 Export map', () => {
     vi.spyOn(core.WasmEditor.prototype, 'mapFiles').mockImplementationOnce(() => {
       throw new Error('no memory');
     });
-    fireEvent.click(button('Export map…'));
+    chooseMenuItem('Export map…');
     fireEvent.click(button('Export ZIP'));
     pass(0);
     expect((await screen.findByRole('alert')).textContent).toBe('no memory');
@@ -4909,9 +4973,9 @@ describe('REQ-021 Export map', () => {
   it('cannot be opened while tiles are being placed', async () => {
     const { canvas } = await openVillage();
     fireEvent.pointerDown(canvas, at(2, 0));
-    expect(button('Export map…')).toHaveProperty('disabled', true);
+    expect(button('Tiles menu')).toHaveProperty('disabled', true);
     fireEvent.pointerUp(canvas, at(2, 0));
-    expect(button('Export map…')).toHaveProperty('disabled', false);
+    expect(button('Tiles menu')).toHaveProperty('disabled', false);
   });
 });
 
@@ -4956,11 +5020,12 @@ describe('REQ-032 editing the second image', () => {
     });
     await dialogClosed();
     edit(() => {
-      durationInput().valueAsNumber = 90;
-      fireEvent.click(button('Apply'));
+      openFrameEdit().valueAsNumber = 90;
+      fireEvent.click(button('Save changes'));
     });
+    await dialogClosed();
     fireEvent.change(rangeSelect(), { target: { value: 'same' } });
-    fireEvent.click(button('Edit range…'));
+    chooseMenuItem('Edit range…');
     edit(() => fireEvent.click(button('Delete range')));
 
     while (!button('Undo').matches(':disabled')) fireEvent.click(button('Undo'));
@@ -4970,7 +5035,7 @@ describe('REQ-032 editing the second image', () => {
 
     fireEvent.click(button('Frame 2'));
     expect(painted(canvas)).toEqual([5]);
-    fireEvent.click(button('Export PNG'));
+    chooseMenuItem('Export PNG');
     const png = new Uint8Array((await create.mock.lastCall?.[0].arrayBuffer()) ?? []);
     const picture = core.WasmEditor.importPng('sprite', png).intoEditor();
     const [only] = picture.images();
@@ -4980,7 +5045,7 @@ describe('REQ-032 editing the second image', () => {
       '778899ff',
     ]);
     picture.free();
-    fireEvent.click(button('Export sheet…'));
+    chooseMenuItem('Export sheet…');
     expect(screen.getByRole('dialog').textContent).toContain('2 frames · 3 × 2 px each');
     fireEvent.click(button('Export ZIP'));
     await vi.waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
@@ -5275,7 +5340,7 @@ describe('REQ-011 another tab', () => {
     const other = await openTab();
     fireEvent.click(card('Village').getByRole('link'));
     await shownCanvas(3);
-    fireEvent.click(button('Export map…'));
+    chooseMenuItem('Export map…');
     expect(painted(mapPreview())).toEqual([5]);
     await other.open(TREE);
     other.draw(TREE, 0);

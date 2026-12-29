@@ -1,3 +1,4 @@
+import type { MouseEventHandler } from 'react';
 import type { IconType } from 'react-icons';
 import { tv } from 'tailwind-variants/lite';
 
@@ -24,13 +25,15 @@ export interface ButtonState {
   onClick: () => void;
 }
 
-export interface Props extends ButtonState {
+export interface Props extends Omit<ButtonState, 'onClick'> {
   label: string;
   shortcut?: string;
   title?: string;
   icon: IconType;
   size?: 'bar' | 'row' | 'swatch';
   isExpanded?: boolean;
+  menuId?: string;
+  onClick?: MouseEventHandler;
 }
 export function IconButton({
   label,
@@ -40,6 +43,7 @@ export function IconButton({
   size,
   isPressed,
   isExpanded,
+  menuId,
   disabled,
   refusal,
   onClick,
@@ -49,6 +53,8 @@ export function IconButton({
       aria-label={label}
       aria-pressed={isPressed}
       aria-expanded={isExpanded}
+      aria-haspopup={menuId ? 'menu' : undefined}
+      popoverTarget={menuId}
       title={refusal ? `${title} — ${refusal}` : title}
       disabled={disabled}
       className={iconButton({ size, isPressed })}

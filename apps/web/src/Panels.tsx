@@ -6,11 +6,8 @@ import { IconButton } from './IconButton';
 
 export const KEEPS_SCROLL_WHEN_CLOSED =
   'closed:invisible closed:absolute closed:inset-x-(--workspace-gap) closed:top-full';
+export const PANEL_SELECT = 'max-w-36 min-w-0 p-1.5 [font:inherit] narrow:max-w-32';
 
-const layout = tv({
-  base: 'grid min-h-0 grid-cols-[minmax(0,1fr)_auto] grid-rows-[auto_minmax(0,1fr)_auto_auto]',
-  variants: { isPlaying: { true: 'playing' } },
-});
 const sideContent = tv({
   base: 'box-border flex h-full w-(--side-width) flex-col gap-2 overflow-auto px-(--workspace-gap) pt-2 pb-3 closed:invisible',
   variants: { isDimmed: { true: 'opacity-53' } },
@@ -34,13 +31,15 @@ export function usePanels() {
 }
 
 interface LayoutProps {
-  isPlaying?: boolean;
   onClickCapture: MouseEventHandler;
   children: ReactNode;
 }
-export function PanelLayout({ isPlaying, onClickCapture, children }: LayoutProps) {
+export function PanelLayout({ onClickCapture, children }: LayoutProps) {
   return (
-    <div className={layout({ isPlaying })} onClickCapture={onClickCapture}>
+    <div
+      className="grid min-h-0 grid-cols-[minmax(0,1fr)_auto] grid-rows-[auto_minmax(0,1fr)_auto_auto]"
+      onClickCapture={onClickCapture}
+    >
       {children}
     </div>
   );
@@ -79,10 +78,10 @@ export function BottomPanel({ name, children, ...folding }: BottomProps) {
     <section
       aria-label={name}
       data-closed={!folding.isOpen || undefined}
-      className="frames relative flex flex-wrap items-center gap-2 overflow-clip border-t border-line bg-white px-(--workspace-gap) py-2.5 text-small"
+      className="relative flex flex-wrap items-center gap-2 overflow-clip border-t border-line bg-white px-(--workspace-gap) py-2.5 text-small"
     >
-      <strong>{name}</strong>
       <Toggle name={name.toLowerCase()} icons={[LuPanelBottomClose, LuPanelBottomOpen]} {...folding} />
+      <strong>{name}</strong>
       {children}
     </section>
   );

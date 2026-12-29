@@ -1,33 +1,43 @@
 import { useCallback, useRef, useLayoutEffect, useState, type PointerEvent } from 'react';
 import { flushSync } from 'react-dom';
 import {
+  LuArrowLeft,
+  LuArrowRight,
+  LuChevronLeft,
+  LuChevronRight,
   LuClipboardPaste,
   LuCopy,
   LuFlipHorizontal2,
   LuFlipVertical2,
+  LuPlay,
+  LuPlus,
   LuRotateCw,
   LuScissors,
+  LuSquare,
   LuSquareDashed,
   LuTrash2,
 } from 'react-icons/lu';
 import { tv } from 'tailwind-variants/lite';
 
 import { ConsoleCheck, OutlineMark, TileMarks, useConsoleCheck } from './ConsoleCheck';
-import { bandRows, rangeBands } from './editor/bands';
+import { rangeBands } from './editor/bands';
 import { paint, snapshot, type WasmEditor } from './editor/core';
 import { areaBetween, ARROWS, clampTo, pasteOrigin, type Point, type Size } from './editor/viewport';
 import { downloadBlob, exportStem } from './Files';
+import { FrameDialog } from './FrameDialog';
+import { FrameList } from './FrameList';
+import { IconButton } from './IconButton';
 import { changeLayer, type LayerAction, layerAfter, Layers } from './Layers';
+import { Menu } from './Menu';
 import { additionIssue, messageOf } from './messageOf';
 import { Palette } from './Palette';
-import { BottomPanel, KEEPS_SCROLL_WHEN_CLOSED, PanelLayout, type Panels, SidePanel } from './Panels';
+import { BottomPanel, PANEL_SELECT, PanelLayout, type Panels, SidePanel } from './Panels';
 import { RangeDialog } from './RangeDialog';
-import { reveal } from './reveal';
 import { SheetDialog } from './SheetDialog';
 import { Tabs } from './Tabs';
 import { DRAWING_TOOLS, nameOf, pickerTool, pressToolKey, SelectionTools, shortcutOf, type Step, Tools } from './Tools';
+import { useFocusAfterDeletion } from './useFocusAfterDeletion';
 import { useStroke } from './useStroke';
-import { useVisiblePictures } from './useVisiblePictures';
 import { useViewport, Viewport, ViewportSelect, ViewportStatus } from './Viewport';
 
 const TOOLS = [...DRAWING_TOOLS, [pickerTool('Color picker')], [['select', 'Select', 'R', LuSquareDashed]]] as const;
@@ -45,9 +55,9 @@ const ACTIONS = [
     ['rotateRight', 'Rotate', '', LuRotateCw],
   ],
 ] as const;
-const frameSettings = tv({
-  base: 'contents closed:hidden',
-  variants: { isPlaying: { true: '*:invisible' } },
+const frameTools = tv({
+  base: 'flex-row gap-1 border-r border-line pr-2 closed:hidden',
+  variants: { isPlaying: { true: 'invisible' } },
 });
 const FRAME_ACTIONS = ['addFrame', 'duplicateFrame', 'deleteFrame', 'moveFrameLeft', 'moveFrameRight'] as const;
 type RegionAction = (typeof ACTIONS)[number][number][0];
@@ -56,7 +66,7 @@ type Tool = (typeof TOOLS)[number][number][0];
 type Area = Point & Size & { floating?: true };
 
 type FrameAction = (typeof FRAME_ACTIONS)[number];
-type Change = Step | LayerAction | FrameAction | 'duration';
+type Change = Step | LayerAction | FrameAction;
 
 interface Props {
   onRevision: (revision: bigint, image: string) => void;
@@ -78,8 +88,6 @@ export function Workspace({ onRevision, editor, image, chosenConsole, onChooseCo
   const isPlaying = playingFrame !== undefined;
   const { layers, colors, frames, durationsMs, ranges, copySize } = state;
   const bands = rangeBands(ranges, frames);
-  const rows = bandRows(bands);
-  const frameRow = Math.max(0, ...rows) + 1;
   const [chosenRange, setChosenRange] = useState('');
   const isChosen = ({ name }: { name: string }) => name === chosenRange;
   const chosenBand = bands.find(isChosen);
@@ -87,17 +95,12 @@ export function Workspace({ onRevision, editor, image, chosenConsole, onChooseCo
   const frame = frames.indexOf(frameId);
   const [color, setColor] = useState(colors.length > 1 ? 1 : 0);
   const frameList = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => reveal(frameList.current, frameList.current?.children[frame]), [frame]);
+  const frameButtons = useRef<HTMLFieldSetElement>(null);
+  const [dialog, setDialog] = useState<'addRange' | 'editRange' | 'sheet'>();
   const pictureOfFrame = useCallback(
     (id: string) => ({ ...size, pixels: editor.frameRgba(image, state.frames.indexOf(id)) }),
     [editor, image, state, size],
   );
-  useVisiblePictures(frameList, pictureOfFrame, onError);
-  const durationInput = useRef<HTMLInputElement>(null);
-  const durationMs = durationsMs[frame];
-  useLayoutEffect(() => {
-    if (durationInput.current) durationInput.current.valueAsNumber = durationMs;
-  }, [durationMs]);
   const surface = useViewport<'draw' | 'select' | 'move'>(size, {
     onPointer: pointer,
     onInterrupt: cancel,
@@ -177,13 +180,15 @@ export function Workspace({ onRevision, editor, image, chosenConsole, onChooseCo
     const [origin, start] = [0, first].map((index) => list.children[index].getBoundingClientRect().left);
     list.scrollLeft = start - origin;
   }
-  function rangeChanged(name: string) {
-    setChosenRange(name);
+  function framesChanged() {
     setState(snapshot(editor, image));
     editor.takeDirty(image);
     onError('');
   }
   const hasFrameList = frames.length > 1;
+  const focusAfterDeletion = useFocusAfterDeletion(() =>
+    hasFrameList ? undefined : frameButtons.current?.querySelector('button'),
+  );
   function selectTool(name: Tool) {
     if (active.current) return;
     settle();
@@ -327,10 +332,7 @@ export function Workspace({ onRevision, editor, image, chosenConsole, onChooseCo
   function apply(action: Change, targetLayer = layer, layerName = '') {
     let shown: number | undefined;
     let followed = color;
-    if (action === 'duration') {
-      if (composing.current || !durationInput.current) return;
-      editor.setDuration(frameId, frameId, durationInput.current.valueAsNumber);
-    } else if (action === 'undo' || action === 'redo') {
+    if (action === 'undo' || action === 'redo') {
       shown = editor[action]();
       followed = editor.followColor(color);
       setArea(undefined);
@@ -417,9 +419,18 @@ export function Workspace({ onRevision, editor, image, chosenConsole, onChooseCo
       onError(messageOf(error));
     }
   }
-  const rangeDialog = { editor, image, frame, frames, onChange: rangeChanged, onOpen: prepareAction, onError };
+  const opening = (name: typeof dialog) => () => prepareAction(() => setDialog(name));
+  const closeDialog = () => setDialog(undefined);
+  const exports = [
+    { label: 'Export PNG', onChoose: exportPng },
+    ...(hasFrameList ? [{ label: 'Export sheet…', onChoose: opening('sheet') }] : []),
+  ];
+  const rangeEdits = [
+    { label: 'Add range…', disabled: isPlaying, onChoose: opening('addRange') },
+    { label: 'Edit range…', disabled: isPlaying || !chosenBand, onChoose: opening('editRange') },
+  ];
   return (
-    <PanelLayout isPlaying={isPlaying} onClickCapture={surface.focusAfterClick}>
+    <PanelLayout onClickCapture={surface.focusAfterClick}>
       <Tools {...toolbar}>
         {(area || copySize) && (
           <SelectionTools
@@ -533,33 +544,33 @@ export function Workspace({ onRevision, editor, image, chosenConsole, onChooseCo
       <BottomPanel name="Frames" {...panels.bottom} disabled={isDrawing}>
         {hasFrameList && (
           <>
-            <div className="playback">
-              <button
-                aria-label="Previous frame"
+            <div className="flex gap-1 border-l border-line pl-2">
+              <IconButton
+                label="Previous frame"
+                shortcut=","
+                icon={LuChevronLeft}
                 disabled={isLocked || frame === 0}
                 onClick={() => chooseFrame(frame - 1)}
-              >
-                ◀
-              </button>
-              <button className="play" disabled={isDrawing} onClick={isPlaying ? stop : play}>
-                {isPlaying ? (
-                  <>
-                    <span aria-hidden="true">■</span> Stop
-                  </>
-                ) : (
-                  'Play'
-                )}
-              </button>
-              <button
-                aria-label="Next frame"
+              />
+              <IconButton
+                label={isPlaying ? 'Stop' : 'Play'}
+                shortcut="P"
+                icon={isPlaying ? LuSquare : LuPlay}
+                disabled={isDrawing}
+                onClick={isPlaying ? stop : play}
+              />
+              <IconButton
+                label="Next frame"
+                shortcut="."
+                icon={LuChevronRight}
                 disabled={isLocked || frame === frames.length - 1}
                 onClick={() => chooseFrame(frame + 1)}
-              >
-                ▶
-              </button>
+              />
+            </div>
+            <div className="border-l border-line pl-2 closed:hidden">
               <ViewportSelect
                 aria-label="Range"
-                className="closed:hidden"
+                className={PANEL_SELECT}
                 disabled={isLocked}
                 value={chosenRange}
                 onChoose={chooseRange}
@@ -572,108 +583,96 @@ export function Workspace({ onRevision, editor, image, chosenConsole, onChooseCo
                   </option>
                 ))}
               </ViewportSelect>
-              {isPlaying && <span>{`Playing ${playingFrame + 1} / ${frames.length}`}</span>}
-            </div>
-            <div className={frameSettings({ isPlaying })}>
-              <RangeDialog
-                title="Edit range"
-                saveLabel="Save changes"
-                range={chosenBand}
-                disabled={isLocked || !chosenBand}
-                {...rangeDialog}
-              />
-              <RangeDialog title="Add range" saveLabel="Add range" disabled={isLocked} {...rangeDialog} />
-              <form
-                className="relative ml-auto flex items-center gap-1.5"
-                noValidate
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  change('duration');
-                }}
-              >
-                <label>
-                  Duration{' '}
-                  <input
-                    type="number"
-                    className="w-15 [font:inherit]"
-                    key={frameId}
-                    ref={durationInput}
-                    defaultValue={durationMs}
-                  />
-                </label>
-                ms
-                <button disabled={isLocked}>Apply</button>
-                {isPlaying && (
-                  <span className="visible absolute right-0 whitespace-nowrap">{`Editing frame ${frame + 1}`}</span>
-                )}
-              </form>
-            </div>
-            <div ref={frameList} className={`frame-list ${KEEPS_SCROLL_WHEN_CLOSED}`}>
-              {frames.map((id, index) => (
-                <button
-                  key={id}
-                  style={{ gridRow: frameRow }}
-                  aria-pressed={id === frameId}
-                  aria-label={`Frame ${index + 1}`}
-                  data-playing={index === playingFrame || undefined}
-                  title={`${durationsMs[index]} ms`}
-                  disabled={isLocked}
-                  onClick={() => chooseFrame(index)}
-                >
-                  <canvas aria-hidden="true" data-picture={id} width={0} height={0} />
-                  {`${index + 1} · ${durationsMs[index]} ms`}
-                </button>
-              ))}
-              {bands.map(({ name, first, last, label }, index) => (
-                <button
-                  key={name}
-                  className="band"
-                  title={label}
-                  style={{ gridRow: rows[index], gridColumn: `${first + 1} / ${last + 2}` }}
-                  aria-pressed={name === chosenRange}
-                  disabled={isLocked}
-                  onClick={() => setChosenRange(name === chosenRange ? '' : name)}
-                >
-                  <span>{label}</span>
-                </button>
-              ))}
             </div>
           </>
         )}
-        <fieldset disabled={isLocked} className="flex-auto flex-row flex-wrap closed:hidden">
-          <button onClick={() => change('addFrame')}>Add frame</button>
-          <button onClick={() => change('duplicateFrame')}>Duplicate</button>
-          {hasFrameList && (
-            <>
-              <button disabled={frame === 0} onClick={() => change('moveFrameLeft')}>
-                Move left
-              </button>
-              <button disabled={frame === frames.length - 1} onClick={() => change('moveFrameRight')}>
-                Move right
-              </button>
-              <button onClick={() => change('deleteFrame')}>Delete frame</button>
-            </>
-          )}
-        </fieldset>
-        <div className="count">
-          <div className="contents closed:hidden">
-            <button disabled={isDrawing} onClick={exportPng}>
-              Export PNG
-            </button>
+        <div className="ml-auto flex items-center gap-2">
+          <fieldset ref={frameButtons} disabled={isLocked} className={frameTools({ isPlaying })}>
+            <IconButton label="Add frame" icon={LuPlus} onClick={() => change('addFrame')} />
+            <IconButton label="Duplicate" icon={LuCopy} onClick={() => change('duplicateFrame')} />
             {hasFrameList && (
-              <SheetDialog
-                editor={editor}
-                image={image}
-                frameCount={frames.length}
-                disabled={isDrawing}
-                onOpen={prepareAction}
-              />
+              <>
+                <IconButton
+                  label="Move left"
+                  icon={LuArrowLeft}
+                  disabled={frame === 0}
+                  onClick={() => change('moveFrameLeft')}
+                />
+                <IconButton
+                  label="Move right"
+                  icon={LuArrowRight}
+                  disabled={frame === frames.length - 1}
+                  onClick={() => change('moveFrameRight')}
+                />
+                <FrameDialog
+                  frame={frame}
+                  durationMs={durationsMs[frame]}
+                  range={chosenBand}
+                  editor={editor}
+                  frames={frames}
+                  onOpen={prepareAction}
+                  onChange={framesChanged}
+                  onError={onError}
+                />
+                <IconButton
+                  label="Delete frame"
+                  icon={LuTrash2}
+                  onClick={(event) => {
+                    change('deleteFrame');
+                    focusAfterDeletion(event);
+                  }}
+                />
+              </>
+            )}
+          </fieldset>
+          <div className="relative whitespace-nowrap tabular-nums">
+            <span className={isPlaying ? 'invisible' : ''}>
+              {frame + 1} of {frames.length}
+            </span>
+            {isPlaying && (
+              <div className="absolute top-1/2 right-0 -translate-y-1/2 text-right leading-4">
+                <strong className="block text-[#9b3700]">{`Playing ${playingFrame + 1} / ${frames.length}`}</strong>
+                <span>{`Editing frame ${frame + 1}`}</span>
+              </div>
             )}
           </div>
-          <span>
-            {frame + 1} of {frames.length}
-          </span>
+          <Menu label="Frames menu" disabled={isDrawing} groups={hasFrameList ? [rangeEdits, exports] : [exports]} />
         </div>
+        {dialog === 'sheet' ? (
+          <SheetDialog editor={editor} image={image} frameCount={frames.length} close={closeDialog} />
+        ) : (
+          dialog && (
+            <RangeDialog
+              range={dialog === 'editRange' ? chosenBand : undefined}
+              frame={frame}
+              editor={editor}
+              image={image}
+              frames={frames}
+              close={closeDialog}
+              onChange={(name) => {
+                setChosenRange(name);
+                framesChanged();
+              }}
+              onError={onError}
+            />
+          )
+        )}
+        {hasFrameList && (
+          <FrameList
+            list={frameList}
+            frames={frames}
+            durationsMs={durationsMs}
+            frame={frame}
+            playingFrame={playingFrame}
+            bands={bands}
+            chosenRange={chosenRange}
+            disabled={isLocked}
+            pictureOf={pictureOfFrame}
+            onChooseFrame={chooseFrame}
+            onChooseRange={setChosenRange}
+            onError={onError}
+          />
+        )}
       </BottomPanel>
     </PanelLayout>
   );

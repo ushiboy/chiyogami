@@ -1,7 +1,7 @@
 import { strToU8 } from 'fflate';
 import { useState } from 'react';
 
-import { DialogButton, type Props as DialogProps } from './DialogButton';
+import { Dialog } from './DialogButton';
 import type { WasmEditor } from './editor/core';
 import { ExportForm } from './ExportForm';
 import { messageOf } from './messageOf';
@@ -11,20 +11,21 @@ const TITLE = 'Export sheet';
 const PNG_NAME = 'sheet.png';
 const JSON_NAME = 'sheet.json';
 
-interface Props extends Pick<DialogProps, 'disabled' | 'onOpen'> {
+interface Props {
   editor: WasmEditor;
   image: string;
   frameCount: number;
+  close: () => void;
 }
-export function SheetDialog({ disabled, onOpen, ...form }: Props) {
+export function SheetDialog(form: Props) {
   return (
-    <DialogButton title={TITLE} disabled={disabled} onOpen={onOpen}>
-      {(close) => <SheetForm {...form} close={close} />}
-    </DialogButton>
+    <Dialog title={TITLE} close={form.close}>
+      <SheetForm {...form} />
+    </Dialog>
   );
 }
 
-function SheetForm({ editor, image, frameCount, close }: Omit<Props, keyof DialogProps> & { close: () => void }) {
+function SheetForm({ editor, image, frameCount, close }: Props) {
   const [text, setText] = useState('');
   const columns = text.trim() ? Number(text) : undefined;
   const { layout, refusal } = arrange(editor, image, columns);

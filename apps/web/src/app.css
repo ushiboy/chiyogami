@@ -8,8 +8,6 @@ body {
 }
 header,
 header > :is(form, p),
-.playback,
-.count,
 .bar,
 .save-error {
   display: flex;
@@ -55,8 +53,7 @@ button,
 button:disabled {
   cursor: default;
 }
-button[aria-pressed='true'],
-.playing .play {
+button[aria-pressed='true'] {
   background: var(--color-accent);
   color: white;
 }
@@ -136,107 +133,6 @@ canvas {
 .tile-marks path:first-child {
   stroke: white;
   stroke-width: 4px;
-}
-.frame-list {
-  flex-basis: 100%;
-  min-width: 0;
-  max-height: 180px;
-  display: grid;
-  grid-auto-columns: max-content;
-  gap: 4px;
-  overflow: auto;
-  padding: 6px;
-}
-.frame-list > .band {
-  contain: inline-size;
-  overflow: clip;
-  padding: 3px 0;
-  border: 0;
-  background: #bfded7;
-  color: inherit;
-  font-size: 12px;
-  font-weight: 600;
-  white-space: nowrap;
-}
-.frame-list > .band:nth-child(4n + 2 of .band) {
-  background: #f4d3ae;
-}
-.frame-list > .band:nth-child(4n + 3 of .band) {
-  background: #cbd8f5;
-}
-.frame-list > .band:nth-child(4n of .band) {
-  background: #dfcdea;
-}
-.frame-list > .band[aria-pressed='true'] {
-  box-shadow: inset 0 0 0 2px var(--color-accent);
-}
-.frame-list > .band:focus-visible {
-  outline-offset: -3px;
-}
-.band span {
-  position: sticky;
-  left: 6px;
-  right: 6px;
-  padding: 0 4px;
-}
-.count {
-  margin-left: auto;
-}
-.playback {
-  min-width: 0;
-}
-.frames button:not(dialog button) {
-  padding: 5px 8px;
-}
-.play {
-  min-width: 62px;
-}
-.playing .playback > button:not(.play) {
-  visibility: hidden;
-  order: 1;
-}
-.playback > span {
-  width: 0;
-  margin-right: -8px;
-  color: #9b3700;
-  font-weight: 600;
-  white-space: nowrap;
-}
-.frames select {
-  min-width: 0;
-  max-width: 9rem;
-  font: inherit;
-  padding: 6px;
-}
-.frame-list > :not(.band) {
-  position: sticky;
-  z-index: 1;
-  bottom: 0;
-  margin-top: 2px;
-  box-shadow: 0 2px 0 4px white;
-  min-width: 58px;
-  padding: 4px 1px;
-  font-size: 10px;
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-}
-.frame-list [data-playing] {
-  box-shadow:
-    inset 0 0 0 3px var(--color-highlight),
-    0 2px 0 4px white;
-  -webkit-text-stroke: 0.4px;
-}
-.frame-list [data-playing]:not([aria-pressed='true']) {
-  color: #9b3700;
-}
-.frame-list canvas {
-  width: 48px;
-  height: 48px;
-  object-fit: contain;
-  cursor: inherit;
-  display: block;
-  margin: 0 auto 4px;
-  background-size: 12px 12px;
 }
 
 main > [role='alert'] {
