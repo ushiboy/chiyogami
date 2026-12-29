@@ -352,12 +352,6 @@ header > small {
 .tile > div {
   min-width: 0;
 }
-.tile a {
-  display: block;
-  font-weight: 600;
-  text-decoration: underline;
-  overflow-wrap: anywhere;
-}
 .unseen {
   position: absolute;
   clip-path: inset(50%);

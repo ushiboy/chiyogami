@@ -33,7 +33,10 @@ export function Layers({ layers, layer, legend, disabled, onOpen, onSelect, onCh
   return (
     <fieldset disabled={disabled} className="min-h-0 flex-initial">
       <legend>{legend}</legend>
-      <div ref={list} className="flex min-h-0 flex-col gap-1.5 overflow-auto px-0.5 py-1">
+      <div
+        ref={list}
+        className="flex min-h-0 flex-col gap-1.5 overflow-auto px-0.5 py-1 *:*:focus-visible:-outline-offset-3"
+      >
         {layers
           .map((entry, index) => (
             <div key={entry.id} className="grid shrink-0 grid-cols-[minmax(0,1fr)_auto_auto_auto] items-center gap-px">

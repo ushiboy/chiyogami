@@ -185,7 +185,11 @@ export function MapWorkspace({ onRevision, editor, items, item, onError }: Props
                   onError={onError}
                 />
                 <div>
-                  <Link to={pathOf(chosen.image)} title={`Edit image ${chosen.image.name}`}>
+                  <Link
+                    to={pathOf(chosen.image)}
+                    title={`Edit image ${chosen.image.name}`}
+                    className="block truncate font-semibold underline"
+                  >
                     {chosen.image.name}
                   </Link>
                   <small role="status">

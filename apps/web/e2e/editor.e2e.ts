@@ -369,6 +369,7 @@ test('REQ-010 and REQ-031 keep the palette above the layers in one column beside
   );
   if (!view || !side || !row || !tabRow) throw new Error('A part of the page is hidden');
   expect(side.x).toBeGreaterThanOrEqual(view.x + view.width);
+  expect(tabRow.y).toBeGreaterThanOrEqual(row.y + row.height);
   expect(tabRow.y - row.y).toBeLessThanOrEqual(side.height / 2);
   await page.getByRole('button', { name: 'Color 255', exact: true }).click();
   await page.getByRole('button', { name: 'Layer 1', exact: true }).click();
@@ -389,6 +390,9 @@ test('REQ-010 and REQ-020 put the tiles above the layers of a map in the same co
   const column = page.getByRole('complementary');
   const before = await column.boundingBox();
   await page.getByRole('link', { name: 'Untitled' }).click();
+  await page.getByRole('button', { name: 'Rename…' }).click();
+  await page.getByRole('dialog').getByLabel('Name').fill('Forest stage '.repeat(24).slice(0, 300));
+  await page.getByRole('dialog').getByRole('button', { name: 'Rename' }).click();
   await page.getByRole('button', { name: 'Tiles…' }).click();
   await page.getByRole('dialog').getByRole('checkbox').check();
   await page.getByRole('dialog').getByRole('button', { name: 'Save tiles' }).click();
@@ -396,7 +400,12 @@ test('REQ-010 and REQ-020 put the tiles above the layers of a map in the same co
   await page.getByRole('dialog').getByRole('button', { name: 'Add map' }).click();
   await expect(column).toHaveCount(1);
   expect(await column.boundingBox()).toEqual(before);
-  await expect(column).toHaveText(/^Tiles to place.*Layers/);
+  await page.setViewportSize({ width: 640, height: 420 });
+  const [tiles, layers] = await Promise.all(
+    ['Tiles to place', 'Layers'].map((name) => column.getByRole('group', { name }).boundingBox()),
+  );
+  expect(tiles && layers && tiles.y + tiles.height <= layers.y).toBe(true);
+  await page.setViewportSize({ width: 1440, height: 800 });
   await page.getByRole('button', { name: 'Edit — Layer 1…' }).click();
   await page.getByRole('dialog').getByLabel('Name').fill('Character outline');
   await page.getByRole('dialog').getByRole('button', { name: 'Save changes' }).click();
