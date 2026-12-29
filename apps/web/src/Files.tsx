@@ -48,8 +48,9 @@ type Imported = { kind: 'import'; png: WasmEditor; change: string; removed: stri
 type Replacement = { kind: 'replace'; name: string };
 type SaveProps = Pick<Props, 'editor' | 'onError'>;
 export interface FilesHandle {
-  newProject: (opener: HTMLButtonElement) => void;
-  openJson: (opener: HTMLButtonElement) => void;
+  newProject: (opener: HTMLButtonElement | null) => void;
+  openJson: (opener: HTMLButtonElement | null) => void;
+  renameProject: (opener: HTMLButtonElement | null) => void;
 }
 export interface Props {
   actions: readonly ('new' | Format)[];
@@ -66,14 +67,15 @@ export function Files({ actions, ref, editor, save, onError, replace }: Props) {
   const opener = useRef<HTMLButtonElement | null>(null);
   const candidate = useRef<WasmEditor | null>(null);
   const jsonInput = useRef<HTMLInputElement>(null);
-  const [mode, setMode] = useState<'new' | 'Reading JSON' | 'Reading PNG' | Imported | Replacement>();
+  const [mode, setMode] = useState<'new' | 'rename' | 'Reading JSON' | 'Reading PNG' | Imported | Replacement>();
   const [issue, setIssue] = useState('');
   const { attempt, isBusy } = useAttempt(onError);
-  const startNew = useCallback(
-    (button: HTMLButtonElement) => {
+  const openDialog = useCallback(
+    (nextMode: 'new' | 'rename', button: HTMLButtonElement | null) => {
       onError('');
       opener.current = button;
-      setMode('new');
+      setIssue('');
+      setMode(nextMode);
       dialog.current?.showModal();
     },
     [onError],
@@ -81,17 +83,18 @@ export function Files({ actions, ref, editor, save, onError, replace }: Props) {
   useImperativeHandle(
     ref,
     () => ({
-      newProject: startNew,
+      newProject: (button) => openDialog('new', button),
       openJson: (button) => {
         onError('');
         opener.current = button;
         jsonInput.current?.click();
       },
+      renameProject: (button) => openDialog('rename', button),
     }),
-    [onError, startNew],
+    [onError, openDialog],
   );
   useLayoutEffect(() => {
-    if (mode !== 'new') cancel.current?.focus();
+    if (mode !== 'new' && mode !== 'rename') cancel.current?.focus();
   }, [mode]);
   const drop = useCallback(() => {
     request.current++;
@@ -159,6 +162,14 @@ export function Files({ actions, ref, editor, save, onError, replace }: Props) {
       setIssue(messageOf(error));
     }
   }
+  function rename(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const name = String(new FormData(event.currentTarget).get('name'));
+    void attempt(async () => {
+      await save.change((project) => project.renameProject(name));
+      close();
+    }, setIssue);
+  }
   function confirmReplacing(next: WasmEditor) {
     candidate.current = next;
     setIssue('');
@@ -195,7 +206,7 @@ export function Files({ actions, ref, editor, save, onError, replace }: Props) {
     <>
       {actions.map((action) =>
         action === 'new' ? (
-          <button key={action} onClick={({ currentTarget }) => startNew(currentTarget)}>
+          <button key={action} onClick={({ currentTarget }) => openDialog('new', currentTarget)}>
             New project
           </button>
         ) : (
@@ -212,15 +223,37 @@ export function Files({ actions, ref, editor, save, onError, replace }: Props) {
           />
         ),
       )}
+      {ref && !actions.includes('JSON') && (
+        <input
+          hidden
+          type="file"
+          aria-label="Project JSON"
+          accept={FORMATS.JSON.accept}
+          ref={jsonInput}
+          onChange={(event) => {
+            const file = event.currentTarget.files?.[0];
+            event.currentTarget.value = '';
+            if (file) void open(file, 'JSON');
+          }}
+        />
+      )}
       <dialog
         ref={dialog}
-        aria-label={typeof mode === 'object' ? TITLES[mode.kind] : mode === 'new' ? 'New project' : mode}
+        aria-label={
+          typeof mode === 'object'
+            ? TITLES[mode.kind]
+            : mode === 'new'
+              ? 'New project'
+              : mode === 'rename'
+                ? 'Rename project'
+                : mode
+        }
         onCancel={(event) => {
           event.preventDefault();
           cancelUnlessBusy();
         }}
       >
-        {typeof mode === 'string' && mode !== 'new' && <p>{mode}…</p>}
+        {typeof mode === 'string' && mode !== 'new' && mode !== 'rename' && <p>{mode}…</p>}
         {mode === 'new' && (
           <form onSubmit={create}>
             <h2>New project</h2>
@@ -229,6 +262,22 @@ export function Files({ actions, ref, editor, save, onError, replace }: Props) {
               <input autoFocus name="name" defaultValue={DEFAULTS.name} />
             </label>
             <button type="submit">Create</button>
+          </form>
+        )}
+        {mode === 'rename' && editor && (
+          <form onSubmit={rename}>
+            <h2>Rename project</h2>
+            <label>
+              Name
+              <input autoFocus name="name" defaultValue={editor.name()} />
+            </label>
+            {issue && <p role="alert">{issue}</p>}
+            <div className="dialog-actions">
+              <button type="button" onClick={cancelUnlessBusy}>
+                Cancel
+              </button>
+              <button>Rename</button>
+            </div>
           </form>
         )}
         {typeof mode === 'object' && mode.kind === 'import' && (
@@ -260,13 +309,12 @@ export function Files({ actions, ref, editor, save, onError, replace }: Props) {
               <dd dir="auto">{mode.name}</dd>
             </dl>
             <p>
-              Replacing the current project can’t be undone. Save project downloads the current project without
-              replacing it.
+              Replacing the current project can’t be undone. Download saves the current project without replacing it.
             </p>
           </Confirmation>
         )}
-        {issue && <p role="alert">{issue}</p>}
-        {typeof mode === 'string' && (
+        {issue && mode !== 'rename' && <p role="alert">{issue}</p>}
+        {typeof mode === 'string' && mode !== 'rename' && (
           <button ref={cancel} onClick={cancelUnlessBusy}>
             Cancel
           </button>
@@ -334,20 +382,20 @@ export function Confirmation({ question, action, editor, onConfirm, onCancel, ch
   );
 }
 
-export function SaveProject({ editor, onError }: SaveProps) {
-  function save() {
-    if (!editor) return;
-    try {
-      const blob = new Blob([new Uint8Array(editor.json())], { type: 'application/json' });
-      downloadBlob(blob, fileStem(editor.name()) + '.chiyogami.json');
-      onError('');
-    } catch (error) {
-      onError(messageOf(error));
-    }
+export function downloadProject(editor: WasmEditor, onError: (message: string) => void) {
+  try {
+    const blob = new Blob([new Uint8Array(editor.json())], { type: 'application/json' });
+    downloadBlob(blob, fileStem(editor.name()) + '.chiyogami.json');
+    onError('');
+  } catch (error) {
+    onError(messageOf(error));
   }
+}
+
+export function SaveProject({ editor, onError }: SaveProps) {
   return (
-    <button disabled={!editor} onClick={save}>
-      Save project
+    <button disabled={!editor} onClick={() => editor && downloadProject(editor, onError)}>
+      Download
     </button>
   );
 }

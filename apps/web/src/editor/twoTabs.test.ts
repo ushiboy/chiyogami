@@ -259,11 +259,13 @@ describe('REQ-011 two tabs', () => {
     expect([await row(0), await row(1)]).toEqual(['0100', '010200000000']);
   });
 
-  it('share a newly created project across tabs that started empty', async () => {
+  it('share a newly created project across tabs that started empty and sync a project rename', async () => {
     const [one, two] = [await openTab(), await openTab()];
     await one.save.replace(new WasmEditor('First'));
     await vi.waitFor(() => expect(two.editor.name()).toBe('First'));
-    expect((await record()).name).toBe('First');
+    await two.save.change((project) => project.renameProject('Renamed'));
+    await vi.waitFor(() => expect(one.editor.name()).toBe('Renamed'));
+    expect((await record()).name).toBe('Renamed');
   });
 
   it('does not delete a newer valid project when another tab discards an older corrupt save', async () => {

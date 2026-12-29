@@ -6,7 +6,6 @@ body {
     14px system-ui,
     sans-serif;
 }
-header,
 header > :is(form, p),
 .bar,
 .save-error {
@@ -21,14 +20,6 @@ header > :is(form, p),
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-header {
-  box-sizing: border-box;
-  min-height: var(--header-height);
-  overflow-x: auto;
-  background: white;
-  padding: 12px 24px;
-  border-bottom: 1px solid #bfc1c7;
 }
 header > :last-child:not(h1) {
   margin-left: auto;
@@ -158,7 +149,6 @@ main > .notice {
 main {
   display: contents;
 }
-header,
 .bar {
   white-space: nowrap;
 }
@@ -179,13 +169,6 @@ header > p > span {
   @variant narrow {
     --side-width: 247px;
     --workspace-gap: 12px;
-  }
-}
-header > small {
-  @variant narrow {
-    flex: 1 1 0;
-    overflow: hidden;
-    text-overflow: ellipsis;
   }
 }
 

@@ -297,14 +297,19 @@ describe('App', () => {
     expect(await screen.findByRole('textbox', { name: 'Connection code' })).toBeDefined();
   });
 });
-it('REQ-001 opens an empty screen when nothing is saved, lets the user create or open without confirmation, and handles 0 images', async () => {
+it('REQ-001 opens an empty screen when nothing is saved, lets the user create, rename, or open via the Project menu, and handles 0 images', async () => {
   const { call } = agent();
   canvasApi();
   render(<Page />);
   await screen.findByRole('button', { name: 'New…' });
   expect(document.title).toBe('chiyogami');
   expect(screen.queryByRole('dialog')).toBeNull();
-  expect(button('Save project')).toHaveProperty('disabled', true);
+  expect(button('Project').getAttribute('aria-haspopup')).toBe('menu');
+  expect(menuItems().map(({ textContent }) => textContent)).toEqual(['New…', 'Open…', 'Rename…', 'Download']);
+  expect(menuItem('New…')).toHaveProperty('disabled', false);
+  expect(menuItem('Open…')).toHaveProperty('disabled', false);
+  expect(menuItem('Rename…')).toHaveProperty('disabled', true);
+  expect(menuItem('Download')).toHaveProperty('disabled', true);
   expect(call('get_project')).toMatchObject({ isError: true, answer: { error: 'NoProject' } });
 
   fireEvent.click(button('New…'));
@@ -318,9 +323,23 @@ it('REQ-001 opens an empty screen when nothing is saved, lets the user create or
   expect(screen.queryByRole('button', { name: 'Replace' })).toBeNull();
   expect(shownProject()).toBe('Fresh');
   expect(document.title).toBe('Fresh – chiyogami');
-  expect(button('Save project')).toHaveProperty('disabled', false);
+  expect(menuItem('Rename…')).toHaveProperty('disabled', false);
+  expect(menuItem('Download')).toHaveProperty('disabled', false);
   expect(screen.getByText(/no images yet/i)).toBeDefined();
   expect(call('get_project').answer).toMatchObject({ name: 'Fresh', images: [] });
+
+  chooseMenuItem('Rename…');
+  const rename = within(screen.getByRole('dialog', { name: 'Rename project' }));
+  expect(rename.getByLabelText<HTMLInputElement>('Name').value).toBe('Fresh');
+  fireEvent.change(rename.getByLabelText('Name'), { target: { value: '   ' } });
+  fireEvent.click(rename.getByRole('button', { name: 'Rename' }));
+  expect(await rename.findByRole('alert')).toBeDefined();
+  fireEvent.change(rename.getByLabelText('Name'), { target: { value: 'Renamed' } });
+  fireEvent.click(rename.getByRole('button', { name: 'Rename' }));
+  await dialogClosed();
+  expect(shownProject()).toBe('Renamed');
+  expect(document.title).toBe('Renamed – chiyogami');
+  expect(call('get_project').answer).toMatchObject({ name: 'Renamed', images: [] });
 
   fireEvent.click(button('Add image…'));
   const add = within(screen.getByRole('dialog', { name: 'Add image' }));
@@ -675,7 +694,7 @@ it('REQ-013 reads the project opened last through the tools registered once, and
   fillField('Name', 'New one');
   fireEvent.click(button('Create'));
   await replaced();
-  fireEvent.click(button('Open project'));
+  chooseMenuItem('Open…');
   fireEvent.change(screen.getByLabelText('Project JSON'), { target: { files: [new File([json], 'a.json')] } });
   await replaced();
   fireEvent.click(button('Import PNG'));
@@ -711,7 +730,7 @@ it('REQ-013 keeps reading the open project while another file is read, refused o
     fireEvent.change(screen.getByLabelText(label), { target: { files: [file] } });
     expect(everything()).toEqual(before);
   };
-  fireEvent.click(button('Open project'));
+  chooseMenuItem('Open…');
   choose('Project JSON', new File(['{'], 'bad.json'));
   await screen.findByRole('alert');
   expect(everything()).toEqual(before);
@@ -1755,7 +1774,7 @@ it('REQ-025 and REQ-006 download the committed project and its native PNG and re
   chooseMenuItem('Export PNG');
   expect(commit).toHaveBeenCalledTimes(1);
   manage();
-  fireEvent.click(button('Save project'));
+  chooseMenuItem('Download');
   expect(names).toEqual(['Untitled.png', 'Untitled.chiyogami.json']);
   expect(create.mock.calls.map(([blob]) => blob.type)).toEqual(['image/png', 'application/json']);
   await vi.waitFor(() => expect(revoke).toHaveBeenCalledTimes(2));
@@ -1789,14 +1808,14 @@ function togglePopover(popover: HTMLElement, isShown: boolean) {
   announce('toggle');
 }
 async function openProject(json: string) {
-  fireEvent.click(button('Open project'));
+  chooseMenuItem('Open…');
   fireEvent.change(screen.getByLabelText('Project JSON'), { target: { files: [new File([json], 'opened.json')] } });
   await screen.findByRole('button', { name: 'Replace' });
   await confirm('Replace');
 }
 
 async function startProject() {
-  fireEvent.click(button('New project'));
+  chooseMenuItem('New…');
   await screen.findByLabelText('Name');
 }
 
@@ -1855,13 +1874,13 @@ it('REQ-006 and REQ-027 refuse oversized files before reading, retry invalid JSO
   dot(canvas, 0);
   manage();
   const before = [cards(), everything()];
-  const open = button('Open project');
+  const open = button('Project');
   const input = screen.getByLabelText('Project JSON');
   const huge = new File([], 'big.json');
   Object.defineProperty(huge, 'size', { value: 16 * 1024 * 1024 + 1 });
   const read = vi.spyOn(huge, 'arrayBuffer');
   const choose = (file: File) => {
-    fireEvent.click(open);
+    chooseMenuItem('Open…');
     fireEvent.change(input, { target: { files: [file] } });
   };
   choose(huge);
@@ -1909,7 +1928,7 @@ it.each([
   await screen.findByLabelText('Canvas');
   chooseMenuItem('Export PNG');
   manage();
-  fireEvent.click(button('Save project'));
+  chooseMenuItem('Download');
   await openImage();
   fireEvent.click(button('Add frame'));
   chooseMenuItem('Export sheet…');
@@ -1950,9 +1969,7 @@ it('REQ-005 and REQ-006 release only the candidate on cancel and the old editor 
   };
   await create('Discard');
   fireEvent.keyDown(document, { key: 'z', ctrlKey: true });
-  fireEvent.click(
-    screen.getAllByRole('button', { name: 'Save project' }).find((b) => b.closest('dialog')) ?? button('Cancel'),
-  );
+  fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Download' }));
   expect(names).toEqual(['Untitled.chiyogami.json']);
   expect(freed).toEqual([]);
   fireEvent(screen.getByRole('dialog'), new Event('cancel', { cancelable: true }));
@@ -1982,7 +1999,7 @@ it('REQ-006 and REQ-033 starts afresh when the project just edited is opened aga
   fireEvent.keyDown(document, { key: '1' });
   manage();
   const [[, address]] = cards();
-  fireEvent.click(button('Save project'));
+  chooseMenuItem('Download');
   await openProject((await create.mock.lastCall?.[0].text()) ?? '');
   await openImage();
   expect([location.pathname, revisionOf(call('get_project'))]).toEqual([address, expect.stringMatching(/-0$/)]);
@@ -2000,13 +2017,13 @@ it('REQ-006 ignores a file read or refused after cancellation or unmount', async
   await seedDefaultProject();
   canvasApi();
   const app = render(<Page />);
-  const opener = await screen.findByRole('button', { name: 'Open project' });
+  await screen.findByRole('button', { name: 'Project' });
   const read = vi.spyOn(core.WasmEditor, 'openJson');
   for (const ending of ['read', 'refused', 'unmount']) {
     const deferred = Promise.withResolvers<ArrayBuffer>();
     const file = new File([], 'late.json');
     vi.spyOn(file, 'arrayBuffer').mockReturnValue(deferred.promise);
-    fireEvent.click(opener);
+    chooseMenuItem('Open…');
     await act(async () => {});
     fireEvent.change(screen.getByLabelText('Project JSON'), { target: { files: [file] } });
     if (ending === 'unmount') app.unmount();
@@ -2039,7 +2056,7 @@ it('REQ-001 keeps invalid new projects in the form and focuses safe actions for 
   expect(document.activeElement).toBe(button('Cancel'));
   fireEvent.click(button('Cancel'));
   expect(shownProject()).toBe('Untitled');
-  expect(document.activeElement).toBe(button('New project'));
+  expect(document.activeElement).toBe(button('Project'));
 });
 
 it('REQ-008 frees an editor if the page closes before its first canvas mounts', async () => {
@@ -3568,8 +3585,7 @@ describe('REQ-033 pages', () => {
     expect(location.pathname).toBe(href);
     expect(href).toMatch(/^\/images\/[0-9a-f-]{36}$/);
     expect(screen.getByRole('banner').textContent).toMatch(/^☰Untitled\/Image 132 × 32 px/);
-    for (const name of ['New project', 'Open project', 'Save project', 'Import PNG'])
-      expect(screen.queryByRole('button', { name })).toBeNull();
+    for (const name of ['Project', 'Import PNG']) expect(screen.queryByRole('button', { name })).toBeNull();
     expect(call('get_project').isError).toBe(false);
   });
 
@@ -3707,30 +3723,31 @@ describe('REQ-033 pages', () => {
     expect(thumbnail()).toEqual([1, []]);
   });
 
-  it.each(['New project', 'Open project', 'Import PNG'])(
+  it.each(['New…', 'Open…', 'Rename…', 'Import PNG'])(
     'drops the reason an unreadable file was refused when %s starts',
     async (name) => {
       await workspace();
       manage();
       fireEvent.change(screen.getByLabelText('Project JSON'), { target: { files: [new File(['{'], 'bad.json')] } });
       await screen.findByRole('alert');
-      fireEvent.click(button(name));
+      if (name === 'Import PNG') fireEvent.click(button(name));
+      else chooseMenuItem(name);
       expect(screen.queryByRole('alert')).toBeNull();
       await act(async () => {});
     },
   );
 
   it.each([
-    ['Save project', 'json', 'Untitled.chiyogami.json'],
+    ['Download', 'json', 'Untitled.chiyogami.json'],
     ['Export PNG', 'png', 'Untitled.png'],
   ] as const)('drops the reason %s failed once it succeeds', async (name, output, file) => {
     const { names } = downloads();
     await workspace();
-    if (name === 'Save project') manage();
+    if (name === 'Download') manage();
     vi.spyOn(core.WasmEditor.prototype, output).mockImplementationOnce(() => {
       throw new Error('Out of memory');
     });
-    const save = () => (name === 'Export PNG' ? chooseMenuItem(name) : fireEvent.click(button(name)));
+    const save = () => chooseMenuItem(name);
     save();
     expect([screen.getByRole('alert').textContent, names]).toEqual(['Out of memory', []]);
     save();
@@ -3752,7 +3769,7 @@ describe('REQ-033 pages', () => {
     expect([screen.queryByRole('alert')?.textContent, screen.queryByRole('status')]).toEqual(['Wasm is blocked', null]);
   });
 
-  it.each(['Save project', 'Replace', 'Cancel', 'Escape'])(
+  it.each(['Download', 'Replace', 'Cancel', 'Escape'])(
     'tells in the confirmation why saving failed there, until %s',
     async (next) => {
       const { names } = downloads();
@@ -3764,14 +3781,14 @@ describe('REQ-033 pages', () => {
       vi.spyOn(core.WasmEditor.prototype, 'json').mockImplementationOnce(() => {
         throw new Error('Out of memory');
       });
-      fireEvent.click(dialog.getByRole('button', { name: 'Save project' }));
+      fireEvent.click(dialog.getByRole('button', { name: 'Download' }));
       expect(screen.getAllByRole('alert')).toEqual([dialog.getByRole('alert')]);
       expect([dialog.getByRole('alert').textContent, names]).toEqual(['Out of memory', []]);
       if (next === 'Escape') fireEvent(screen.getByRole('dialog'), new Event('cancel', { cancelable: true }));
       else if (next === 'Replace') await confirm(next);
       else fireEvent.click(dialog.getByRole('button', { name: next }));
       expect(screen.queryByText('Out of memory')).toBeNull();
-      expect(names).toEqual(next === 'Save project' ? ['Untitled.chiyogami.json'] : []);
+      expect(names).toEqual(next === 'Download' ? ['Untitled.chiyogami.json'] : []);
     },
   );
 
@@ -3798,7 +3815,7 @@ describe('REQ-033 pages', () => {
     });
     await askToDelete('Tree');
     expect(openDialog().getByRole('alert').textContent).toBe('No picture');
-    fireEvent.click(openDialog().getByRole('button', { name: 'Save project' }));
+    fireEvent.click(openDialog().getByRole('button', { name: 'Download' }));
     expect(openDialog().getByRole('alert').textContent).toBe('No picture');
   });
 
@@ -4119,7 +4136,7 @@ describe('REQ-033 leaving the image', () => {
       can_undo: false,
       can_redo: false,
     });
-    fireEvent.click(button('Save project'));
+    chooseMenuItem('Download');
     expect(screen.queryByRole('alert')).toBeNull();
     const file = JSON.parse((await create.mock.lastCall?.[0].text()) ?? '');
     expect(file.images[0].frames[0].cels[0].pixels.slice(0, 64)).toBe(row + blank);
@@ -4190,7 +4207,7 @@ function click(canvas: HTMLElement, x: number, y: number) {
 }
 
 async function savedImages(create: ReturnType<typeof downloads>['create']) {
-  fireEvent.click(button('Save project'));
+  chooseMenuItem('Download');
   return JSON.parse((await create.mock.lastCall?.[0].text()) ?? '').images;
 }
 
@@ -4215,7 +4232,7 @@ function headings() {
 }
 
 async function savedMaps(create: ReturnType<typeof downloads>['create']) {
-  fireEvent.click(button('Save project'));
+  chooseMenuItem('Download');
   return JSON.parse((await create.mock.lastCall?.[0].text()) ?? '').maps;
 }
 
@@ -4336,15 +4353,15 @@ describe('REQ-032 and REQ-033 managing the images', () => {
     expect(painted(dialog.getByLabelText<HTMLCanvasElement>('Image preview'))).toEqual([1]);
     expect(screen.getByRole('dialog').textContent).toContain('Tree · 3 × 2 px · 2 frames');
     expect(screen.getByRole('dialog').textContent).toContain(
-      'Its layers, frames, ranges and palette go with it. Deleting an image can’t be undone. Save project downloads the project as it is now, with this image.',
+      'Its layers, frames, ranges and palette go with it. Deleting an image can’t be undone. Download saves the project as it is now, with this image.',
     );
     expect(dialog.getAllByRole('button').map(({ textContent }) => textContent)).toEqual([
-      'Save project',
+      'Download',
       'Delete',
       'Cancel',
     ]);
     expect(document.activeElement).toBe(dialog.getByRole('button', { name: 'Cancel' }));
-    fireEvent.click(dialog.getByRole('button', { name: 'Save project' }));
+    fireEvent.click(dialog.getByRole('button', { name: 'Download' }));
     expect(JSON.parse((await create.mock.lastCall?.[0].text()) ?? '').images).toEqual(TOWN);
     fireEvent.click(dialog.getByRole('button', { name: 'Cancel' }));
     expect([screen.queryByRole('dialog'), cardNames(), warnsOnClose()]).toEqual([null, ['Hero', 'Tree'], false]);
@@ -4531,11 +4548,11 @@ describe('REQ-032 and REQ-033 managing the images', () => {
     expect(painted(openDialog().getByLabelText<HTMLCanvasElement>('Map preview'))).toEqual([5]);
     expect(screen.getByRole('dialog').textContent).toContain('City · 3 × 2 tiles · 3 × 2 px');
     expect(screen.getByRole('dialog').textContent).toContain(
-      'Its layers go with it. Deleting a map can’t be undone. Save project downloads the project as it is now, with this map.',
+      'Its layers go with it. Deleting a map can’t be undone. Download saves the project as it is now, with this map.',
     );
     await confirm('Delete');
-    expect([await savedMaps(create), headings()]).toEqual([[], []]);
     expect(document.activeElement).toBe(card('Tree').getByRole('link'));
+    expect([await savedMaps(create), headings()]).toEqual([[], []]);
     await saved();
     cleanup();
     render(<Page />);

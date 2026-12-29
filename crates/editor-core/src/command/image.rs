@@ -22,6 +22,10 @@ impl Editor {
         Ok(ChangeSet { added: Some(added), ..self.commit_project() })
     }
 
+    pub fn rename_project(&mut self, name: &str) -> Result<ChangeSet, Rejection> {
+        self.rename("a project", name, |project| &mut project.name)
+    }
+
     pub fn rename_image(&mut self, image_index: usize, name: &str) -> Result<ChangeSet, Rejection> {
         self.rename("an image", name, |project| &mut project.images[image_index].name)
     }

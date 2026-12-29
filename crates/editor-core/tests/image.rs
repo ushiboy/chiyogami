@@ -176,6 +176,29 @@ fn req_006_renaming_an_image_changes_its_name_alone_and_the_same_name_is_not_an_
 }
 
 #[test]
+fn req_001_renaming_a_project_changes_its_name_alone_and_the_same_name_is_not_an_edit() {
+    let mut editor = three_images();
+    leave_an_undo_and_a_redo(&mut editor, 1);
+    let state = editor.change_set();
+    assert_eq!(editor.rename_project("Town"), Ok(state), "the same name keeps the revision and the history");
+    let long = "x".repeat(300);
+    assert_refused(&mut editor, EditorError::InvalidLayerName, |editor| editor.rename_project("　"));
+    assert_refused(&mut editor, EditorError::NameTooLong, |editor| editor.rename_project(&format!("{long}x")));
+    let change = editor.rename_project(&long).expect("the longest name");
+    assert_eq!((change.revision, change.can_undo, change.can_redo), (state.revision + 1, false, false), "one revision and no undo step");
+    assert_eq!(editor.project().name(), long);
+    assert_eq!(names(&editor), ["Image 1", "Tree", "House"]);
+
+    let mut empty = Editor::new(Project::new("Empty").expect("empty"));
+    empty.rename_project("Renamed").expect("renaming a 0-image project");
+    assert_eq!(empty.project().name(), "Renamed");
+
+    let mut full = editor_with_json_room(3);
+    assert_refused(&mut full, EditorError::ResourceLimit, |editor| editor.rename_project("Townxxxx"));
+    full.rename_project("Townxxx").expect("exactly 16 MiB is allowed");
+}
+
+#[test]
 fn req_032_deleting_an_image_keeps_the_others_and_allows_deleting_the_last_unlocked_image() {
     let mut editor = three_images();
     editor.apply(1, Edit::Layer(0, LayerEdit::Locked(true))).expect("lock");

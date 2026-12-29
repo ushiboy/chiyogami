@@ -48,27 +48,37 @@ async function savedPixels(page: Page) {
   return saved && JSON.parse(saved).images[0].frames[0].cels[0].pixels;
 }
 
-test('REQ-001 starts on an empty screen, creates a project by name, adds an image, and deletes the last image', async ({
+test('REQ-001 starts on an empty screen, creates and renames a project via the Project menu, adds an image, and deletes the last image', async ({
   page,
 }) => {
   await page.goto('./');
   await expect(page.getByRole('button', { name: 'New…' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Open…' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Save project' })).toBeDisabled();
   await expect(page.getByRole('dialog')).toHaveCount(0);
 
-  await page.getByRole('button', { name: 'New…' }).click();
+  await page.getByRole('button', { name: 'Project' }).click();
+  await expect(page.getByRole('menuitem', { name: 'New…' })).toBeFocused();
+  await expect(page.getByRole('menuitem', { name: 'Rename…' })).toBeDisabled();
+  await expect(page.getByRole('menuitem', { name: 'Download' })).toBeDisabled();
+  await page.getByRole('menuitem', { name: 'New…' }).click();
   await expect(page.getByLabel('Width')).toHaveCount(0);
   await page.getByLabel('Name').fill('Quest');
   await page.getByRole('button', { name: 'Create' }).click();
   await expect(page.getByRole('heading', { name: 'Quest' })).toBeVisible();
   await expect(page.getByText(/no images yet/i)).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Save project' })).toBeEnabled();
+
+  await page.getByRole('button', { name: 'Project' }).click();
+  await expect(page.getByRole('menuitem', { name: 'New…' })).toBeFocused();
+  await expect(page.getByRole('menuitem', { name: 'Download' })).toBeEnabled();
+  await page.getByRole('menuitem', { name: 'Rename…' }).click();
+  await page.getByRole('textbox', { name: 'Name' }).fill('Odyssey');
+  await page.getByRole('dialog').getByRole('button', { name: 'Rename' }).click();
+  await expect(page.getByRole('heading', { name: 'Odyssey' })).toBeVisible();
 
   await page.getByRole('button', { name: 'Add image…' }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Add image' }).click();
   await expect(page.getByLabel('Canvas')).toBeVisible();
-  await page.getByRole('link', { name: 'Quest' }).click();
+  await page.getByRole('link', { name: 'Odyssey' }).click();
   await page.getByRole('button', { name: 'Delete…' }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Delete' }).click();
   await expect(page.getByText(/no images yet/i)).toBeVisible();

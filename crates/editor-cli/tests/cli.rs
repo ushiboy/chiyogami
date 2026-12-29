@@ -247,13 +247,16 @@ fn req_018_export_sheet_writes_the_png_and_its_coordinates_with_or_without_colum
 fn req_015_images_are_added_renamed_and_deleted_by_a_patch_and_exported_by_id() {
     let directory = workspace();
     let operations = patch(&[
+        r#"{"op":"rename_project","name":"Forest"}"#,
         r##"{"op":"add_image","name":"Tree","width":3,"height":1,"palette":["#00000000","#00FF00FF"],"id":"image-2","layer_id":"layer-2","frame_id":"frame-2"}"##,
         r#"{"op":"flood_fill","layer":"layer-2","at":[0,0],"color":1}"#,
         r#"{"op":"rename_image","image":"image-2","name":"Oak"}"#,
     ]);
     let apply = |project: &str, operations: &[u8]| run_with_input(directory.path(), &["apply", project, "--patch", "-", "--output", "town"], operations);
     success(&apply(PROJECT, &operations));
-    let images = success(&run(directory.path(), &["validate", "town"]))["images"].clone();
+    let validated = success(&run(directory.path(), &["validate", "town"]));
+    let images = validated["images"].clone();
+    assert_eq!(validated["name"], "Forest");
     assert_eq!(json!([images[0]["name"], images[1]["name"], images[1]["id"]]), json!(["Image 1", "Oak", known_ids("image-2")]));
 
     let project = project(2, 1).apply_patch(&operations).expect("a valid patch");
@@ -288,7 +291,7 @@ fn req_015_images_are_added_renamed_and_deleted_by_a_patch_and_exported_by_id() 
     success(&run_with_input(directory.path(), &["apply", "town", "--patch", "-", "--output", "one"], &patch(&[r#"{"op":"delete_image","image":"image-1"}"#])));
     assert_eq!(success(&run(directory.path(), &["validate", "one"]))["images"].as_array().map(Vec::len), Some(1));
     success(&run_with_input(directory.path(), &["apply", "one", "--patch", "-", "--output", "empty"], &patch(&[r#"{"op":"delete_image","image":"image-2"}"#])));
-    assert_eq!(success(&run(directory.path(), &["validate", "empty"])), json!({"name": "Hero", "images": []}));
+    assert_eq!(success(&run(directory.path(), &["validate", "empty"])), json!({"name": "Forest", "images": []}));
     for arguments in
         [&["check", "empty", "--console", "nes"][..], &["export", "empty", "--output", "none.png"], &["export-sheet", "empty", "--output", "none.png"]]
     {

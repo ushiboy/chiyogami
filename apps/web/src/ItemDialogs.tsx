@@ -195,7 +195,7 @@ export function DeleteItem({ editor, item, onError, onDelete }: DeleteProps) {
             <strong>{name}</strong> · {facts}
           </p>
           <p>
-            {loss} can’t be undone. Save project downloads the project as it is now, with this {kind}.
+            {loss} can’t be undone. Download saves the project as it is now, with this {kind}.
           </p>
         </Confirmation>
       )}

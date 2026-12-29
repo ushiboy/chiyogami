@@ -35,6 +35,7 @@ P3で、CLI、MCPの独立編集、ページの読み取り、接続中の拒否
 | `set_color` | image?, index, rgba | false | false |
 | `add_color` | image?, rgba | false | false |
 | `delete_color` | image?, index | false | false |
+| `rename_project` | name | false | false |
 | `add_image` | name, width, height, palette, id?, layer_id?, frame_id? | false | false |
 | `rename_image` | image, name | false | false |
 | `delete_image` | image, discard_changes? | false | true |
@@ -52,7 +53,7 @@ P3で、CLI、MCPの独立編集、ページの読み取り、接続中の拒否
 | `connect_browser` | なし | false | false |
 
 - `set_pixels` から `redo` までの行と、`save_project`、`export_sheet`、`export_map` は、ほかに `expected_revision` を必須とする。
-- openWorldHintはすべてfalse。編集のdestructiveがfalseなのは、[履歴の上限](requirements.md#非機能要件)まではUndoで戻せるため。`add_image` は `delete_image` で、`rename_image` は元の名前への改名で戻せる。タイルの大きさとマップも同じように戻せる。`delete_image` と `delete_map` は戻せないのでtrueにする。
+- openWorldHintはすべてfalse。編集のdestructiveがfalseなのは、[履歴の上限](requirements.md#非機能要件)まではUndoで戻せるため。`rename_project` や `rename_image` は元の名前への改名で、`add_image` は `delete_image` で戻せる。タイルの大きさとマップも同じように戻せる。`delete_image` と `delete_map` は戻せないのでtrueにする。
 - 知らない引数は無視せず拒否する。引数の誤りは、プロジェクトを開いていなくても先に `InvalidInput` を返す。ただし、ページの接続中の拒否（`PageConnected`）は引数より先に決める。ページは、プロジェクトを開いていない間（空の画面や切替中）は引数の誤りより先に `NoProject` を返す。
 
 ### 引数の形
@@ -69,7 +70,7 @@ P3で、CLI、MCPの独立編集、ページの読み取り、接続中の拒否
 - `add_layer` は、指定した層のすぐ上に空の層を足す。`add_layer`・`delete_layer`・`update_layer` は、層のIDがマップのものならマップの層に働く。
 - `add_frame` は、`after` のコマの直後に空のコマを足し、`duplicate: true` ならそのコマを複製する。`id` を省くと自動で付く。`delete_frame` は `frame` を必ず指定する。拒否する場合は[コマの追加と削除](editor-core.md#コマの追加と削除req-017)にある。
 - `update_frame` は `frame` を必ず指定し、`change` に `position`（先頭を0とする移動後の位置）か `duration_ms` のちょうど一方を渡す。名前付き範囲の扱いと拒否する場合は[コマの並べ替えと表示時間](editor-core.md#コマの並べ替えと表示時間req-017)にある。
-- `create_project` は名前だけを受け取り、画像のないプロジェクトを作る。画像は `add_image` で足す。
+- `create_project` は名前だけを受け取り、画像のないプロジェクトを作る。画像は `add_image` で足す。`rename_project` はプロジェクトの名前を変える。画像やマップの改名と同じくUndoできず、成功すると履歴が消える。今と同じ名前への改名は変更ではなく、履歴もrevisionも変わらない。
 - `add_image` は画像を末尾に足す。透明な層とコマを1つずつと、専用のパレットを持つ。`rename_image` と `delete_image` は `image` を必ず指定する。3つともUndoできず、成功すると[履歴が消える](editor-core.md#複数の画像と履歴)。今と同じ名前への改名は変更ではなく、履歴もrevisionも変わらない。
 - `set_tile_size` の `tile_size` は `[幅, 高さ]` のピクセル数で、`null` か省略で[タイル](data-model.md#タイルreq-019)をやめる。`add_map` は、透明な層を1つ持つマップを末尾に足す。`width`・`height` はタイルの数、`tile_size` は1マスのピクセル数で、後から変えられない。[上限](requirements.md#p4の受入条件と上限)を超えれば、入るマスの数を示して断る。`rename_map` と `delete_map` は `map`（`get_project` の `maps` にあるマップのUUID）を必ず指定する。どれも画像の追加・改名・削除と同じくUndoできず、履歴を消す。
 - `set_tiles` は、マップの1つの層に、左上を `x`・`y` とするタイルの並びを置く。単位はマス。`rows` は行ごとの番号の配列で、`[[1, 2], [5, null]]` のように書く。0は消し、`null` は今のタイルを残す。行の長さはすべて同じにする。`width`・`height` を渡すと、その範囲に `rows` を左上から繰り返し、余りは切る。省けば `rows` の大きさになる。範囲がマップの外に出れば全体を断る。1回に1万マスまで。`get_tiles` の `rows` はそのまま渡せる。
@@ -93,7 +94,7 @@ P3で、CLI、MCPの独立編集、ページの読み取り、接続中の拒否
 
 ### 操作の定義は1つ
 
-`set_pixels` から `set_tiles` までの24種類は、coreの1つの型 [`Operation`](editor-core.md#jsonの操作req-012015)（実装済み）で定義する。MCPのツールの名前・説明・引数の定義は、この型と型に付けた英語の説明から起動時に生成し、共通の `expected_revision` と、1回の呼び出しが最大で1回のUndoになることの説明（画像とマップの追加・改名・削除とタイルの大きさを除く）を足す。`delete_image` と `delete_map` には、パッチにない `discard_changes` も足す。`tools/list` のツール配列は空白なしのJSONで、37個・43,124バイト。最も大きい定義は `copy_region` の2,173バイトで（`preview_image` は2,067、`set_tiles` は1,849、`update_layer` は1,824、`add_image` は1,664）、Codex CLIが削る5,000バイトに届かない（2026-12-29）。CLIのパッチも同じ型を読む。
+`set_pixels` から `set_tiles` までの25種類は、coreの1つの型 [`Operation`](editor-core.md#jsonの操作req-012015)（実装済み）で定義する。MCPのツールの名前・説明・引数の定義は、この型と型に付けた英語の説明から起動時に生成し、共通の `expected_revision` と、1回の呼び出しが最大で1回のUndoになることの説明（プロジェクトの改名、画像とマップの追加・改名・削除とタイルの大きさを除く）を足す。`delete_image` と `delete_map` には、パッチにない `discard_changes` も足す。`tools/list` のツール配列は空白なしのJSONで、37個・43,124バイト。最も大きい定義は `copy_region` の2,173バイトで（`preview_image` は2,067、`set_tiles` は1,849、`update_layer` は1,824、`add_image` は1,664）、Codex CLIが削る5,000バイトに届かない（2026-12-29）。CLIのパッチも同じ型を読む。
 
 [読み取りツール](#ツール)の名前・説明・引数の定義は、coreの1つのJSON（`crates/editor-core/src/read_tools.json`、実装済み）とする。MCPはそのまま使い、ページはWasmの `readTools()` から受け取るため、TypeScriptに同じ定義を書かない。引数を解釈する型 [`Read`](editor-core.md#プロジェクトの読み取りreq-016) とJSONが一致することはcoreのテストで確かめる。
 
@@ -101,7 +102,7 @@ P3で、CLI、MCPの独立編集、ページの読み取り、接続中の拒否
 
 画像またはマップの中の編集は、呼び出し1回が1回のUndoになる。点の多い絵は `set_pixels` でまとめて渡す。結果が変わらない呼び出しは成功するが、履歴もrevisionも増えない。同じ層の表示またはロックを続けて切り替えた場合だけは、画面と同じく[1回にまとまる](editor-core.md#確定と履歴)。切り替えて元に戻すと履歴は残らず、次のUndoはその前の編集を戻す。
 
-`undo` と `redo` は、最後に編集した1つの画像かマップだけに行う。別の画像やマップの編集と、画像・マップの追加・改名・削除、タイルの大きさの変更は[履歴を消す](editor-core.md#複数の画像と履歴)。`undo` の説明にこれを書き、結果の `image_id` か `map_id` で、変わったものを返す。履歴はプロジェクトに1組なので、Undo・Redoの可否もプロジェクトに1組とする。
+`undo` と `redo` は、最後に編集した1つの画像かマップだけに行う。別の画像やマップの編集と、プロジェクトの改名、画像・マップの追加・改名・削除、タイルの大きさの変更は[履歴を消す](editor-core.md#複数の画像と履歴)。`undo` の説明にこれを書き、結果の `image_id` か `map_id` で、変わったものを返す。履歴はプロジェクトに1組なので、Undo・Redoの可否もプロジェクトに1組とする。
 
 複数の操作を1回で渡すツールと、Undoの回数の指定は[設けない](decisions.md#p3の決定事項)。
 

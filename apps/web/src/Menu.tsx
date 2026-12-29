@@ -1,30 +1,56 @@
-import { type KeyboardEvent, type ToggleEvent, useId } from 'react';
-import { LuEllipsisVertical } from 'react-icons/lu';
+import { type KeyboardEvent, type ToggleEvent, useId, useRef } from 'react';
+import { LuChevronDown, LuEllipsisVertical } from 'react-icons/lu';
+import { tv } from 'tailwind-variants/lite';
 
 import { IconButton } from './IconButton';
+
+const popover = tv({
+  base: 'inset-auto m-0 min-w-42 rounded-md border border-line bg-white px-0 py-1 shadow-lg [color:inherit] [position-try-fallbacks:flip-block]',
+  variants: {
+    align: {
+      left: '[position-area:bottom_span-right]',
+      right: '[position-area:bottom_span-left]',
+    },
+  },
+});
 
 interface Item {
   label: string;
   disabled?: boolean;
-  onChoose: () => void;
+  onChoose: (trigger: HTMLButtonElement | null) => void;
 }
 
 interface Props {
   label: string;
-  disabled: boolean;
+  trigger?: string;
+  disabled?: boolean;
   groups: Item[][];
 }
-export function Menu({ label, disabled, groups }: Props) {
+export function Menu({ label, trigger, disabled = false, groups }: Props) {
   const id = useId();
+  const button = useRef<HTMLButtonElement>(null);
   return (
     <>
-      <IconButton label={label} icon={LuEllipsisVertical} menuId={id} disabled={disabled} />
+      {trigger ? (
+        <button
+          ref={button}
+          aria-haspopup="menu"
+          popoverTarget={id}
+          disabled={disabled}
+          className="inline-flex items-center gap-1 border-transparent bg-transparent px-2.5 py-1.5 enabled:hover:bg-page disabled:opacity-35"
+        >
+          {trigger}
+          <LuChevronDown aria-hidden="true" className="size-3.5" />
+        </button>
+      ) : (
+        <IconButton label={label} icon={LuEllipsisVertical} menuId={id} disabled={disabled} />
+      )}
       <div
         id={id}
         popover="auto"
         role="menu"
         aria-label={label}
-        className="inset-auto m-0 min-w-42 rounded-md border border-line bg-white px-0 py-1 shadow-lg [color:inherit] [position-area:bottom_span-left] [position-try-fallbacks:flip-block]"
+        className={popover({ align: trigger ? 'left' : 'right' })}
         onToggle={focusFirstItem}
         onKeyDown={pressKey}
         onMouseDown={(event) => event.preventDefault()}
@@ -44,7 +70,7 @@ export function Menu({ label, disabled, groups }: Props) {
                 className="block w-full rounded-none border-0 bg-transparent px-3.5 py-1.5 text-left focus-visible:outline-offset-[-3px] enabled:hover:bg-page disabled:opacity-35"
                 onClick={(event) => {
                   event.currentTarget.closest<HTMLElement>('[popover]')?.hidePopover();
-                  onChoose();
+                  onChoose(button.current);
                 }}
               >
                 {name}

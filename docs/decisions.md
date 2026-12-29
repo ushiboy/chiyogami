@@ -143,6 +143,7 @@ Pure Rustコア、Wasm、React/TypeScript、Canvas 2D、通常MCP・WebMCP・CLI
 - 画面のスタイルは [Tailwind CSS と tailwind-variants](architecture.md#画面のスタイル) で書く（利用者の指定）。編集ページと管理ページを大きく作り直すので、増えたCSSを部品のそばに置き、色と大きさを1か所にまとめる。今のCSSは一度に書き直さず、作り直す画面から移す。
 - 編集ページのボタンは、アイコンの[ツールバー](ui-design.md#編集ページのツールバーreq-003004005008020)にまとめる。折り返すと Selection tools が出たときに絵が動くので、いつも1段にする。アイコンは react-icons（利用者の指定）の Lucide に絞る。必要な道具の絵が全部あり、線の太さが揃っているため。
 - プロジェクトは画像0件で作り、最後の1件の画像も削除できるようにする。JSONは版5のまま空の `images` を認め、MCPの `create_project` と画面の New project も名前だけを受け取る。保存したプロジェクトがない初回は空の画面を出し、利用者が New… か Open… を選んで始める。
+- 管理ページの上の欄のプロジェクト操作は Project ドロップダウンメニューにまとめ、New…、Open…、区切り線、Rename…、区切り線、Download の順に並べる。プロジェクトがないときは Rename… と Download を押せない状態で見せ、確認画面のボタンも Download に揃える。プロジェクトの改名は core・Wasm・MCP・CLI・画面すべてで画像やマップの改名と同じ規則にする。
 
 ## 後続フェーズの設計案（承認・検証対象）
 後続フェーズの順序。NPC等のゲームロジックは対象外、衝突情報は保留。

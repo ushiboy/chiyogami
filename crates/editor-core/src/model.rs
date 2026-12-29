@@ -41,7 +41,7 @@ pub(crate) const LIMITS: Limits = Limits {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Project {
     pub(crate) id: ProjectId,
-    name: String,
+    pub(crate) name: String,
     pub(crate) images: Vec<Image>,
     pub(crate) maps: Vec<Tilemap>,
 }

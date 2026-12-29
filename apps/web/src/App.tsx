@@ -5,11 +5,12 @@ import { tv } from 'tailwind-variants/lite';
 import { BridgeConnection } from './bridge/BridgeConnection';
 import { Autosave, type SaveState } from './editor/autosave';
 import { type Item, listItems, loadCore, type WasmEditor } from './editor/core';
-import { downloadBlob, Files, type FilesHandle, projectName, SaveProject } from './Files';
+import { downloadBlob, downloadProject, Files, type FilesHandle, projectName } from './Files';
 import { ImageDrawer } from './ImageDrawer';
 import { ImagesPage } from './ImagesPage';
 import { pathOf } from './ItemList';
 import { MapWorkspace } from './MapWorkspace';
+import { Menu } from './Menu';
 import { messageOf } from './messageOf';
 import { usePanels } from './Panels';
 import { editorTools, registerEditorTools } from './webmcp/tools';
@@ -147,7 +148,7 @@ export function App() {
   }
   return (
     <>
-      <header>
+      <header className="box-border flex min-h-(--header-height) items-center gap-2 overflow-x-auto border-b border-[#bfc1c7] bg-white px-6 py-3 whitespace-nowrap">
         {session && editor && item ? (
           <>
             <ImageDrawer isOpen={isListing} setOpen={setListing} editor={editor} onError={setProblem} />
@@ -158,7 +159,7 @@ export function App() {
             <h1 className="image-name" title={item.name}>
               {item.name}
             </h1>
-            <small>{item.size}</small>
+            <small className="narrow:flex-1 narrow:overflow-hidden narrow:text-ellipsis">{item.size}</small>
           </>
         ) : (
           <>
@@ -167,15 +168,38 @@ export function App() {
             </h1>
             {session && (
               <>
+                <Menu
+                  label="Project"
+                  trigger="Project"
+                  groups={[
+                    [
+                      { label: 'New…', onChoose: (trigger) => files.current?.newProject(trigger) },
+                      { label: 'Open…', onChoose: (trigger) => files.current?.openJson(trigger) },
+                    ],
+                    [
+                      {
+                        label: 'Rename…',
+                        disabled: !editor,
+                        onChoose: (trigger) => files.current?.renameProject(trigger),
+                      },
+                    ],
+                    [
+                      {
+                        label: 'Download',
+                        disabled: !editor,
+                        onChoose: () => editor && downloadProject(editor, setProblem),
+                      },
+                    ],
+                  ]}
+                />
                 <Files
                   ref={files}
-                  actions={['new', 'JSON']}
+                  actions={[]}
                   editor={editor}
                   replace={replace}
                   save={session.save}
                   onError={setProblem}
                 />
-                <SaveProject editor={editor} onError={setProblem} />
               </>
             )}
           </>

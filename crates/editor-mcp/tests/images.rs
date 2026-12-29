@@ -120,6 +120,7 @@ async fn req_028_every_change_to_the_list_moves_the_revision_and_counts_as_unsav
     let image = &tree["image_id"];
     let mut save = json!({"path": TOWN});
     for (tool, arguments) in [
+        ("rename_project", json!({"name": "Village"})),
         ("add_image", json!({"name": "Moon", "width": 1, "height": 1, "palette": ["#00000000"]})),
         ("rename_image", json!({"image": image, "name": "Oak"})),
         ("delete_image", json!({"image": image})),
@@ -219,7 +220,7 @@ async fn req_012_the_descriptions_tell_which_edits_undo_can_take_back() {
         assert!(words.iter().all(|word| text.contains(word)), "{name}: {text}");
     };
     describes("undo", &["Only the image or map edited last", "adding, renaming or deleting", "set_tile_size", "image_id or map_id"]);
-    for tool in ["add_image", "rename_image", "delete_image", "set_tile_size", "add_map", "rename_map", "delete_map"] {
+    for tool in ["rename_project", "add_image", "rename_image", "delete_image", "set_tile_size", "add_map", "rename_map", "delete_map"] {
         describes(tool, &["clears the undo steps"]);
     }
     for tool in ["rename_image", "rename_map"] {

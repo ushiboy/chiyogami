@@ -29,7 +29,7 @@ pub enum Kind {
 impl Kind {
     fn of_operation(tool: &str) -> Self {
         match tool {
-            "add_image" | "rename_image" | "set_tile_size" | "add_map" | "rename_map" => Self::EditWithoutUndo,
+            "rename_project" | "add_image" | "rename_image" | "set_tile_size" | "add_map" | "rename_map" => Self::EditWithoutUndo,
             "delete_image" | "delete_map" => Self::Deletion,
             _ => Self::Edit,
         }
@@ -59,7 +59,7 @@ impl Kind {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum HistoryTool {
-    /// Take back the latest step of the history. That is one edit call with everything it changed, or a run of update_layer calls on visible or locked of one layer. Only the image or map edited last has steps: editing another one, adding, renaming or deleting one, or set_tile_size clears them. The answer gives what changed as image_id or map_id.
+    /// Take back the latest step of the history. That is one edit call with everything it changed, or a run of update_layer calls on visible or locked of one layer. Only the image or map edited last has steps: editing another one, renaming the project, adding, renaming or deleting an image or map, or set_tile_size clears them. The answer gives what changed as image_id or map_id.
     Undo {},
     /// Make the step undone last again. Possible until the next edit.
     Redo {},
