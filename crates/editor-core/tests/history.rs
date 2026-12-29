@@ -1,12 +1,15 @@
 #![cfg(test)]
 
+#[path = "common/project.rs"]
+mod project;
+
 use editor_core::{CelPosition, ColorChange, Command, Direction, Edit, Editor, EditorError, FrameEdit, LayerEdit, Project};
 
 const MIDDLE: Command = Command::point((1, 0), 1);
 const LEFT: Command = Command::fill((0, 0), 2);
 
 fn editor(width: u32, height: u32) -> Editor {
-    Editor::new(Project::new("Star", width, height, &[[0; 4], [255; 4], [128; 4]]).expect("a three-color project"))
+    Editor::new(project::project_with_image("Star", width, height, &[[0; 4], [255; 4], [128; 4]]))
 }
 
 #[test]
@@ -321,7 +324,7 @@ fn req_031_reapplying_the_same_color_preserves_revision_and_redo() {
 
 #[test]
 fn req_031_undo_and_redo_keep_added_colors_available_while_pixels_reference_them() {
-    let mut editor = Editor::new(Project::new("Star", 1, 1, &[[0; 4]; 255]).expect("one free entry"));
+    let mut editor = Editor::new(project::project_with_image("Star", 1, 1, &[[0; 4]; 255]));
     let initial = editor.project().clone();
     let color = [5, 9, 13, 127];
     let change = editor.apply(0, Edit::AppendColor(color)).expect("append the last color");
@@ -346,7 +349,7 @@ fn req_031_undo_and_redo_keep_added_colors_available_while_pixels_reference_them
 #[test]
 fn req_031_deleting_an_unused_color_renumbers_every_cel_and_steps_with_the_drawing_before_it() {
     let palette = [[0; 4], [10, 0, 0, 255], [20, 0, 0, 255], [30, 0, 0, 255], [40, 0, 0, 128]];
-    let mut editor = Editor::new(Project::new("Star", 5, 1, &palette).expect("five colors"));
+    let mut editor = Editor::new(project::project_with_image("Star", 5, 1, &palette));
     let cels = [(0, 0), (0, 1), (1, 0), (1, 1)].map(|(frame, layer)| CelPosition { frame, layer });
     editor.apply(0, Edit::Layer(0, LayerEdit::AddAbove(None))).expect("second layer");
     editor.apply(0, Edit::Frame(0, FrameEdit::AddAfter { id: None, duplicate: false })).expect("second frame");

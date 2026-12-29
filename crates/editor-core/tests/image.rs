@@ -1,5 +1,7 @@
 #![cfg(test)]
 
+#[path = "common/project.rs"]
+mod project;
 #[path = "common/room.rs"]
 mod room;
 
@@ -22,7 +24,7 @@ fn image(name: &str) -> NewImage<'_> {
 }
 
 fn three_images() -> Editor {
-    let mut editor = Editor::new(Project::new("Town", 2, 1, &COLORS).expect("a project"));
+    let mut editor = Editor::new(project::project_with_image("Town", 2, 1, &COLORS));
     editor.add_image(image("Tree")).expect("a second image");
     editor.add_image(image("House")).expect("a third image");
     editor
@@ -117,7 +119,7 @@ fn req_027_a_65th_image_and_one_that_cannot_be_saved_are_not_added() {
 }
 
 fn moon() -> Image {
-    let mut moon = Editor::new(Project::new("Moon", 2, 1, &[[0; 4], [9; 4]]).expect("a project"));
+    let mut moon = Editor::new(project::project_with_image("Moon", 2, 1, &[[0; 4], [9; 4]]));
     draw(&mut moon, 0, 1);
     moon.apply(0, Edit::Layer(0, LayerEdit::AddAbove(None))).expect("a second layer");
     moon.apply(0, Edit::Frame(0, FrameEdit::AddAfter { id: None, duplicate: true })).expect("a second frame");
@@ -174,7 +176,7 @@ fn req_006_renaming_an_image_changes_its_name_alone_and_the_same_name_is_not_an_
 }
 
 #[test]
-fn req_001_deleting_an_image_keeps_the_others_but_not_the_last_or_a_locked_one() {
+fn req_032_deleting_an_image_keeps_the_others_and_allows_deleting_the_last_unlocked_image() {
     let mut editor = three_images();
     editor.apply(1, Edit::Layer(0, LayerEdit::Locked(true))).expect("lock");
     assert_refused(&mut editor, EditorError::LayerLocked, |editor| editor.delete_image(1));
@@ -184,8 +186,11 @@ fn req_001_deleting_an_image_keeps_the_others_but_not_the_last_or_a_locked_one()
     assert_eq!((change.revision, change.can_undo, change.can_redo), (7, false, false), "one revision and no undo step");
     assert_eq!(editor.project().images(), &before.images()[1..], "the others stay in their order");
     editor.delete_image(1).expect("one is left");
-    assert_refused(&mut editor, EditorError::LastImage, |editor| editor.delete_image(0));
-    assert!(EditorError::LastImage.to_string().contains("add another image first"), "what to do next");
+    assert_refused(&mut editor, EditorError::LayerLocked, |editor| editor.delete_image(0));
+    editor.apply(0, Edit::Layer(0, LayerEdit::Locked(false))).expect("unlock");
+    let change = editor.delete_image(0).expect("the last unlocked image can be deleted");
+    assert!(editor.project().images().is_empty(), "the project now has no images");
+    assert_eq!((change.can_undo, change.can_redo), (false, false), "deleting clears the history");
 }
 
 #[test]
@@ -199,9 +204,11 @@ fn req_032_whether_an_image_can_be_deleted_is_told_with_the_reason_of_the_deleti
     assert_eq!(answers.each_ref().map(Result::is_ok), [true, false, true]);
     assert_eq!(answers[1].clone().err(), editor.delete_image(1).err());
 
-    let mut only = Editor::new(Project::new("One", 1, 1, &[[0; 4]]).expect("one image"));
-    let last = only.check_image_deletion(0).expect_err("the last image stays");
-    assert_eq!((last.error, Some(last)), (EditorError::LastImage, only.delete_image(0).err()));
+    let mut only = Editor::new(Project::new("One").expect("empty"));
+    only.add_image(NewImage { name: "Image 1", width: 1, height: 1, colors: &[[0; 4]], id: None, layer: None, frame: None }).expect("one image");
+    assert_eq!(only.check_image_deletion(0), Ok(()), "the last unlocked image can be deleted");
+    only.delete_image(0).expect("deletes to zero images");
+    assert!(only.project().images().is_empty());
 
     editor.begin(0, CelPosition::FIRST, Tool::Pencil, (0, 0), 1).expect("start a stroke");
     assert_eq!(editor.check_image_deletion(2).expect_err("a stroke is open").error, EditorError::PreviewActive);

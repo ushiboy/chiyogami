@@ -8,7 +8,17 @@ use tempfile::TempDir;
 use crate::common::{Client, connect, within};
 
 pub fn new_project() -> Value {
-    json!({"name": "Star", "width": 3, "height": 2, "palette": ["#00000000", "#334455FF"]})
+    json!({"name": "Star"})
+}
+
+pub async fn create_with_image(client: &Client, discard_changes: bool) -> Value {
+    let mut create = new_project();
+    if discard_changes {
+        create["discard_changes"] = true.into();
+    }
+    success(client, "create_project", &create).await;
+    edit(client, "add_image", json!({"name": "Image 1", "width": 3, "height": 2, "palette": ["#00000000", "#334455FF"]})).await;
+    project(client).await
 }
 
 pub fn first_image(project: &Value) -> &Value {

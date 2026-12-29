@@ -2,6 +2,8 @@
 
 #[path = "common/ids.rs"]
 mod ids;
+#[path = "common/project.rs"]
+mod project;
 
 use editor_core::{CelPosition, Command, Direction, Edit, Editor, EditorError, FrameEdit, LayerEdit, Project, Rect};
 use ids::{known_ids, known_project};
@@ -213,14 +215,28 @@ fn json_objects_cannot_be_replaced_by_positional_arrays() {
 }
 
 #[test]
+fn req_006_an_empty_project_with_no_images_round_trips_through_json_v5() {
+    let project = Project::new("Empty").expect("an empty project");
+    let json = project.to_json().expect("serialize");
+    let parsed = parse(&json);
+    assert_eq!(parsed["schema_version"], 5);
+    assert_eq!(parsed["name"], "Empty");
+    assert_eq!(parsed["images"], json!([]));
+    assert_eq!(parsed["maps"], json!([]));
+    assert_eq!(Project::from_json(&json), Ok(project), "an empty project round-trips through JSON v5");
+}
+
+#[test]
 fn loading_json_rejects_duplicate_ids_and_missing_or_extra_objects() {
     let document = parse(documented_example());
-    for path in ["/images", "/images/0/layers", "/images/0/frames", "/images/0/frames/0/cels", "/maps/0/layers", "/maps/0/cells"] {
+    for path in ["/images/0/layers", "/images/0/frames", "/images/0/frames/0/cels", "/maps/0/layers", "/maps/0/cells"] {
         let entry = &document.pointer(path).expect("a collection")[0];
         for invalid in [json!([]), json!([entry, entry])] {
             assert_eq!(Project::from_json(modified(path, invalid)), Err(EditorError::InvalidJson), "{path} is refused empty and with a repeated entry");
         }
     }
+    let image = &document["images"][0];
+    assert_eq!(Project::from_json(modified("/images", json!([image, image]))), Err(EditorError::InvalidJson), "/images is refused with a repeated entry");
 }
 
 #[test]
@@ -300,13 +316,13 @@ fn req_006_json_v5_requires_one_integer_schema_version() {
 #[test]
 fn req_027_project_image_and_layer_names_hold_300_utf8_bytes_and_one_more_is_refused_everywhere() {
     for longest in ["x".repeat(300), "星".repeat(100), "\0".repeat(300)] {
-        let mut editor = Editor::new(Project::new(&longest, 1, 1, &[[0; 4]]).expect("the longest project name"));
+        let mut editor = Editor::new(project::project_with_image(&longest, 1, 1, &[[0; 4]]));
         editor.apply(0, Edit::Layer(0, LayerEdit::Rename(&longest))).expect("the longest layer name");
         let json = editor.project().to_json().expect("save");
         assert_eq!(Project::from_json(&json).as_ref(), Ok(editor.project()), "both names reload");
 
         let long = longest + "x";
-        assert_eq!(Project::new(&long, 1, 1, &[[0; 4]]), Err(EditorError::NameTooLong), "creation");
+        assert_eq!(Project::new(&long), Err(EditorError::NameTooLong), "creation");
         let before = editor.change_set();
         assert_eq!(editor.apply(0, Edit::Layer(0, LayerEdit::Rename(&long))), Err(EditorError::NameTooLong), "renaming");
         assert_eq!(editor.change_set(), before, "a refused name is not an edit");
@@ -319,7 +335,7 @@ fn req_027_project_image_and_layer_names_hold_300_utf8_bytes_and_one_more_is_ref
 
 #[test]
 fn req_027_a_document_that_fills_the_json_budget_stays_editable_and_reloads() {
-    let mut editor = Editor::new(known_project(&Project::new("Star", 1004, 928, &[[0; 4]; 256]).expect("a large project")));
+    let mut editor = Editor::new(known_project(&project::project_with_image("Star", 1004, 928, &[[0; 4]; 256])));
     for _ in 1..9 {
         editor.apply(0, Edit::Layer(0, LayerEdit::AddAbove(None))).expect("nine layers of 931,712 pixels");
     }
@@ -335,7 +351,7 @@ fn req_027_a_document_that_fills_the_json_budget_stays_editable_and_reloads() {
 
 #[test]
 fn a_json_round_trip_preserves_the_edited_projects_logical_data() {
-    let project = Project::new("星 \"A\"", 3, 2, &[[1, 2, 3, 0], [4, 5, 6, 128]]).expect("a valid project");
+    let project = project::project_with_image("星 \"A\"", 3, 2, &[[1, 2, 3, 0], [4, 5, 6, 128]]);
     let mut editor = Editor::new(project);
     editor.apply(0, Edit::Draw(CelPosition::FIRST, &[Command::point((2, 1), 1)])).expect("an edit with history");
 
@@ -561,11 +577,12 @@ fn req_027_every_image_is_checked_when_loading() {
 }
 
 #[test]
-fn req_027_a_project_holds_one_to_64_images() {
+fn req_027_a_project_holds_zero_to_64_images() {
+    let empty = Project::from_json(many_images(0)).expect("0 images");
+    assert_eq!(parse(&empty.to_json().expect("save")), parse(&many_images(0)), "empty images round-trip");
     let most = Project::from_json(many_images(64)).expect("64 images");
     assert_eq!(parse(&most.to_json().expect("save")), parse(&many_images(64)), "every image is kept in order");
     assert_eq!(Project::from_json(many_images(65)), Err(EditorError::ResourceLimit), "one image too many");
-    assert_eq!(Project::from_json(many_images(0)), Err(EditorError::InvalidJson), "no image");
 }
 
 #[test]
@@ -603,13 +620,12 @@ fn req_027_the_json_budget_covers_all_images_together() {
 }
 
 #[test]
-fn req_006_and_req_024_a_new_project_names_its_image_and_an_imported_png_gives_it_the_file_name() {
-    let project = Project::new("Star", 1, 1, &[[0; 4]]).expect("a project");
+fn req_006_and_req_024_an_imported_png_gives_the_project_and_its_image_the_file_name() {
+    let project = project::project_with_image("Star", 1, 1, &[[0; 4]]);
     let png = project.images()[0].to_png(0).expect("a PNG");
-    for (project, name, image) in [(Project::from_png("Moon", &png).expect("an imported PNG").0, "Moon", "Moon"), (project, "Star", "Image 1")] {
-        let saved = parse(&project.to_json().expect("save"));
-        assert_eq!((&saved["name"], &saved["images"][0]["name"]), (&name.into(), &image.into()));
-    }
+    let imported = Project::from_png("Moon", &png).expect("an imported PNG").0;
+    let saved = parse(&imported.to_json().expect("save"));
+    assert_eq!((&saved["name"], &saved["images"][0]["name"]), (&"Moon".into(), &"Moon".into()));
 }
 
 #[test]

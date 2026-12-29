@@ -90,7 +90,7 @@ fn req_027_reading_stops_at_the_byte_limit_even_without_an_end() {
 #[test]
 fn req_027_reading_a_project_names_the_file_in_every_failure() {
     let directory = directory();
-    let project = Project::new("Star", 2, 1, &[[0; 4]]).expect("a project");
+    let project = Project::new("Star").expect("a project");
     for (name, contents, error) in [
         ("good", project.to_json().expect("save").into_bytes(), None),
         ("broken", b"{".to_vec(), Some("InvalidJson")),

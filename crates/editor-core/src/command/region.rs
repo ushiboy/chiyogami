@@ -199,7 +199,7 @@ mod tests {
     };
 
     fn pattern() -> (Editor, Rect, Block) {
-        let mut e = Editor::new(Project::new("Pattern", 3, 3, &[[0; 4], [1; 4], [2; 4], [3; 4], [4; 4], [5; 4], [6; 4]]).expect("palette"));
+        let mut e = Editor::new(Project::with_image("Pattern", 3, 3, &[[0; 4], [1; 4], [2; 4], [3; 4], [4; 4], [5; 4], [6; 4]]));
         let rect = Rect { x: 0, y: 0, width: 3, height: 2 };
         e.apply(
             0,
@@ -222,7 +222,7 @@ mod tests {
 
     #[test]
     fn req_004_leaves_destination_pixels_intact_under_pasted_index_zero() {
-        let mut e = Editor::new(Project::new("Paste", 4, 1, &[[0; 4], [255; 4], [1, 2, 3, 0]]).expect("palette"));
+        let mut e = Editor::new(Project::with_image("Paste", 4, 1, &[[0; 4], [255; 4], [1, 2, 3, 0]]));
         e.apply(0, Edit::Draw(CelPosition::FIRST, &[Command::point((1, 0), 2), Command::line((2, 0), (3, 0), 1)])).expect("source and destination");
         let block = e.project().images()[0].copy(CelPosition::FIRST, Rect { x: 0, y: 0, width: 2, height: 1 }).expect("two pixels");
         let change = e.apply(0, Edit::Region(CelPosition::FIRST, Region::Paste((2, 0), &block))).expect("paste");
@@ -409,7 +409,7 @@ mod tests {
     }
     #[test]
     fn req_004_transformed_blocks_skip_only_zero_beyond_the_source() {
-        let mut e = Editor::new(Project::new("Transparent", 3, 3, &[[0; 4], [255; 4], [1, 2, 3, 0]]).expect("palette"));
+        let mut e = Editor::new(Project::with_image("Transparent", 3, 3, &[[0; 4], [255; 4], [1, 2, 3, 0]]));
         e.apply(0, Edit::Draw(CelPosition::FIRST, &[Command::point((2, 0), 2), Command::line((0, 2), (2, 2), 1)])).expect("pattern");
         let rect = Rect { x: 0, y: 0, width: 3, height: 2 };
         for (op, at, expected) in [(Transform::RotateRight, (0, 0), [1, 2, 1]), (Transform::FlipX, (0, 2), [2, 1, 1]), (Transform::FlipY, (0, 1), [1, 1, 2])] {
@@ -434,7 +434,7 @@ mod tests {
 
     #[test]
     fn req_004_previews_one_layer_through_the_visible_stack() {
-        let mut e = Editor::new(Project::new("Stack", 2, 1, &[[0; 4], [10, 20, 30, 255], [110, 120, 130, 128]]).expect("palette"));
+        let mut e = Editor::new(Project::with_image("Stack", 2, 1, &[[0; 4], [10, 20, 30, 255], [110, 120, 130, 128]]));
         e.apply(0, Edit::Draw(CelPosition::FIRST, &[Command::fill((0, 0), 1)])).expect("opaque bottom");
         e.apply(0, Edit::Layer(0, LayerEdit::AddAbove(None))).expect("top");
         e.apply(0, Edit::Draw(CelPosition { frame: 0, layer: 1 }, &[Command::point((0, 0), 2)])).expect("translucent top");

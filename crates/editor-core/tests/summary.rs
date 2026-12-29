@@ -2,6 +2,8 @@
 
 #[path = "common/ids.rs"]
 mod ids;
+#[path = "common/project.rs"]
+mod project;
 
 use editor_core::{Edit, Editor, LayerEdit, NewImage, Project};
 use ids::{known_ids, known_project};
@@ -9,7 +11,7 @@ use serde_json::{Value, json};
 
 #[test]
 fn req_015_a_summary_lists_the_project_and_its_layers() {
-    let mut editor = Editor::new(known_project(&Project::new("星", 3, 2, &[[0; 4], [0x11, 0xAB, 0, 0xFF]]).expect("a project")));
+    let mut editor = Editor::new(known_project(&project::project_with_image("星", 3, 2, &[[0; 4], [0x11, 0xAB, 0, 0xFF]])));
     editor.apply(0, Edit::Layer(0, LayerEdit::Visible(false))).expect("hide the layer");
     assert_eq!(
         serde_json::to_value(editor.summary()).expect("a summary as JSON"),
@@ -28,7 +30,7 @@ fn req_015_a_summary_lists_the_project_and_its_layers() {
 
 #[test]
 fn req_015_a_summary_lists_every_image_in_its_order_with_its_own_size_and_palette() {
-    let mut editor = Editor::new(Project::new("Town", 1, 1, &[[0; 4]]).expect("a project"));
+    let mut editor = Editor::new(project::project_with_image("Town", 1, 1, &[[0; 4]]));
     let tree = NewImage { name: "Tree", width: 3, height: 2, colors: &[[0; 4], [9; 4]], id: None, layer: None, frame: None };
     editor.add_image(tree).expect("a second image");
     let summary = serde_json::to_value(editor.summary()).expect("a summary as JSON");
@@ -40,7 +42,7 @@ fn req_015_a_summary_lists_every_image_in_its_order_with_its_own_size_and_palett
 #[test]
 fn req_006_every_new_project_gets_ids_of_its_own() {
     let ids = || {
-        let json = Project::new("Star", 1, 1, &[[0; 4]]).expect("a project").to_json().expect("save");
+        let json = project::project_with_image("Star", 1, 1, &[[0; 4]]).to_json().expect("save");
         let document: Value = serde_json::from_str(&json).expect("JSON");
         ["/id", "/images/0/id", "/images/0/layers/0/id", "/images/0/frames/0/id"]
             .map(|path| document.pointer(path).and_then(Value::as_str).expect("an ID").to_owned())
@@ -55,7 +57,7 @@ fn req_006_every_new_project_gets_ids_of_its_own() {
 #[test]
 fn req_017_a_summary_lists_every_frame_with_its_duration_and_the_named_ranges() {
     let [first, second] = ["frame-1", "frame-2"].map(known_ids);
-    let project = known_project(&Project::new("Walk", 1, 1, &[[0; 4]]).expect("a project"));
+    let project = known_project(&project::project_with_image("Walk", 1, 1, &[[0; 4]]));
     let mut document: Value = serde_json::from_str(&project.to_json().expect("save")).expect("JSON");
     let image = &mut document["images"][0];
     let mut frame = image["frames"][0].clone();

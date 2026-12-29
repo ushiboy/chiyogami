@@ -1,5 +1,7 @@
 #![cfg(test)]
 
+#[path = "common/project.rs"]
+mod project;
 #[path = "common/random.rs"]
 mod random;
 #[path = "common/room.rs"]
@@ -36,7 +38,7 @@ fn numbers(editor: &Editor) -> Vec<Option<Tileset>> {
 }
 
 fn town() -> Editor {
-    let mut editor = Editor::new(Project::new("Town", 4, 4, &COLORS).expect("a project"));
+    let mut editor = Editor::new(project::project_with_image("Town", 4, 4, &COLORS));
     editor.add_image(image("Meadow")).expect("a second image");
     editor.add_image(image("Water")).expect("a third image");
     for image in 0..3 {
@@ -81,7 +83,7 @@ fn assert_one_revision(change: &ChangeSet, before: &ChangeSet) {
 
 #[test]
 fn req_019_the_tiles_of_each_image_take_the_first_free_numbers_and_the_others_keep_theirs() {
-    let mut editor = Editor::new(Project::new("Town", 5, 4, &COLORS).expect("a project"));
+    let mut editor = Editor::new(project::project_with_image("Town", 5, 4, &COLORS));
     for name in ["Meadow", "Water"] {
         editor.add_image(image(name)).expect("an image");
     }
@@ -159,7 +161,7 @@ fn req_019_a_tile_on_a_map_keeps_the_tile_size_and_the_image_and_the_refusal_nam
 }
 
 #[test]
-fn req_019_the_only_image_is_refused_for_its_use_on_a_map_before_for_being_the_last() {
+fn req_019_the_only_image_is_refused_for_a_locked_layer_or_map_use_and_deletes_once_free() {
     let mut editor = placed(&town(), json!([[5, 0, 0], [0, 0, 0]]));
     editor.delete_image(2).expect("Water is not on the map");
     editor.delete_image(0).expect("the first image is not on the map");
@@ -171,9 +173,11 @@ fn req_019_the_only_image_is_refused_for_its_use_on_a_map_before_for_being_the_l
     assert_eq!(message, "Meadow is used on map Forest: 1 cell of layer Layer 1 (first at 0, 0). Erase them or delete the map first");
     assert_eq!(editor.check_image_deletion(0).expect_err("in use").message, message, "the page asks before the deletion");
     editor.delete_map(0).expect("the map goes");
-    assert_refused(&mut editor, EditorError::LastImage, |editor| editor.delete_image(0));
     lock(&mut editor, true);
-    assert_refused(&mut editor, EditorError::LastImage, |editor| editor.delete_image(0));
+    assert_refused(&mut editor, EditorError::LayerLocked, |editor| editor.delete_image(0));
+    lock(&mut editor, false);
+    editor.delete_image(0).expect("the last unlocked unused image can be deleted");
+    assert!(editor.project().images().is_empty());
 }
 
 #[test]
@@ -282,7 +286,7 @@ fn req_020_a_map_is_renamed_and_deleted_alone_and_a_locked_layer_keeps_it() {
 fn req_020_a_change_that_cannot_be_saved_is_refused_and_one_that_fills_the_file_is_not() {
     let saved = |editor: &Editor| editor.project().to_json().expect("save").len();
     for edit in [(|editor| editor.set_tile_size(0, Some((2, 2)))) as fn(&mut Editor) -> Result<ChangeSet, Rejection>, |editor| editor.add_map(FOREST)] {
-        let mut small = Editor::new(Project::new("Star", 2, 2, &COLORS).expect("a project"));
+        let mut small = Editor::new(project::project_with_image("Star", 2, 2, &COLORS));
         let before = saved(&small);
         edit(&mut small).expect("enough room");
         let needed = saved(&small) - before;
@@ -480,26 +484,26 @@ fn req_019_after_any_mix_of_edits_every_cell_has_the_tile_put_there_and_a_refuse
         let map_index = if is_on_a_map { 0 } else { random(maps.max(1)) };
         let fits = |image: &Image| before.0.maps().first().is_some_and(|map| image.tiles().is_some_and(|tiles| (tiles.width, tiles.height) == map.tile_size()));
         let fitting = before.0.images().iter().position(fits).filter(|_| is_on_a_map);
-        let image_index = fitting.unwrap_or_else(|| random(images));
+        let image_index = fitting.unwrap_or_else(|| random(images.max(1)));
         let size = [None, Some((1, 1)), Some((2, 2)), Some((4, 2)), Some((2, 0))][random(5)];
         let mut expected = placed_tiles(&before.0);
         let kind = if is_on_a_map { [8, 9, 9, 10, 12, 12, 13, 13, 14][random(9)] } else { random(outcomes.len()) };
         let result = match kind {
-            0 => editor.set_tile_size(image_index, size),
+            0 if images > 0 => editor.set_tile_size(image_index, size),
             1 if images < 6 => editor.add_image(image("Meadow")),
-            2 => editor.delete_image(image_index),
+            2 if images > 0 => editor.delete_image(image_index),
             3 if maps < 4 => editor.add_map(NewMap { tile_size: size.unwrap_or((2, 2)), ..FOREST }),
             4 if maps > 0 => editor.delete_map(map_index),
             5 if maps > 0 => editor.rename_map(map_index, ["Forest", " ", "River"][random(3)]),
-            6 => editor.apply(image_index, Edit::Draw(CelPosition::FIRST, &[Command::point((random(4) as u32, 0), 1)])).map_err(Into::into),
-            7 => editor.apply(image_index, Edit::Layer(0, [LayerEdit::AddAbove(None), LayerEdit::Delete][random(2)])).map_err(Into::into),
+            6 if images > 0 => editor.apply(image_index, Edit::Draw(CelPosition::FIRST, &[Command::point((random(4) as u32, 0), 1)])).map_err(Into::into),
+            7 if images > 0 => editor.apply(image_index, Edit::Layer(0, [LayerEdit::AddAbove(None), LayerEdit::Delete][random(2)])).map_err(Into::into),
             8 if maps > 0 => {
                 let edit = [LayerEdit::AddAbove(None), LayerEdit::Delete, LayerEdit::Reorder(1), LayerEdit::Rename("Roofs")][random(4)];
                 editor.apply_to_map(map_index, MapEdit::Layer(0, edit)).map_err(Into::into)
             }
             9 => editor.step(Direction::Undo).map(|(change, ..)| change).map_err(Into::into),
             10 => editor.step(Direction::Redo).map(|(change, ..)| change).map_err(Into::into),
-            11 | 14 => {
+            11 | 14 if images > 0 => {
                 let mut elsewhere = Editor::new(before.0.clone());
                 if random(2) == 0 {
                     for map in 0..maps {
@@ -548,7 +552,7 @@ fn req_019_after_any_mix_of_edits_every_cell_has_the_tile_put_there_and_a_refuse
                     editor.change_set()
                 })
             }
-            12 | 13 if maps > 0 => {
+            12 | 13 if maps > 0 && images > 0 => {
                 let map = &before.0.maps()[map_index];
                 let chosen = before.0.images()[image_index].tiles().map(|tiles| (before.0.images()[image_index].id(), tiles.first));
                 let tile = chosen.filter(|_| random(4) > 0).map_or(random(40) as u32, |(_, first)| first);

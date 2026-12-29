@@ -102,18 +102,10 @@ pub enum SaveTool {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum OpenTool {
-    /// Create a project with one image, which has one empty layer, and open it in place of the open one. Answers like get_project. Only one project is open at a time.
+    /// Create an empty project with no images, and open it in place of the open one. Add images with add_image. Answers like get_project. Only one project is open at a time.
     CreateProject {
         /// Name of the project, up to 300 bytes
         name: String,
-        /// Width of the image in pixels, 1 to 1024
-        width: u32,
-        /// Height of the image in pixels, 1 to 1024
-        height: u32,
-        /// 1 to 256 colors as #RRGGBBAA. The first is index 0, the transparent one, and must have alpha 00, such as #00000000
-        #[serde(deserialize_with = "editor_core::deserialize_colors")]
-        #[schemars(with = "Vec<String>")]
-        palette: Vec<[u8; 4]>,
     },
     /// Open a project file from the directory the server was started with (--dir), in place of the open project. Answers like get_project. Undo cannot go back to before opening.
     OpenProject {

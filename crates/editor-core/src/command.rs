@@ -690,11 +690,11 @@ mod tests {
     const FIRST_CEL: ImageCel = ImageCel { image_index: 0, cel: CelPosition::FIRST };
 
     pub(super) fn blank_editor(width: u32, height: u32) -> Editor {
-        Editor::new(Project::new("Star", width, height, &[[0; 4], [255; 4]]).expect("a two-color project"))
+        Editor::new(Project::with_image("Star", width, height, &[[0; 4], [255; 4]]))
     }
 
     fn editor_with_json_room(bytes: usize, colors: &[[u8; 4]]) -> Editor {
-        let mut editor = Editor::new(Project::new("Star", 1001, 931, colors).expect("a large project"));
+        let mut editor = Editor::new(Project::with_image("Star", 1001, 931, colors));
         for _ in 1..9 {
             editor.apply(0, Edit::Layer(0, LayerEdit::AddAbove(None))).expect("nine layers of 931,931 pixels");
         }
@@ -955,7 +955,7 @@ mod tests {
 
     #[test]
     fn a_fill_stops_at_a_different_index_even_when_the_rgba_values_match() {
-        let project = Project::new("Star", 3, 1, &[[0; 4], [0; 4], [255; 4]]).expect("two transparent entries");
+        let project = Project::with_image("Star", 3, 1, &[[0; 4], [0; 4], [255; 4]]);
         let mut editor = Editor::new(project);
         editor.apply(0, Edit::Draw(CelPosition::FIRST, &[Command::point((1, 0), 1)])).expect("a transparent boundary");
         editor.apply(0, Edit::Draw(CelPosition::FIRST, &[Command::fill((0, 0), 2)])).expect("a fill beside the boundary");
@@ -1168,7 +1168,7 @@ mod tests {
 
     #[test]
     fn req_031_rejects_a_257th_color_without_altering_the_project_revision_or_history() {
-        let mut editor = Editor::new(Project::new("Star", 1, 1, &[[0; 4]; 255]).expect("one free entry"));
+        let mut editor = Editor::new(Project::with_image("Star", 1, 1, &[[0; 4]; 255]));
         editor.apply(0, Edit::AppendColor([255; 4])).expect("fill palette");
         editor.apply(0, Edit::Draw(CelPosition::FIRST, &[Command::point((0, 0), 255)])).expect("use the last color");
         editor.step(Direction::Undo).expect("leave a drawing to redo");

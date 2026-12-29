@@ -4,6 +4,8 @@
 mod blend;
 #[path = "common/png.rs"]
 mod png;
+#[path = "common/project.rs"]
+mod project;
 #[path = "common/random.rs"]
 mod random;
 
@@ -68,7 +70,7 @@ fn add_drawn_image(editor: &mut Editor, name: &str, (width, height): (u32, u32),
 
 fn random_town(seed: u32) -> Editor {
     let mut random = random(seed);
-    let mut editor = Editor::new(Project::new("Town", 5, 3, &COLORS).expect("a project"));
+    let mut editor = Editor::new(project::project_with_image("Town", 5, 3, &COLORS));
     for (name, size) in [("Same", (5, 7)), ("Same", (4, 3)), ("Other", (6, 8)), ("Unused", (4, 6))] {
         add_drawn_image(&mut editor, name, size, &mut random);
     }
@@ -125,7 +127,7 @@ fn req_021_the_map_put_together_from_its_file_and_its_tiles_is_its_whole_picture
 
 #[test]
 fn req_021_the_file_has_the_map_in_the_form_of_tiled_with_numbers_packed_from_one() {
-    let mut editor = Editor::new(Project::new("Town", 5, 7, &COLORS).expect("a project"));
+    let mut editor = Editor::new(project::project_with_image("Town", 5, 7, &COLORS));
     for name in ["Sea", "Rocks"] {
         add_drawn_image(&mut editor, name, (4, 6), &mut random(1));
     }
@@ -171,7 +173,7 @@ fn req_021_the_file_has_the_map_in_the_form_of_tiled_with_numbers_packed_from_on
 
 #[test]
 fn req_020_and_021_a_map_of_exactly_4096_pixels_is_drawn_and_exported() {
-    let mut editor = Editor::new(Project::new("Road", 4, 1, &COLORS).expect("a project"));
+    let mut editor = Editor::new(project::project_with_image("Road", 4, 1, &COLORS));
     editor.apply(0, Edit::Draw(CelPosition::FIRST, &[Command::point((1, 0), 1)])).expect("draw");
     editor.set_tile_size(0, Some((4, 1))).expect("one tile");
     editor.add_map(NewMap { name: "Road", width: 1024, height: 1, tile_size: (4, 1), id: None, layer: None }).expect("a map");
@@ -184,7 +186,7 @@ fn req_020_and_021_a_map_of_exactly_4096_pixels_is_drawn_and_exported() {
 
 #[test]
 fn req_021_an_empty_map_has_no_tileset_and_a_transparent_picture() {
-    let mut editor = Editor::new(Project::new("Town", 2, 3, &COLORS).expect("a project"));
+    let mut editor = Editor::new(project::project_with_image("Town", 2, 3, &COLORS));
     editor.set_tile_size(0, Some(TILE)).expect("tiles");
     editor.add_map(NewMap { name: "Village", width: 2, height: 2, tile_size: TILE, id: None, layer: None }).expect("a map");
     let (map, files) = exported(editor.project());
@@ -194,7 +196,7 @@ fn req_021_an_empty_map_has_no_tileset_and_a_transparent_picture() {
 
 #[test]
 fn req_021_the_map_may_be_left_out_only_while_the_project_has_one() {
-    let mut editor = Editor::new(Project::new("Town", 2, 3, &COLORS).expect("a project"));
+    let mut editor = Editor::new(project::project_with_image("Town", 2, 3, &COLORS));
     let refused = |editor: &Editor, map| editor.project().map_position(map).expect_err("no map can be chosen");
     let none = refused(&editor, None);
     assert_eq!((none.error, none.message.as_str()), (EditorError::InvalidInput, "the project has no map"));

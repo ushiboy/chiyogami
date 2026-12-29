@@ -4,7 +4,7 @@
 mod calls;
 mod common;
 
-use calls::{bottom, call, edit, first_image, folder_and_client, new_project, project, refused_for, success, text};
+use calls::{bottom, call, create_with_image, edit, first_image, folder_and_client, project, refused_for, success, text};
 use editor_files::{Existing, Place, read_project, write_map};
 use serde_json::json;
 use std::{collections::BTreeMap, fs, path::Path};
@@ -14,7 +14,7 @@ const TOWN: &str = "town.chiyogami.json";
 #[tokio::test]
 async fn req_020_an_added_image_is_cut_into_tiles_placed_on_a_map_previewed_undone_saved_and_opened_again() {
     let (_folder, client) = folder_and_client().await;
-    success(&client, "create_project", &new_project()).await;
+    create_with_image(&client, false).await;
     let grass = edit(&client, "add_image", json!({"name": "Grass", "width": 4, "height": 2, "palette": ["#00000000", "#FF0000FF", "#0000FFFF"]})).await;
     edit(&client, "set_pixels", json!({"layer": grass["layer_id"], "x": 0, "y": 0, "rows": ["01010202", "01010202"]})).await;
     let cut = edit(&client, "set_tile_size", json!({"image": grass["image_id"], "tile_size": [2, 2]})).await;
@@ -52,7 +52,7 @@ async fn req_020_an_added_image_is_cut_into_tiles_placed_on_a_map_previewed_undo
 #[tokio::test]
 async fn req_019_deleting_a_map_or_an_image_in_use_asks_for_what_is_missing_first() {
     let (_folder, client) = folder_and_client().await;
-    let created = success(&client, "create_project", &new_project()).await;
+    let created = create_with_image(&client, false).await;
     let star = &first_image(&created)["id"];
     edit(&client, "set_tile_size", json!({"image": star, "tile_size": [1, 1]})).await;
     let village = edit(&client, "add_map", json!({"name": "Village", "width": 2, "height": 2, "tile_size": [1, 1]})).await;
@@ -79,7 +79,7 @@ fn files(folder: &Path) -> BTreeMap<String, Vec<u8>> {
 #[tokio::test]
 async fn req_021_and_028_a_map_is_exported_as_the_command_line_does_and_the_session_stays_as_it_was() {
     let (folder, client) = folder_and_client().await;
-    let created = success(&client, "create_project", &new_project()).await;
+    let created = create_with_image(&client, false).await;
     refused_for(&client, "export_map", json!({"path": "town.tmj"}), "InvalidInput", &["the project has no map"]).await;
     edit(&client, "set_tile_size", json!({"image": first_image(&created)["id"], "tile_size": [1, 1]})).await;
     let village = edit(&client, "add_map", json!({"name": "Village", "width": 2, "height": 1, "tile_size": [1, 1]})).await;

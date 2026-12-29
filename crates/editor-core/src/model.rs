@@ -47,10 +47,9 @@ pub struct Project {
 }
 
 impl Project {
-    pub fn new(name: &str, width: u32, height: u32, colors: &[[u8; 4]]) -> Result<Self, EditorError> {
+    pub fn new(name: &str) -> Result<Self, EditorError> {
         check_name_size(name)?;
-        let image = NewImage { name: "Image 1", width, height, colors, id: None, layer: None, frame: None };
-        Ok(Self { id: ProjectId(Uuid::new_v4()), name: name.to_owned(), images: vec![Image::new(image)?], maps: Vec::new() })
+        Ok(Self { id: ProjectId(Uuid::new_v4()), name: name.to_owned(), images: Vec::new(), maps: Vec::new() })
     }
 
     pub fn name(&self) -> &str {
@@ -100,7 +99,6 @@ pub enum EditorError {
     NameTooLong,
     LastLayer,
     LastFrame,
-    LastImage,
     InvalidDimensions,
     InvalidJson,
     InvalidReference,
@@ -131,7 +129,6 @@ impl std::fmt::Display for EditorError {
             Self::NameTooLong => return write!(f, "the name is too long (at most {} UTF-8 bytes)", LIMITS.name_bytes),
             Self::LastLayer => "the last layer cannot be removed",
             Self::LastFrame => "the only frame cannot be removed",
-            Self::LastImage => "the only image cannot be deleted; add another image first",
             Self::InvalidDimensions => "width and height must be positive and pixels must fill rows of the given width",
             Self::InvalidJson => "the project JSON is invalid",
             Self::InvalidReference => "a project reference is invalid",
@@ -720,61 +717,83 @@ impl<C> LayerChange<C> {
 }
 
 #[cfg(test)]
+impl Project {
+    pub(crate) fn with_image(name: &str, width: u32, height: u32, colors: &[[u8; 4]]) -> Self {
+        let mut project = Self::new(name).expect("a valid project");
+        project.images.push(Image::new(NewImage { name: "Image 1", width, height, colors, id: None, layer: None, frame: None }).expect("a valid image"));
+        project
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::{Direction, Edit, Editor, LayerEdit};
 
     const COLORS: [[u8; 4]; 3] = [[1, 2, 3, 0], [0x33, 0x44, 0x55, 0xff], [0xaa, 0xbb, 0xcc, 0x80]];
 
+    fn new_image(width: u32, height: u32, colors: &[[u8; 4]]) -> Result<Image, EditorError> {
+        Image::new(NewImage { name: "Image 1", width, height, colors, id: None, layer: None, frame: None })
+    }
+
+    #[test]
+    fn req_001_creating_a_project_makes_an_empty_project_with_no_images() {
+        let project = Project::new("Star").expect("a valid project");
+        assert_eq!(project.name(), "Star", "the project keeps its name");
+        assert!(project.images().is_empty(), "a new project starts with no images");
+        assert!(project.maps().is_empty(), "a new project starts with no maps");
+        assert_eq!(Project::new(&"a".repeat(301)), Err(EditorError::NameTooLong), "the name limit applies");
+    }
+
     #[test]
     fn creating_an_oversized_image_is_rejected_before_allocating_pixels() {
         for (width, height) in [(1025, 1), (1, 1025), (65536, 65536), (u32::MAX, u32::MAX)] {
-            assert_eq!(Project::new("Star", width, height, &COLORS), Err(EditorError::ResourceLimit), "{width} by {height} exceeds the image limit");
+            assert_eq!(new_image(width, height, &COLORS), Err(EditorError::ResourceLimit), "{width} by {height} exceeds the image limit");
         }
-        let largest = Project::new("Star", 1024, 1024, &COLORS).expect("the maximum dimensions are inclusive");
-        assert_eq!(largest.images[0].pixels(CelPosition::FIRST).expect("first layer").len(), 1024 * 1024, "the entire image fits at the limit");
+        let largest = new_image(1024, 1024, &COLORS).expect("the maximum dimensions are inclusive");
+        assert_eq!(largest.pixels(CelPosition::FIRST).expect("first layer").len(), 1024 * 1024, "the entire image fits at the limit");
     }
 
     #[test]
     fn an_empty_image_requires_positive_width_and_height() {
         for (width, height) in [(0, 1), (1, 0), (0, 0)] {
-            assert_eq!(Project::new("Star", width, height, &COLORS), Err(EditorError::InvalidDimensions), "{width} by {height} has no pixels");
+            assert_eq!(new_image(width, height, &COLORS), Err(EditorError::InvalidDimensions), "{width} by {height} has no pixels");
         }
     }
 
     #[test]
-    fn creating_a_project_requires_one_to_256_palette_entries() {
+    fn creating_an_image_requires_one_to_256_palette_entries() {
         for (count, error) in [(0, EditorError::InvalidPalette), (257, EditorError::ResourceLimit)] {
-            assert_eq!(Project::new("Star", 1, 1, &vec![[0; 4]; count]), Err(error), "{count} colors are outside the allowed range");
+            assert_eq!(new_image(1, 1, &vec![[0; 4]; count]), Err(error), "{count} colors are outside the allowed range");
         }
         for count in [1, 256] {
-            let project = Project::new("Star", 1, 1, &vec![[0; 4]; count]).expect("a valid palette length");
-            assert_eq!(project.images[0].colors().len(), count, "both palette limits are inclusive");
+            let image = new_image(1, 1, &vec![[0; 4]; count]).expect("a valid palette length");
+            assert_eq!(image.colors().len(), count, "both palette limits are inclusive");
         }
     }
 
     #[test]
-    fn creating_a_project_rejects_a_nontransparent_palette_entry_zero() {
+    fn creating_an_image_rejects_a_nontransparent_palette_entry_zero() {
         for alpha in [1, 128, 255] {
             let colors = [[0, 0, 0, alpha], [0; 4]];
-            assert_eq!(Project::new("Star", 1, 1, &colors), Err(EditorError::InvalidPalette), "alpha {alpha} is not transparent");
+            assert_eq!(new_image(1, 1, &colors), Err(EditorError::InvalidPalette), "alpha {alpha} is not transparent");
         }
     }
 
     #[test]
-    fn creating_a_project_makes_an_empty_image_of_the_requested_size_and_palette() {
-        let project = Project::new("Star", 3, 2, &COLORS).expect("a valid project");
-        let image = &project.images[0];
+    fn creating_an_image_makes_an_empty_image_of_the_requested_size_and_palette() {
+        let image = new_image(3, 2, &COLORS).expect("a valid image");
 
-        assert_eq!(project.name, "Star", "the project keeps its name");
-        assert_eq!((project.images[0].width(), project.images[0].height()), (3, 2), "the requested dimensions");
-        assert_eq!(project.images[0].colors(), COLORS, "all supplied RGBA values are preserved");
-        assert_eq!(project.images[0].pixels(CelPosition::FIRST).expect("first layer"), [0; 6], "the entire image is transparent");
+        assert_eq!(image.name(), "Image 1", "the image keeps its name");
+        assert_eq!((image.width(), image.height()), (3, 2), "the requested dimensions");
+        assert_eq!(image.colors(), COLORS, "all supplied RGBA values are preserved");
+        assert_eq!(image.pixels(CelPosition::FIRST).expect("first layer"), [0; 6], "the entire image is transparent");
         assert_eq!(image.frames[0].cels[0].layer_id, image.layers[0].id, "the cel belongs to the image layer");
     }
 
     fn two_frames(side: u32, layers: usize) -> Project {
-        let mut project = Project::new("Walk", side, side, &COLORS).expect("project");
+        let mut project = Project::new("Walk").expect("project");
+        project.images.push(new_image(side, side, &COLORS).expect("image"));
         let image = &mut project.images[0];
         for i in 1..layers {
             image.insert(i, image.blank_layer(None));

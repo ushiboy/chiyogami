@@ -2,12 +2,14 @@
 
 #[path = "common/ids.rs"]
 mod ids;
+#[path = "common/project.rs"]
+mod project;
 #[path = "common/random.rs"]
 mod random;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use editor_core::{Command, Direction, Edit, Editor, EditorError, FrameEdit, LayerEdit, Project, Rejection};
+use editor_core::{Command, Direction, Edit, Editor, EditorError, FrameEdit, LayerEdit, Rejection};
 use ids::{known_ids, known_project};
 use random::random;
 use serde_json::{Value, json};
@@ -17,7 +19,7 @@ const NES_GREEN: [u8; 4] = [0x00, 0x81, 0x00, 0xFF];
 const CONSOLES: [(&str, usize); 4] = [("game_boy", 4), ("game_boy_color", 4), ("nes", 4), ("snes", 16)];
 
 fn editor(width: u32, height: u32, colors: &[[u8; 4]], pixels: &[u8]) -> Editor {
-    let mut editor = Editor::with_session(known_project(&Project::new("Star", width, height, colors).expect("a project")), 0x7f3a_91c2);
+    let mut editor = Editor::with_session(known_project(&project::project_with_image("Star", width, height, colors)), 0x7f3a_91c2);
     paint(&mut editor, (0, 0), pixels);
     editor
 }

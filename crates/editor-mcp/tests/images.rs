@@ -6,7 +6,7 @@ mod common;
 
 use std::{fs, path::Path};
 
-use calls::{at_revision, bottom, call, edit, failure, first_image, folder_and_client, new_project, project, refused_for, success, text};
+use calls::{at_revision, bottom, call, create_with_image, edit, failure, first_image, folder_and_client, new_project, project, refused_for, success, text};
 use common::{Client, connect, within};
 use editor_files::{read_project, write_sheet};
 use serde_json::{Value, json};
@@ -20,7 +20,7 @@ async fn add_tree(client: &Client) -> Value {
 }
 
 async fn two_images(client: &Client) -> (Value, Value) {
-    let created = success(client, "create_project", &new_project()).await;
+    let created = create_with_image(client, false).await;
     (first_image(&created).clone(), add_tree(client).await)
 }
 
@@ -39,7 +39,7 @@ fn sheet(folder: &Path, name: &str) -> [Vec<u8>; 2] {
 #[tokio::test]
 async fn req_012_an_added_image_answers_with_its_ids_is_drawn_in_and_listed_after_the_others() {
     let client = connect(&[]).await;
-    let created = success(&client, "create_project", &new_project()).await;
+    let created = create_with_image(&client, false).await;
     let ids = ["5b0f7a52-3c1e-4f0a-9a57-0c5d1f0e6b11", "5b0f7a52-3c1e-4f0a-9a57-0c5d1f0e6b12", "5b0f7a52-3c1e-4f0a-9a57-0c5d1f0e6b13"];
     let add = json!({"name": "Tree", "width": 2, "height": 1, "palette": ["#00000000", "#334455FF"], "id": ids[0], "layer_id": ids[1], "frame_id": ids[2]});
     let answer = call(&client, "add_image", &at_revision(add, &created["revision"])).await;
@@ -84,7 +84,7 @@ async fn req_012_undo_and_redo_name_the_image_they_changed_and_reach_only_the_on
 #[tokio::test]
 async fn req_012_an_omitted_image_is_refused_as_soon_as_there_are_two() {
     let (folder, client) = folder_and_client().await;
-    let created = success(&client, "create_project", &new_project()).await;
+    let created = create_with_image(&client, false).await;
     let changes = [
         ("set_color", json!({"index": 1, "rgba": "#FF0000FF"})),
         ("add_color", json!({"rgba": "#FF0000FF"})),
@@ -168,7 +168,9 @@ async fn req_028_deleting_an_image_needs_a_saved_project_or_the_word_of_the_user
     refused_for(&client, "delete_image", delete, "UnsavedChanges", &["save_project"]).await;
     edit(&client, "delete_image", json!({"image": tree["image_id"], "discard_changes": true})).await;
     assert_eq!(listed(&project(&client).await).len(), 1, "deleted on request");
-    refused_for(&client, "delete_image", json!({"image": star["id"], "discard_changes": true}), "LastImage", &["add another image first"]).await;
+    edit(&client, "delete_image", json!({"image": star["id"], "discard_changes": true})).await;
+    assert_eq!(listed(&project(&client).await).len(), 0, "the last image can be deleted");
+    refused_for(&client, "export_sheet", json!({"path": "empty.png"}), "InvalidInput", &["the project has no image"]).await;
 }
 
 #[tokio::test]

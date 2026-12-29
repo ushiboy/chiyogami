@@ -1,5 +1,5 @@
 use crate::model::{LIMITS, pixel_count, validate_pixels};
-use crate::{EditorError, Image, Layer, Project};
+use crate::{EditorError, Image, NewImage, Project};
 use png::Transformations;
 use std::{collections::HashMap, io::Cursor};
 
@@ -60,11 +60,10 @@ impl Project {
             (collect_colors(&buffer, output.color_type.samples(), &mut pixels)?, PngPalette::Created)
         };
         validate_pixels(width, height, &pixels)?;
-        Layer::validate_name(name)?;
-        let mut project = Self::new(name, width, height, &colors)?;
-        let image = &mut project.images[0];
-        image.name = name.to_owned();
+        let mut image = Image::new(NewImage { name, width, height, colors: &colors, id: None, layer: None, frame: None })?;
         image.pixels_mut(crate::CelPosition::FIRST).copy_from_slice(&pixels);
+        let mut project = Self::new(name)?;
+        project.images.push(image);
         Ok((project, change))
     }
 }

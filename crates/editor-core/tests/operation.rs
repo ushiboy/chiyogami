@@ -2,6 +2,8 @@
 
 #[path = "common/ids.rs"]
 mod ids;
+#[path = "common/project.rs"]
+mod project;
 
 use editor_core::{CelPosition, ChangeSet, Direction, Editor, EditorError, Operation, Project, Rejection};
 use ids::{known_ids, known_project};
@@ -9,7 +11,7 @@ use ids::{known_ids, known_project};
 const COLORS: [[u8; 4]; 4] = [[0; 4], [255; 4], [128; 4], [64; 4]];
 
 fn editor(width: u32, height: u32) -> Editor {
-    Editor::new(known_project(&Project::new("Star", width, height, &COLORS).expect("a four-color project")))
+    Editor::new(known_project(&project::project_with_image("Star", width, height, &COLORS)))
 }
 
 fn parse(json: &str) -> Result<Operation, serde_json::Error> {
@@ -80,7 +82,7 @@ fn req_012_a_mistake_in_rows_names_the_row_and_what_is_wrong_with_it() {
         (r#"["0"]"#, r#"rows[0] has "0" as pixel 0, counting from 0; write two hex digits, or .. to keep the pixel"#),
     ] {
         let operation = format!(r#"{{"op":"set_pixels","layer":"layer-1","x":0,"y":0,"rows":{rows}}}"#);
-        let project = Project::new("Star", 3, 3, &[[0; 4], [9, 9, 9, 255]]).expect("a project");
+        let project = project::project_with_image("Star", 3, 3, &[[0; 4], [9, 9, 9, 255]]);
         let refusal = project.apply_patch(known_ids(&format!(r#"{{"operations":[{operation}]}}"#))).expect_err("a mistake");
         assert_eq!((refusal.error, refusal.operation), (EditorError::InvalidInput, Some(0)), "{rows}");
         assert!(refusal.message.starts_with(reason), "{rows}: {}", refusal.message);

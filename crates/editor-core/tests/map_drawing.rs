@@ -2,6 +2,8 @@
 
 #[path = "common/blend.rs"]
 mod blend;
+#[path = "common/project.rs"]
+mod project;
 #[path = "common/random.rs"]
 mod random;
 #[path = "common/room.rs"]
@@ -23,7 +25,7 @@ fn image(name: &str, side: u32) -> NewImage<'_> {
 }
 
 fn town() -> Editor {
-    let mut editor = Editor::new(Project::new("Town", 4, 4, &COLORS).expect("a project"));
+    let mut editor = Editor::new(project::project_with_image("Town", 4, 4, &COLORS));
     editor.add_image(image("Water", 5)).expect("a second image");
     editor.add_image(image("Hero", 3)).expect("a third image");
     editor.add_image(image("Fence", 4)).expect("a fourth image");
@@ -57,7 +59,7 @@ fn json(editor: &Editor) -> Value {
 #[test]
 fn req_020_one_tile_is_drawn_like_one_pixel_with_every_tool() {
     let mut random = random(0x9e37_79b9);
-    let mut editor = Editor::new(Project::new("Same", 9, 7, &COLORS).expect("a project"));
+    let mut editor = Editor::new(project::project_with_image("Same", 9, 7, &COLORS));
     editor.set_tile_size(0, Some((9, 7))).expect("one tile");
     editor.add_map(NewMap { name: "Same", width: 9, height: 7, tile_size: (9, 7), id: None, layer: None }).expect("a map");
     let [mut pixels, mut tiles] = [(); 2].map(|()| Editor::new(editor.project().clone()));
@@ -396,7 +398,7 @@ fn req_020_the_picture_shows_a_stroke_in_progress_and_only_cells_of_the_map() {
 #[test]
 fn req_020_tiles_that_would_not_fit_in_the_file_are_not_placed() {
     let map = NewMap { name: "Village", width: 2, height: 1, tile_size: (1, 1), id: None, layer: None };
-    let mut small = Editor::new(Project::new("Star", 1004, 928, &COLORS[..2]).expect("a project"));
+    let mut small = Editor::new(project::project_with_image("Star", 1004, 928, &COLORS[..2]));
     let saved = |editor: &Editor| editor.project().to_json().expect("save").len();
     let before = saved(&small);
     small.set_tile_size(0, Some((1, 1))).expect("tiles");

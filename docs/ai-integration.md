@@ -44,7 +44,7 @@ P3で、CLI、MCPの独立編集、ページの読み取り、接続中の拒否
 | `delete_map` | map, discard_changes? | false | true |
 | `set_tiles` | layer, x, y, rows, width?, height? | false | false |
 | `undo`、`redo` | なし | false | false |
-| `create_project` | name, width, height, palette, discard_changes? | false | true |
+| `create_project` | name, discard_changes? | false | true |
 | `open_project` | path, discard_changes? | false | true |
 | `save_project` | path?, overwrite? | false | true |
 | `export_sheet` | image?, path, columns?, overwrite? | false | true |
@@ -69,6 +69,7 @@ P3で、CLI、MCPの独立編集、ページの読み取り、接続中の拒否
 - `add_layer` は、指定した層のすぐ上に空の層を足す。`add_layer`・`delete_layer`・`update_layer` は、層のIDがマップのものならマップの層に働く。
 - `add_frame` は、`after` のコマの直後に空のコマを足し、`duplicate: true` ならそのコマを複製する。`id` を省くと自動で付く。`delete_frame` は `frame` を必ず指定する。拒否する場合は[コマの追加と削除](editor-core.md#コマの追加と削除req-017)にある。
 - `update_frame` は `frame` を必ず指定し、`change` に `position`（先頭を0とする移動後の位置）か `duration_ms` のちょうど一方を渡す。名前付き範囲の扱いと拒否する場合は[コマの並べ替えと表示時間](editor-core.md#コマの並べ替えと表示時間req-017)にある。
+- `create_project` は名前だけを受け取り、画像のないプロジェクトを作る。画像は `add_image` で足す。
 - `add_image` は画像を末尾に足す。透明な層とコマを1つずつと、専用のパレットを持つ。`rename_image` と `delete_image` は `image` を必ず指定する。3つともUndoできず、成功すると[履歴が消える](editor-core.md#複数の画像と履歴)。今と同じ名前への改名は変更ではなく、履歴もrevisionも変わらない。
 - `set_tile_size` の `tile_size` は `[幅, 高さ]` のピクセル数で、`null` か省略で[タイル](data-model.md#タイルreq-019)をやめる。`add_map` は、透明な層を1つ持つマップを末尾に足す。`width`・`height` はタイルの数、`tile_size` は1マスのピクセル数で、後から変えられない。[上限](requirements.md#p4の受入条件と上限)を超えれば、入るマスの数を示して断る。`rename_map` と `delete_map` は `map`（`get_project` の `maps` にあるマップのUUID）を必ず指定する。どれも画像の追加・改名・削除と同じくUndoできず、履歴を消す。
 - `set_tiles` は、マップの1つの層に、左上を `x`・`y` とするタイルの並びを置く。単位はマス。`rows` は行ごとの番号の配列で、`[[1, 2], [5, null]]` のように書く。0は消し、`null` は今のタイルを残す。行の長さはすべて同じにする。`width`・`height` を渡すと、その範囲に `rows` を左上から繰り返し、余りは切る。省けば `rows` の大きさになる。範囲がマップの外に出れば全体を断る。1回に1万マスまで。`get_tiles` の `rows` はそのまま渡せる。
@@ -79,7 +80,7 @@ P3で、CLI、MCPの独立編集、ページの読み取り、接続中の拒否
 
 ### 対象の画像
 
-層とコマのIDは[プロジェクト全体で重ならない](data-model.md)ので、どちらかを受け取る操作はそのIDだけで対象の画像またはマップが決まる。画素のツールにマップの層を、マスのツールに画像の層を渡すと `InvalidReference` で断り、合うツールの名前を示す。`image`（`get_project` の `images` にある画像のUUID）は、どちらも受け取らない `delete_range`・`set_color`・`add_color`・`delete_color`・`export_sheet` と、コマを省ける `preview_image`・`check_console` だけに足す。画像が1件か、コマのIDで画像が決まるなら省略でき、どちらでもないのに省けば `InvalidInput` とする。先頭や最後に使った画像を代わりに選ぶことはしない。`export_map` の `map` も同じ決まりで、マップが1つなら省略できる。
+層とコマのIDは[プロジェクト全体で重ならない](data-model.md)ので、どちらかを受け取る操作はそのIDだけで対象の画像またはマップが決まる。画素のツールにマップの層を、マスのツールに画像の層を渡すと `InvalidReference` で断り、合うツールの名前を示す。`image`（`get_project` の `images` にある画像のUUID）は、どちらも受け取らない `delete_range`・`set_color`・`add_color`・`delete_color`・`export_sheet` と、コマを省ける `preview_image`・`check_console` だけに足す。画像が1件か、コマのIDで画像が決まるなら省略でき、0件や複数件なのに省けば `InvalidInput` とする。先頭や最後に使った画像を代わりに選ぶことはしない。`export_map` の `map` も同じ決まりで、マップが1つなら省略できる。
 
 | `image` | `frame` | `preview_image` とCLIの `export` の対象 |
 |---|---|---|

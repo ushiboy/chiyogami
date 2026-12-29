@@ -64,7 +64,7 @@ impl Session {
             ));
         }
         let (project, file) = match tool {
-            OpenTool::CreateProject { name, width, height, palette } => (Project::new(&name, width, height, &palette)?, None),
+            OpenTool::CreateProject { name } => (Project::new(&name)?, None),
             OpenTool::OpenProject { path } => {
                 let place = allowed(self.folder.as_ref())?.find_project(Path::new(&path))?;
                 if !place.path.exists() {

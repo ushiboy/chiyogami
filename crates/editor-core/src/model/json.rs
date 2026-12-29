@@ -59,8 +59,7 @@ impl Project {
         for map in maps.iter() {
             check_layer_counts(&map.layers, iter::once(map.cells.len()))?;
         }
-        if images.is_empty()
-            || has_repeats(images.iter().map(|image| image.id.0).chain(maps.iter().map(|map| map.id.0)))
+        if has_repeats(images.iter().map(|image| image.id.0).chain(maps.iter().map(|map| map.id.0)))
             || has_repeats(images.iter().flat_map(|image| &image.layers).chain(maps.iter().flat_map(|map| &map.layers)).map(|layer| layer.id.0))
             || has_repeats(images.iter().flat_map(|image| &image.frames).map(|frame| frame.id.0))
         {
@@ -416,7 +415,7 @@ mod tests {
         for (images, layers, frames) in
             [(1, 1, 1), (1, 1, LIMITS.frames), (1, most_layers, 1), (1, most_layers, 6), (1, most_layers, LIMITS.frames), (2, 3, 5), (LIMITS.images, 2, 3)]
         {
-            let mut project = Project::new(&names.concat(), 5, 3, &[[0; 4], [255; 4]]).expect("a project");
+            let mut project = Project::with_image(&names.concat(), 5, 3, &[[0; 4], [255; 4]]);
             for number in 2..=layers {
                 let (mut layer, cels) = project.images[0].blank_layer(None);
                 layer.name = names[number % names.len()].into();

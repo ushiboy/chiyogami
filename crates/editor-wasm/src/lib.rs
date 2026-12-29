@@ -52,7 +52,12 @@ pub struct WasmEditor {
 impl WasmEditor {
     #[wasm_bindgen(constructor)]
     pub fn new(name: &str, width: f64, height: f64, palette: &js_sys::Uint8Array) -> Result<Self, Error> {
-        Project::new(name, integer(width)?, integer(height)?, &colors(palette)?).map(Self::from).map_err(error)
+        let mut editor = Editor::new(Project::new(name).map_err(error)?);
+        let (width, height, colors) = (integer(width)?, integer(height)?, &colors(palette)?);
+        editor
+            .add_image(NewImage { name: "Image 1", width, height, colors, id: None, layer: None, frame: None })
+            .map_err(|rejection| error(rejection.error))?;
+        Ok(Self::from(editor.project().clone()))
     }
 
     /// Answers a call to one of [`read_tools`] from the committed project, without what is being drawn or floats.
@@ -167,19 +172,20 @@ impl WasmEditor {
     }
     #[wasm_bindgen(js_name=checkDeletion)]
     pub fn check_deletion(&self, item: &str) -> Result<(), Error> {
-        let checked = match self.target(item)? {
-            Target::Image(index) => self.editor.check_image_deletion(index),
-            Target::Map(index) => self.editor.check_map_deletion(index),
-        };
-        checked.map_err(error)
+        match self.target(item)? {
+            Target::Image(index) => self.check_image_deletion(index),
+            Target::Map(index) => self.editor.check_map_deletion(index).map_err(error),
+        }
     }
     #[wasm_bindgen(js_name=deleteItem)]
     pub fn delete_item(&mut self, item: &str) -> Result<(), Error> {
-        let deleted = match self.target(item)? {
-            Target::Image(index) => self.editor.delete_image(index),
-            Target::Map(index) => self.editor.delete_map(index),
-        };
-        deleted.map(|_| ()).map_err(error)
+        match self.target(item)? {
+            Target::Image(index) => {
+                self.check_image_deletion(index)?;
+                self.editor.delete_image(index).map(|_| ()).map_err(error)
+            }
+            Target::Map(index) => self.editor.delete_map(index).map(|_| ()).map_err(error),
+        }
     }
     pub fn width(&self, image: &str) -> Result<u32, Error> {
         self.image(image).map(Image::width)
@@ -582,6 +588,18 @@ impl WasmEditor {
     fn map_index(&self, id: &str) -> Result<usize, Error> {
         let Target::Map(index) = self.target(id)? else { return Err(error(EditorError::InvalidReference)) };
         Ok(index)
+    }
+
+    fn check_image_deletion(&self, index: usize) -> Result<(), Error> {
+        let checked = self.editor.check_image_deletion(index);
+        if self.editor.project().images().len() == 1
+            && !matches!(&checked, Err(rejection) if matches!(rejection.error, EditorError::PreviewActive | EditorError::InvalidReference))
+        {
+            let error = Error::new("the only image cannot be deleted; add another image first");
+            error.set_name("LastImage");
+            return Err(error);
+        }
+        checked.map_err(error)
     }
 
     fn image_index(&self, id: &str) -> Result<usize, Error> {

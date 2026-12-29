@@ -1,11 +1,14 @@
 #![cfg(test)]
 
-use editor_core::{CelPosition, Command, Direction, Edit, Editor, EditorError, Project};
+#[path = "common/project.rs"]
+mod project;
+
+use editor_core::{CelPosition, Command, Direction, Edit, Editor, EditorError};
 
 const SESSION: u32 = 0x00F3_A91C;
 
 fn editor(session: u32) -> Editor {
-    Editor::with_session(Project::new("Star", 2, 1, &[[0; 4], [255; 4]]).expect("a two-color project"), session)
+    Editor::with_session(project::project_with_image("Star", 2, 1, &[[0; 4], [255; 4]]), session)
 }
 
 fn draw(editor: &mut Editor, x: u32) {
