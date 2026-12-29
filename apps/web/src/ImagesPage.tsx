@@ -21,6 +21,7 @@ export function ImagesPage({ editor, save, items, onAddImage, onImportPng, onErr
   const name = projectName(editor);
   const page = useRef<HTMLDivElement>(null);
   const deleted = useRef<{ id: string; index: number } | undefined>(undefined);
+  const returnFocus = useRef<HTMLButtonElement | null>(null);
   const [dialog, setDialog] = useState<{
     kind: 'rename' | 'tiles' | 'delete';
     item: Asset;
@@ -33,6 +34,12 @@ export function ImagesPage({ editor, save, items, onAddImage, onImportPng, onErr
     else page.current?.querySelector<HTMLButtonElement>('button')?.focus();
     deleted.current = undefined;
   }, [items]);
+  useLayoutEffect(() => {
+    if (dialog || !returnFocus.current) return;
+    const target = returnFocus.current;
+    returnFocus.current = null;
+    if (target.isConnected) target.focus();
+  }, [dialog]);
   async function deleteItem(item: Asset) {
     deleted.current = { id: item.id, index: items.indexOf(item) };
     try {
@@ -56,11 +63,11 @@ export function ImagesPage({ editor, save, items, onAddImage, onImportPng, onErr
     }
   }
   function closeDialog() {
-    const opener = dialog?.opener;
+    returnFocus.current = deleted.current ? null : (dialog?.opener ?? null);
     setDialog(undefined);
-    if (!deleted.current && opener?.isConnected) opener.focus();
   }
   const activeItem = dialog && items.find(({ id }) => id === dialog.item.id);
+  if (dialog && !activeItem) setDialog(undefined);
   return (
     <div ref={page} className="images-page">
       <div className="mb-5 flex items-center gap-2 whitespace-nowrap">
@@ -89,7 +96,7 @@ export function ImagesPage({ editor, save, items, onAddImage, onImportPng, onErr
           {(item) => (
             <div className="flex justify-end px-2 py-1.5">
               <Menu
-                label={`${item.name} menu`}
+                label={menuLabel(item, items)}
                 groups={[
                   item.kind === 'image'
                     ? [
@@ -121,4 +128,12 @@ export function ImagesPage({ editor, save, items, onAddImage, onImportPng, onErr
       )}
     </div>
   );
+}
+
+function menuLabel(item: Asset, items: Asset[]) {
+  const sameName = items.filter((other) => other.name === item.name);
+  if (sameName.length <= 1) return `${item.name} menu`;
+  const sameKind = sameName.filter((other) => other.kind === item.kind);
+  const qualifier = sameKind.length > 1 ? `${item.kind} ${sameKind.indexOf(item) + 1}` : item.kind;
+  return `${item.name} (${qualifier}) menu`;
 }

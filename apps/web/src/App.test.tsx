@@ -4549,9 +4549,42 @@ describe('REQ-032 and REQ-033 managing the images', () => {
   it('REQ-033 looks the same without maps, with each card menu offering Rename, Tiles and Delete', async () => {
     await openTown();
     expect(headings()).toEqual([]);
-    expect(card('Tree').getByRole('button', { name: 'Tree menu' }).getAttribute('aria-haspopup')).toBe('menu');
-    expect(menuItems(cardNode('Tree')).map(({ textContent }) => textContent)).toEqual(['Rename…', 'Tiles…', 'Delete…']);
+    const trigger = card('Tree').getByRole('button', { name: 'Tree menu' });
+    expect(trigger.getAttribute('aria-haspopup')).toBe('menu');
+    expect(
+      [...cardNode('Tree').querySelectorAll('[role="menu"] [role="group"]')].map((group) =>
+        menuItems(group).map(({ textContent }) => textContent),
+      ),
+    ).toEqual([['Rename…', 'Tiles…'], ['Delete…']]);
     expect(menuItem('Add Map…')).toBeDefined();
+
+    chooseMenuItem('Rename…', cardNode('Tree'));
+    fireEvent.click(openDialog().getByRole('button', { name: 'Cancel' }));
+    expect(document.activeElement).toBe(trigger);
+
+    chooseMenuItem('Tiles…', cardNode('Tree'));
+    fireEvent(screen.getByRole('dialog'), new Event('cancel', { cancelable: true }));
+    expect(document.activeElement).toBe(trigger);
+
+    chooseMenuItem('Rename…', cardNode('Tree'));
+    fillField('Name', 'Pine');
+    await confirm('Rename');
+    expect(document.activeElement).toBe(card('Pine').getByRole('button', { name: 'Pine menu' }));
+
+    chooseMenuItem('Tiles…', cardNode('Pine'));
+    await confirm('Save tiles');
+    expect(document.activeElement).toBe(card('Pine').getByRole('button', { name: 'Pine menu' }));
+  });
+
+  it('REQ-033 disambiguates card menu labels when assets share a name', async () => {
+    const duplicate = structuredClone(JSON.parse(TOWN_WITH_MAP));
+    duplicate.images[0].name = 'Same';
+    duplicate.images[1].name = 'Same';
+    duplicate.maps[0].name = 'Same';
+    await openTown(JSON.stringify(duplicate));
+    expect(screen.getByRole('button', { name: 'Same (image 1) menu' })).toBeDefined();
+    expect(screen.getByRole('button', { name: 'Same (image 2) menu' })).toBeDefined();
+    expect(screen.getByRole('button', { name: 'Same (map) menu' })).toBeDefined();
   });
 
   it('REQ-020 and REQ-033 list the maps after the images, each with its picture and size and leading to its page', async () => {
@@ -4568,7 +4601,11 @@ describe('REQ-032 and REQ-033 managing the images', () => {
     ]);
     expect(painted(pictureOn('Village'))).toEqual([5]);
     expect(card('Village').getByRole('button', { name: 'Village menu' }).getAttribute('aria-haspopup')).toBe('menu');
-    expect(menuItems(cardNode('Village')).map(({ textContent }) => textContent)).toEqual(['Rename…', 'Delete…']);
+    expect(
+      [...cardNode('Village').querySelectorAll('[role="menu"] [role="group"]')].map((group) =>
+        menuItems(group).map(({ textContent }) => textContent),
+      ),
+    ).toEqual([['Rename…'], ['Delete…']]);
   });
 
   it('REQ-020 keeps the Maps heading when the last image is deleted while a map remains', async () => {
@@ -5664,6 +5701,8 @@ describe('REQ-011 another tab', () => {
       fireEvent.click(openDialog().getByRole('button', { name: action }));
       expect((await screen.findByRole('alert')).textContent).toMatch(/image/);
       expect([cardNames(), screen.queryByRole('dialog')]).toEqual([['Hero'], null]);
+      await openProject(TOWN_PROJECT);
+      expect([cardNames(), screen.queryByRole('dialog')]).toEqual([['Hero', 'Tree'], null]);
     },
   );
 
