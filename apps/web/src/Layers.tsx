@@ -42,7 +42,7 @@ export function Layers({ layers, layer, legend, disabled, onOpen, onSelect, onCh
             <div key={entry.id} className="grid shrink-0 grid-cols-[minmax(0,1fr)_auto_auto_auto] items-center gap-px">
               <button
                 aria-pressed={layer === index}
-                className="truncate px-0.5 py-1.5"
+                className="truncate px-2 py-1.5 text-left"
                 onClick={() => onSelect(index)}
                 title={entry.name}
               >
