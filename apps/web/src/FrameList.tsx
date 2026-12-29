@@ -30,6 +30,7 @@ interface Props {
   durationsMs: Uint32Array;
   frame: number;
   playingFrame?: number;
+  isSideOpen: boolean;
   bands: Band[];
   chosenRange: string;
   disabled: boolean;
@@ -39,9 +40,12 @@ interface Props {
   onError: (message: string) => void;
 }
 export function FrameList(props: Props) {
-  const { list, frames, durationsMs, frame, playingFrame, bands, chosenRange, disabled } = props;
+  const { list, frames, durationsMs, frame, playingFrame, isSideOpen, bands, chosenRange, disabled } = props;
   const { pictureOf, onChooseFrame, onChooseRange, onError } = props;
   useLayoutEffect(() => reveal(list.current, list.current?.children[frame]), [list, frame]);
+  useLayoutEffect(() => {
+    if (isSideOpen) reveal(list.current, list.current?.children[frame]);
+  }, [list, frame, isSideOpen]);
   useVisiblePictures(list, pictureOf, onError);
   const rows = bandRows(bands);
   const frameRow = Math.max(0, ...rows) + 1;

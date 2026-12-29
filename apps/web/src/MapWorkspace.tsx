@@ -248,7 +248,16 @@ export function MapWorkspace({ onRevision, editor, items, item, panels, onError 
           />
         </div>
         {isExporting && <MapExportDialog editor={editor} item={item} state={state} close={() => setExporting(false)} />}
-        {chosen && <TileSheet editor={editor} chosen={chosen} tile={tile} onChoose={choose} onError={onError} />}
+        {chosen && (
+          <TileSheet
+            editor={editor}
+            chosen={chosen}
+            tile={tile}
+            isSideOpen={panels.side.isOpen}
+            onChoose={choose}
+            onError={onError}
+          />
+        )}
       </BottomPanel>
     </PanelLayout>
   );

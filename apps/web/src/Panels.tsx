@@ -54,7 +54,7 @@ export function SidePanel({ top, isDimmed, children, ...folding }: SideProps) {
   return (
     <aside
       data-closed={!folding.isOpen || undefined}
-      className="relative col-start-2 row-start-2 -row-end-1 overflow-clip border-l border-line bg-white data-closed:w-11"
+      className="relative col-start-2 row-start-2 -row-end-1 overflow-clip border-l border-line bg-white data-closed:w-(--side-closed-width)"
     >
       <div className="absolute top-1.5 right-1.5 z-1">
         <Toggle name="side panel" icons={[LuPanelRightClose, LuPanelRightOpen]} {...folding} />

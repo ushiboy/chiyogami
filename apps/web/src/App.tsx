@@ -26,7 +26,7 @@ const saveError = tv({
   variants: {
     isBesideOpen: {
       true: 'right-[calc(var(--side-width)+var(--workspace-gap))]',
-      false: 'right-[calc(--spacing(11)+var(--workspace-gap))]',
+      false: 'right-[calc(var(--side-closed-width)+var(--workspace-gap))]',
     },
   },
 });

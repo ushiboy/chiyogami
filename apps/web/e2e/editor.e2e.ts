@@ -439,6 +439,7 @@ test('REQ-033 folds the panels away from the canvas, keeps what they show and le
     page.getByLabel('Frame 6', { exact: true }),
   ];
   for (const item of lists) await item.scrollIntoViewIfNeeded();
+  await lists[1].click();
   const boxes = () => Promise.all([canvas, side, ...lists].map((part) => part.boundingBox()));
   const before = await boxes();
   const hideSide = page.getByRole('button', { name: 'Hide side panel' });
@@ -466,6 +467,12 @@ test('REQ-033 folds the panels away from the canvas, keeps what they show and le
   await page.getByRole('button', { name: 'Show frames' }).click();
   await showSide.click();
   expect(await boxes()).toEqual(before);
+  const lastFrame = page.getByLabel('Frame 12', { exact: true });
+  await lastFrame.click();
+  await hideSide.click();
+  await showSide.click();
+  const [bottomBox, lastBox] = await Promise.all([bottom.boundingBox(), lastFrame.boundingBox()]);
+  expect(bottomBox && lastBox && lastBox.x + lastBox.width <= bottomBox.x + bottomBox.width).toBe(true);
   await page.getByRole('button', { name: 'Play' }).click();
   await hideSide.click({ timeout: 3000 });
   await expect(page.getByRole('button', { name: 'Stop' })).toBeVisible();

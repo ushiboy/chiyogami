@@ -664,6 +664,7 @@ export function Workspace({ onRevision, editor, image, chosenConsole, onChooseCo
             durationsMs={durationsMs}
             frame={frame}
             playingFrame={playingFrame}
+            isSideOpen={panels.side.isOpen}
             bands={bands}
             chosenRange={chosenRange}
             disabled={isLocked}

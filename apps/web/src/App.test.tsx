@@ -3751,6 +3751,35 @@ describe('REQ-033 folding the panels', () => {
     fireEvent.click(button('Next frame'));
     expect(screen.getByRole('region', { name: 'Frames' }).textContent).toContain('2 of 3');
   });
+
+  it('REQ-017 reveals the selected frame when the side panel opens again', async () => {
+    await openPlayable(3);
+    const chosenFrame = screen.getByLabelText('Frame 3');
+    const frameList = chosenFrame.parentElement;
+    if (!frameList) throw new Error('Missing frame list');
+    fireEvent.click(chosenFrame);
+    vi.spyOn(frameList, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 120, 80));
+    vi.spyOn(chosenFrame, 'getBoundingClientRect').mockReturnValue(new DOMRect(150, 0, 60, 60));
+    frameList.scrollLeft = 40;
+    fireEvent.click(button('Hide side panel'));
+    expect(frameList.scrollLeft).toBe(40);
+    fireEvent.click(button('Show side panel'));
+    expect(frameList.scrollLeft).toBe(130);
+  });
+
+  it('REQ-020 reveals the selected tile when the side panel opens again', async () => {
+    await openVillage();
+    const sheet = document.querySelector<HTMLElement>('.tile-sheet');
+    const marker = sheet?.querySelector<HTMLElement>('span');
+    if (!sheet || !marker) throw new Error('Missing tile sheet');
+    vi.spyOn(sheet, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 120, 80));
+    vi.spyOn(marker, 'getBoundingClientRect').mockReturnValue(new DOMRect(160, 0, 32, 32));
+    sheet.scrollLeft = 20;
+    fireEvent.click(button('Hide side panel'));
+    expect(sheet.scrollLeft).toBe(20);
+    fireEvent.click(button('Show side panel'));
+    expect(sheet.scrollLeft).toBe(92);
+  });
 });
 
 describe('REQ-033 the list of images on the page of one', () => {
