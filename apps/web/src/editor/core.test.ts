@@ -559,7 +559,7 @@ it('REQ-017 moves a frame and changes its time through the core, one undo each',
   editor.frame(first, 'addFrame');
   const [, second] = editor.frames(image);
   const listed = () => [editor.frames(image), [...editor.durations(image)]];
-  editor.setDuration(first, 80);
+  editor.setDuration(first, first, 80);
   expect(listed()).toEqual([
     [first, second],
     [80, 100],
@@ -578,14 +578,26 @@ it('REQ-017 moves a frame and changes its time through the core, one undo each',
   ]);
   const before = [editor.json(), editor.revision(), editor.canUndo(), editor.canRedo()];
   for (const milliseconds of [0, 60001, 1.5, NaN, -1, 2 ** 32 + 80])
-    expect(() => editor.setDuration(first, milliseconds)).toThrow(
+    expect(() => editor.setDuration(first, first, milliseconds)).toThrow(
       expect.objectContaining({ name: 'InvalidInput', message: expect.stringContaining('from 1 to 60000') }),
     );
   const missing = expect.objectContaining({ name: 'InvalidReference' });
   expect(() => editor.frame(first, 'moveFrameLeft')).toThrow(missing);
   expect(() => editor.frame(second, 'moveFrameRight')).toThrow(missing);
-  editor.setDuration(first, 80);
+  editor.setDuration(first, first, 80);
   expect([editor.json(), editor.revision(), editor.canUndo(), editor.canRedo()]).toEqual(before);
+});
+
+it('REQ-017 gives every frame between two of an image one time, in one undo', () => {
+  const editor = releasing(new WasmEditor('Walk', 1, 1, PALETTE));
+  const [image] = editor.images();
+  for (let count = 1; count < 4; count++) editor.frame(editor.frames(image)[0], 'addFrame');
+  const [, second, third] = editor.frames(image);
+  editor.setDuration(second, third, 250);
+  expect([...editor.durations(image)]).toEqual([100, 250, 250, 100]);
+  editor.undo();
+  expect([...editor.durations(image)]).toEqual([100, 100, 100, 100]);
+  expect(() => editor.setDuration(second, image, 250)).toThrow(expect.objectContaining({ name: 'InvalidReference' }));
 });
 
 it('REQ-017 adds, changes and deletes a named range by frame ID and lists it, one undo each', () => {
@@ -628,8 +640,8 @@ it('REQ-017 answers the frame shown at a time of playback, dropping parts of a m
   const [first] = editor.frames(image);
   editor.frame(first, 'addFrame');
   const [, second] = editor.frames(image);
-  editor.setDuration(first, 120);
-  editor.setDuration(second, 80);
+  editor.setDuration(first, first, 120);
+  editor.setDuration(second, second, 80);
   editor.setRange(undefined, 'stand', second, second);
   editor.undo();
   editor.redo();
@@ -728,7 +740,7 @@ it.each([
   ['a copied frame', (editor) => editor.frame(TREE_FRAME, 'duplicateFrame')],
   ['a deleted frame', (editor) => editor.frame(TREE_FRAME, 'deleteFrame')],
   ['a moved frame', (editor) => editor.frame(TREE_FRAME, 'moveFrameRight')],
-  ['a frame time', (editor) => editor.setDuration(TREE_LAST_FRAME, 90)],
+  ['a frame time', (editor) => editor.setDuration(TREE_LAST_FRAME, TREE_LAST_FRAME, 90)],
   ['an added range', (editor) => editor.setRange(undefined, 'sway', TREE_FRAME, TREE_LAST_FRAME)],
   ['a range deleted by a name both images have', (editor) => editor.deleteRange(TREE, 'same')],
   ['a cut', (editor) => editor.selection(TREE, 0, 0, 'cut', [1, 0, 1, 1])],

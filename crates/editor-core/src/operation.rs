@@ -302,13 +302,13 @@ impl Operation {
                 in_image(project.frame_position(None, Some(after))?, |index| Edit::Frame(index, FrameEdit::AddAfter { id, duplicate }))
             }
             Self::DeleteFrame { frame } => in_image(project.frame_position(None, Some(frame))?, |index| Edit::Frame(index, FrameEdit::Delete)),
-            Self::UpdateFrame { frame, change } => {
+            Self::UpdateFrame { frame, change } => in_image(project.frame_position(None, Some(frame))?, |index| {
                 let edit = match change {
                     FrameProperty::Position(position) => FrameEdit::Reorder(position),
-                    FrameProperty::DurationMs(duration_ms) => FrameEdit::Duration(duration_ms),
+                    FrameProperty::DurationMs(duration_ms) => FrameEdit::Duration { through: index, duration_ms },
                 };
-                in_image(project.frame_position(None, Some(frame))?, |index| Edit::Frame(index, edit))
-            }
+                Edit::Frame(index, edit)
+            }),
             Self::SetRange { name, from, to, previous_name } => {
                 let (image_index, _) = project.frame_position(None, Some(from))?;
                 let image = &project.images[image_index];
@@ -348,7 +348,14 @@ impl Operation {
             Self::RenameMap { map, name } => return Ok((editor.rename_map(project.map_position(Some(map))?, &name)?, 0)),
             Self::DeleteMap { map } => return Ok((editor.delete_map(project.map_position(Some(map))?)?, 0)),
         };
-        editor.apply_with_visits(image_index, edit).map_err(|error| Rejection::new(error, reason(edit, error, &editor.project().images()[image_index])))
+        editor.apply_with_reason(image_index, edit)
+    }
+}
+
+impl Editor {
+    /// Applies an edit no operation stands for, and says why it was refused as an operation does. Also gives how many pixels were visited.
+    pub fn apply_with_reason(&mut self, image_index: usize, edit: Edit<'_>) -> Result<(ChangeSet, usize), Rejection> {
+        self.apply_with_visits(image_index, edit).map_err(|error| Rejection::new(error, reason(edit, error, &self.project().images()[image_index])))
     }
 }
 
@@ -559,10 +566,10 @@ fn reason(edit: Edit<'_>, error: EditorError, image: &Image) -> String {
             format!("position {to} is out of range; use 0 (first) to {} (last)", image.frames.len() - 1)
         }
         (Edit::Frame(index, FrameEdit::Reorder(to)), EditorError::InvalidReference) => held_by(image.ranges_broken_by_move(index, to)),
-        (Edit::Frame(_, FrameEdit::Duration(_)), EditorError::InvalidInput) => {
+        (Edit::Frame(_, FrameEdit::Duration { .. }), EditorError::InvalidInput) => {
             format!("the duration must be a whole number of milliseconds from {} to {}", LIMITS.duration_ms.start(), LIMITS.duration_ms.end())
         }
-        (Edit::Frame(_, FrameEdit::Duration(_)), EditorError::ResourceLimit) => over_file_size("a longer number"),
+        (Edit::Frame(_, FrameEdit::Duration { .. }), EditorError::ResourceLimit) => over_file_size("a longer number"),
         (Edit::Range(_, RangeEdit::Set { name, .. }), EditorError::InvalidInput) => {
             format!("a range already has the name {}; use another name, or change that range", quoted(name))
         }

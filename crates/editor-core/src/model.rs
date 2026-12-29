@@ -568,7 +568,7 @@ pub(crate) enum LayerChange<C> {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum FrameChange {
-    Duration(u32),
+    Durations(Box<[u32]>),
     Move { to: usize, ends: Box<[RangeEnds]> },
     Presence(Option<Box<Frame>>),
 }
@@ -645,7 +645,11 @@ impl FrameChange {
     fn swap(&mut self, image: &mut Image, index: &mut usize) -> Option<Added> {
         let frames = &mut image.frames;
         match self {
-            Self::Duration(duration_ms) => std::mem::swap(duration_ms, &mut frames[*index].duration_ms),
+            Self::Durations(durations_ms) => {
+                for (duration_ms, frame) in durations_ms.iter_mut().zip(&mut frames[*index..]) {
+                    std::mem::swap(duration_ms, &mut frame.duration_ms);
+                }
+            }
             Self::Move { to, ends } => {
                 let frame = frames.remove(*index);
                 frames.insert(*to, frame);

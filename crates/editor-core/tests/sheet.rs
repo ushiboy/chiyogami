@@ -62,8 +62,8 @@ fn req_018_frames_fill_rows_from_the_top_left_without_gaps_and_the_unused_cell_i
 #[test]
 fn req_018_the_coordinates_follow_the_array_form_of_aseprite() {
     let mut editor = frames(16, 8, 2);
-    editor.apply(0, Edit::Frame(0, FrameEdit::Duration(120))).expect("a time");
-    editor.apply(0, Edit::Frame(1, FrameEdit::Duration(80))).expect("a time");
+    editor.apply(0, Edit::Frame(0, FrameEdit::Duration { through: 0, duration_ms: 120 })).expect("a time");
+    editor.apply(0, Edit::Frame(1, FrameEdit::Duration { through: 1, duration_ms: 80 })).expect("a time");
     let ids: Vec<_> = editor.project().images()[0].frame_ids().collect();
     editor.apply(0, Edit::Range(0, RangeEdit::Set { name: "down", from: ids[0], to: ids[1] })).expect("a range");
     editor.apply(0, Edit::Range(1, RangeEdit::Set { name: "stand", from: ids[1], to: ids[1] })).expect("a range");
@@ -88,7 +88,7 @@ fn req_018_cutting_the_png_by_the_coordinates_gives_every_frame_back() {
             |shift: u32, color| (0..6).filter(move |bit| (bits * 37 + shift) >> bit & 1 == 1).map(move |bit| (bit % 3, bit / 3, color)).collect::<Vec<_>>();
         paint(&mut editor, frame, 0, &pixels(0, 1));
         paint(&mut editor, frame, 1, &pixels(11, 2));
-        editor.apply(0, Edit::Frame(frame, FrameEdit::Duration(10 * bits))).expect("a time");
+        editor.apply(0, Edit::Frame(frame, FrameEdit::Duration { through: frame, duration_ms: 10 * bits })).expect("a time");
     }
     let project = editor.project();
     let expected: Vec<_> = (0..7).map(|frame| project.images()[0].rgba(frame).expect("a frame").as_chunks().0.to_vec()).collect();

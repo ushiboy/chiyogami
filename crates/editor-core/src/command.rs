@@ -68,13 +68,13 @@ pub enum LayerEdit<'a> {
 }
 
 /// `AddAfter` takes the ID of the new frame, or `None` for a random one, and copies the given frame when `duplicate`.
-/// `Reorder` takes the final position, and `Duration` the time in milliseconds.
+/// `Reorder` takes the final position, and `Duration` gives the same time to the frames from the given one to the position `through`, both included.
 #[derive(Clone, Copy)]
 pub enum FrameEdit {
     AddAfter { id: Option<FrameId>, duplicate: bool },
     Delete,
     Reorder(usize),
-    Duration(u32),
+    Duration { through: usize, duration_ms: u32 },
 }
 
 /// `Set` at the position after the last range adds one. Both ends are included.
@@ -473,14 +473,17 @@ impl Editor {
                 let payload = size_of_val(ends.as_ref());
                 (index, FrameChange::Move { to, ends }, payload, 0)
             }
-            FrameEdit::Duration(duration_ms) => {
+            FrameEdit::Duration { through, duration_ms } => {
                 if !LIMITS.duration_ms.contains(&duration_ms) {
                     return Err(EditorError::InvalidInput);
                 }
-                if duration_ms == frame.duration_ms {
+                let frames = image.frames.get(index..=through).ok_or(EditorError::InvalidReference)?;
+                if frames.iter().all(|frame| frame.duration_ms == duration_ms) {
                     return Ok((self.change_set(), 0));
                 }
-                (index, FrameChange::Duration(duration_ms), 0, 0)
+                let durations_ms = vec![duration_ms; frames.len()].into_boxed_slice();
+                let payload = size_of_val(durations_ms.as_ref());
+                (index, FrameChange::Durations(durations_ms), payload, 0)
             }
         };
         Ok((self.commit_structure(image_index, StructureChange::Frame { index, change }, size_of::<Frame>() + payload)?, visits))
@@ -1100,8 +1103,8 @@ mod tests {
         let ends = size_of::<crate::model::RangeEnds>();
         for excess in [0, 1] {
             let mut e = Editor::new(project.clone());
-            e.history = History::new(2 * fixed + ends - excess);
-            e.apply(0, Edit::Frame(0, FrameEdit::Duration(80))).expect("a time");
+            e.history = History::new(2 * fixed + size_of::<u32>() + ends - excess);
+            e.apply(0, Edit::Frame(0, FrameEdit::Duration { through: 0, duration_ms: 80 })).expect("a time");
             e.apply(0, Edit::Frame(0, FrameEdit::Reorder(1))).expect("a move");
             e.step(Direction::Undo).expect("the move");
             assert_eq!(e.step(Direction::Undo).is_ok(), excess == 0, "only the exact fit retains the time");
@@ -1143,7 +1146,9 @@ mod tests {
     fn req_017_frame_and_range_edits_wait_for_the_preview_to_end() {
         let mut e = blank_editor(1, 1);
         e.begin(0, CelPosition::FIRST, Tool::Pencil, (0, 0), 1).expect("preview");
-        for edit in [FrameEdit::AddAfter { id: None, duplicate: true }, FrameEdit::Delete, FrameEdit::Reorder(0), FrameEdit::Duration(1)] {
+        for edit in
+            [FrameEdit::AddAfter { id: None, duplicate: true }, FrameEdit::Delete, FrameEdit::Reorder(0), FrameEdit::Duration { through: 0, duration_ms: 1 }]
+        {
             assert_eq!(e.apply(0, Edit::Frame(0, edit)), Err(EditorError::PreviewActive));
         }
         assert_eq!(e.apply(0, Edit::Range(0, RangeEdit::Delete)), Err(EditorError::PreviewActive));

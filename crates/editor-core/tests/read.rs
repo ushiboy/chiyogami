@@ -208,7 +208,7 @@ fn req_016_the_same_area_of_every_frame_is_cut_out() {
 #[test]
 fn req_016_the_answer_about_every_frame_lists_where_each_is_and_how_long_it_is_shown() {
     let mut editor = frames(16, 16, &[UNPAINTED; 32]);
-    editor.apply(0, Edit::Frame(31, FrameEdit::Duration(250))).expect("a time");
+    editor.apply(0, Edit::Frame(31, FrameEdit::Duration { through: 31, duration_ms: 250 })).expect("a time");
     let ids: Vec<_> = editor.project().images()[0].frame_ids().collect();
     let answered = answer(&editor, "preview_image", json!({"frame": "all"}));
     let image = preview(&editor, json!({"frame": "all"}));

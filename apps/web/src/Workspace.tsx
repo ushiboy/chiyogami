@@ -329,7 +329,7 @@ export function Workspace({ onRevision, editor, image, chosenConsole, onChooseCo
     let followed = color;
     if (action === 'duration') {
       if (composing.current || !durationInput.current) return;
-      editor.setDuration(frameId, durationInput.current.valueAsNumber);
+      editor.setDuration(frameId, frameId, durationInput.current.valueAsNumber);
     } else if (action === 'undo' || action === 'redo') {
       shown = editor[action]();
       followed = editor.followColor(color);

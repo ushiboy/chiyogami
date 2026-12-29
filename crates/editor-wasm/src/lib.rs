@@ -1,9 +1,9 @@
 use std::str::FromStr;
 
 use editor_core::{
-    Block, CelPosition, ChangeSet, ColorChange, Direction, Edit, Editor, EditorError, FrameProperty, Image, ImageId, LayerEdit, MapExport, NewImage, NewMap,
-    Operation, PngPalette, Project, READ_TOOLS, Reading, Rect, Refusal, Region, Rejection, Sheet, SheetLayout, Target, TargetId, Tilemap, Tool, Transform,
-    parse_call,
+    Block, CelPosition, ChangeSet, ColorChange, Direction, Edit, Editor, EditorError, FrameEdit, FrameProperty, Image, ImageId, LayerEdit, MapExport, NewImage,
+    NewMap, Operation, PngPalette, Project, READ_TOOLS, Reading, Rect, Refusal, Region, Rejection, Sheet, SheetLayout, Target, TargetId, Tilemap, Tool,
+    Transform, parse_call,
 };
 use js_sys::Error;
 use wasm_bindgen::prelude::*;
@@ -424,10 +424,15 @@ impl WasmEditor {
         operation.apply(&mut self.editor).map(|_| ()).map_err(error)
     }
 
+    /// Gives every frame between two of an image the same time. `from` and `to` are their IDs, both included.
     #[wasm_bindgen(js_name=setDuration)]
-    pub fn set_duration(&mut self, id: &str, duration_ms: f64) -> Result<(), Error> {
-        let change = FrameProperty::DurationMs(integer(duration_ms).unwrap_or_default());
-        Operation::UpdateFrame { frame: parse_id(id)?, change }.apply(&mut self.editor).map(|_| ()).map_err(error)
+    pub fn set_duration(&mut self, from: &str, to: &str, duration_ms: f64) -> Result<(), Error> {
+        let project = self.editor.project();
+        let (image_index, first) = project.frame_position(None, Some(parse_id(from)?)).map_err(error)?;
+        let image = project.images()[image_index].id();
+        let (_, through) = project.frame_position(Some(image), Some(parse_id(to)?)).map_err(error)?;
+        let edit = FrameEdit::Duration { through, duration_ms: integer(duration_ms).unwrap_or_default() };
+        self.editor.apply_with_reason(image_index, Edit::Frame(first, edit)).map(|_| ()).map_err(error)
     }
 
     /// Changes the range now named `previous_name`, or adds one without it. `from` and `to` are IDs of frames, both included.
