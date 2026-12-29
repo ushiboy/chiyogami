@@ -33,7 +33,7 @@ const groupRow = tv({
   base: 'flex gap-1 *:not-last:border-r *:not-last:border-line *:not-last:pr-1',
   variants: {
     isBar: {
-      true: 'col-span-full -mx-(--workspace-gap) -mt-(--workspace-gap) box-border h-(--toolbar-height) border-b border-line bg-white px-(--workspace-gap) py-1',
+      true: 'col-span-full box-border h-(--toolbar-height) border-b border-line bg-white px-(--workspace-gap) py-1',
     },
   },
 });

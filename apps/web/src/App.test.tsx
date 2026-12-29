@@ -2991,7 +2991,7 @@ describe('REQ-017 playback', () => {
     const before = tools.everything();
     fireEvent.click(button('Play'), { detail: 1 });
     pass(0);
-    const available = [...document.querySelectorAll<HTMLButtonElement>('.workspace button')].filter(
+    const available = [...document.querySelectorAll<HTMLButtonElement>('main button')].filter(
       (entry) => !entry.matches(':disabled'),
     );
     expect(available.map((entry) => entry.textContent || entry.title)).toEqual([

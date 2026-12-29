@@ -211,7 +211,7 @@ test('REQ-031 scrolls only the colors when there are 256, and gives the focus ba
   await page.getByRole('button', { name: 'Color 255', exact: true }).click();
   await expect(current).toHaveText('255#0000FEFF');
   expect(await current.boundingBox()).toEqual(before);
-  expect(await page.evaluate(() => [window.scrollY, document.querySelector('aside')?.scrollTop])).toEqual([0, 0]);
+  expect(await page.evaluate(() => window.scrollY)).toBe(0);
   const edit = page.getByRole('button', { name: 'Edit color…' });
   await edit.focus();
   await page.keyboard.press('Enter');
@@ -369,12 +369,20 @@ test('REQ-010 and REQ-031 keep the palette above the layers in one column beside
   );
   if (!view || !side || !row || !tabRow) throw new Error('A part of the page is hidden');
   expect(side.x).toBeGreaterThanOrEqual(view.x + view.width);
+  const [frames, tools] = await Promise.all(
+    [page.getByRole('region', { name: 'Frames' }), page.getByRole('group', { name: 'Tools', exact: true })].map(
+      (part) => part.boundingBox(),
+    ),
+  );
+  if (!frames || !tools) throw new Error('A part of the page is hidden');
+  expect([side.x + side.width, side.y, side.y + side.height]).toEqual([640, tools.y + tools.height, 600]);
+  expect([frames.x, frames.x + frames.width, frames.y + frames.height]).toEqual([0, side.x, 600]);
   expect(tabRow.y).toBeGreaterThanOrEqual(row.y + row.height);
   expect(tabRow.y - row.y).toBeLessThanOrEqual(side.height / 2);
   await page.getByRole('button', { name: 'Color 255', exact: true }).click();
   await page.getByRole('button', { name: 'Layer 1', exact: true }).click();
   await expect(current).toHaveText('255#0000FEFF');
-  expect(await column.evaluate((node) => node.scrollTop)).toBe(0);
+  expect(await current.boundingBox()).toEqual(row);
   const names = ['Edit color…', 'Color 255', 'Layer 1', 'Add layer', 'Move up', 'Move down'];
   for (const name of names) await expect(page.getByRole('button', { name, exact: true })).toBeInViewport({ ratio: 1 });
   await page.getByRole('button', { name: 'Zoom in' }).focus();

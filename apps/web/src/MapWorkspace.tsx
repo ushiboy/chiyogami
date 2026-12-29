@@ -8,8 +8,8 @@ import { pathOf } from './ItemList';
 import { changeLayer, type LayerAction, layerAfter, Layers } from './Layers';
 import { MapExportDialog } from './MapExportDialog';
 import { additionIssue, messageOf } from './messageOf';
+import { BottomPanel, PanelLayout, SidePanel } from './Panels';
 import { PictureCanvas } from './PictureCanvas';
-import { SideColumn } from './SideColumn';
 import { TileSheet, type ChosenTiles } from './TileSheet';
 import { DRAWING_TOOLS, pickerTool, pressToolKey, type Step, Tools } from './Tools';
 import { useStroke } from './useStroke';
@@ -141,7 +141,7 @@ export function MapWorkspace({ onRevision, editor, items, item, onError }: Props
 
   const changed = tool === 'pencil' && area ? area : { width: 1, height: 1 };
   return (
-    <div className="workspace" onClickCapture={surface.focusAfterClick}>
+    <PanelLayout onClickCapture={surface.focusAfterClick}>
       <Tools {...toolbar} />
       <Viewport {...surface}>
         {hovered && chosen && (
@@ -160,7 +160,7 @@ export function MapWorkspace({ onRevision, editor, items, item, onError }: Props
         )}
       </Viewport>
       <ViewportStatus {...surface} positionLabel="Cell" />
-      <SideColumn
+      <SidePanel
         top={
           area && (
             <fieldset>
@@ -213,9 +213,8 @@ export function MapWorkspace({ onRevision, editor, items, item, onError }: Props
           onEdit={apply}
           onError={onError}
         />
-      </SideColumn>
-      <section className="frames" aria-label="Tiles">
-        <strong>Tiles</strong>
+      </SidePanel>
+      <BottomPanel name="Tiles">
         {chosen ? (
           <ViewportSelect
             aria-label="Tiles"
@@ -239,8 +238,8 @@ export function MapWorkspace({ onRevision, editor, items, item, onError }: Props
           <MapExportDialog editor={editor} item={item} state={state} disabled={isDrawing} onOpen={clearing(onError)} />
         </div>
         {chosen && <TileSheet editor={editor} chosen={chosen} tile={tile} onChoose={choose} onError={onError} />}
-      </section>
-    </div>
+      </BottomPanel>
+    </PanelLayout>
   );
 }
 

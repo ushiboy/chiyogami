@@ -19,10 +19,10 @@ import { downloadBlob, exportStem } from './Files';
 import { changeLayer, type LayerAction, layerAfter, Layers } from './Layers';
 import { additionIssue, messageOf } from './messageOf';
 import { Palette } from './Palette';
+import { BottomPanel, PanelLayout, SidePanel } from './Panels';
 import { RangeDialog } from './RangeDialog';
 import { reveal } from './reveal';
 import { SheetDialog } from './SheetDialog';
-import { SideColumn } from './SideColumn';
 import { Tabs } from './Tabs';
 import { DRAWING_TOOLS, nameOf, pickerTool, pressToolKey, SelectionTools, shortcutOf, type Step, Tools } from './Tools';
 import { useStroke } from './useStroke';
@@ -413,7 +413,7 @@ export function Workspace({ onRevision, editor, image, chosenConsole, onChooseCo
   }
   const rangeDialog = { editor, image, frame, frames, onChange: rangeChanged, onOpen: prepareAction, onError };
   return (
-    <div className={isPlaying ? 'workspace playing' : 'workspace'} onClickCapture={surface.focusAfterClick}>
+    <PanelLayout isPlaying={isPlaying} onClickCapture={surface.focusAfterClick}>
       <Tools {...toolbar}>
         {(area || copySize) && (
           <SelectionTools
@@ -439,7 +439,7 @@ export function Workspace({ onRevision, editor, image, chosenConsole, onChooseCo
         )}
       </Viewport>
       <ViewportStatus {...surface} positionLabel="Pixel" hint={area?.floating && 'Enter to apply · Esc to cancel'} />
-      <SideColumn
+      <SidePanel
         isDimmed={isPlaying}
         top={
           <Palette
@@ -521,9 +521,8 @@ export function Workspace({ onRevision, editor, image, chosenConsole, onChooseCo
             },
           ]}
         />
-      </SideColumn>
-      <section className="frames" aria-label="Frames">
-        <strong>Frames</strong>
+      </SidePanel>
+      <BottomPanel name="Frames">
         {hasFrameList && (
           <>
             <div className="playback">
@@ -652,8 +651,8 @@ export function Workspace({ onRevision, editor, image, chosenConsole, onChooseCo
             {frame + 1} of {frames.length}
           </span>
         </div>
-      </section>
-    </div>
+      </BottomPanel>
+    </PanelLayout>
   );
 }
 

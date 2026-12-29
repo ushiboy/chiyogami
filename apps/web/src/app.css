@@ -8,7 +8,6 @@ body {
 }
 header,
 header > :is(form, p),
-.frames,
 .playback,
 .count,
 .bar,
@@ -43,13 +42,6 @@ h1 {
 a {
   color: inherit;
   text-decoration: none;
-}
-.workspace {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) var(--side-width);
-  grid-template-rows: auto minmax(0, 1fr) auto auto;
-  gap: var(--workspace-gap);
-  padding: var(--workspace-gap);
 }
 button,
 .button {
@@ -144,12 +136,6 @@ canvas {
 .tile-marks path:first-child {
   stroke: white;
   stroke-width: 4px;
-}
-.frames {
-  flex-wrap: wrap;
-  border-top: 1px solid var(--color-line);
-  padding-top: 10px;
-  font-size: var(--text-small);
 }
 .frame-list {
   flex-basis: 100%;
@@ -251,7 +237,7 @@ canvas {
   z-index: 1;
   bottom: 0;
   margin-top: 2px;
-  box-shadow: 0 2px 0 4px var(--color-page);
+  box-shadow: 0 2px 0 4px white;
   min-width: 58px;
   padding: 4px 1px;
   font-size: 10px;
@@ -261,7 +247,7 @@ canvas {
 .frame-list [data-playing] {
   box-shadow:
     inset 0 0 0 3px var(--color-highlight),
-    0 2px 0 4px var(--color-page);
+    0 2px 0 4px white;
   -webkit-text-stroke: 0.4px;
 }
 .frame-list [data-playing]:not([aria-pressed='true']) {
@@ -288,7 +274,7 @@ main > .notice {
 #root {
   --header-height: 61px;
   --toolbar-height: 41px;
-  --side-width: 280px;
+  --side-width: 316px;
   --workspace-gap: 24px;
   position: relative;
   height: 100dvh;
@@ -318,7 +304,7 @@ header > p > span {
 }
 #root {
   @variant narrow {
-    --side-width: 236px;
+    --side-width: 248px;
     --workspace-gap: 12px;
   }
 }

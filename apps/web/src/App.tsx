@@ -170,7 +170,7 @@ export function App() {
       </header>
       <main inert={isListing}>
         {session && saveProblem && (
-          <div className="save-error left-(--workspace-gap) right-[calc(var(--side-width)+2*var(--workspace-gap))]">
+          <div className="save-error left-(--workspace-gap) right-[calc(var(--side-width)+var(--workspace-gap))]">
             <p role="alert" tabIndex={0}>
               <strong>{SAVE_PROBLEMS[saveProblem.kind]}</strong> <span>{saveProblem.reason}</span>
             </p>

@@ -244,7 +244,7 @@ export function Viewport({ size, cell, zoom, placement, viewport, canvas, handle
       ref={viewport}
       tabIndex={-1}
       aria-label="Viewport"
-      className="viewport"
+      className="viewport mx-(--workspace-gap) mt-(--workspace-gap)"
       {...handlers}
       onMouseDown={(event) => {
         if (event.button === 1) event.preventDefault();
@@ -269,7 +269,7 @@ interface StatusProps extends Pick<ReturnType<typeof useViewport>, 'pixel' | 'zo
 }
 export function ViewportStatus({ pixel, zoom, zoomBy, positionLabel, hint }: StatusProps) {
   return (
-    <div className="my-[calc(var(--workspace-gap)/-2)] grid h-8 grid-cols-[1fr_auto_1fr] items-center tabular-nums narrow:text-[12px] narrow:leading-4">
+    <div className="mx-(--workspace-gap) my-[calc(var(--workspace-gap)/2)] grid h-8 grid-cols-[1fr_auto_1fr] items-center tabular-nums narrow:text-[12px] narrow:leading-4">
       <span ref={pixel} aria-label={positionLabel} className="whitespace-nowrap" />
       <span className="col-start-2 text-center text-balance">{hint}</span>
       <div className="col-start-3 flex items-center justify-self-end">
