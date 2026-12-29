@@ -146,6 +146,7 @@ Pure Rustコア、Wasm、React/TypeScript、Canvas 2D、通常MCP・WebMCP・CLI
 - 管理ページの上の欄のプロジェクト操作は Project ドロップダウンメニューにまとめ、New…、Open…、区切り線、Rename…、区切り線、Download の順に並べる。プロジェクトがないときは Rename… と Download を押せない状態で見せ、確認画面のボタンも Download に揃える。プロジェクトの改名は core・Wasm・MCP・CLI・画面すべてで画像やマップの改名と同じ規則にする。
 - 管理ページの上の欄に Asset ドロップダウンメニューを置き、Add Image…、Add Map…、区切り線、Import PNG… の順に並べる（プロジェクトがないときは押せない状態）。アセットが1件もないプロジェクトでは本文に短い案内と Add Image…・Import PNG… のボタンを出す。編集ページの一覧は「Assets」「Manage assets」に揃え、画面コードの共通型も `Asset` とする。
 - 管理ページのカード操作はカードごとの「⋮」メニューにまとめ、画像では Rename…・Tiles…・区切り線・Delete…、マップでは Rename…・区切り線・Delete… の順に並べる。カードの絵と名前は編集ページへのリンクのままにする。
+- 接続操作は管理ページと編集ページの両方の上の欄に MCP ドロップダウンメニュー（Connect…、区切り線、Disconnect）としてまとめる。読み取り専用である説明は Connect… ダイアログの中と、接続中に右隅へ出す「MCP Connected」の `title` の両方に置き、再読み込み後の自動再接続に失敗した理由はほかのエラーと同じく本文の上に出す。
 
 ## 後続フェーズの設計案（承認・検証対象）
 後続フェーズの順序。NPC等のゲームロジックは対象外、衝突情報は保留。

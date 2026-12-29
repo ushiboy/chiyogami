@@ -6,7 +6,6 @@ body {
     14px system-ui,
     sans-serif;
 }
-header > :is(form, p),
 .save-error {
   display: flex;
   align-items: center;
@@ -18,9 +17,6 @@ header > :is(form, p),
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-header > :last-child:not(h1) {
-  margin-left: auto;
 }
 h1 {
   font-size: 20px;
@@ -146,19 +142,6 @@ main > .notice {
 }
 main {
   display: contents;
-}
-header > form input {
-  width: 6rem;
-}
-header > p {
-  margin: 0;
-  flex: none;
-}
-header > p > span {
-  flex: none;
-  max-width: 15rem;
-  font-size: 12px;
-  white-space: normal;
 }
 #root {
   @variant narrow {

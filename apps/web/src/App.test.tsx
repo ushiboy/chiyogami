@@ -293,8 +293,24 @@ describe('App', () => {
     vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
     render(<Page />);
 
-    expect(screen.queryByRole('textbox', { name: 'Connection code' })).toBeNull();
-    expect(await screen.findByRole('textbox', { name: 'Connection code' })).toBeDefined();
+    expect(screen.queryByRole('button', { name: 'MCP' })).toBeNull();
+    expect(await screen.findByRole('button', { name: 'MCP' })).toBeDefined();
+  });
+
+  it('REQ-028 shows reload auto-reconnect failure at the top of the main body', async () => {
+    await seedDefaultProject();
+    canvasApi();
+    let events: bridge.BridgeEvents | undefined;
+    vi.spyOn(bridge, 'connectBridge').mockImplementationOnce((_code, _tools, given) => {
+      events = given;
+      return () => {};
+    });
+    sessionStorage.setItem('chiyogami.bridgeCode:', '1-f00d');
+    render(<Page />);
+    await screen.findByText('1 image');
+    act(() => events?.onClose());
+    expect(screen.getByRole('alert').textContent).toMatch(/Could not connect/);
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 });
 it('REQ-001 opens an empty screen when nothing is saved, lets the user create, rename, or open via the Project menu, and handles 0 images', async () => {
@@ -315,6 +331,8 @@ it('REQ-001 opens an empty screen when nothing is saved, lets the user create, r
     'Add Image…',
     'Add Map…',
     'Import PNG…',
+    'Connect…',
+    'Disconnect',
   ]);
   expect(menuItem('New…')).toHaveProperty('disabled', false);
   expect(menuItem('Open…')).toHaveProperty('disabled', false);
@@ -611,7 +629,7 @@ it('REQ-008 displays Canvas errors while keeping the bridge available', async ()
   render(<Page />);
   await openImage();
   expect((await screen.findByRole('alert')).textContent).toContain('Canvas rendering is unavailable');
-  expect(screen.getByRole('textbox', { name: 'Connection code' })).toBeDefined();
+  expect(button('MCP')).toBeDefined();
 });
 type Reply = {
   isError: boolean;
@@ -808,6 +826,7 @@ it('REQ-016 lends the page tools to chiyogami-mcp as they are registered with We
   const connect = vi.spyOn(bridge, 'connectBridge').mockReturnValue(() => {});
   const { tools } = agent();
   await workspace();
+  chooseMenuItem('Connect…');
   fireEvent.change(screen.getByLabelText('Connection code'), { target: { value: '1-f00d' } });
   fireEvent.click(button('Connect'));
   expect(connect.mock.calls[0]?.[1]).toEqual([...tools.values()]);
@@ -819,6 +838,7 @@ it('REQ-028 keeps drawing and its history while a connection opens, fails and is
   const { call } = agent();
   const { canvas } = await workspace();
   const enter = () => {
+    if (!screen.queryByRole('dialog', { name: 'Connect to MCP' })) chooseMenuItem('Connect…');
     fireEvent.change(screen.getByLabelText('Connection code'), { target: { value: '1-f00d' } });
     fireEvent.click(button('Connect'));
     return connect.mock.calls.at(-1)?.[2];
@@ -828,7 +848,7 @@ it('REQ-028 keeps drawing and its history while a connection opens, fails and is
   fireEvent.pointerDown(canvas, point);
   const failing = enter();
   act(() => failing?.onClose());
-  expect(screen.getByRole('alert')).toBeDefined();
+  expect(within(screen.getByRole('dialog')).getByRole('alert')).toBeDefined();
   act(() => enter()?.onOpen());
   fireEvent.pointerUp(canvas, point);
   expect(screen.queryByRole('alert')).toBeNull();
@@ -1059,6 +1079,7 @@ it('REQ-009 selects tools by their displayed shortcuts and navigates history wit
 
 it('REQ-009 leaves typing, composition and native button Space activation alone', async () => {
   const { canvas } = await viewport();
+  chooseMenuItem('Connect…');
   const input = screen.getByRole('textbox', { name: 'Connection code' });
   const point = { pointerId: 2, button: 1, clientX: 200, clientY: 300 };
   function checkPanBlocked() {
@@ -1072,7 +1093,7 @@ it('REQ-009 leaves typing, composition and native button Space activation alone'
   fireEvent.wheel(canvas, { ctrlKey: true, deltaY: -1 });
   expect(screen.getByLabelText('Zoom').textContent).toBe('16×');
   checkPanBlocked();
-  input.blur();
+  fireEvent.click(button('Cancel'));
   fireEvent.compositionStart(document);
   checkPanBlocked();
   fireEvent.compositionEnd(document);
@@ -1115,7 +1136,7 @@ it.each(['Line', 'Color 2'])('REQ-009 pans without painting after a pointer clic
   const { canvas, draw } = await viewport();
   const control = button(name);
   if (name === 'Line') control.focus();
-  else screen.getByRole('textbox', { name: 'Connection code' }).focus();
+  else button('MCP').focus();
   fireEvent.click(control, { detail: 1 });
   expect(fireEvent.keyDown(document.activeElement ?? document, { key: ' ' })).toBe(false);
   const start = { pointerId: 1, button: 0, clientX: 150, clientY: 200 };
@@ -1694,18 +1715,19 @@ it('REQ-004 keeps the selection across layers and clears it on Undo or another t
 it('REQ-004 keeps native editing, page copy and IME shortcuts out of region actions', async () => {
   const { canvas } = await workspace();
   fireEvent.keyDown(document, { key: 'a', ctrlKey: true });
+  chooseMenuItem('Connect…');
   const name = screen.getByLabelText('Connection code');
   name.focus();
   for (const key of ['a', 'c', 'v', 'x', 'Delete'])
     expect(fireEvent.keyDown(name, { key, ctrlKey: key !== 'Delete' })).toBe(true);
-  name.blur();
+  fireEvent.click(button('Cancel'));
   const selection = document.getSelection();
   selection?.selectAllChildren(screen.getByText('Frames'));
   expect(fireEvent.keyDown(document, { key: 'c', ctrlKey: true })).toBe(true);
   selection?.removeAllRanges();
-  fireEvent.compositionStart(name);
+  fireEvent.compositionStart(document);
   expect(fireEvent.keyDown(document, { key: 'c', ctrlKey: true })).toBe(true);
-  fireEvent.compositionEnd(name);
+  fireEvent.compositionEnd(document);
   expect(button('Paste')).toHaveProperty('disabled', true);
   fireEvent.keyDown(document, { key: 'c', ctrlKey: true });
   fireEvent.keyDown(document, { key: 'v', metaKey: true });
@@ -2351,7 +2373,11 @@ it('REQ-017 shows one compact frame row without controls for unavailable actions
     'Duplicate',
     'Frames menu',
   ]);
-  expect(menuItems().map(({ textContent }) => textContent)).toEqual(['Export PNG']);
+  expect(
+    menuItems(document.querySelector('[role="menu"][aria-label="Frames menu"]') ?? document).map(
+      ({ textContent }) => textContent,
+    ),
+  ).toEqual(['Export PNG']);
   expect(screen.queryByRole('button', { name: 'Frame 1' })).toBeNull();
   fireEvent.keyDown(document, { key: 'p' });
   expect(button('Add frame').matches(':disabled')).toBe(false);
@@ -2590,7 +2616,9 @@ it('REQ-017 moves, copies, cuts, clears and picks pixels of the selected frame',
 
 it('REQ-017 comma and period stop at the ends and never interrupt typing or a drag', async () => {
   const { canvas } = await openFrames(2);
+  chooseMenuItem('Connect…');
   fireEvent.keyDown(screen.getByLabelText('Connection code'), { key: '.' });
+  fireEvent.click(button('Cancel'));
   fireEvent.keyDown(document, { key: '.', isComposing: true });
   expect(selectedFrame()).toBe('1');
   const point = { pointerId: 1, clientX: 15, clientY: 25, button: 0 };
@@ -2723,7 +2751,11 @@ it('REQ-017 explains a time out of range in the dialog, keeps what was typed and
 it('REQ-017 moves the keys through the menu of the frames, away from the shortcuts of the page', async () => {
   const { waiting } = await openPlayable(2);
   const [opener, items] = [button('Frames menu'), ['Add range…', 'Edit range…', 'Export PNG', 'Export sheet…']];
-  expect(menuItems().map(({ textContent }) => textContent)).toEqual(items);
+  expect(
+    menuItems(document.querySelector('[role="menu"][aria-label="Frames menu"]') ?? document).map(
+      ({ textContent }) => textContent,
+    ),
+  ).toEqual(items);
   fireEvent.click(opener);
   const seen = ['', 'ArrowDown', 'ArrowDown', 'ArrowDown', 'ArrowUp', 'p', '.'].map((key) => {
     if (key) pressKey(key);
@@ -3289,9 +3321,10 @@ describe('REQ-017 playback', () => {
     }
     pressKey('p', { ctrlKey: true });
     pressKey('p', { isComposing: true });
+    chooseMenuItem('Connect…');
     screen.getByLabelText('Connection code').focus();
     pressKey('p');
-    screen.getByLabelText('Connection code').blur();
+    fireEvent.click(button('Cancel'));
     chooseMenuItem('Add range…');
     pressKey('p');
     fireEvent.click(button('Cancel'));
@@ -3625,6 +3658,7 @@ describe('REQ-033 pages', () => {
     const { canvas } = await workspace();
     const free = vi.spyOn(core.WasmEditor.prototype, 'free');
     dot(canvas, 0);
+    chooseMenuItem('Connect…');
     fireEvent.change(screen.getByLabelText('Connection code'), { target: { value: '1-f00d' } });
     fireEvent.click(button('Connect'));
     act(() => connect.mock.calls[0]?.[2].onOpen());
@@ -3646,7 +3680,8 @@ describe('REQ-033 pages', () => {
       await vi.waitFor(() => expect(location.pathname).toBe(index % 2 ? address : '/'));
       await vi.waitFor(() => expect(screen.queryByLabelText('Canvas') !== null).toBe(index % 2 === 1));
       expect(facts()).toEqual(before);
-      expect(button('Disconnect')).toBeDefined();
+      expect(screen.getByText('MCP Connected')).toBeDefined();
+      expect(menuItem('Disconnect')).toHaveProperty('disabled', false);
     }
     expect([connect.mock.calls.length, disconnect.mock.calls.length, free.mock.calls.length]).toEqual([1, 0, 0]);
     expect(signals.map((signal) => signal.aborted)).toEqual(READING_TOOLS.map(() => false));

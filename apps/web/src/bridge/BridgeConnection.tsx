@@ -1,10 +1,15 @@
-import { type FormEvent, useCallback, useEffect, useRef, useState } from 'react';
+import { type FormEvent, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { LuPlug } from 'react-icons/lu';
 
 import { deploymentKey } from '../deploymentKey';
+import { Dialog } from '../DialogButton';
+import { Menu } from '../Menu';
 import { messageOf } from '../messageOf';
 import { connectBridge } from './connectBridge';
 
 const NOT_CONNECTED = () => {};
+const READ_ONLY_NOTE = 'AI agents can read this project, not edit it.';
+const CONNECTED_NOTE = `Connected to chiyogami-mcp. ${READ_ONLY_NOTE}`;
 const NOT_OPENED =
   'Could not connect. Check that the connection code is the latest one, that chiyogami-mcp is running, and that the browser allows this page to connect to apps on this device.';
 
@@ -12,31 +17,57 @@ type Connection = { kind: 'disconnected'; problem?: string } | { kind: 'connecti
 
 interface Props {
   tools: readonly WebMCP.ModelContextTool[];
+  onError?: (message: string) => void;
 }
 
-export function BridgeConnection({ tools }: Props) {
+export function BridgeConnection({ tools, onError }: Props) {
   const storedCodeKey = deploymentKey('chiyogami.bridgeCode');
   const [storedCode] = useState(() => sessionStorage.getItem(storedCodeKey));
   const [connection, setConnection] = useState<Connection>(
     storedCode ? { kind: 'connecting' } : { kind: 'disconnected' },
   );
   const [code, setCode] = useState('');
+  const [isDialogOpen, setDialogOpen] = useState(false);
+  const isDialogOpenRef = useRef(false);
+  const mcpButton = useRef<HTMLButtonElement>(null);
+  const returnFocus = useRef(false);
+  const onErrorRef = useRef(onError);
   const disconnectCurrent = useRef(NOT_CONNECTED);
+
+  useLayoutEffect(() => {
+    onErrorRef.current = onError;
+  }, [onError]);
+
+  useLayoutEffect(() => {
+    isDialogOpenRef.current = isDialogOpen;
+    if (!isDialogOpen && returnFocus.current) {
+      returnFocus.current = false;
+      if (mcpButton.current?.isConnected) mcpButton.current.focus();
+    }
+  }, [isDialogOpen]);
 
   const open = useCallback(
     (codeToUse: string) => {
       const disconnect = connectBridge(codeToUse, tools, {
         onOpen: () => {
-          if (disconnectCurrent.current === disconnect) setConnection({ kind: 'connected' });
+          if (disconnectCurrent.current !== disconnect) return;
+          setConnection({ kind: 'connected' });
+          onErrorRef.current?.('');
+          if (isDialogOpenRef.current) {
+            returnFocus.current = true;
+            setDialogOpen(false);
+          }
         },
         onClose: () => {
           if (disconnectCurrent.current !== disconnect) return;
           disconnectCurrent.current = NOT_CONNECTED;
           sessionStorage.removeItem(storedCodeKey);
-          setConnection(({ kind }) => ({
-            kind: 'disconnected',
-            problem: kind === 'connecting' ? NOT_OPENED : undefined,
-          }));
+          setConnection(({ kind }) => {
+            if (kind !== 'connecting') return { kind: 'disconnected' };
+            if (isDialogOpenRef.current) return { kind: 'disconnected', problem: NOT_OPENED };
+            onErrorRef.current?.(NOT_OPENED);
+            return { kind: 'disconnected' };
+          });
         },
       });
       disconnectCurrent.current = disconnect;
@@ -54,6 +85,17 @@ export function BridgeConnection({ tools }: Props) {
     };
   }, [open, storedCode]);
 
+  function openDialog() {
+    onError?.('');
+    setConnection((current) => (current.kind === 'disconnected' ? { kind: 'disconnected' } : current));
+    setDialogOpen(true);
+  }
+
+  function closeDialog() {
+    returnFocus.current = true;
+    setDialogOpen(false);
+  }
+
   function onSubmit(event: FormEvent) {
     event.preventDefault();
     try {
@@ -66,38 +108,53 @@ export function BridgeConnection({ tools }: Props) {
 
   function stop() {
     sessionStorage.removeItem(storedCodeKey);
+    onError?.('');
     setConnection({ kind: 'disconnected' });
     disconnectCurrent.current();
   }
 
-  switch (connection.kind) {
-    case 'disconnected':
-      return (
-        <form onSubmit={onSubmit}>
-          <label>
-            Connection code <input value={code} onChange={(event) => setCode(event.target.value)} />
-          </label>
-          <button type="submit">Connect</button>
-          {connection.problem && <p role="alert">{connection.problem}</p>}
-        </form>
-      );
-    case 'connecting':
-    case 'connected':
-      return (
-        <p>
-          <span>
-            {connection.kind === 'connected'
-              ? 'Connected to chiyogami-mcp. AI agents can read this project, not edit it.'
-              : 'Connecting…'}
-          </span>
-          <button type="button" onClick={stop}>
-            Disconnect
-          </button>
-        </p>
-      );
-    default: {
-      const unreachable: never = connection;
-      return unreachable;
-    }
-  }
+  return (
+    <>
+      <Menu
+        label="MCP"
+        trigger="MCP"
+        triggerRef={mcpButton}
+        groups={[
+          [{ label: 'Connect…', disabled: connection.kind === 'connected', onChoose: openDialog }],
+          [{ label: 'Disconnect', disabled: connection.kind === 'disconnected', onChoose: stop }],
+        ]}
+      />
+      {connection.kind === 'connected' && (
+        <span
+          className="ml-auto inline-flex shrink-0 items-center gap-1.5 text-small font-medium text-accent"
+          title={CONNECTED_NOTE}
+        >
+          <LuPlug aria-hidden="true" className="size-4" />
+          MCP Connected
+        </span>
+      )}
+      {isDialogOpen && (
+        <Dialog title="Connect to MCP" close={closeDialog}>
+          <form onSubmit={onSubmit}>
+            <h2>Connect to MCP</h2>
+            <p>{READ_ONLY_NOTE}</p>
+            <label>
+              Connection code
+              <input autoFocus value={code} onChange={(event) => setCode(event.target.value)} />
+            </label>
+            {connection.kind === 'connecting' && <p role="status">Connecting…</p>}
+            {connection.kind === 'disconnected' && connection.problem && <p role="alert">{connection.problem}</p>}
+            <div className="dialog-actions">
+              <button type="button" onClick={closeDialog}>
+                Cancel
+              </button>
+              <button type="submit" disabled={connection.kind === 'connecting'}>
+                Connect
+              </button>
+            </div>
+          </form>
+        </Dialog>
+      )}
+    </>
+  );
 }

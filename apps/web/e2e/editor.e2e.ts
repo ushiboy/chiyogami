@@ -92,6 +92,16 @@ test('REQ-001 starts on an empty screen, creates and renames a project via the P
   await page.getByRole('button', { name: 'Add Image…' }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Add image' }).click();
   await expect(page.getByLabel('Canvas')).toBeVisible();
+
+  await page.getByRole('button', { name: 'MCP' }).click();
+  await expect(page.getByRole('menuitem', { name: 'Connect…' })).toBeFocused();
+  await expect(page.getByRole('menuitem', { name: 'Disconnect' })).toBeDisabled();
+  await page.getByRole('menuitem', { name: 'Connect…' }).click();
+  await expect(page.getByRole('dialog', { name: 'Connect to MCP' })).toBeVisible();
+  await expect(page.getByText(/read this project, not edit it/)).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('button', { name: 'MCP' })).toBeFocused();
+
   await page.getByRole('link', { name: 'Odyssey' }).click();
   await chooseCardAction(page, 'Image 1', 'Delete…');
   await page.getByRole('dialog').getByRole('button', { name: 'Delete' }).click();

@@ -260,7 +260,7 @@ export function App() {
             )}
           </>
         )}
-        {tools && <BridgeConnection tools={tools} />}
+        {tools && <BridgeConnection tools={tools} onError={setProblem} />}
       </header>
       <main inert={isListing}>
         {session && saveProblem && (
