@@ -10,6 +10,7 @@ import {
   LuSquareDashed,
   LuTrash2,
 } from 'react-icons/lu';
+import { tv } from 'tailwind-variants/lite';
 
 import { ConsoleCheck, OutlineMark, TileMarks, useConsoleCheck } from './ConsoleCheck';
 import { bandRows, rangeBands } from './editor/bands';
@@ -19,7 +20,7 @@ import { downloadBlob, exportStem } from './Files';
 import { changeLayer, type LayerAction, layerAfter, Layers } from './Layers';
 import { additionIssue, messageOf } from './messageOf';
 import { Palette } from './Palette';
-import { BottomPanel, PanelLayout, SidePanel } from './Panels';
+import { BottomPanel, KEEPS_SCROLL_WHEN_CLOSED, PanelLayout, type Panels, SidePanel } from './Panels';
 import { RangeDialog } from './RangeDialog';
 import { reveal } from './reveal';
 import { SheetDialog } from './SheetDialog';
@@ -44,6 +45,10 @@ const ACTIONS = [
     ['rotateRight', 'Rotate', '', LuRotateCw],
   ],
 ] as const;
+const frameSettings = tv({
+  base: 'contents closed:hidden',
+  variants: { isPlaying: { true: '*:invisible' } },
+});
 const FRAME_ACTIONS = ['addFrame', 'duplicateFrame', 'deleteFrame', 'moveFrameLeft', 'moveFrameRight'] as const;
 type RegionAction = (typeof ACTIONS)[number][number][0];
 type Tool = (typeof TOOLS)[number][number][0];
@@ -59,9 +64,10 @@ interface Props {
   image: string;
   chosenConsole: string;
   onChooseConsole: (chosenConsole: string) => void;
+  panels: Panels;
   onError: (message: string) => void;
 }
-export function Workspace({ onRevision, editor, image, chosenConsole, onChooseConsole, onError }: Props) {
+export function Workspace({ onRevision, editor, image, chosenConsole, onChooseConsole, panels, onError }: Props) {
   const [size] = useState(() => ({ width: editor.width(image), height: editor.height(image) }));
   const [tool, setTool] = useState<Tool>('pencil');
   const [area, setArea] = useState<Area>();
@@ -440,6 +446,8 @@ export function Workspace({ onRevision, editor, image, chosenConsole, onChooseCo
       </Viewport>
       <ViewportStatus {...surface} positionLabel="Pixel" hint={area?.floating && 'Enter to apply · Esc to cancel'} />
       <SidePanel
+        {...panels.side}
+        disabled={isDrawing}
         isDimmed={isPlaying}
         top={
           <Palette
@@ -522,7 +530,7 @@ export function Workspace({ onRevision, editor, image, chosenConsole, onChooseCo
           ]}
         />
       </SidePanel>
-      <BottomPanel name="Frames">
+      <BottomPanel name="Frames" {...panels.bottom} disabled={isDrawing}>
         {hasFrameList && (
           <>
             <div className="playback">
@@ -551,6 +559,7 @@ export function Workspace({ onRevision, editor, image, chosenConsole, onChooseCo
               </button>
               <ViewportSelect
                 aria-label="Range"
+                className="closed:hidden"
                 disabled={isLocked}
                 value={chosenRange}
                 onChoose={chooseRange}
@@ -565,29 +574,41 @@ export function Workspace({ onRevision, editor, image, chosenConsole, onChooseCo
               </ViewportSelect>
               {isPlaying && <span>{`Playing ${playingFrame + 1} / ${frames.length}`}</span>}
             </div>
-            <RangeDialog
-              title="Edit range"
-              saveLabel="Save changes"
-              range={chosenBand}
-              disabled={isLocked || !chosenBand}
-              {...rangeDialog}
-            />
-            <RangeDialog title="Add range" saveLabel="Add range" disabled={isLocked} {...rangeDialog} />
-            <form
-              noValidate
-              onSubmit={(event) => {
-                event.preventDefault();
-                change('duration');
-              }}
-            >
-              <label>
-                Duration <input type="number" key={frameId} ref={durationInput} defaultValue={durationMs} />
-              </label>
-              ms
-              <button disabled={isLocked}>Apply</button>
-              {isPlaying && <span className="editing">{`Editing frame ${frame + 1}`}</span>}
-            </form>
-            <div ref={frameList} className="frame-list">
+            <div className={frameSettings({ isPlaying })}>
+              <RangeDialog
+                title="Edit range"
+                saveLabel="Save changes"
+                range={chosenBand}
+                disabled={isLocked || !chosenBand}
+                {...rangeDialog}
+              />
+              <RangeDialog title="Add range" saveLabel="Add range" disabled={isLocked} {...rangeDialog} />
+              <form
+                className="relative ml-auto flex items-center gap-1.5"
+                noValidate
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  change('duration');
+                }}
+              >
+                <label>
+                  Duration{' '}
+                  <input
+                    type="number"
+                    className="w-15 [font:inherit]"
+                    key={frameId}
+                    ref={durationInput}
+                    defaultValue={durationMs}
+                  />
+                </label>
+                ms
+                <button disabled={isLocked}>Apply</button>
+                {isPlaying && (
+                  <span className="visible absolute right-0 whitespace-nowrap">{`Editing frame ${frame + 1}`}</span>
+                )}
+              </form>
+            </div>
+            <div ref={frameList} className={`frame-list ${KEEPS_SCROLL_WHEN_CLOSED}`}>
               {frames.map((id, index) => (
                 <button
                   key={id}
@@ -619,7 +640,7 @@ export function Workspace({ onRevision, editor, image, chosenConsole, onChooseCo
             </div>
           </>
         )}
-        <fieldset disabled={isLocked}>
+        <fieldset disabled={isLocked} className="flex-auto flex-row flex-wrap closed:hidden">
           <button onClick={() => change('addFrame')}>Add frame</button>
           <button onClick={() => change('duplicateFrame')}>Duplicate</button>
           {hasFrameList && (
@@ -635,18 +656,20 @@ export function Workspace({ onRevision, editor, image, chosenConsole, onChooseCo
           )}
         </fieldset>
         <div className="count">
-          <button disabled={isDrawing} onClick={exportPng}>
-            Export PNG
-          </button>
-          {hasFrameList && (
-            <SheetDialog
-              editor={editor}
-              image={image}
-              frameCount={frames.length}
-              disabled={isDrawing}
-              onOpen={prepareAction}
-            />
-          )}
+          <div className="contents closed:hidden">
+            <button disabled={isDrawing} onClick={exportPng}>
+              Export PNG
+            </button>
+            {hasFrameList && (
+              <SheetDialog
+                editor={editor}
+                image={image}
+                frameCount={frames.length}
+                disabled={isDrawing}
+                onOpen={prepareAction}
+              />
+            )}
+          </div>
           <span>
             {frame + 1} of {frames.length}
           </span>

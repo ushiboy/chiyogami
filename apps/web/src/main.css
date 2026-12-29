@@ -5,6 +5,7 @@
 @import 'tailwindcss/utilities.css' layer(utilities);
 
 @custom-variant narrow (@media (max-width: 950px));
+@custom-variant closed (&:where([data-closed] *));
 
 @theme {
   --color-accent: #1d3557;

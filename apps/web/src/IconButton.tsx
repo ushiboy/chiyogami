@@ -30,6 +30,7 @@ export interface Props extends ButtonState {
   title?: string;
   icon: IconType;
   size?: 'bar' | 'row' | 'swatch';
+  isExpanded?: boolean;
 }
 export function IconButton({
   label,
@@ -38,6 +39,7 @@ export function IconButton({
   icon: Icon,
   size,
   isPressed,
+  isExpanded,
   disabled,
   refusal,
   onClick,
@@ -46,6 +48,7 @@ export function IconButton({
     <button
       aria-label={label}
       aria-pressed={isPressed}
+      aria-expanded={isExpanded}
       title={refusal ? `${title} — ${refusal}` : title}
       disabled={disabled}
       className={iconButton({ size, isPressed })}

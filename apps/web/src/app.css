@@ -179,10 +179,6 @@ canvas {
   right: 6px;
   padding: 0 4px;
 }
-.frames > fieldset {
-  flex-flow: row wrap;
-  flex: auto;
-}
 .count {
   margin-left: auto;
 }
@@ -195,9 +191,6 @@ canvas {
 .play {
   min-width: 62px;
 }
-.playing > .frames > :is(button, form) {
-  visibility: hidden;
-}
 .playing .playback > button:not(.play) {
   visibility: hidden;
   order: 1;
@@ -208,23 +201,6 @@ canvas {
   color: #9b3700;
   font-weight: 600;
   white-space: nowrap;
-}
-.frames > form {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-left: auto;
-}
-.frames .editing {
-  position: absolute;
-  right: 0;
-  visibility: visible;
-  white-space: nowrap;
-}
-.frames > form input {
-  width: 60px;
-  font: inherit;
 }
 .frames select {
   min-width: 0;
@@ -274,7 +250,7 @@ main > .notice {
 #root {
   --header-height: 61px;
   --toolbar-height: 41px;
-  --side-width: 316px;
+  --side-width: 315px;
   --workspace-gap: 24px;
   position: relative;
   height: 100dvh;
@@ -304,7 +280,7 @@ header > p > span {
 }
 #root {
   @variant narrow {
-    --side-width: 248px;
+    --side-width: 247px;
     --workspace-gap: 12px;
   }
 }

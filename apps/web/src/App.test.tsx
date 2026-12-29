@@ -2997,8 +2997,10 @@ describe('REQ-017 playback', () => {
     expect(available.map((entry) => entry.textContent || entry.title)).toEqual([
       'Zoom out (-)',
       'Zoom in (+)',
+      'Hide side panel',
       'Layers',
       'Console check',
+      'Hide frames',
       '■ Stop',
       'Export PNG',
       'Export sheet…',
@@ -3624,6 +3626,68 @@ function drawerEntries() {
 function drawerPictures() {
   return [...drawer().querySelectorAll('canvas')];
 }
+
+function panelToggles() {
+  return screen
+    .getAllByRole('button', { name: /^(Hide|Show) / })
+    .map((toggle) => `${toggle.getAttribute('aria-label')}: ${toggle.getAttribute('aria-expanded')}`);
+}
+
+describe('REQ-033 folding the panels', () => {
+  it('folds each panel on its own, on the pages of images and maps alike, until the page is loaded again', async () => {
+    await openVillage();
+    expect(panelToggles()).toEqual(['Hide side panel: true', 'Hide tiles: true']);
+    fireEvent.click(button('Hide side panel'));
+    expect(panelToggles()).toEqual(['Show side panel: false', 'Hide tiles: true']);
+    manage();
+    fireEvent.click(await screen.findByRole('link', { name: /^Hero/ }));
+    await screen.findByLabelText('Canvas');
+    expect(panelToggles()).toEqual(['Show side panel: false', 'Hide frames: true']);
+    fireEvent.click(button('Hide frames'));
+    fireEvent.click(button('Show side panel'));
+    manage();
+    fireEvent.click(await screen.findByRole('link', { name: /^Village/ }));
+    await screen.findByLabelText('Canvas');
+    expect(panelToggles()).toEqual(['Hide side panel: true', 'Show tiles: false']);
+    await saved();
+    cleanup();
+    render(<Page />);
+    await screen.findByLabelText('Canvas');
+    expect(panelToggles()).toEqual(['Hide side panel: true', 'Hide tiles: true']);
+  });
+
+  it('keeps the floating pixels, the chosen things and the history, and waits while the pointer draws', async () => {
+    const { canvas } = await workspace();
+    fireEvent.click(button('Color 3'));
+    fireEvent.click(screen.getByRole('tab', { name: 'Console check' }));
+    dot(canvas, 0);
+    fireEvent.keyDown(document, { key: 'a', ctrlKey: true });
+    fireEvent.click(button('Flip horizontal'));
+    for (const name of ['Hide side panel', 'Hide frames', 'Show side panel', 'Show frames'])
+      fireEvent.click(button(name));
+    expect(screen.getByText('Enter to apply · Esc to cancel')).toBeDefined();
+    expect(currentColor()).toMatch(/^3/);
+    expect(screen.getByRole('tab', { selected: true }).textContent).toBe('Console check');
+    pressKey('Escape');
+    fireEvent.click(button('Undo'));
+    expect(button('Undo').matches(':disabled')).toBe(true);
+    fireEvent.click(button('Pencil'));
+    fireEvent.pointerDown(canvas, { button: 0, pointerId: 1, clientX: 15, clientY: 25 });
+    expect(['Hide side panel', 'Hide frames'].map((name) => button(name).matches(':disabled'))).toEqual([true, true]);
+  });
+
+  it('REQ-017 plays on and steps through the frames while they are folded', async () => {
+    const { pass } = await openPlayable(3);
+    fireEvent.click(button('Play'));
+    pass(0);
+    fireEvent.click(button('Hide frames'));
+    pass(100);
+    expect(played()).toBe('Playing 2 / 3');
+    fireEvent.click(button('Stop'));
+    fireEvent.click(button('Next frame'));
+    expect(screen.getByRole('region', { name: 'Frames' }).textContent).toContain('2 of 3');
+  });
+});
 
 describe('REQ-033 the list of images on the page of one', () => {
   it('shows the project and its images as they are drawn now, and leads to another one', async () => {
