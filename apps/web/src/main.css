@@ -1,0 +1,21 @@
+@layer theme, base, components, utilities;
+
+@import 'tailwindcss/theme.css' layer(theme);
+@import './app.css' layer(components);
+@import 'tailwindcss/utilities.css' layer(utilities);
+
+@custom-variant narrow (@media (max-width: 950px));
+@custom-variant closed (&:where([data-closed] *));
+
+@theme {
+  --color-accent: #1d3557;
+  --color-highlight: #b94700;
+  --color-page: #e8e8e4;
+  --color-panel: #f1f1ee;
+  --color-line: #babdc3;
+  --color-backdrop: #17243966;
+  --color-problem: #832011;
+  --color-problem-surface: #fff0eb;
+  --spacing: 4px;
+  --text-small: 13px;
+}

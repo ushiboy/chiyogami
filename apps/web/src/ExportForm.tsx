@@ -1,6 +1,7 @@
 import { type ZippableFile, zipSync } from 'fflate';
 import { type ReactNode, useEffect, useEffectEvent, useState } from 'react';
 
+import { Dialog } from './DialogButton';
 import type { WasmEditor } from './editor/core';
 import { downloadBlob, exportStem } from './Files';
 import { messageOf } from './messageOf';
@@ -40,27 +41,29 @@ export function ExportForm({ title, editor, item, files, disabled, note, close, 
   });
   useEffect(() => (isExporting ? afterNextPaint(() => exportZip()) : undefined), [isExporting]);
   return (
-    <form
-      onSubmit={(event) => {
-        event.preventDefault();
-        setIssue('');
-        setExporting(true);
-      }}
-    >
-      <h2>{title}</h2>
-      {children({ archive, isExporting, issue, onIssue: setIssue })}
-      <div className="dialog-actions">
-        {note && (
-          <span>
-            {archive} · {note}
-          </span>
-        )}
-        <button type="button" onClick={close}>
-          Cancel
-        </button>
-        <button disabled={isExporting || disabled}>{isExporting ? 'Exporting…' : 'Export ZIP'}</button>
-      </div>
-    </form>
+    <Dialog title={title} close={close}>
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          setIssue('');
+          setExporting(true);
+        }}
+      >
+        <h2>{title}</h2>
+        {children({ archive, isExporting, issue, onIssue: setIssue })}
+        <div className="dialog-actions">
+          {note && (
+            <span>
+              {archive} · {note}
+            </span>
+          )}
+          <button type="button" onClick={close}>
+            Cancel
+          </button>
+          <button disabled={isExporting || disabled}>{isExporting ? 'Exporting…' : 'Export ZIP'}</button>
+        </div>
+      </form>
+    </Dialog>
   );
 }
 

@@ -180,6 +180,12 @@ pub enum Operation {
         #[cfg_attr(feature = "schemars", schemars(with = "String"))]
         rgba: [u8; 4],
     },
+    /// Delete a color no pixel uses from the palette of one image. Every later color moves down by one index, and its pixels follow, so the image looks the same; use the new indices from then on. Index 0 and a color used in any frame or layer, hidden and locked ones too, cannot be deleted.
+    DeleteColor {
+        image: Option<ImageId>,
+        /// Palette index, 1 or more
+        index: u8,
+    },
     /// Add an image to the project, with one empty layer, one frame and a palette of its own. The other images stay as they are. This is not an undo step and clears the undo steps; delete_image removes the image again.
     AddImage {
         /// Name of the image, up to 300 bytes; several images may have the same one
@@ -296,17 +302,16 @@ impl Operation {
                 in_image(project.frame_position(None, Some(after))?, |index| Edit::Frame(index, FrameEdit::AddAfter { id, duplicate }))
             }
             Self::DeleteFrame { frame } => in_image(project.frame_position(None, Some(frame))?, |index| Edit::Frame(index, FrameEdit::Delete)),
-            Self::UpdateFrame { frame, change } => {
+            Self::UpdateFrame { frame, change } => in_image(project.frame_position(None, Some(frame))?, |index| {
                 let edit = match change {
                     FrameProperty::Position(position) => FrameEdit::Reorder(position),
-                    FrameProperty::DurationMs(duration_ms) => FrameEdit::Duration(duration_ms),
+                    FrameProperty::DurationMs(duration_ms) => FrameEdit::Duration { through: index, duration_ms },
                 };
-                in_image(project.frame_position(None, Some(frame))?, |index| Edit::Frame(index, edit))
-            }
+                Edit::Frame(index, edit)
+            }),
             Self::SetRange { name, from, to, previous_name } => {
-                let (image_index, _) = project.frame_position(None, Some(from))?;
+                let (image_index, _, _) = project.frame_span(from, to)?;
                 let image = &project.images[image_index];
-                project.frame_position(Some(image.id()), Some(to))?;
                 let index = previous_name.map_or(Ok(image.ranges.len()), |previous| image.range_position(&previous))?;
                 range_name = name;
                 (image_index, Edit::Range(index, RangeEdit::Set { name: &range_name, from, to }))
@@ -325,6 +330,7 @@ impl Operation {
             Self::UpdateLayer { layer, change } => return edit_layer(editor, layer, change.edit()),
             Self::SetColor { image, index, rgba } => (project.image_position(image)?, Edit::SetColor(index, rgba)),
             Self::AddColor { image, rgba } => (project.image_position(image)?, Edit::AppendColor(rgba)),
+            Self::DeleteColor { image, index } => (project.image_position(image)?, Edit::DeleteColor(index)),
             Self::AddImage { name, width, height, palette, id, layer_id, frame_id } => {
                 let image = NewImage { name: &name, width, height, colors: &palette, id, layer: layer_id, frame: frame_id };
                 return Ok((editor.add_image(image)?, (width * height) as usize));
@@ -341,7 +347,14 @@ impl Operation {
             Self::RenameMap { map, name } => return Ok((editor.rename_map(project.map_position(Some(map))?, &name)?, 0)),
             Self::DeleteMap { map } => return Ok((editor.delete_map(project.map_position(Some(map))?)?, 0)),
         };
-        editor.apply_with_visits(image_index, edit).map_err(|error| Rejection::new(error, reason(edit, error, &editor.project().images()[image_index])))
+        editor.apply_with_reason(image_index, edit)
+    }
+}
+
+impl Editor {
+    /// Applies an edit no operation stands for, and says why it was refused as an operation does. Also gives how many pixels were visited.
+    pub fn apply_with_reason(&mut self, image_index: usize, edit: Edit<'_>) -> Result<(ChangeSet, usize), Rejection> {
+        self.apply_with_visits(image_index, edit).map_err(|error| Rejection::new(error, reason(edit, error, &self.project().images()[image_index])))
     }
 }
 
@@ -552,10 +565,10 @@ fn reason(edit: Edit<'_>, error: EditorError, image: &Image) -> String {
             format!("position {to} is out of range; use 0 (first) to {} (last)", image.frames.len() - 1)
         }
         (Edit::Frame(index, FrameEdit::Reorder(to)), EditorError::InvalidReference) => held_by(image.ranges_broken_by_move(index, to)),
-        (Edit::Frame(_, FrameEdit::Duration(_)), EditorError::InvalidInput) => {
+        (Edit::Frame(_, FrameEdit::Duration { .. }), EditorError::InvalidInput) => {
             format!("the duration must be a whole number of milliseconds from {} to {}", LIMITS.duration_ms.start(), LIMITS.duration_ms.end())
         }
-        (Edit::Frame(_, FrameEdit::Duration(_)), EditorError::ResourceLimit) => over_file_size("a longer number"),
+        (Edit::Frame(_, FrameEdit::Duration { .. }), EditorError::ResourceLimit) => over_file_size("a longer number"),
         (Edit::Range(_, RangeEdit::Set { name, .. }), EditorError::InvalidInput) => {
             format!("a range already has the name {}; use another name, or change that range", quoted(name))
         }
@@ -565,8 +578,17 @@ fn reason(edit: Edit<'_>, error: EditorError, image: &Image) -> String {
         }
         (Edit::Range(..), EditorError::ResourceLimit) => over_file_size("this range"),
         (Edit::Range(_, RangeEdit::Set { .. }), EditorError::InvalidReference) => "the range starts after it ends; swap its two ends".into(),
+        (Edit::DeleteColor(index), EditorError::InvalidReference) => while_used(index, image),
         _ => plain_reason(error),
     }
+}
+
+fn while_used(color: u8, image: &Image) -> String {
+    let uses: Vec<_> = image.cels_using(color).collect();
+    let layers = image.layers().iter().enumerate().filter(|(layer, _)| uses.iter().any(|cel| cel.layer == *layer));
+    let names = listed(layers.map(|(_, layer)| &layer.name));
+    let first = uses.first().map_or(0, |cel| cel.frame) + 1;
+    format!("color {color} is used on {names}, first in frame {first} of {}; repaint those pixels before deleting it", image.frames.len())
 }
 
 pub(crate) fn over_file_size(addition: &str) -> String {

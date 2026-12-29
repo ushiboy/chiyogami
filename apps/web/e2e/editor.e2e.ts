@@ -90,7 +90,8 @@ test('REQ-024 and REQ-007 export the imported PNG pixels at their original dimen
   await page.getByRole('button', { name: 'Add to this project' }).click();
   await page.getByRole('link', { name: /^sprite/ }).click();
   const download = page.waitForEvent('download');
-  await page.getByRole('button', { name: 'Export PNG' }).click();
+  await page.getByRole('button', { name: 'Frames menu' }).click();
+  await page.getByRole('menuitem', { name: 'Export PNG' }).click();
   const file = await readFile(await (await download).path());
   const result = await page.evaluate(
     async (bytes) => {
@@ -108,11 +109,423 @@ test('REQ-024 and REQ-007 export the imported PNG pixels at their original dimen
 
 test('REQ-009 draws at the intended image coordinate after zooming', async ({ page }) => {
   await openImage(page);
-  await expect(page.getByLabel('Zoom')).toHaveText('16×');
+  await expect(page.getByLabel('Zoom', { exact: true })).toHaveText('16×');
   await page.keyboard.press('-');
-  await expect(page.getByLabel('Zoom')).toHaveText('12×');
+  await expect(page.getByLabel('Zoom', { exact: true })).toHaveText('12×');
   await page.getByLabel('Canvas').click({ position: { x: 12 * 9 + 6, y: 12 * 19 + 6 } });
   expect(await pixel(page, 9, 19)).toEqual([24, 24, 24, 255]);
+});
+
+for (const rootFontPx of [16, 24]) {
+  test(`REQ-004 shows the selection tools in the one row of tools without moving the image, 640 pixels wide with a root font of ${rootFontPx} pixels`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 640, height: 800 });
+    await openImage(page);
+    await page.addStyleTag({ content: `:root { font-size: ${rootFontPx}px }` });
+    const tools = page.getByRole('group', { name: 'Tools', exact: true });
+    const before = [await page.getByLabel('Canvas').boundingBox(), await tools.boundingBox()];
+    await page.keyboard.press('Control+a');
+    const buttons = await tools.getByRole('button').all();
+    const boxes = await Promise.all(buttons.map((button) => button.boundingBox()));
+    expect(boxes).toHaveLength(16);
+    expect(new Set(boxes.map((box) => box?.y)).size).toBe(1);
+    expect(Math.max(...boxes.map((box) => (box ? box.x + box.width : Infinity)))).toBeLessThanOrEqual(640);
+    const [button, bar] = [boxes[0], await tools.boundingBox()];
+    expect(button && bar && button.y + button.height <= bar.y + bar.height).toBe(true);
+    expect([await page.getByLabel('Canvas').boundingBox(), bar]).toEqual(before);
+  });
+}
+
+test('REQ-009 shows the position, the hint and the zoom in one line under the image, which stays in place', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 640, height: 800 });
+  await openImage(page);
+  const canvas = page.getByLabel('Canvas');
+  const before = await canvas.boundingBox();
+  await page.keyboard.press('Control+a');
+  await page.getByRole('button', { name: 'Rotate' }).click();
+  const hint = page.getByText('Enter to apply · Esc to cancel');
+  const position = page.getByLabel('Pixel');
+  await expect(hint).toBeVisible();
+  await expect(position).toHaveText('');
+  expect(await canvas.boundingBox()).toEqual(before);
+  await canvas.hover();
+  await expect(position).toHaveText('16, 16');
+  expect(await canvas.boundingBox()).toEqual(before);
+  const parts = [
+    position,
+    hint,
+    page.getByRole('button', { name: 'Zoom out' }),
+    page.getByLabel('Zoom', { exact: true }),
+    page.getByRole('button', { name: 'Zoom in' }),
+  ];
+  const boxes = await Promise.all(parts.map((part) => part.boundingBox()));
+  const [view, frames] = await Promise.all(
+    ['Viewport', 'Frames'].map((name) => page.getByRole('region', { name }).boundingBox()),
+  );
+  let left = view?.x ?? Infinity;
+  for (const box of boxes) {
+    expect(box && view && box.y >= view.y + view.height).toBe(true);
+    expect(box && frames && box.y + box.height <= frames.y).toBe(true);
+    expect(box?.x).toBeGreaterThanOrEqual(left);
+    left = (box?.x ?? 0) + (box?.width ?? 0);
+  }
+  expect(left).toBeLessThanOrEqual((view?.x ?? 0) + (view?.width ?? 0));
+  await page.mouse.move(0, 0);
+  await expect(position).toHaveText('');
+  expect(await canvas.boundingBox()).toEqual(before);
+});
+
+test('REQ-004 keeps the floating pixels while Enter is held on a zoom button that reaches its limit', async ({
+  page,
+}) => {
+  await openImage(page);
+  await page.keyboard.press('Control+a');
+  await page.getByRole('button', { name: 'Rotate' }).click();
+  const zoomIn = page.getByRole('button', { name: 'Zoom in' });
+  const hint = page.getByText('Enter to apply · Esc to cancel');
+  await zoomIn.focus();
+  await expect(async () => {
+    await page.keyboard.down('Enter');
+    await expect(zoomIn).toBeDisabled({ timeout: 50 });
+  }).toPass();
+  await page.keyboard.down('Enter');
+  await page.keyboard.down('Enter');
+  await expect(hint).toBeVisible();
+  await page.keyboard.up('Enter');
+  await page.keyboard.press('Enter');
+  await expect(hint).toBeHidden();
+});
+
+test('REQ-031 scrolls only the colors when there are 256, and gives the focus back to the button of the dialog', async ({
+  page,
+}) => {
+  await page.goto('./');
+  await page.getByRole('button', { name: 'Add image…' }).click();
+  const colors = Array.from({ length: 255 }, (_, index) => `0000${index.toString(16).padStart(2, '0')}ff`);
+  await page.getByLabel('Palette (RRGGBBAA)').fill(['00000000', ...colors].join(' '));
+  await page.getByRole('dialog').getByRole('button', { name: 'Add image' }).click();
+  const current = page.getByRole('group', { name: 'Current color' });
+  const before = await current.boundingBox();
+  await page.getByRole('button', { name: 'Color 255', exact: true }).click();
+  await expect(current).toHaveText('255#0000FEFF');
+  expect(await current.boundingBox()).toEqual(before);
+  expect(await page.evaluate(() => window.scrollY)).toBe(0);
+  const edit = page.getByRole('button', { name: 'Edit color…' });
+  await edit.focus();
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('l');
+  await page.keyboard.press('Escape');
+  await expect(edit).toBeFocused();
+  await expect(page.getByRole('button', { name: 'Pencil' })).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('REQ-031 deletes a color with the keys alone, keeps the picture and leaves the focus on the button of the dialog', async ({
+  page,
+}) => {
+  await openImage(page);
+  const canvas = page.getByLabel('Canvas');
+  await page.getByRole('button', { name: 'Color 5', exact: true }).click();
+  await canvas.click();
+  const picture = () => canvas.evaluate((node) => node instanceof HTMLCanvasElement && node.toDataURL());
+  const before = await picture();
+  await page.getByRole('button', { name: 'Color 3', exact: true }).click();
+  const edit = page.getByRole('button', { name: 'Edit color…' });
+  await edit.focus();
+  await page.keyboard.press('Enter');
+  await page.getByRole('button', { name: 'Delete color' }).focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('dialog')).toBeHidden();
+  await expect(edit).toBeFocused();
+  await expect(page.getByRole('button', { name: 'Color 15', exact: true })).toHaveCount(0);
+  expect(await picture()).toBe(before);
+  await page.keyboard.press('Control+z');
+  await expect(page.getByRole('button', { name: 'Color 15', exact: true })).toHaveCount(1);
+  expect(await picture()).toBe(before);
+});
+
+test('REQ-031 focuses the transparent color after the only other one is deleted from the keyboard', async ({
+  page,
+}) => {
+  await page.goto('./');
+  await page.getByRole('button', { name: 'Add image…' }).click();
+  await page.getByLabel('Palette (RRGGBBAA)').fill('00000000 ff0000ff');
+  await page.getByRole('dialog').getByRole('button', { name: 'Add image' }).click();
+  const edit = page.getByRole('button', { name: 'Edit color…' });
+  await edit.focus();
+  await page.keyboard.press('Enter');
+  await page.getByRole('button', { name: 'Delete color' }).focus();
+  await page.keyboard.press('Enter');
+  await expect(edit).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Color 0', exact: true })).toBeFocused();
+});
+
+test('REQ-009 and REQ-031 leave the keys to the canvas after a dialog opened with the mouse closes', async ({
+  page,
+}) => {
+  await openImage(page);
+  const canvas = page.getByLabel('Canvas');
+  await page.getByRole('button', { name: 'Edit color…' }).click();
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toBeHidden();
+  await page.keyboard.press('l');
+  await expect(page.getByRole('button', { name: 'Line' })).toHaveAttribute('aria-pressed', 'true');
+  const before = await canvas.boundingBox();
+  await canvas.hover();
+  await page.keyboard.down('Space');
+  await page.mouse.down();
+  await page.mouse.move((before?.x ?? 0) + (before?.width ?? 0) / 2 + 40, (before?.y ?? 0) + (before?.height ?? 0) / 2);
+  await page.mouse.up();
+  await page.keyboard.up('Space');
+  expect((await canvas.boundingBox())?.x).toBe((before?.x ?? 0) + 40);
+  await expect(page.getByRole('dialog')).toBeHidden();
+  await expect(page.getByRole('button', { name: 'Undo' })).toBeDisabled();
+});
+
+test('REQ-010 focuses the selected layer after a deletion from the keyboard, and the canvas after one with the mouse', async ({
+  page,
+}) => {
+  await openImage(page);
+  for (let count = 0; count < 3; count++) await page.getByRole('button', { name: 'Add layer' }).click();
+  const remove = page.getByRole('dialog').getByRole('button', { name: 'Delete layer' });
+  for (const [deleted, selected] of [
+    ['Layer 1', 'Layer 4'],
+    ['Layer 4', 'Layer 3'],
+  ]) {
+    await page.getByRole('button', { name: `Edit — ${deleted}…` }).focus();
+    await page.keyboard.press('Enter');
+    await remove.focus();
+    await page.keyboard.press('Enter');
+    const next = page.getByRole('button', { name: selected, exact: true });
+    await expect(next).toBeFocused();
+    await expect(next).toHaveAttribute('aria-pressed', 'true');
+  }
+  await page.getByRole('button', { name: 'Edit — Layer 3…' }).click();
+  await remove.click();
+  await expect(page.getByRole('button', { name: 'Layer 3', exact: true })).toBeHidden();
+  await expect(page.getByRole('region', { name: 'Viewport' })).toBeFocused();
+});
+
+test('REQ-010 renames a layer from the keyboard and gives the focus back to the button of its row', async ({
+  page,
+}) => {
+  await openImage(page);
+  await page.getByRole('button', { name: 'Add layer' }).click();
+  await page.getByRole('button', { name: 'Edit — Layer 1…' }).focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('dialog').getByLabel('Name')).toBeFocused();
+  await page.keyboard.press('ControlOrMeta+a');
+  await page.keyboard.type('Sky');
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('button', { name: 'Edit — Sky…' })).toBeFocused();
+  await expect(page.getByRole('button', { name: 'Layer 2', exact: true })).toHaveAttribute('aria-pressed', 'true');
+});
+
+test('REQ-010 scrolls only the list of layers, which takes the free height, and shows the selected one again', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 640, height: 700 });
+  await openImage(page);
+  await page.getByRole('button', { name: 'Duplicate' }).click();
+  const add = page.getByRole('button', { name: 'Add layer' });
+  for (let count = 0; count < 15; count++) await add.click();
+  const frames = await page.getByRole('region', { name: 'Frames' }).boundingBox();
+  const bottom = await add.boundingBox();
+  expect(frames && bottom && bottom.y + bottom.height).toBeGreaterThan(frames?.y ?? Infinity);
+  await expect(add).toBeInViewport({ ratio: 1 });
+  const last = await page.getByRole('button', { name: 'Delete frame' }).boundingBox();
+  expect(frames && last && last.x + last.width).toBeLessThanOrEqual((frames?.x ?? 0) + (frames?.width ?? 0));
+  const first = page.getByRole('button', { name: 'Layer 1', exact: true });
+  await expect(first).not.toBeInViewport();
+  await page.getByRole('tab', { name: 'Console check' }).click();
+  for (let count = 0; count < 15; count++) await page.keyboard.press('ControlOrMeta+z');
+  for (let count = 0; count < 15; count++) await page.keyboard.press('ControlOrMeta+y');
+  await page.getByRole('tab', { name: 'Layers' }).click();
+  await expect(first).toBeInViewport({ ratio: 1 });
+  expect(await page.evaluate(() => window.scrollY)).toBe(0);
+  expect(await add.boundingBox()).toEqual(bottom);
+});
+
+test('REQ-010 and REQ-031 keep the palette above the layers in one column beside the canvas, both usable in a low window', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 640, height: 600 });
+  await page.goto('./');
+  await page.getByRole('button', { name: 'Add image…' }).click();
+  const colors = Array.from({ length: 255 }, (_, index) => `0000${index.toString(16).padStart(2, '0')}ff`);
+  await page.getByLabel('Palette (RRGGBBAA)').fill(['00000000', ...colors].join(' '));
+  await page.getByRole('dialog').getByRole('button', { name: 'Add image' }).click();
+  await page.getByRole('button', { name: 'Duplicate' }).click();
+  const add = page.getByRole('button', { name: 'Add layer' });
+  for (let count = 0; count < 15; count++) await add.click();
+  const column = page.getByRole('complementary');
+  await expect(column).toHaveCount(1);
+  const current = page.getByRole('group', { name: 'Current color' });
+  const tabs = page.getByRole('tablist');
+  const [view, side, row, tabRow] = await Promise.all(
+    [page.getByRole('region', { name: 'Viewport' }), column, current, tabs].map((part) => part.boundingBox()),
+  );
+  if (!view || !side || !row || !tabRow) throw new Error('A part of the page is hidden');
+  expect(side.x).toBeGreaterThanOrEqual(view.x + view.width);
+  const [frames, tools] = await Promise.all(
+    [page.getByRole('region', { name: 'Frames' }), page.getByRole('group', { name: 'Tools', exact: true })].map(
+      (part) => part.boundingBox(),
+    ),
+  );
+  if (!frames || !tools) throw new Error('A part of the page is hidden');
+  expect([side.x + side.width, side.y, side.y + side.height]).toEqual([640, tools.y + tools.height, 600]);
+  expect([frames.x, frames.x + frames.width, frames.y + frames.height]).toEqual([0, side.x, 600]);
+  expect(tabRow.y).toBeGreaterThanOrEqual(row.y + row.height);
+  expect(tabRow.y - row.y).toBeLessThanOrEqual(side.height / 2);
+  await page.getByRole('button', { name: 'Color 255', exact: true }).click();
+  await page.getByRole('button', { name: 'Layer 1', exact: true }).click();
+  await expect(current).toHaveText('255#0000FEFF');
+  expect(await current.boundingBox()).toEqual(row);
+  const names = ['Edit color…', 'Color 255', 'Layer 1', 'Add layer', 'Move up', 'Move down'];
+  for (const name of names) await expect(page.getByRole('button', { name, exact: true })).toBeInViewport({ ratio: 1 });
+  await page.getByRole('button', { name: 'Zoom in' }).focus();
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('button', { name: 'Hide side panel' })).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('button', { name: 'Edit color…' })).toBeFocused();
+});
+
+test('REQ-010 and REQ-020 put the tiles above the layers of a map in the same column, wide enough for a layer name', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 800 });
+  await openImage(page);
+  const column = page.getByRole('complementary');
+  const before = await column.boundingBox();
+  await page.getByRole('link', { name: 'Untitled' }).click();
+  await page.getByRole('button', { name: 'Rename…' }).click();
+  await page.getByRole('dialog').getByLabel('Name').fill('Forest stage '.repeat(24).slice(0, 300));
+  await page.getByRole('dialog').getByRole('button', { name: 'Rename' }).click();
+  await page.getByRole('button', { name: 'Tiles…' }).click();
+  await page.getByRole('dialog').getByRole('checkbox').check();
+  await page.getByRole('dialog').getByRole('button', { name: 'Save tiles' }).click();
+  await page.getByRole('button', { name: 'Add map…' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Add map' }).click();
+  await expect(column).toHaveCount(1);
+  expect(await column.boundingBox()).toEqual(before);
+  await page.setViewportSize({ width: 640, height: 420 });
+  const [tiles, layers] = await Promise.all(
+    ['Tiles to place', 'Layers'].map((name) => column.getByRole('group', { name }).boundingBox()),
+  );
+  expect(tiles && layers && tiles.y + tiles.height <= layers.y).toBe(true);
+  await page.setViewportSize({ width: 1440, height: 800 });
+  await page.getByRole('button', { name: 'Edit — Layer 1…' }).click();
+  await page.getByRole('dialog').getByLabel('Name').fill('Character outline');
+  await page.getByRole('dialog').getByRole('button', { name: 'Save changes' }).click();
+  const name = page.getByRole('button', { name: 'Character outline', exact: true });
+  expect(await name.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+});
+
+test('REQ-033 folds the panels away from the canvas, keeps what they show and lets no key into them', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 640, height: 600 });
+  await openImage(page);
+  for (let count = 0; count < 15; count++) await page.getByRole('button', { name: 'Add layer' }).click();
+  for (let count = 0; count < 11; count++) await page.getByRole('button', { name: 'Duplicate' }).click();
+  const canvas = page.getByRole('region', { name: 'Viewport' });
+  const side = page.getByRole('complementary');
+  const bottom = page.getByRole('region', { name: 'Frames' });
+  const lists = [
+    page.getByRole('button', { name: 'Layer 9', exact: true, includeHidden: true }),
+    page.getByLabel('Frame 6', { exact: true }),
+  ];
+  for (const item of lists) await item.scrollIntoViewIfNeeded();
+  await lists[1].click();
+  const boxes = () => Promise.all([canvas, side, ...lists].map((part) => part.boundingBox()));
+  const before = await boxes();
+  const hideSide = page.getByRole('button', { name: 'Hide side panel' });
+  const corner = await hideSide.boundingBox();
+  await hideSide.focus();
+  await page.keyboard.press('Enter');
+  const showSide = page.getByRole('button', { name: 'Show side panel' });
+  await expect(showSide).toBeFocused();
+  expect(await showSide.boundingBox()).toEqual(corner);
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('button', { name: 'Hide frames' })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(lists[0]).toBeHidden();
+  await expect(lists[1]).toBeHidden();
+  const row = await bottom.boundingBox();
+  const [view, strip] = await boxes();
+  expect(view && before[0] && view.width > before[0].width + 150 && view.height > before[0].height + 100).toBe(true);
+  expect(view && strip && row && view.x + view.width <= strip.x && view.y + view.height <= row.y).toBe(true);
+  expect(row?.height).toBeLessThan(60);
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('button', { name: 'Previous frame' })).toBeFocused();
+  await page.getByRole('button', { name: 'Frames menu' }).focus();
+  await page.keyboard.press('Tab');
+  expect(await page.evaluate(() => !document.activeElement?.closest('main'))).toBe(true);
+  await page.getByRole('button', { name: 'Show frames' }).click();
+  await showSide.click();
+  expect(await boxes()).toEqual(before);
+  const lastFrame = page.getByLabel('Frame 12', { exact: true });
+  await lastFrame.click();
+  await hideSide.click();
+  await showSide.click();
+  const [bottomBox, lastBox] = await Promise.all([bottom.boundingBox(), lastFrame.boundingBox()]);
+  expect(bottomBox && lastBox && lastBox.x + lastBox.width <= bottomBox.x + bottomBox.width).toBe(true);
+  await page.getByRole('button', { name: 'Play' }).click();
+  await hideSide.click({ timeout: 3000 });
+  await expect(page.getByRole('button', { name: 'Stop' })).toBeVisible();
+});
+
+test('REQ-017 opens the menu of the frames within the window and gives the keys back to it', async ({ page }) => {
+  await page.setViewportSize({ width: 640, height: 600 });
+  await openImage(page);
+  await page.getByRole('button', { name: 'Duplicate' }).click();
+  const opener = page.getByRole('button', { name: 'Frames menu' });
+  const menu = page.getByRole('menu', { name: 'Frames menu' });
+  const item = (name: string) => page.getByRole('menuitem', { name });
+  for (const toggle of ['Hide frames', 'Show frames']) {
+    await opener.focus();
+    await page.keyboard.press('Enter');
+    await expect(item('Add range…')).toBeFocused();
+    await expect(menu).toBeInViewport({ ratio: 1 });
+    await page.keyboard.press('Escape');
+    await expect(menu).toBeHidden();
+    await expect(opener).toBeFocused();
+    await page.getByRole('button', { name: toggle }).click();
+  }
+  await opener.click();
+  await menu.click({ position: { x: 2, y: 2 } });
+  await page.keyboard.press('p');
+  await expect(menu).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Play' })).toBeVisible();
+  await page.getByRole('region', { name: 'Viewport' }).click({ position: { x: 2, y: 2 } });
+  await expect(menu).toBeHidden();
+  for (const key of ['Tab', 'Shift+Tab']) {
+    await opener.focus();
+    await page.keyboard.press('Enter');
+    await expect(item('Add range…')).toBeFocused();
+    await page.keyboard.press(key);
+    await expect(menu).toBeHidden();
+    await expect(opener).toBeFocused();
+  }
+  await opener.focus();
+  await page.keyboard.press('Enter');
+  await expect(item('Add range…')).toBeFocused();
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('walk');
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('button', { name: 'walk · 2' })).toBeVisible();
+  await expect(opener).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(item('Add range…')).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Enter');
+  await page.getByRole('button', { name: 'Delete range' }).focus();
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('button', { name: 'walk · 2' })).toHaveCount(0);
+  await expect(opener).toBeFocused();
 });
 
 test('REQ-011 keeps what two tabs draw on different images, while a tab waits for an image open in the other', async ({

@@ -10,6 +10,7 @@ const CONSOLES = [
   ['nes', 'NES / Famicom'],
   ['snes', 'SNES / SFC'],
 ] as const;
+const NOTICE = 'my-1 leading-[1.35]';
 
 type Check = NonNullable<ReturnType<typeof useConsoleCheck>>;
 
@@ -50,9 +51,15 @@ interface Props {
 }
 export function ConsoleCheck({ chosenConsole, check, disabled, onChoose, focusViewport }: Props) {
   return (
-    <fieldset className="console-check" disabled={disabled}>
-      <legend>Console check</legend>
-      <ViewportSelect aria-label="Console" value={chosenConsole} onChoose={onChoose} focusViewport={focusViewport}>
+    <fieldset className="pt-3" disabled={disabled}>
+      <legend className="unseen">Console check</legend>
+      <ViewportSelect
+        aria-label="Console"
+        className="min-w-0 px-1 py-1.5 [font:inherit]"
+        value={chosenConsole}
+        onChoose={onChoose}
+        focusViewport={focusViewport}
+      >
         {CONSOLES.map(([name, label]) => (
           <option key={name} value={name}>
             {label}
@@ -64,21 +71,34 @@ export function ConsoleCheck({ chosenConsole, check, disabled, onChoose, focusVi
   );
 }
 
+export function OutlineMark() {
+  return (
+    <span
+      aria-hidden="true"
+      className="inline-block size-[9px] border-2 border-solid border-highlight align-[-1px] outline outline-white"
+    />
+  );
+}
+
 function Notices({ tile_limit, tileCount, image_colors, wrong_colors, more_colors }: Check) {
-  if (!tileCount && !image_colors && !wrong_colors.length) return <p>Nothing to point out</p>;
+  if (!tileCount && !image_colors && !wrong_colors.length) return <p className={NOTICE}>Nothing to point out</p>;
   return (
     <>
       {tileCount > 0 && (
-        <p>
-          <span className="mark" aria-hidden="true" />
+        <p className={NOTICE}>
+          <OutlineMark />
           {` ${counted(tileCount, 'tile')} ${tileCount === 1 ? 'has' : 'have'} more than ${tile_limit} colors`}
         </p>
       )}
-      {image_colors && <p>{`${image_colors.used} colors in this frame, ${image_colors.limit} at most`}</p>}
+      {image_colors && (
+        <p className={NOTICE}>{`${image_colors.used} colors in this frame, ${image_colors.limit} at most`}</p>
+      )}
       {wrong_colors.length > 0 && (
         <details>
-          <summary>{`${counted(wrong_colors.length + more_colors, 'color')} not on this console`}</summary>
-          <ul>
+          <summary className="cursor-pointer">
+            {`${counted(wrong_colors.length + more_colors, 'color')} not on this console`}
+          </summary>
+          <ul className="mt-1.5 mb-0 list-none p-0 leading-[1.7]">
             {wrong_colors.map(({ color, nearest }) => (
               <li key={color}>
                 <span className="swatch" role="img" aria-label={color} style={{ background: color }} />

@@ -2,6 +2,7 @@ import type { KeyboardEvent, PointerEvent } from 'react';
 
 import type { Item, WasmEditor } from './editor/core';
 import { areaBetween, ARROWS, clampTo, imageCoordinate, type Point, type Size } from './editor/viewport';
+import { KEEPS_SCROLL_WHEN_CLOSED } from './Panels';
 import { reveal } from './reveal';
 import { TilePicture } from './TilePicture';
 
@@ -17,10 +18,11 @@ interface Props {
   editor: WasmEditor;
   chosen: ChosenTiles;
   tile: Size;
+  isSideOpen: boolean;
   onChoose: (chosen: ChosenTiles) => void;
   onError: (message: string) => void;
 }
-export function TileSheet({ editor, chosen, tile, onChoose, onError }: Props) {
+export function TileSheet({ editor, chosen, tile, isSideOpen, onChoose, onError }: Props) {
   const { image, from, to } = chosen;
   const [columns, rows] = editor.tileGrid(image.id, tile.width, tile.height);
   const grid = { width: columns, height: rows };
@@ -47,7 +49,7 @@ export function TileSheet({ editor, chosen, tile, onChoose, onError }: Props) {
     onChoose({ image, from: event.shiftKey ? from : at, to: at });
   }
   return (
-    <div className="tile-sheet">
+    <div className={`tile-sheet ${KEEPS_SCROLL_WHEN_CLOSED}`}>
       <div
         role="application"
         aria-label={`Tiles of ${image.name}`}
@@ -77,7 +79,7 @@ export function TileSheet({ editor, chosen, tile, onChoose, onError }: Props) {
           }}
         />
         <span
-          key={`${to.x},${to.y}`}
+          key={`${to.x},${to.y},${isSideOpen}`}
           ref={revealInSheet}
           style={{ left: to.x * width, top: to.y * height, width, height }}
         />

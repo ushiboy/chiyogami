@@ -3,7 +3,7 @@
 #[path = "common/ids.rs"]
 mod ids;
 
-use editor_core::{Added, ChangeSet, Direction, Editor, EditorError, Operation, Project, Rejection};
+use editor_core::{Added, ChangeSet, Direction, Edit, Editor, EditorError, FrameEdit, Operation, Project, Rejection};
 use ids::{known_ids, known_project};
 use serde_json::{Value, json};
 
@@ -347,6 +347,35 @@ fn req_017_a_frame_keeps_its_time_and_every_cel_wherever_it_moves() {
         assert_eq!(editor.project(), &before);
         editor.step(Direction::Redo).expect("one redo");
     }
+}
+
+#[test]
+fn req_017_one_edit_gives_frames_in_a_row_one_time_and_one_undo_gives_each_its_own_back() {
+    let times = |editor: &Editor| editor.project().images()[0].durations_ms().collect::<Vec<_>>();
+    let mut editor = editor(1, 1);
+    for _ in 1..4 {
+        apply(&mut editor, r#"{"op":"add_frame","after":"frame-1"}"#);
+    }
+    let time = |first, through, duration_ms| Edit::Frame(first, FrameEdit::Duration { through, duration_ms });
+    editor.apply(0, time(2, 2, 80)).expect("one frame");
+    editor.apply(0, time(1, 3, 250)).expect("three frames");
+    assert_eq!(times(&editor), [100, 250, 250, 250]);
+    editor.step(Direction::Undo).expect("one undo");
+    assert_eq!(times(&editor), [100, 100, 80, 100]);
+    editor.step(Direction::Redo).expect("one redo");
+    assert_eq!(times(&editor), [100, 250, 250, 250]);
+    editor.step(Direction::Undo).expect("leave a redo");
+    let before = (editor.project().clone(), editor.change_set());
+    editor.apply(0, time(0, 1, 100)).expect("the time they have");
+    for (edit, error) in [
+        (time(2, 1, 90), EditorError::InvalidReference),
+        (time(2, 4, 90), EditorError::InvalidReference),
+        (time(4, 4, 90), EditorError::InvalidReference),
+        (time(0, 3, 0), EditorError::InvalidInput),
+    ] {
+        assert_eq!(editor.apply(0, edit), Err(error));
+    }
+    assert_eq!((editor.project(), editor.change_set()), (&before.0, before.1));
 }
 
 #[test]

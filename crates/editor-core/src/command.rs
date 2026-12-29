@@ -7,7 +7,7 @@ mod tilemap;
 use crate::{
     Added, CelPosition, EditorError, FrameId, Layer, LayerId, Project,
     history::{Change, Changes, Direction, History, Record, changed_area, replay_values},
-    model::{Cel, Frame, FrameChange, FrameRange, LIMITS, LayerChange, LayerStack, RangeChange, StructureChange, palette_entry},
+    model::{Cel, ColorChange, Frame, FrameChange, FrameRange, LIMITS, LayerChange, LayerStack, RangeChange, StructureChange, palette_entry},
 };
 pub(crate) use preview::{Overlay, Preview};
 pub use region::{Block, Rect, Region, Transform};
@@ -22,6 +22,8 @@ const VALUES_PER_WORD: usize = u64::BITS as usize;
 pub enum Edit<'a> {
     SetColor(u8, [u8; 4]),
     AppendColor([u8; 4]),
+    /// Refused with `InvalidReference` while a pixel of any frame or layer has the color. The numbers after it move up.
+    DeleteColor(u8),
     Region(CelPosition, Region<'a>),
     Draw(CelPosition, &'a [Command]),
     Layer(usize, LayerEdit<'a>),
@@ -66,13 +68,13 @@ pub enum LayerEdit<'a> {
 }
 
 /// `AddAfter` takes the ID of the new frame, or `None` for a random one, and copies the given frame when `duplicate`.
-/// `Reorder` takes the final position, and `Duration` the time in milliseconds.
+/// `Reorder` takes the final position, and `Duration` gives the same time to the frames from the given one to the position `through`, both included.
 #[derive(Clone, Copy)]
 pub enum FrameEdit {
     AddAfter { id: Option<FrameId>, duplicate: bool },
     Delete,
     Reorder(usize),
-    Duration(u32),
+    Duration { through: usize, duration_ms: u32 },
 }
 
 /// `Set` at the position after the last range adds one. Both ends are included.
@@ -163,7 +165,7 @@ impl Editor {
     }
 
     pub fn change_set(&self) -> ChangeSet {
-        ChangeSet { revision: self.revision, can_undo: self.history.can_undo(), can_redo: self.history.can_redo(), added: None }
+        ChangeSet { revision: self.revision, can_undo: self.history.can_undo(), can_redo: self.history.can_redo(), added: None, color_change: None }
     }
 
     /// `image_index`, here and in the other functions of the editor, must be the position of an image in the project.
@@ -192,15 +194,23 @@ impl Editor {
             }
             Edit::Range(index, op) => self.edit_range(image_index, index, op),
             Edit::AppendColor(color) => {
-                if self.project.images[image_index].colors().len() == LIMITS.palette_entries {
+                let count = self.project.images[image_index].colors().len();
+                if count == LIMITS.palette_entries {
                     return Err(EditorError::ResourceLimit);
                 }
-                self.commit_structure(image_index, StructureChange::Append(Some(color)), size_of_val(&color))
+                self.commit_structure(image_index, StructureChange::ColorPresence(count as u8, Some(color)), size_of_val(&color))
+            }
+            Edit::SetColor(0, _) | Edit::DeleteColor(0) => return Err(EditorError::InvalidPalette),
+            Edit::DeleteColor(index) => {
+                let image = &self.project.images[image_index];
+                let color = palette_entry(image.colors(), index)?;
+                if image.cels_using(index).next().is_some() {
+                    return Err(EditorError::InvalidReference);
+                }
+                let visits = image.frames.len() * image.layers().len() * image.pixel_count();
+                return Ok((self.commit_structure(image_index, StructureChange::ColorPresence(index, None), size_of_val(&color))?, visits));
             }
             Edit::SetColor(index, color) => {
-                if index == 0 {
-                    return Err(EditorError::InvalidPalette);
-                }
                 if palette_entry(self.project.images[image_index].colors(), index)? == color {
                     Ok(self.change_set())
                 } else {
@@ -265,10 +275,11 @@ impl Editor {
         }
         self.require_idle()?;
         let record = self.history.step(direction)?;
+        let color_change = record.color_change();
         record.replay(&mut self.project, direction);
         let (target, dirty, frame) = (record.target(), record.area(&self.project), record.frame());
         self.invalidate(target, dirty);
-        Ok((self.advance_revision(), target.id(&self.project), frame))
+        Ok((ChangeSet { color_change, ..self.advance_revision() }, target.id(&self.project), frame))
     }
 
     fn begin_on<S: Surface>(&mut self, surface: S, tool: Tool, at: (u32, u32), block: Block<S::Value>) -> Result<(), EditorError> {
@@ -462,14 +473,17 @@ impl Editor {
                 let payload = size_of_val(ends.as_ref());
                 (index, FrameChange::Move { to, ends }, payload, 0)
             }
-            FrameEdit::Duration(duration_ms) => {
+            FrameEdit::Duration { through, duration_ms } => {
                 if !LIMITS.duration_ms.contains(&duration_ms) {
                     return Err(EditorError::InvalidInput);
                 }
-                if duration_ms == frame.duration_ms {
+                let frames = image.frames.get(index..=through).filter(|frames| !frames.is_empty()).ok_or(EditorError::InvalidReference)?;
+                if frames.iter().all(|frame| frame.duration_ms == duration_ms) {
                     return Ok((self.change_set(), 0));
                 }
-                (index, FrameChange::Duration(duration_ms), 0, 0)
+                let durations_ms = vec![duration_ms; frames.len()].into_boxed_slice();
+                let payload = size_of_val(durations_ms.as_ref());
+                (index, FrameChange::Durations(durations_ms), payload, 0)
             }
         };
         Ok((self.commit_structure(image_index, StructureChange::Frame { index, change }, size_of::<Frame>() + payload)?, visits))
@@ -505,6 +519,7 @@ impl Editor {
     }
 
     fn commit_record(&mut self, mut record: Record) -> Result<ChangeSet, EditorError> {
+        let color_change = record.color_change();
         let added = record.replay(&mut self.project, Direction::Redo);
         if let Err(error) = self.project.json_room() {
             record.replay(&mut self.project, Direction::Undo);
@@ -512,7 +527,7 @@ impl Editor {
         }
         self.invalidate(record.target(), record.area(&self.project));
         self.history.record(record);
-        Ok(ChangeSet { added, ..self.advance_revision() })
+        Ok(ChangeSet { added, color_change, ..self.advance_revision() })
     }
 
     fn advance_revision(&mut self) -> ChangeSet {
@@ -623,6 +638,7 @@ pub struct ChangeSet {
     pub can_undo: bool,
     pub can_redo: bool,
     pub added: Option<Added>,
+    pub color_change: Option<ColorChange>,
 }
 
 fn wide((x, y): (u32, u32)) -> Point {
@@ -1087,8 +1103,8 @@ mod tests {
         let ends = size_of::<crate::model::RangeEnds>();
         for excess in [0, 1] {
             let mut e = Editor::new(project.clone());
-            e.history = History::new(2 * fixed + ends - excess);
-            e.apply(0, Edit::Frame(0, FrameEdit::Duration(80))).expect("a time");
+            e.history = History::new(2 * fixed + size_of::<u32>() + ends - excess);
+            e.apply(0, Edit::Frame(0, FrameEdit::Duration { through: 0, duration_ms: 80 })).expect("a time");
             e.apply(0, Edit::Frame(0, FrameEdit::Reorder(1))).expect("a move");
             e.step(Direction::Undo).expect("the move");
             assert_eq!(e.step(Direction::Undo).is_ok(), excess == 0, "only the exact fit retains the time");
@@ -1130,7 +1146,9 @@ mod tests {
     fn req_017_frame_and_range_edits_wait_for_the_preview_to_end() {
         let mut e = blank_editor(1, 1);
         e.begin(0, CelPosition::FIRST, Tool::Pencil, (0, 0), 1).expect("preview");
-        for edit in [FrameEdit::AddAfter { id: None, duplicate: true }, FrameEdit::Delete, FrameEdit::Reorder(0), FrameEdit::Duration(1)] {
+        for edit in
+            [FrameEdit::AddAfter { id: None, duplicate: true }, FrameEdit::Delete, FrameEdit::Reorder(0), FrameEdit::Duration { through: 0, duration_ms: 1 }]
+        {
             assert_eq!(e.apply(0, Edit::Frame(0, edit)), Err(EditorError::PreviewActive));
         }
         assert_eq!(e.apply(0, Edit::Range(0, RangeEdit::Delete)), Err(EditorError::PreviewActive));

@@ -1,8 +1,9 @@
 use std::str::FromStr;
 
 use editor_core::{
-    Block, CelPosition, Direction, Edit, Editor, EditorError, FrameProperty, Image, ImageId, LayerEdit, MapExport, NewImage, NewMap, Operation, PngPalette,
-    Project, READ_TOOLS, Reading, Rect, Refusal, Region, Rejection, Sheet, SheetLayout, Target, Tilemap, Tool, Transform, parse_call,
+    Block, CelPosition, ChangeSet, ColorChange, Direction, Edit, Editor, EditorError, FrameEdit, FrameProperty, Image, ImageId, LayerEdit, MapExport, NewImage,
+    NewMap, Operation, PngPalette, Project, READ_TOOLS, Reading, Rect, Refusal, Region, Rejection, Sheet, SheetLayout, Target, TargetId, Tilemap, Tool,
+    Transform, parse_call,
 };
 use js_sys::Error;
 use wasm_bindgen::prelude::*;
@@ -43,6 +44,7 @@ impl PngImport {
 pub struct WasmEditor {
     editor: Editor,
     clipboard: Option<(ImageId, Block)>,
+    color_change: Option<ColorChange>,
     floating: Option<Floating>,
 }
 
@@ -274,13 +276,18 @@ impl WasmEditor {
         Ok(())
     }
 
+    /// `[width, height]` of what [`WasmEditor::paste`] would float in this image, or nothing.
+    #[wasm_bindgen(js_name=copySize)]
+    pub fn copy_size(&self, image: &str) -> Result<Vec<u32>, Error> {
+        Ok(self.copied(self.image(image)?.id()).map_or_else(Vec::new, |block| vec![block.width(), block.height()]))
+    }
+
     /// Floats what was last copied or cut, which must have come from the same image.
     pub fn paste(&mut self, image: &str, frame: f64, layer: f64, x: f64, y: f64) -> Result<(), Error> {
         let image_index = self.image_index(image)?;
         let index = cel(frame, layer)?;
-        let copied = self.clipboard.as_ref().filter(|(source, _)| *source == self.editor.project().images()[image_index].id());
-        let (_, block) = copied.ok_or_else(|| error(EditorError::InvalidReference))?;
-        self.floating = Some(Floating::start(&mut self.editor, (image_index, index), None, block.clone(), (integer(x)?, integer(y)?))?);
+        let block = self.copied(self.image(image)?.id()).cloned().ok_or_else(|| error(EditorError::InvalidReference))?;
+        self.floating = Some(Floating::start(&mut self.editor, (image_index, index), None, block, (integer(x)?, integer(y)?))?);
         Ok(())
     }
 
@@ -342,6 +349,23 @@ impl WasmEditor {
         self.apply(image, Edit::AppendColor(rgba(r, g, b, a)?))
     }
 
+    /// This, [`WasmEditor::append_color`], [`WasmEditor::undo`] and [`WasmEditor::redo`] forget what was copied from the image when a color comes in or goes
+    /// at a number the copy uses, or at an earlier one.
+    #[wasm_bindgen(js_name=deleteColor)]
+    pub fn delete_color(&mut self, image: &str, index: f64) -> Result<(), Error> {
+        let id = parse_id(image)?;
+        let change = Operation::DeleteColor { image: Some(id), index: integer(index)? }.apply(&mut self.editor).map_err(error)?;
+        self.follow_colors(TargetId::Image(id), change);
+        Ok(())
+    }
+
+    /// The number that the last edit of the palette, [`WasmEditor::undo`] or [`WasmEditor::redo`] gave to a color. Call it right after that one, since the next
+    /// replaces the answer. A color that is gone gives the number of the one after it, which is outside the palette when it was the last.
+    #[wasm_bindgen(js_name=followColor)]
+    pub fn follow_color(&self, color: u8) -> u8 {
+        self.color_change.map_or(color, |change| change.follow(color))
+    }
+
     pub fn frames(&self, image: &str) -> Result<Vec<String>, Error> {
         Ok(self.image(image)?.frame_ids().map(|id| id.to_string()).collect())
     }
@@ -400,10 +424,12 @@ impl WasmEditor {
         operation.apply(&mut self.editor).map(|_| ()).map_err(error)
     }
 
+    /// Gives every frame between two of an image the same time. `from` and `to` are their IDs, both included.
     #[wasm_bindgen(js_name=setDuration)]
-    pub fn set_duration(&mut self, id: &str, duration_ms: f64) -> Result<(), Error> {
-        let change = FrameProperty::DurationMs(integer(duration_ms).unwrap_or_default());
-        Operation::UpdateFrame { frame: parse_id(id)?, change }.apply(&mut self.editor).map(|_| ()).map_err(error)
+    pub fn set_duration(&mut self, from: &str, to: &str, duration_ms: f64) -> Result<(), Error> {
+        let (image_index, first, through) = self.editor.project().frame_span(parse_id(from)?, parse_id(to)?).map_err(error)?;
+        let edit = FrameEdit::Duration { through, duration_ms: integer(duration_ms).unwrap_or_default() };
+        self.editor.apply_with_reason(image_index, Edit::Frame(first, edit)).map(|_| ()).map_err(error)
     }
 
     /// Changes the range now named `previous_name`, or adds one without it. `from` and `to` are IDs of frames, both included.
@@ -445,13 +471,13 @@ impl WasmEditor {
     }
 
     pub fn undo(&mut self) -> Result<Option<usize>, Error> {
-        let (.., frame) = self.editor.step(Direction::Undo).map_err(error)?;
+        let frame = self.step(Direction::Undo)?;
         self.floating = None;
         Ok(frame)
     }
 
     pub fn redo(&mut self) -> Result<Option<usize>, Error> {
-        self.editor.step(Direction::Redo).map(|(.., frame)| frame).map_err(error)
+        self.step(Direction::Redo)
     }
 
     /// `[x, y, width, height]` around what changed since the last call, in the pixels of an image or the cells of a map, or nothing. A change to another item
@@ -505,8 +531,28 @@ impl WasmEditor {
 }
 
 impl WasmEditor {
+    fn copied(&self, image: ImageId) -> Option<&Block> {
+        self.clipboard.as_ref().filter(|(source, _)| *source == image).map(|(_, block)| block)
+    }
+
+    fn step(&mut self, direction: Direction) -> Result<Option<usize>, Error> {
+        let (change, target, frame) = self.editor.step(direction).map_err(error)?;
+        self.follow_colors(target, change);
+        Ok(frame)
+    }
+
     fn apply(&mut self, image: &str, edit: Edit<'_>) -> Result<(), Error> {
-        self.editor.apply(self.image_index(image)?, edit).map(|_| ()).map_err(error)
+        let image_index = self.image_index(image)?;
+        let change = self.editor.apply(image_index, edit).map_err(error)?;
+        self.follow_colors(Target::Image(image_index).id(self.editor.project()), change);
+        Ok(())
+    }
+
+    fn follow_colors(&mut self, target: TargetId, ChangeSet { color_change, .. }: ChangeSet) {
+        self.color_change = color_change;
+        if let Some(change) = color_change {
+            self.clipboard.take_if(|(source, block)| target == TargetId::Image(*source) && block.values().iter().any(|&color| color >= change.index()));
+        }
     }
 
     fn sheet(&self, image: &str, columns: Option<f64>) -> Result<Sheet<'_>, Error> {
@@ -546,7 +592,7 @@ impl WasmEditor {
 impl From<Project> for WasmEditor {
     fn from(project: Project) -> Self {
         let session = (js_sys::Math::random() * 2f64.powi(32)) as u32;
-        Self { editor: Editor::with_session(project, session), clipboard: None, floating: None }
+        Self { editor: Editor::with_session(project, session), clipboard: None, color_change: None, floating: None }
     }
 }
 

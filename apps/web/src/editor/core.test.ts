@@ -1,4 +1,4 @@
-import { expect, it, onTestFinished } from 'vitest';
+import { describe, expect, it, onTestFinished } from 'vitest';
 
 import { itemSnapshot, listImages, listMaps, loadCore, snapshot, WasmEditor } from './core';
 import { HERO, TOWN, TOWN_PROJECT, TOWN_WITH_MAP, TREE, TREE_FRAME, TREE_LAST_FRAME } from './townForTests';
@@ -254,7 +254,7 @@ it('REQ-004 checks unsigned source rectangles and signed origins before replacin
   expect(e.pick(image, 0, 1, 0)).toBe(0);
 });
 
-it('REQ-004 rejects the whole paste even when the undone palette entry would be clipped', () => {
+it('REQ-004 forgets what was copied when Undo takes away a color in it, even in a part that would be clipped', () => {
   const e = releasing(new WasmEditor('Test', 2, 1, PALETTE));
   const [image] = e.images();
   e.begin(image, 0, 0, 'pencil', [0, 0], 1);
@@ -266,9 +266,114 @@ it('REQ-004 rejects the whole paste even when the undone palette entry would be 
   e.undo();
   e.undo();
   const before = snapshot(e, image);
-  expect(() => e.paste(image, 0, 0, 1, 0)).toThrow(expect.objectContaining({ name: 'IndexOutsidePalette' }));
+  expect(before.copySize).toBeUndefined();
+  expect(() => e.paste(image, 0, 0, 1, 0)).toThrow(expect.objectContaining({ name: 'InvalidReference' }));
   expect(snapshot(e, image)).toEqual(before);
   expect(e.rgba(image, 0, 1, 0, 1, 1)).toEqual(new Uint8Array(4));
+});
+
+function refusesToPaste(editor: WasmEditor, image: string) {
+  expect(() => editor.paste(image, 0, 0, 0, 0)).toThrow(expect.objectContaining({ name: 'InvalidReference' }));
+}
+
+describe('REQ-031 deleting a color', () => {
+  const SHADES = Uint8Array.of(0, 0, 0, 0, 10, 0, 0, 255, 20, 0, 0, 255, 30, 0, 0, 255, 40, 0, 0, 255);
+
+  function painted(...colors: number[]) {
+    const editor = releasing(new WasmEditor('Test', 4, 1, SHADES));
+    const [image] = editor.images();
+    colors.forEach((color, x) => {
+      editor.begin(image, 0, 0, 'pencil', [x, 0], color);
+      editor.commit();
+    });
+    return { editor, image };
+  }
+
+  it('refuses one in use with where it is used, the transparent one and one that is not there', () => {
+    const { editor, image } = painted(3);
+    const before = snapshot(editor, image);
+    for (const [index, name, message] of [
+      [3, 'InvalidReference', /color 3 is used on "Layer 1", first in frame 1 of 1/],
+      [0, 'InvalidPalette', /transparent/],
+      [5, 'IndexOutsidePalette', /palette/],
+      [1.5, 'InvalidNumber', /integer/],
+    ] as const) {
+      expect(() => editor.deleteColor(image, index)).toThrow(
+        expect.objectContaining({ name, message: expect.stringMatching(message) }),
+      );
+    }
+    expect(snapshot(editor, image)).toEqual(before);
+  });
+
+  it('keeps a copy of earlier colors only, through the deletion, Undo and Redo', () => {
+    const { editor, image } = painted(1, 3);
+    editor.selection(image, 0, 0, 'copy', [0, 0, 1, 1]);
+    editor.appendColor(image, 50, 0, 0, 255);
+    for (const step of [() => editor.deleteColor(image, 2), () => editor.undo(), () => editor.redo()]) {
+      step();
+      expect(snapshot(editor, image).copySize).toEqual({ width: 1, height: 1 });
+    }
+    editor.paste(image, 0, 0, 2, 0);
+    expect([...editor.rgba(image, 0, 2, 0, 1, 1)]).toEqual([10, 0, 0, 255]);
+  });
+
+  it.each([
+    ['the deleted color', 3],
+    ['a color before it', 2],
+  ])('forgets a copy with %s or a later one', (_, deleted) => {
+    const { editor, image } = painted(1, 3);
+    editor.selection(image, 0, 0, 'cut', [1, 0, 1, 1]);
+    expect(snapshot(editor, image).copySize).toEqual({ width: 1, height: 1 });
+    editor.deleteColor(image, deleted);
+    expect(snapshot(editor, image).copySize).toBeUndefined();
+    editor.appendColor(image, 1, 2, 3, 255);
+    refusesToPaste(editor, image);
+  });
+
+  it.each([2, 4])('forgets a copy with color %i when Redo deletes that color again', (color) => {
+    const { editor, image } = painted(color);
+    editor.begin(image, 0, 0, 'eraser', [0, 0], 0);
+    editor.commit();
+    editor.deleteColor(image, color);
+    editor.undo();
+    editor.undo();
+    editor.selection(image, 0, 0, 'copy', [0, 0, 1, 1]);
+    editor.redo();
+    editor.redo();
+    editor.appendColor(image, 1, 2, 3, 255);
+    refusesToPaste(editor, image);
+  });
+
+  it('forgets a copy with an added color when Undo takes the color away, before Undo brings back a deleted one', () => {
+    const { editor, image } = painted();
+    editor.deleteColor(image, 1);
+    editor.appendColor(image, 1, 2, 3, 255);
+    editor.begin(image, 0, 0, 'pencil', [0, 0], 4);
+    editor.commit();
+    editor.selection(image, 0, 0, 'copy', [0, 0, 1, 1]);
+    for (let count = 0; count < 3; count++) editor.undo();
+    refusesToPaste(editor, image);
+  });
+
+  it('tells the new number of a color', () => {
+    const { editor, image } = painted(1);
+    const followed = (...colors: number[]) => colors.map((color) => editor.followColor(color));
+    editor.deleteColor(image, 2);
+    expect(followed(0, 1, 2, 3, 4)).toEqual([0, 1, 2, 2, 3]);
+    editor.undo();
+    expect(followed(0, 1, 2, 3)).toEqual([0, 1, 3, 4]);
+    editor.redo();
+    expect(followed(0, 1, 2, 3, 4)).toEqual([0, 1, 2, 2, 3]);
+    editor.undo();
+    editor.undo();
+    expect(followed(0, 1, 2, 3, 4)).toEqual([0, 1, 2, 3, 4]);
+  });
+
+  it('waits for floating pixels', () => {
+    const { editor, image } = painted(1);
+    editor.selection(image, 0, 0, 'float', [0, 0, 1, 1]);
+    expect(() => editor.deleteColor(image, 2)).toThrow(expect.objectContaining({ name: 'PreviewActive' }));
+  });
 });
 
 it('REQ-006 and REQ-027 reopen only valid UTF-8 JSON v5 without history and check size before reading', () => {
@@ -454,7 +559,7 @@ it('REQ-017 moves a frame and changes its time through the core, one undo each',
   editor.frame(first, 'addFrame');
   const [, second] = editor.frames(image);
   const listed = () => [editor.frames(image), [...editor.durations(image)]];
-  editor.setDuration(first, 80);
+  editor.setDuration(first, first, 80);
   expect(listed()).toEqual([
     [first, second],
     [80, 100],
@@ -473,14 +578,26 @@ it('REQ-017 moves a frame and changes its time through the core, one undo each',
   ]);
   const before = [editor.json(), editor.revision(), editor.canUndo(), editor.canRedo()];
   for (const milliseconds of [0, 60001, 1.5, NaN, -1, 2 ** 32 + 80])
-    expect(() => editor.setDuration(first, milliseconds)).toThrow(
+    expect(() => editor.setDuration(first, first, milliseconds)).toThrow(
       expect.objectContaining({ name: 'InvalidInput', message: expect.stringContaining('from 1 to 60000') }),
     );
   const missing = expect.objectContaining({ name: 'InvalidReference' });
   expect(() => editor.frame(first, 'moveFrameLeft')).toThrow(missing);
   expect(() => editor.frame(second, 'moveFrameRight')).toThrow(missing);
-  editor.setDuration(first, 80);
+  editor.setDuration(first, first, 80);
   expect([editor.json(), editor.revision(), editor.canUndo(), editor.canRedo()]).toEqual(before);
+});
+
+it('REQ-017 gives every frame between two of an image one time, in one undo', () => {
+  const editor = releasing(new WasmEditor('Walk', 1, 1, PALETTE));
+  const [image] = editor.images();
+  for (let count = 1; count < 4; count++) editor.frame(editor.frames(image)[0], 'addFrame');
+  const [, second, third] = editor.frames(image);
+  editor.setDuration(second, third, 250);
+  expect([...editor.durations(image)]).toEqual([100, 250, 250, 100]);
+  editor.undo();
+  expect([...editor.durations(image)]).toEqual([100, 100, 100, 100]);
+  expect(() => editor.setDuration(second, image, 250)).toThrow(expect.objectContaining({ name: 'InvalidReference' }));
 });
 
 it('REQ-017 adds, changes and deletes a named range by frame ID and lists it, one undo each', () => {
@@ -523,8 +640,8 @@ it('REQ-017 answers the frame shown at a time of playback, dropping parts of a m
   const [first] = editor.frames(image);
   editor.frame(first, 'addFrame');
   const [, second] = editor.frames(image);
-  editor.setDuration(first, 120);
-  editor.setDuration(second, 80);
+  editor.setDuration(first, first, 120);
+  editor.setDuration(second, second, 80);
   editor.setRange(undefined, 'stand', second, second);
   editor.undo();
   editor.redo();
@@ -623,7 +740,7 @@ it.each([
   ['a copied frame', (editor) => editor.frame(TREE_FRAME, 'duplicateFrame')],
   ['a deleted frame', (editor) => editor.frame(TREE_FRAME, 'deleteFrame')],
   ['a moved frame', (editor) => editor.frame(TREE_FRAME, 'moveFrameRight')],
-  ['a frame time', (editor) => editor.setDuration(TREE_LAST_FRAME, 90)],
+  ['a frame time', (editor) => editor.setDuration(TREE_LAST_FRAME, TREE_LAST_FRAME, 90)],
   ['an added range', (editor) => editor.setRange(undefined, 'sway', TREE_FRAME, TREE_LAST_FRAME)],
   ['a range deleted by a name both images have', (editor) => editor.deleteRange(TREE, 'same')],
   ['a cut', (editor) => editor.selection(TREE, 0, 0, 'cut', [1, 0, 1, 1])],

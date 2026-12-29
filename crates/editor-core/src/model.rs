@@ -310,6 +310,11 @@ impl Image {
         &mut self.frames[index.frame].cels[index.layer].pixels
     }
 
+    pub(crate) fn cels_using(&self, color: u8) -> impl Iterator<Item = CelPosition> {
+        let cels = self.frames.iter().enumerate().flat_map(|(frame, Frame { cels, .. })| cels.iter().enumerate().map(move |(layer, cel)| (frame, layer, cel)));
+        cels.filter(move |(.., cel)| cel.pixels.contains(&color)).map(|(frame, layer, _)| CelPosition { frame, layer })
+    }
+
     pub(crate) fn visible_cels(&self, frame: usize) -> Result<impl DoubleEndedIterator<Item = (usize, &[u8])>, EditorError> {
         let frame = self.frames.get(frame).ok_or(EditorError::InvalidReference)?;
         Ok(self.layers.iter().zip(&frame.cels).enumerate().filter(|(_, (layer, _))| layer.visible).map(|(i, (_, cel))| (i, cel.pixels.as_slice())))
@@ -525,7 +530,31 @@ pub(crate) enum StructureChange {
     Frame { index: usize, change: FrameChange },
     Range { index: usize, change: RangeChange },
     Color(u8, [u8; 4]),
-    Append(Option<[u8; 4]>),
+    ColorPresence(u8, Option<[u8; 4]>),
+}
+
+/// The number at which a color came into the palette or left it, by an edit or its undo or redo. The colors before it keep their numbers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ColorChange {
+    Added(u8),
+    Removed(u8),
+}
+
+impl ColorChange {
+    pub const fn index(self) -> u8 {
+        match self {
+            Self::Added(index) | Self::Removed(index) => index,
+        }
+    }
+
+    /// The new number of a color. The removed one gives the number of the color that took its place, which is outside the palette after the last one.
+    pub const fn follow(self, color: u8) -> u8 {
+        match self {
+            Self::Added(index) if color >= index => color + 1,
+            Self::Removed(index) if color > index => color - 1,
+            Self::Added(_) | Self::Removed(_) => color,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -539,7 +568,7 @@ pub(crate) enum LayerChange<C> {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum FrameChange {
-    Duration(u32),
+    Durations(Box<[u32]>),
     Move { to: usize, ends: Box<[RangeEnds]> },
     Presence(Option<Box<Frame>>),
 }
@@ -577,15 +606,31 @@ pub enum Added {
 }
 
 impl StructureChange {
-    pub(crate) fn swap(&mut self, image: &mut Image) -> Option<Added> {
+    pub(crate) const fn color_change(&self) -> Option<ColorChange> {
         match self {
-            Self::Append(entry) => {
-                let colors = &mut image.palette;
-                if let Some(color) = entry.take() {
-                    colors.push(color);
-                    return Some(Added::ColorIndex(colors.len() - 1));
+            Self::ColorPresence(index, None) => Some(ColorChange::Removed(*index)),
+            Self::ColorPresence(index, Some(_)) => Some(ColorChange::Added(*index)),
+            Self::Layer { .. } | Self::Frame { .. } | Self::Range { .. } | Self::Color(..) => None,
+        }
+    }
+
+    pub(crate) fn swap(&mut self, image: &mut Image) -> Option<Added> {
+        if let Some(change) = self.color_change() {
+            let last = image.palette.len() - usize::from(matches!(change, ColorChange::Removed(_)));
+            if usize::from(change.index()) < last {
+                for pixel in image.frames.iter_mut().flat_map(|frame| &mut frame.cels).flat_map(|cel| &mut cel.pixels) {
+                    *pixel = change.follow(*pixel);
                 }
-                *entry = colors.pop();
+            }
+        }
+        match self {
+            Self::ColorPresence(index, stored) => {
+                let index = usize::from(*index);
+                if let Some(color) = stored.take() {
+                    image.palette.insert(index, color);
+                    return Some(Added::ColorIndex(index));
+                }
+                *stored = Some(image.palette.remove(index));
             }
             Self::Color(index, color) => std::mem::swap(color, &mut image.palette[usize::from(*index)]),
             Self::Layer { index, change } => return change.swap(image, index),
@@ -600,7 +645,11 @@ impl FrameChange {
     fn swap(&mut self, image: &mut Image, index: &mut usize) -> Option<Added> {
         let frames = &mut image.frames;
         match self {
-            Self::Duration(duration_ms) => std::mem::swap(duration_ms, &mut frames[*index].duration_ms),
+            Self::Durations(durations_ms) => {
+                for (duration_ms, frame) in durations_ms.iter_mut().zip(&mut frames[*index..]) {
+                    std::mem::swap(duration_ms, &mut frame.duration_ms);
+                }
+            }
             Self::Move { to, ends } => {
                 let frame = frames.remove(*index);
                 frames.insert(*to, frame);

@@ -88,6 +88,7 @@ async fn req_012_an_omitted_image_is_refused_as_soon_as_there_are_two() {
     let changes = [
         ("set_color", json!({"index": 1, "rgba": "#FF0000FF"})),
         ("add_color", json!({"rgba": "#FF0000FF"})),
+        ("delete_color", json!({"index": 2})),
         ("export_sheet", json!({"path": "sheet.png", "overwrite": true})),
         ("delete_range", json!({"name": "walk"})),
     ];

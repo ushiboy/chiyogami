@@ -100,6 +100,7 @@ fn req_012_a_layer_a_frame_or_an_image_decides_which_image_an_edit_changes() {
         r#"{"op":"update_layer","layer":"layer-2","change":{"name":"Leaves"}}"#,
         r##"{"op":"set_color","image":"image-2","index":1,"rgba":"#0000FFFF"}"##,
         r##"{"op":"add_color","image":"image-2","rgba":"#0000FFFF"}"##,
+        r#"{"op":"delete_color","image":"image-2","index":1}"#,
         r#"{"op":"rename_image","image":"image-2","name":"Oak"}"#,
     ] {
         let mut editor = two_images();

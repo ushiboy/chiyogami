@@ -1,5 +1,6 @@
 import { useRef, useLayoutEffect, useState } from 'react';
 import { Link, useLocation, useMatch, useNavigate } from 'react-router';
+import { tv } from 'tailwind-variants/lite';
 
 import { BridgeConnection } from './bridge/BridgeConnection';
 import { Autosave, type SaveState } from './editor/autosave';
@@ -10,6 +11,7 @@ import { ImagesPage } from './ImagesPage';
 import { pathOf } from './ItemList';
 import { MapWorkspace } from './MapWorkspace';
 import { messageOf } from './messageOf';
+import { usePanels } from './Panels';
 import { editorTools, registerEditorTools } from './webmcp/tools';
 import { Workspace } from './Workspace';
 
@@ -19,6 +21,15 @@ const SAVE_PROBLEMS = {
   unavailable: 'Storage unavailable',
   recovery: "Can't open saved data",
 };
+const saveError = tv({
+  base: 'save-error left-(--workspace-gap)',
+  variants: {
+    isBesideOpen: {
+      true: 'right-[calc(var(--side-width)+var(--workspace-gap))]',
+      false: 'right-[calc(var(--side-closed-width)+var(--workspace-gap))]',
+    },
+  },
+});
 
 interface Session {
   editor: WasmEditor;
@@ -123,6 +134,7 @@ export function App() {
     if (title) document.title = title;
   }, [title]);
   const [chosenConsole, setChosenConsole] = useState('');
+  const panels = usePanels();
   const [isListing, setListing] = useState(false);
   function openItem(next: Pick<Item, 'kind' | 'id'>) {
     void navigate(pathOf(next));
@@ -170,7 +182,7 @@ export function App() {
       </header>
       <main inert={isListing}>
         {session && saveProblem && (
-          <div className="save-error">
+          <div className={saveError({ isBesideOpen: panels.side.isOpen })}>
             <p role="alert" tabIndex={0}>
               <strong>{SAVE_PROBLEMS[saveProblem.kind]}</strong> <span>{saveProblem.reason}</span>
             </p>
@@ -221,6 +233,7 @@ export function App() {
               editor={session.editor}
               items={session.items}
               item={item}
+              panels={panels}
               onError={setProblem}
             />
           ) : (
@@ -231,6 +244,7 @@ export function App() {
               image={itemId}
               chosenConsole={chosenConsole}
               onChooseConsole={setChosenConsole}
+              panels={panels}
               onError={setProblem}
             />
           ))}

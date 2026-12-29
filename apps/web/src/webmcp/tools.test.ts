@@ -98,10 +98,10 @@ describe('editorTools', () => {
 
   it('REQ-016 shows every frame in one picture as the server does and lists where each is', async () => {
     open?.frame(open.frames(open.images()[0])[0], 'addFrame');
-    open?.setDuration(open.frames(open.images()[0])[1], 250);
+    const [first, second] = open?.frames(open.images()[0]) ?? [];
+    open?.setDuration(second, second, 250);
     const preview = await call('preview_image', { frame: 'all', scale: 4 });
     expect(preview.content[0].data).toBe(EVERY_FRAME_FROM_THE_SERVER);
-    const [first, second] = open?.frames(open.images()[0]) ?? [];
     expect(JSON.parse(preview.content[1].text)).toEqual({
       revision: expect.stringMatching(/-3$/),
       x: 0,

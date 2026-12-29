@@ -122,7 +122,7 @@ impl<V: Copy> Block<V> {
         self.values.len() as u32 / self.width
     }
 
-    pub(super) fn values(&self) -> &[V] {
+    pub fn values(&self) -> &[V] {
         &self.values
     }
 

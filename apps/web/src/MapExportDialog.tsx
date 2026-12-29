@@ -1,4 +1,3 @@
-import { DialogButton, type Props as DialogProps } from './DialogButton';
 import type { Item, itemSnapshot, WasmEditor } from './editor/core';
 import { ExportForm } from './ExportForm';
 import { PictureCanvas } from './PictureCanvas';
@@ -8,20 +7,13 @@ const STEM = 'map';
 const PREVIEW = { width: 416, height: 208 };
 const LIST = new Intl.ListFormat('en');
 
-interface Props extends Pick<DialogProps, 'disabled' | 'onOpen'> {
+interface Props {
   editor: WasmEditor;
   item: Item;
   state: ReturnType<typeof itemSnapshot>;
+  close: () => void;
 }
-export function MapExportDialog({ disabled, onOpen, ...form }: Props) {
-  return (
-    <DialogButton title={TITLE} disabled={disabled} onOpen={onOpen}>
-      {(close) => <MapForm {...form} close={close} />}
-    </DialogButton>
-  );
-}
-
-function MapForm({ editor, item, state, close }: Omit<Props, keyof DialogProps> & { close: () => void }) {
+export function MapExportDialog({ editor, item, state, close }: Props) {
   const { id: map, name, size, width, height, pixels } = item;
   const { layers, revision } = state;
   const [names, images] = editor.mapFileNames(map, STEM);

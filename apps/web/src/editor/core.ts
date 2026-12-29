@@ -91,8 +91,10 @@ export function itemSnapshot(editor: WasmEditor, item: string) {
 }
 
 export function snapshot(editor: WasmEditor, image: string) {
+  const [width, height] = editor.copySize(image);
   return {
     ...itemSnapshot(editor, image),
+    copySize: width ? { width, height } : undefined,
     colors: hexColors(editor, image),
     frames: editor.frames(image),
     durationsMs: editor.durations(image),

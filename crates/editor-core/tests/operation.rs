@@ -244,6 +244,7 @@ fn req_012_update_layer_refuses_two_changes_at_once() {
 fn req_012_each_color_operation_is_one_undo_step() {
     for (operation, expected) in [
         (r##""op":"set_color","index":3,"rgba":"#12abEF80""##, vec![COLORS[0], COLORS[1], COLORS[2], [0x12, 0xAB, 0xEF, 0x80]]),
+        (r#""op":"delete_color","index":1"#, vec![COLORS[0], COLORS[2], COLORS[3]]),
         (r##""op":"add_color","rgba":"#00000000""##, [&COLORS[..], &[[0; 4]]].concat()),
     ] {
         let mut editor = editor(1, 1);
@@ -285,6 +286,8 @@ fn req_028_a_refused_operation_leaves_the_project_history_and_revision_as_they_w
         (r#""op":"update_layer","layer":"layer-1","change":{"position":2}"#, EditorError::InvalidReference),
         (r##""op":"set_color","index":0,"rgba":"#00000000""##, EditorError::InvalidPalette),
         (r##""op":"set_color","index":4,"rgba":"#00000000""##, EditorError::IndexOutsidePalette),
+        (r#""op":"delete_color","index":0"#, EditorError::InvalidPalette),
+        (r#""op":"delete_color","index":4"#, EditorError::IndexOutsidePalette),
     ] {
         assert_eq!(apply(&mut editor, &format!("{{{operation}}}")), Err(error), "{operation}");
         assert_eq!(editor.project(), &before, "the project after {operation}");
@@ -380,4 +383,25 @@ fn req_012_refuses_ids_that_are_not_uuids() {
         let error = parse(&format!("{{{operation}}}")).expect_err(operation).to_string();
         assert!(error.contains("UUID"), "{operation}: {error}");
     }
+}
+
+#[test]
+fn req_031_a_color_in_use_is_kept_and_the_refusal_names_the_layers_and_the_first_frame() {
+    let mut editor = editor(2, 1);
+    for operation in [
+        r#"{"op":"add_frame","after":"frame-1","id":"frame-2"}"#,
+        r#"{"op":"add_layer","above":"layer-1","id":"layer-2"}"#,
+        r#"{"op":"add_layer","above":"layer-2","id":"layer-3"}"#,
+        r#"{"op":"draw_line","frame":"frame-2","layer":"layer-1","from":[0,0],"to":[0,0],"color":1}"#,
+        r#"{"op":"draw_line","frame":"frame-2","layer":"layer-2","from":[1,0],"to":[1,0],"color":1}"#,
+        r#"{"op":"update_layer","layer":"layer-1","change":{"locked":true}}"#,
+        r#"{"op":"update_layer","layer":"layer-2","change":{"visible":false}}"#,
+    ] {
+        apply(&mut editor, operation).expect(operation);
+    }
+    let before = (editor.project().clone(), editor.change_set());
+    let rejection = answer(&mut editor, r#"{"op":"delete_color","index":1}"#).expect_err("two layers use it");
+    assert_eq!(rejection.error, EditorError::InvalidReference, "as for a frame or an image in use");
+    assert_eq!(rejection.message, r#"color 1 is used on "Layer 1", "Layer 2", first in frame 2 of 2; repaint those pixels before deleting it"#);
+    assert_eq!((editor.project().clone(), editor.change_set()), before, "nothing changes");
 }

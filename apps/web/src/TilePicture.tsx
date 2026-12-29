@@ -14,7 +14,7 @@ export function TilePicture({ tile, grid, ...picture }: Props) {
       {grid && (
         <div
           aria-hidden="true"
-          className="grid"
+          className="pixel-grid"
           style={{
             width: `${(100 * grid.width * tile.width) / picture.width}%`,
             height: `${(100 * grid.height * tile.height) / picture.height}%`,

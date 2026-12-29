@@ -214,7 +214,7 @@ fn req_005_only_a_successful_change_to_another_image_or_the_list_clears_the_hist
         (|editor| editor.apply(2, Edit::Draw(CelPosition::FIRST, &point(0, 1)))) as fn(&mut Editor) -> Result<ChangeSet, EditorError>,
         |editor| editor.apply(2, Edit::AppendColor([1; 4])),
         |editor| editor.apply(2, Edit::Layer(0, LayerEdit::Visible(false))),
-        |editor| editor.apply(2, Edit::Frame(0, FrameEdit::Duration(1))),
+        |editor| editor.apply(2, Edit::Frame(0, FrameEdit::Duration { through: 0, duration_ms: 1 })),
         |editor| {
             editor.begin(2, CelPosition::FIRST, Tool::Pencil, (0, 0), 1)?;
             editor.commit()

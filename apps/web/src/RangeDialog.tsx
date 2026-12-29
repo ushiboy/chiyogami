@@ -1,95 +1,60 @@
-import { type FormEvent, useState } from 'react';
-
-import { DialogButton, type Props as DialogProps } from './DialogButton';
+import { Dialog } from './DialogButton';
 import type { Band } from './editor/bands';
 import type { WasmEditor } from './editor/core';
-import { messageOf } from './messageOf';
+import { ItemForm } from './ItemDialogs';
 
-interface FormProps {
-  title: string;
-  saveLabel: string;
+interface Props {
   range?: Band;
   frame: number;
   editor: WasmEditor;
   image: string;
   frames: string[];
+  close: () => void;
   onChange: (name: string) => void;
+  onError: (message: string) => void;
 }
-type Props = FormProps & Omit<DialogProps, 'children'>;
-export function RangeDialog({ disabled, onOpen, ...form }: Props) {
-  return (
-    <DialogButton title={form.title} disabled={disabled} onOpen={onOpen}>
-      {(close) => <RangeForm {...form} close={close} />}
-    </DialogButton>
-  );
-}
-
-function RangeForm({
-  title,
-  saveLabel,
-  range,
-  frame,
-  editor,
-  image,
-  frames,
-  onChange,
-  close,
-}: FormProps & { close: () => void }) {
-  const [issue, setIssue] = useState('');
-  function attempt(edit: () => void, name: string) {
-    try {
-      edit();
-      close();
-      onChange(name);
-    } catch (error) {
-      setIssue(messageOf(error));
-    }
+export function RangeDialog({ range, frame, editor, image, frames, close, onChange, onError }: Props) {
+  const [title, action] = range ? ['Edit range', 'Save changes'] : ['Add range', 'Add range'];
+  function save(form: FormData) {
+    const name = String(form.get('name'));
+    editor.setRange(range?.name, name, String(form.get('from')), String(form.get('to')));
+    onChange(name);
   }
-  function save(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const data = new FormData(event.currentTarget);
-    const name = String(data.get('name'));
-    attempt(() => editor.setRange(range?.name, name, String(data.get('from')), String(data.get('to'))), name);
-  }
+  const deletion = range && {
+    action: 'Delete range',
+    onDelete() {
+      editor.deleteRange(image, range.name);
+      onChange('');
+    },
+  };
   return (
-    <form onSubmit={save}>
-      <h2>{title}</h2>
-      <div className="range-fields">
-        <label>
-          Name
-          <input name="name" autoFocus defaultValue={range?.name} />
-        </label>
-        {(
-          [
-            ['From', 'from', range?.first],
-            ['Through', 'to', range?.last],
-          ] as const
-        ).map(([label, field, index]) => (
-          <label key={field}>
-            {label}
-            <select name={field} defaultValue={frames[index ?? frame]}>
-              {frames.map((id, position) => (
-                <option key={id} value={id}>
-                  {position + 1}
-                </option>
-              ))}
-            </select>
+    <Dialog title={title} close={close}>
+      <ItemForm title={title} action={action} onSubmit={save} deletion={deletion} close={close} onError={onError}>
+        <div className="range-fields">
+          <label>
+            Name
+            <input name="name" autoFocus defaultValue={range?.name} />
           </label>
-        ))}
-      </div>
-      <p>Both endpoints are included. Loops forward.</p>
-      {issue && <p role="alert">{issue}</p>}
-      <div className="dialog-actions">
-        {range && (
-          <button type="button" onClick={() => attempt(() => editor.deleteRange(image, range.name), '')}>
-            Delete range
-          </button>
-        )}
-        <button type="button" onClick={close}>
-          Cancel
-        </button>
-        <button>{saveLabel}</button>
-      </div>
-    </form>
+          {(
+            [
+              ['From', 'from', range?.first],
+              ['Through', 'to', range?.last],
+            ] as const
+          ).map(([label, field, index]) => (
+            <label key={field}>
+              {label}
+              <select name={field} defaultValue={frames[index ?? frame]}>
+                {frames.map((id, position) => (
+                  <option key={id} value={id}>
+                    {position + 1}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ))}
+        </div>
+        <p>Both endpoints are included. Loops forward.</p>
+      </ItemForm>
+    </Dialog>
   );
 }
