@@ -631,3 +631,47 @@ test('REQ-011 keeps what two tabs draw on different images, while a tab waits fo
   await expect(page.getByLabel('Canvas')).toBeVisible();
   expect(await pixel(page, 5, 0)).toEqual([24, 24, 24, 255]);
 });
+
+test('REQ-028 shows reload reconnect failure near the top of main on both pages and keeps MCP Connected visible on narrow headers', async ({
+  page,
+}) => {
+  await openImage(page);
+  await page.evaluate(() => sessionStorage.setItem('chiyogami.bridgeCode:/some/path', '1-f00d'));
+  await page.reload();
+  const alert = page.getByRole('alert');
+  await expect(alert).toContainText('Could not connect');
+  const headerBox = await page.getByRole('banner').boundingBox();
+  const editAlertBox = await alert.boundingBox();
+  expect(headerBox && editAlertBox && editAlertBox.y >= headerBox.y + headerBox.height - 2).toBe(true);
+  expect(editAlertBox && editAlertBox.y < 200).toBe(true);
+
+  await page.getByRole('link', { name: 'Untitled' }).click();
+  const manageAlertBox = await alert.boundingBox();
+  expect(headerBox && manageAlertBox && manageAlertBox.y >= headerBox.y + headerBox.height - 2).toBe(true);
+  expect(manageAlertBox && manageAlertBox.y < 200).toBe(true);
+  await page.getByRole('button', { name: 'Dismiss' }).click();
+  await expect(alert).toHaveCount(0);
+
+  await page.addInitScript(() => {
+    class FakeSocket extends EventTarget {
+      constructor() {
+        super();
+        setTimeout(() => this.dispatchEvent(new Event('open')), 0);
+      }
+      send() {}
+      close() {}
+    }
+    Object.defineProperty(window, 'WebSocket', { value: FakeSocket });
+  });
+  await page.setViewportSize({ width: 420, height: 600 });
+  await page.goto('./');
+  await page.getByRole('button', { name: 'MCP' }).click();
+  await expect(page.getByRole('menuitem', { name: 'Connect…' })).toBeFocused();
+  await page.getByRole('menuitem', { name: 'Connect…' }).click();
+  await page.getByRole('textbox', { name: 'Connection code' }).fill('1-f00d');
+  await page.getByRole('dialog').getByRole('button', { name: 'Connect' }).click();
+  const indicator = page.getByText('MCP Connected');
+  await expect(indicator).toBeVisible();
+  const box = await indicator.boundingBox();
+  expect(box && box.x >= 0 && box.x + box.width <= 420).toBe(true);
+});

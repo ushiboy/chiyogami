@@ -29,6 +29,7 @@ export function BridgeConnection({ tools, onError }: Props) {
   const [code, setCode] = useState('');
   const [isDialogOpen, setDialogOpen] = useState(false);
   const isDialogOpenRef = useRef(false);
+  const connectionKindRef = useRef(connection.kind);
   const mcpButton = useRef<HTMLButtonElement>(null);
   const returnFocus = useRef(false);
   const onErrorRef = useRef(onError);
@@ -36,7 +37,8 @@ export function BridgeConnection({ tools, onError }: Props) {
 
   useLayoutEffect(() => {
     onErrorRef.current = onError;
-  }, [onError]);
+    connectionKindRef.current = connection.kind;
+  }, [connection.kind, onError]);
 
   useLayoutEffect(() => {
     isDialogOpenRef.current = isDialogOpen;
@@ -51,6 +53,7 @@ export function BridgeConnection({ tools, onError }: Props) {
       const disconnect = connectBridge(codeToUse, tools, {
         onOpen: () => {
           if (disconnectCurrent.current !== disconnect) return;
+          connectionKindRef.current = 'connected';
           setConnection({ kind: 'connected' });
           onErrorRef.current?.('');
           if (isDialogOpenRef.current) {
@@ -62,12 +65,14 @@ export function BridgeConnection({ tools, onError }: Props) {
           if (disconnectCurrent.current !== disconnect) return;
           disconnectCurrent.current = NOT_CONNECTED;
           sessionStorage.removeItem(storedCodeKey);
-          setConnection(({ kind }) => {
-            if (kind !== 'connecting') return { kind: 'disconnected' };
-            if (isDialogOpenRef.current) return { kind: 'disconnected', problem: NOT_OPENED };
-            onErrorRef.current?.(NOT_OPENED);
-            return { kind: 'disconnected' };
-          });
+          const wasConnecting = connectionKindRef.current === 'connecting';
+          connectionKindRef.current = 'disconnected';
+          if (wasConnecting && isDialogOpenRef.current) {
+            setConnection({ kind: 'disconnected', problem: NOT_OPENED });
+          } else {
+            setConnection({ kind: 'disconnected' });
+            if (wasConnecting) onErrorRef.current?.(NOT_OPENED);
+          }
         },
       });
       disconnectCurrent.current = disconnect;
@@ -92,6 +97,14 @@ export function BridgeConnection({ tools, onError }: Props) {
   }
 
   function closeDialog() {
+    if (connection.kind === 'connecting') {
+      const disconnect = disconnectCurrent.current;
+      disconnectCurrent.current = NOT_CONNECTED;
+      connectionKindRef.current = 'disconnected';
+      sessionStorage.removeItem(storedCodeKey);
+      setConnection({ kind: 'disconnected' });
+      disconnect();
+    }
     returnFocus.current = true;
     setDialogOpen(false);
   }
@@ -100,17 +113,22 @@ export function BridgeConnection({ tools, onError }: Props) {
     event.preventDefault();
     try {
       open(code);
+      connectionKindRef.current = 'connecting';
       setConnection({ kind: 'connecting' });
     } catch (error) {
+      connectionKindRef.current = 'disconnected';
       setConnection({ kind: 'disconnected', problem: messageOf(error) });
     }
   }
 
   function stop() {
+    const disconnect = disconnectCurrent.current;
+    disconnectCurrent.current = NOT_CONNECTED;
+    connectionKindRef.current = 'disconnected';
     sessionStorage.removeItem(storedCodeKey);
     onError?.('');
     setConnection({ kind: 'disconnected' });
-    disconnectCurrent.current();
+    disconnect();
   }
 
   return (

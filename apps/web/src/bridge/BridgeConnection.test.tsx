@@ -245,12 +245,30 @@ describe('BridgeConnection', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
-  it.each(['waiting', 'connected'])('REQ-028 shows no reason after the user stops a %s connection', (state) => {
+  it.each(['Cancel', 'Escape'])('REQ-028 aborts a pending connection when closing the dialog via %s', (way) => {
     const bridge = connectedWith(CODE);
     const onError = vi.fn();
     render(<BridgeConnection tools={TOOLS} onError={onError} />);
     pasteAndConnect(CODE);
-    if (state === 'connected') bridge.open();
+
+    if (way === 'Cancel') fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+    else fireEvent(screen.getByRole('dialog'), new Event('cancel', { cancelable: true }));
+
+    expect(bridge.disconnect).toHaveBeenCalled();
+    expect(sessionStorage.getItem(STORED_CODE_KEY)).toBeNull();
+    bridge.open();
+    bridge.close();
+    expect(screen.queryByText('MCP Connected')).toBeNull();
+    expect(onError).not.toHaveBeenCalledWith(expect.stringMatching(/Could not connect/));
+    expect(openConnectDialog().getByRole<HTMLInputElement>('textbox', { name: 'Connection code' }).value).toBe(CODE);
+  });
+
+  it('REQ-028 shows no reason after the user stops a connected connection', () => {
+    const bridge = connectedWith(CODE);
+    const onError = vi.fn();
+    render(<BridgeConnection tools={TOOLS} onError={onError} />);
+    pasteAndConnect(CODE);
+    bridge.open();
 
     fireEvent.click(menuItem('Disconnect'));
     bridge.close();

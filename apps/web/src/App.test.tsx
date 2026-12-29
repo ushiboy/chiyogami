@@ -297,7 +297,7 @@ describe('App', () => {
     expect(await screen.findByRole('button', { name: 'MCP' })).toBeDefined();
   });
 
-  it('REQ-028 shows reload auto-reconnect failure at the top of the main body', async () => {
+  it('REQ-028 shows reload auto-reconnect failure at the top of the main body without clearing unrelated notices', async () => {
     await seedDefaultProject();
     canvasApi();
     let events: bridge.BridgeEvents | undefined;
@@ -305,12 +305,18 @@ describe('App', () => {
       events = given;
       return () => {};
     });
+    history.replaceState(null, '', '/images/00000000-0000-4000-8000-000000000000');
     sessionStorage.setItem('chiyogami.bridgeCode:', '1-f00d');
     render(<Page />);
     await screen.findByText('1 image');
+    expect(screen.getByText('This project has no image at that address.')).toBeDefined();
     act(() => events?.onClose());
-    expect(screen.getByRole('alert').textContent).toMatch(/Could not connect/);
+    expect(screen.getByText('This project has no image at that address.')).toBeDefined();
+    expect(screen.getByText(/Could not connect/)).toBeDefined();
     expect(screen.queryByRole('dialog')).toBeNull();
+    fireEvent.click(button('Dismiss'));
+    expect(screen.queryByText(/Could not connect/)).toBeNull();
+    expect(screen.getByText('This project has no image at that address.')).toBeDefined();
   });
 });
 it('REQ-001 opens an empty screen when nothing is saved, lets the user create, rename, or open via the Project menu, and handles 0 images', async () => {

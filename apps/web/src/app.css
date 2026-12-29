@@ -11,8 +11,6 @@ body {
   align-items: center;
   gap: 8px;
 }
-.project-name,
-.image-name,
 :is(.cards, .rows) a > :is(strong, small) {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -205,18 +203,6 @@ main {
   box-shadow: 0 0 0 4px white;
 }
 
-.project-name {
-  flex: none;
-  max-width: calc(25% - 5rem);
-}
-.project-name:is(:hover, :focus-visible) {
-  text-decoration: underline;
-}
-.image-name {
-  min-width: 0;
-  font-size: 16px;
-}
-header > small,
 .images-page small {
   font-size: var(--text-small);
   color: #555a66;
