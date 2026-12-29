@@ -41,10 +41,11 @@ const FORMATS = {
   JSON: { label: 'Open project', accept: '.json,application/json', check: WasmEditor.checkJsonSize },
   PNG: { label: 'Import PNG', accept: '.png,image/png', check: WasmEditor.checkPngSize },
 } as const;
-const TITLES = { import: FORMATS.PNG.label, replace: 'Replace project' };
+const TITLES = { import: FORMATS.PNG.label, rename: 'Rename project', replace: 'Replace project' };
 const IMPORT_PICTURE = { width: 446, height: 192 };
 type Format = keyof typeof FORMATS;
 type Imported = { kind: 'import'; png: WasmEditor; change: string; removed: string | undefined };
+type Renaming = { kind: 'rename'; projectId: string };
 type Replacement = { kind: 'replace'; name: string };
 type SaveProps = Pick<Props, 'editor' | 'onError'>;
 export interface FilesHandle {
@@ -67,11 +68,11 @@ export function Files({ actions, ref, editor, save, onError, replace }: Props) {
   const opener = useRef<HTMLButtonElement | null>(null);
   const candidate = useRef<WasmEditor | null>(null);
   const jsonInput = useRef<HTMLInputElement>(null);
-  const [mode, setMode] = useState<'new' | 'rename' | 'Reading JSON' | 'Reading PNG' | Imported | Replacement>();
+  const [mode, setMode] = useState<'new' | 'Reading JSON' | 'Reading PNG' | Imported | Renaming | Replacement>();
   const [issue, setIssue] = useState('');
   const { attempt, isBusy } = useAttempt(onError);
   const openDialog = useCallback(
-    (nextMode: 'new' | 'rename', button: HTMLButtonElement | null) => {
+    (nextMode: 'new' | Renaming, button: HTMLButtonElement | null) => {
       onError('');
       opener.current = button;
       setIssue('');
@@ -89,12 +90,14 @@ export function Files({ actions, ref, editor, save, onError, replace }: Props) {
         opener.current = button;
         jsonInput.current?.click();
       },
-      renameProject: (button) => openDialog('rename', button),
+      renameProject: (button) => {
+        if (editor) openDialog({ kind: 'rename', projectId: editor.projectId() }, button);
+      },
     }),
-    [onError, openDialog],
+    [editor, onError, openDialog],
   );
   useLayoutEffect(() => {
-    if (mode !== 'new' && mode !== 'rename') cancel.current?.focus();
+    if (mode !== 'new' && (typeof mode !== 'object' || mode.kind !== 'rename')) cancel.current?.focus();
   }, [mode]);
   const drop = useCallback(() => {
     request.current++;
@@ -164,9 +167,14 @@ export function Files({ actions, ref, editor, save, onError, replace }: Props) {
   }
   function rename(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (typeof mode !== 'object' || mode.kind !== 'rename') return;
+    const expectedId = mode.projectId;
     const name = String(new FormData(event.currentTarget).get('name'));
     void attempt(async () => {
-      await save.change((project) => project.renameProject(name));
+      await save.change((project) => {
+        if (project.projectId() !== expectedId) throw new Error('another project was saved in the place of this one');
+        project.renameProject(name);
+      });
       close();
     }, setIssue);
   }
@@ -239,21 +247,13 @@ export function Files({ actions, ref, editor, save, onError, replace }: Props) {
       )}
       <dialog
         ref={dialog}
-        aria-label={
-          typeof mode === 'object'
-            ? TITLES[mode.kind]
-            : mode === 'new'
-              ? 'New project'
-              : mode === 'rename'
-                ? 'Rename project'
-                : mode
-        }
+        aria-label={typeof mode === 'object' ? TITLES[mode.kind] : mode === 'new' ? 'New project' : mode}
         onCancel={(event) => {
           event.preventDefault();
           cancelUnlessBusy();
         }}
       >
-        {typeof mode === 'string' && mode !== 'new' && mode !== 'rename' && <p>{mode}…</p>}
+        {typeof mode === 'string' && mode !== 'new' && <p>{mode}…</p>}
         {mode === 'new' && (
           <form onSubmit={create}>
             <h2>New project</h2>
@@ -264,7 +264,7 @@ export function Files({ actions, ref, editor, save, onError, replace }: Props) {
             <button type="submit">Create</button>
           </form>
         )}
-        {mode === 'rename' && editor && (
+        {typeof mode === 'object' && mode.kind === 'rename' && editor && (
           <form onSubmit={rename}>
             <h2>Rename project</h2>
             <label>
@@ -313,8 +313,8 @@ export function Files({ actions, ref, editor, save, onError, replace }: Props) {
             </p>
           </Confirmation>
         )}
-        {issue && mode !== 'rename' && <p role="alert">{issue}</p>}
-        {typeof mode === 'string' && mode !== 'rename' && (
+        {issue && (typeof mode !== 'object' || mode.kind !== 'rename') && <p role="alert">{issue}</p>}
+        {typeof mode === 'string' && (
           <button ref={cancel} onClick={cancelUnlessBusy}>
             Cancel
           </button>

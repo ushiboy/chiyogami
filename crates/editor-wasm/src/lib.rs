@@ -158,6 +158,10 @@ impl WasmEditor {
         };
         Ok(name.to_owned())
     }
+    #[wasm_bindgen(js_name=projectId)]
+    pub fn project_id(&self) -> String {
+        self.editor.project().id().to_string()
+    }
     #[wasm_bindgen(js_name=renameProject)]
     pub fn rename_project(&mut self, name: &str) -> Result<(), Error> {
         self.editor.rename_project(name).map(|_| ()).map_err(error)

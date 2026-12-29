@@ -52,6 +52,10 @@ impl Project {
         Ok(Self { id: ProjectId(Uuid::new_v4()), name: name.to_owned(), images: Vec::new(), maps: Vec::new() })
     }
 
+    pub const fn id(&self) -> Uuid {
+        self.id.0
+    }
+
     pub fn name(&self) -> &str {
         &self.name
     }

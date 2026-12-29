@@ -193,6 +193,13 @@ fn req_001_renaming_a_project_changes_its_name_alone_and_the_same_name_is_not_an
     empty.rename_project("Renamed").expect("renaming a 0-image project");
     assert_eq!(empty.project().name(), "Renamed");
 
+    for unchanged in ["", "   "] {
+        let mut blank = Editor::new(Project::new(unchanged).expect("valid project name"));
+        let before = blank.change_set();
+        assert_eq!(blank.rename_project(unchanged), Ok(before), "unchanged blank/whitespace name is a no-op");
+        assert_refused(&mut blank, EditorError::InvalidLayerName, |editor| editor.rename_project("\t"));
+    }
+
     let mut full = editor_with_json_room(3);
     assert_refused(&mut full, EditorError::ResourceLimit, |editor| editor.rename_project("Townxxxx"));
     full.rename_project("Townxxx").expect("exactly 16 MiB is allowed");

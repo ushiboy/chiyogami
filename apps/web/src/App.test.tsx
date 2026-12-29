@@ -5586,6 +5586,18 @@ describe('REQ-011 another tab', () => {
     expect(hero.frames[0].cels[0].pixels).toBe('0101');
   });
 
+  it('refuses a stale Rename project dialog if another tab replaced the project', async () => {
+    const other = await townInTwoTabs();
+    chooseMenuItem('Rename…');
+    const rename = within(screen.getByRole('dialog', { name: 'Rename project' }));
+    await other.save.replace(new core.WasmEditor('Replacement'));
+    await vi.waitFor(() => expect(shownProject()).toBe('Replacement'));
+    fireEvent.change(rename.getByLabelText('Name'), { target: { value: 'StaleName' } });
+    fireEvent.click(rename.getByRole('button', { name: 'Rename' }));
+    expect((await rename.findByRole('alert')).textContent).toBe('another project was saved in the place of this one');
+    expect(shownProject()).toBe('Replacement');
+  });
+
   it.each(['Rename', 'Delete'])(
     'says at %s that the other deleted the image, and shows the images left',
     async (action) => {

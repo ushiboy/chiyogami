@@ -57,11 +57,11 @@ impl Editor {
 
     pub(super) fn rename(&mut self, kind: &str, name: &str, owner: impl Fn(&mut Project) -> &mut String) -> Result<ChangeSet, Rejection> {
         self.require_idle()?;
-        Layer::validate_name(name).map_err(|error| refused_name(kind, error))?;
-        let previous = std::mem::replace(owner(&mut self.project), name.to_owned());
-        if previous == name {
+        if owner(&mut self.project) == name {
             return Ok(self.change_set());
         }
+        Layer::validate_name(name).map_err(|error| refused_name(kind, error))?;
+        let previous = std::mem::replace(owner(&mut self.project), name.to_owned());
         self.project.keep_if_it_fits("a longer name", |project| *owner(project) = previous)?;
         Ok(self.commit_project())
     }
