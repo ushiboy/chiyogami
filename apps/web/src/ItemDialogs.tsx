@@ -1,6 +1,6 @@
 import { type FormEvent, type MouseEvent, type ReactNode, useState } from 'react';
 
-import { Dialog, DialogButton } from './DialogButton';
+import { Dialog } from './DialogButton';
 import type { Autosave } from './editor/autosave';
 import { type Asset, hexColors, listImages, WasmEditor } from './editor/core';
 import { Confirmation, DEFAULTS, ImageFields, imageFields } from './Files';
@@ -126,73 +126,63 @@ function sizeIssue(...size: Parameters<typeof WasmEditor.checkMapSize>) {
   }
 }
 
-export function RenameItem({ item, save, onError }: Omit<Props, 'editor'>) {
+export function RenameItemDialog({ item, save, onError, close }: Omit<Props, 'editor'> & { close: () => void }) {
   const title = `Rename ${item.kind}`;
   function rename(form: FormData) {
     return save.change((project) => project.renameItem(item.id, String(form.get('name'))));
   }
   return (
-    <DialogButton title={title} label="Rename" onOpen={clearing(onError)}>
-      {(close) => (
-        <ItemForm title={title} action="Rename" onSubmit={rename} close={close} onError={onError}>
-          <label>
-            Name
-            <input autoFocus name="name" defaultValue={item.name} />
-          </label>
-        </ItemForm>
-      )}
-    </DialogButton>
+    <Dialog title={title} close={close}>
+      <ItemForm title={title} action="Rename" onSubmit={rename} close={close} onError={onError}>
+        <label>
+          Name
+          <input autoFocus name="name" defaultValue={item.name} />
+        </label>
+      </ItemForm>
+    </Dialog>
   );
 }
 
 interface DeleteProps extends Omit<Props, 'save'> {
   onDelete: () => Promise<void>;
+  close: () => void;
 }
-export function DeleteItem({ editor, item, onError, onDelete }: DeleteProps) {
-  const { kind, id, name, width, height, facts, pixels } = item;
+export function DeleteItemDialog({ editor, item, onError, onDelete, close }: DeleteProps) {
+  const { kind, name, width, height, facts, pixels } = item;
   const { preview, loss } = KINDS[kind];
   const [issue, setIssue] = useState('');
   const { attempt } = useAttempt(onError);
-  function openIfDeletable(open: () => void) {
-    void attempt(() => {
-      editor.checkDeletion(id);
-      setIssue('');
-      open();
-    }, onError);
-  }
   return (
-    <DialogButton title={`Delete ${kind}`} label="Delete" onOpen={openIfDeletable}>
-      {(close) => (
-        <Confirmation
-          question={`Delete ${kind}?`}
-          action="Delete"
-          editor={editor}
-          onConfirm={() =>
-            void attempt(async () => {
-              await onDelete();
-              close();
-            }, setIssue)
-          }
-          onCancel={close}
-        >
-          <PictureCanvas
-            label={preview}
-            width={width}
-            height={height}
-            box={CARD_PICTURE}
-            pixels={pixels}
-            onError={setIssue}
-          />
-          {issue && <p role="alert">{issue}</p>}
-          <p className="facts">
-            <strong>{name}</strong> · {facts}
-          </p>
-          <p>
-            {loss} can’t be undone. Download saves the project as it is now, with this {kind}.
-          </p>
-        </Confirmation>
-      )}
-    </DialogButton>
+    <Dialog title={`Delete ${kind}`} close={close}>
+      <Confirmation
+        question={`Delete ${kind}?`}
+        action="Delete"
+        editor={editor}
+        onConfirm={() =>
+          void attempt(async () => {
+            await onDelete();
+            close();
+          }, setIssue)
+        }
+        onCancel={close}
+      >
+        <PictureCanvas
+          label={preview}
+          width={width}
+          height={height}
+          box={CARD_PICTURE}
+          pixels={pixels}
+          onError={setIssue}
+        />
+        {issue && <p role="alert">{issue}</p>}
+        <p className="facts">
+          <strong>{name}</strong> · {facts}
+        </p>
+        <p>
+          {loss} can’t be undone. Download saves the project as it is now, with this {kind}.
+        </p>
+      </Confirmation>
+    </Dialog>
   );
 }
 

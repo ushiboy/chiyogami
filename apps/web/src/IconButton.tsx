@@ -1,4 +1,4 @@
-import type { MouseEventHandler } from 'react';
+import type { MouseEventHandler, Ref } from 'react';
 import type { IconType } from 'react-icons';
 import { tv } from 'tailwind-variants/lite';
 
@@ -26,6 +26,7 @@ export interface ButtonState {
 }
 
 export interface Props extends Omit<ButtonState, 'onClick'> {
+  ref?: Ref<HTMLButtonElement>;
   label: string;
   shortcut?: string;
   title?: string;
@@ -36,6 +37,7 @@ export interface Props extends Omit<ButtonState, 'onClick'> {
   onClick?: MouseEventHandler;
 }
 export function IconButton({
+  ref,
   label,
   shortcut,
   title = shortcut ? `${label} (${shortcut})` : label,
@@ -50,6 +52,7 @@ export function IconButton({
 }: Props) {
   return (
     <button
+      ref={ref}
       aria-label={label}
       aria-pressed={isPressed}
       aria-expanded={isExpanded}

@@ -1,10 +1,12 @@
-import { useLayoutEffect, useRef } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 
 import type { Autosave } from './editor/autosave';
 import type { Asset, WasmEditor } from './editor/core';
 import { projectName } from './Files';
-import { CARD_PICTURE, DeleteItem, RenameItem } from './ItemDialogs';
+import { CARD_PICTURE, DeleteItemDialog, RenameItemDialog } from './ItemDialogs';
 import { ItemList, summaryOf } from './ItemList';
+import { Menu } from './Menu';
+import { messageOf } from './messageOf';
 import { TilesDialog } from './TilesDialog';
 
 interface Props {
@@ -19,6 +21,11 @@ export function ImagesPage({ editor, save, items, onAddImage, onImportPng, onErr
   const name = projectName(editor);
   const page = useRef<HTMLDivElement>(null);
   const deleted = useRef<{ id: string; index: number } | undefined>(undefined);
+  const [dialog, setDialog] = useState<{
+    kind: 'rename' | 'tiles' | 'delete';
+    item: Asset;
+    opener: HTMLButtonElement | null;
+  }>();
   useLayoutEffect(() => {
     if (!deleted.current || items.some(({ id }) => id === deleted.current?.id)) return;
     const links = page.current?.querySelectorAll('a');
@@ -35,6 +42,25 @@ export function ImagesPage({ editor, save, items, onAddImage, onImportPng, onErr
       throw error;
     }
   }
+  function openDialog(kind: 'rename' | 'tiles', item: Asset, opener: HTMLButtonElement | null) {
+    onError('');
+    setDialog({ kind, item, opener });
+  }
+  function openDelete(item: Asset, opener: HTMLButtonElement | null) {
+    try {
+      editor.checkDeletion(item.id);
+      onError('');
+      setDialog({ kind: 'delete', item, opener });
+    } catch (error) {
+      onError(messageOf(error));
+    }
+  }
+  function closeDialog() {
+    const opener = dialog?.opener;
+    setDialog(undefined);
+    if (!deleted.current && opener?.isConnected) opener.focus();
+  }
+  const activeItem = dialog && items.find(({ id }) => id === dialog.item.id);
   return (
     <div ref={page} className="images-page">
       <div className="mb-5 flex items-center gap-2 whitespace-nowrap">
@@ -54,15 +80,44 @@ export function ImagesPage({ editor, save, items, onAddImage, onImportPng, onErr
           </div>
         </div>
       ) : (
-        <ItemList className="cards" items={items} picture={CARD_PICTURE} onError={onError}>
+        <ItemList
+          className="cards m-0 grid list-none grid-cols-[repeat(auto-fill,minmax(248px,1fr))] gap-5 p-0 [&_a]:grid [&_a]:gap-0.5 [&_a]:rounded-lg [&_a>:is(strong,small)]:mx-3 [&>li]:rounded-lg [&>li]:border [&>li]:border-[#c9cbd1] [&>li]:bg-white"
+          items={items}
+          picture={CARD_PICTURE}
+          onError={onError}
+        >
           {(item) => (
-            <div role="group" aria-label={item.name}>
-              <RenameItem item={item} save={save} onError={onError} />
-              {item.kind === 'image' && <TilesDialog editor={editor} item={item} save={save} onError={onError} />}
-              <DeleteItem editor={editor} item={item} onError={onError} onDelete={() => deleteItem(item)} />
+            <div className="flex justify-end px-2 py-1.5">
+              <Menu
+                label={`${item.name} menu`}
+                groups={[
+                  item.kind === 'image'
+                    ? [
+                        { label: 'Rename…', onChoose: (opener) => openDialog('rename', item, opener) },
+                        { label: 'Tiles…', onChoose: (opener) => openDialog('tiles', item, opener) },
+                      ]
+                    : [{ label: 'Rename…', onChoose: (opener) => openDialog('rename', item, opener) }],
+                  [{ label: 'Delete…', onChoose: (opener) => openDelete(item, opener) }],
+                ]}
+              />
             </div>
           )}
         </ItemList>
+      )}
+      {activeItem && dialog.kind === 'rename' && (
+        <RenameItemDialog item={activeItem} save={save} onError={onError} close={closeDialog} />
+      )}
+      {activeItem && dialog.kind === 'tiles' && (
+        <TilesDialog editor={editor} item={activeItem} save={save} onError={onError} close={closeDialog} />
+      )}
+      {activeItem && dialog.kind === 'delete' && (
+        <DeleteItemDialog
+          editor={editor}
+          item={activeItem}
+          onError={onError}
+          onDelete={() => deleteItem(activeItem)}
+          close={closeDialog}
+        />
       )}
     </div>
   );

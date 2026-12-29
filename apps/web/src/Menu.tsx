@@ -45,7 +45,7 @@ export function Menu({ label, trigger, triggerRef, disabled = false, groups }: P
           <LuChevronDown aria-hidden="true" className="size-3.5" />
         </button>
       ) : (
-        <IconButton label={label} icon={LuEllipsisVertical} menuId={id} disabled={disabled} />
+        <IconButton ref={button} label={label} icon={LuEllipsisVertical} menuId={id} disabled={disabled} />
       )}
       <div
         id={id}

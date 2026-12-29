@@ -19,6 +19,12 @@ async function chooseAsset(page: Page, item: string) {
   await page.getByRole('menuitem', { name: item }).click();
 }
 
+async function chooseCardAction(page: Page, card: string, item: string) {
+  await page.getByRole('button', { name: `${card} menu` }).click();
+  await expect(page.getByRole('menuitem', { name: 'Rename…' })).toBeFocused();
+  await page.getByRole('menuitem', { name: item }).click();
+}
+
 async function createProject(page: Page, name = 'Untitled') {
   await page.goto('./');
   await page.getByRole('button', { name: 'New…' }).click();
@@ -87,7 +93,7 @@ test('REQ-001 starts on an empty screen, creates and renames a project via the P
   await page.getByRole('dialog').getByRole('button', { name: 'Add image' }).click();
   await expect(page.getByLabel('Canvas')).toBeVisible();
   await page.getByRole('link', { name: 'Odyssey' }).click();
-  await page.getByRole('button', { name: 'Delete…' }).click();
+  await chooseCardAction(page, 'Image 1', 'Delete…');
   await page.getByRole('dialog').getByRole('button', { name: 'Delete' }).click();
   await expect(page.getByText(/no assets yet/i)).toBeVisible();
   await expect(page.getByRole('button', { name: 'Add Image…' })).toBeFocused();
@@ -455,10 +461,11 @@ test('REQ-010 and REQ-020 put the tiles above the layers of a map in the same co
   const column = page.getByRole('complementary');
   const before = await column.boundingBox();
   await page.getByRole('link', { name: 'Untitled' }).click();
-  await page.getByRole('button', { name: 'Rename…' }).click();
-  await page.getByRole('dialog').getByLabel('Name').fill('Forest stage '.repeat(24).slice(0, 300));
+  await chooseCardAction(page, 'Image 1', 'Rename…');
+  const longName = 'Forest stage '.repeat(24).slice(0, 300);
+  await page.getByRole('dialog').getByLabel('Name').fill(longName);
   await page.getByRole('dialog').getByRole('button', { name: 'Rename' }).click();
-  await page.getByRole('button', { name: 'Tiles…' }).click();
+  await chooseCardAction(page, longName, 'Tiles…');
   await page.getByRole('dialog').getByRole('checkbox').check();
   await page.getByRole('dialog').getByRole('button', { name: 'Save tiles' }).click();
   await chooseAsset(page, 'Add Map…');

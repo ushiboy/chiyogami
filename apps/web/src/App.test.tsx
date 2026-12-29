@@ -189,12 +189,12 @@ function button(name: string) {
   return screen.getByRole('button', { name });
 }
 
-function menuItems() {
-  return [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+function menuItems(root: ParentNode = document) {
+  return [...root.querySelectorAll<HTMLElement>('[role="menuitem"]')];
 }
 
-function menuItem(name: string) {
-  const item = menuItems().find(({ textContent }) => textContent === name);
+function menuItem(name: string, root: ParentNode = document) {
+  const item = menuItems(root).find(({ textContent }) => textContent === name);
   if (!item) throw new Error(`No menu has ${name}`);
   return item;
 }
@@ -203,8 +203,8 @@ function menuButton(item: HTMLElement) {
   return document.querySelector<HTMLElement>(`[popovertarget="${item.closest('[popover]')?.id}"]`);
 }
 
-function chooseMenuItem(name: string) {
-  const item = menuItem(name);
+function chooseMenuItem(name: string, root: ParentNode = document) {
+  const item = menuItem(name, root);
   menuButton(item)?.click();
   fireEvent.click(item);
 }
@@ -363,7 +363,7 @@ it('REQ-001 opens an empty screen when nothing is saved, lets the user create, r
   await confirm('Add to this project');
   expect(cardNames()).toEqual(['sprite']);
   expect(document.activeElement).toBe(button('Asset'));
-  fireEvent.click(button('Delete…'));
+  chooseMenuItem('Delete…', cardNode('sprite'));
   await screen.findByRole('button', { name: 'Delete' });
   await confirm('Delete');
   expect(screen.getByText(/no assets yet/i)).toBeDefined();
@@ -375,7 +375,7 @@ it('REQ-001 opens an empty screen when nothing is saved, lets the user create, r
   fireEvent.click(add.getByRole('button', { name: 'Add image' }));
   await screen.findByLabelText('Canvas');
   manage();
-  fireEvent.click(button('Delete…'));
+  chooseMenuItem('Delete…', cardNode('Image 1'));
   await screen.findByRole('button', { name: 'Delete' });
   await confirm('Delete');
   expect(screen.getByText(/no assets yet/i)).toBeDefined();
@@ -4251,10 +4251,14 @@ async function savedImages(create: ReturnType<typeof downloads>['create']) {
   return JSON.parse((await create.mock.lastCall?.[0].text()) ?? '').images;
 }
 
-function card(name: string) {
+function cardNode(name: string) {
   const found = screen.getByText(name, { selector: '.cards a > strong' }).closest('li');
   if (!found) throw new Error(`No card for ${name}`);
-  return within(found);
+  return found;
+}
+
+function card(name: string) {
+  return within(cardNode(name));
 }
 
 function pictureOn(name: string) {
@@ -4277,7 +4281,7 @@ async function savedMaps(create: ReturnType<typeof downloads>['create']) {
 }
 
 function openTiles() {
-  fireEvent.click(card('Tree').getByRole('button', { name: 'Tiles…' }));
+  chooseMenuItem('Tiles…', cardNode('Tree'));
 }
 
 function openDialogText() {
@@ -4285,7 +4289,7 @@ function openDialogText() {
 }
 
 async function askToDelete(name: string) {
-  fireEvent.click(card(name).getByRole('button', { name: 'Delete…' }));
+  chooseMenuItem('Delete…', cardNode(name));
   await screen.findByRole('dialog');
 }
 
@@ -4352,7 +4356,7 @@ describe('REQ-032 and REQ-033 managing the images', () => {
     const { create } = downloads();
     await openTown();
     await saved();
-    fireEvent.click(card('Tree').getByRole('button', { name: 'Rename…' }));
+    chooseMenuItem('Rename…', cardNode('Tree'));
     expect(openDialog().getByLabelText('Name')).toHaveProperty('value', 'Tree');
     fillField('Name', 'Oak');
     await confirm('Rename');
@@ -4362,7 +4366,7 @@ describe('REQ-032 and REQ-033 managing the images', () => {
 
   it.each([
     ['Add Image…', 'Add image', () => chooseMenuItem('Add Image…')],
-    ['Rename…', 'Rename', () => fireEvent.click(card('Tree').getByRole('button', { name: 'Rename…' }))],
+    ['Rename…', 'Rename', () => chooseMenuItem('Rename…', cardNode('Tree'))],
   ])(
     'keeps the %s dialog open with the reason of the core, and changes nothing when cancelled',
     async (_opener, action, open) => {
@@ -4427,7 +4431,7 @@ describe('REQ-032 and REQ-033 managing the images', () => {
     ['Tree', 'Hero'],
   ])('moves the focus to a neighbor after deleting %s', async (deleted, neighbor) => {
     await openTown();
-    const opener = card(deleted).getByRole('button', { name: 'Delete…' });
+    const opener = card(deleted).getByRole('button', { name: `${deleted} menu` });
     opener.focus();
     await askToDelete(deleted);
     await confirm('Delete');
@@ -4535,21 +4539,18 @@ describe('REQ-032 and REQ-033 managing the images', () => {
 
   it('REQ-019 keeps an image that a map uses, and names the map and its layer', async () => {
     await openTown(TOWN_WITH_MAP);
-    fireEvent.click(card('Tree').getByRole('button', { name: 'Delete…' }));
+    chooseMenuItem('Delete…', cardNode('Tree'));
     expect((await screen.findByRole('alert')).textContent).toBe(
       'Tree is used on map Village: 2 cells of layer Ground (first at 1, 0). Erase them or delete the map first',
     );
     expect([screen.queryByRole('dialog'), cardNames()]).toEqual([null, ['Hero', 'Tree']]);
   });
 
-  it('REQ-033 looks the same without maps, but for the buttons that lead to tiles and maps', async () => {
+  it('REQ-033 looks the same without maps, with each card menu offering Rename, Tiles and Delete', async () => {
     await openTown();
     expect(headings()).toEqual([]);
-    expect(
-      card('Tree')
-        .getAllByRole('button')
-        .map(({ textContent }) => textContent),
-    ).toEqual(['Rename…', 'Tiles…', 'Delete…']);
+    expect(card('Tree').getByRole('button', { name: 'Tree menu' }).getAttribute('aria-haspopup')).toBe('menu');
+    expect(menuItems(cardNode('Tree')).map(({ textContent }) => textContent)).toEqual(['Rename…', 'Tiles…', 'Delete…']);
     expect(menuItem('Add Map…')).toBeDefined();
   });
 
@@ -4566,11 +4567,8 @@ describe('REQ-032 and REQ-033 managing the images', () => {
       `/maps/${VILLAGE.id}`,
     ]);
     expect(painted(pictureOn('Village'))).toEqual([5]);
-    expect(
-      card('Village')
-        .getAllByRole('button')
-        .map(({ textContent }) => textContent),
-    ).toEqual(['Rename…', 'Delete…']);
+    expect(card('Village').getByRole('button', { name: 'Village menu' }).getAttribute('aria-haspopup')).toBe('menu');
+    expect(menuItems(cardNode('Village')).map(({ textContent }) => textContent)).toEqual(['Rename…', 'Delete…']);
   });
 
   it('REQ-020 keeps the Maps heading when the last image is deleted while a map remains', async () => {
@@ -4593,7 +4591,7 @@ describe('REQ-032 and REQ-033 managing the images', () => {
     const { create } = downloads();
     const { painted } = await openTown(TOWN_WITH_MAP);
     await saved();
-    fireEvent.click(card('Village').getByRole('button', { name: 'Rename…' }));
+    chooseMenuItem('Rename…', cardNode('Village'));
     expect(openDialog().getByRole('heading').textContent).toBe('Rename map');
     fillField('Name', 'City');
     await confirm('Rename');
@@ -4619,7 +4617,7 @@ describe('REQ-032 and REQ-033 managing the images', () => {
     const locked = structuredClone(JSON.parse(TOWN_WITH_MAP));
     locked.maps[0].layers[0].locked = true;
     await openTown(JSON.stringify(locked));
-    fireEvent.click(card('Village').getByRole('button', { name: 'Delete…' }));
+    chooseMenuItem('Delete…', cardNode('Village'));
     expect((await screen.findByRole('alert')).textContent).toBe(
       'a map cannot be deleted while a layer is locked ("Ground"); unlock it first',
     );
@@ -4767,13 +4765,13 @@ describe('REQ-032 and REQ-033 managing the images', () => {
     const locked = structuredClone(JSON.parse(TOWN_PROJECT));
     locked.images[1].layers[1].locked = true;
     await openTown(JSON.stringify(locked));
-    fireEvent.click(card('Tree').getByRole('button', { name: 'Delete…' }));
+    chooseMenuItem('Delete…', cardNode('Tree'));
     expect((await screen.findByRole('alert')).textContent).toMatch(/while a layer is locked .*Leaves/);
     expect([screen.queryByRole('dialog'), cardNames()]).toEqual([null, ['Hero', 'Tree']]);
     await askToDelete('Hero');
     expect(screen.queryByRole('alert')).toBeNull();
     await confirm('Delete');
-    fireEvent.click(card('Tree').getByRole('button', { name: 'Delete…' }));
+    chooseMenuItem('Delete…', cardNode('Tree'));
     expect((await screen.findByRole('alert')).textContent).toMatch(/while a layer is locked .*Leaves/);
     expect(screen.queryByRole('dialog')).toBeNull();
   });
@@ -5659,7 +5657,7 @@ describe('REQ-011 another tab', () => {
     async (action) => {
       vi.stubGlobal('BroadcastChannel', undefined);
       const { save } = await townInTwoTabs();
-      fireEvent.click(card('Tree').getByRole('button', { name: `${action}…` }));
+      chooseMenuItem(`${action}…`, cardNode('Tree'));
       await screen.findByRole('dialog');
       await save.change((editor) => editor.deleteItem(TREE));
       expect(cardNames()).toEqual(['Hero', 'Tree']);
