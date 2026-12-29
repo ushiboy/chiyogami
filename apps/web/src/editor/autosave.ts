@@ -47,6 +47,7 @@ export class Autosave {
   private strokes = 0;
   private isListChanged = false;
   private isReplaced = false;
+  private isDiscarding = false;
   private problem?: SaveProblem;
   private turn?: Promise<void>;
   private page?: { item: string; opening: AbortController; isEditing: boolean };
@@ -79,14 +80,21 @@ export class Autosave {
     this.flush();
   }
 
-  /** Puts another project in the place of the open one and of the saved one. */
-  replace(editor: WasmEditor) {
+  /** Puts another project in the place of the open one and of the saved one. When `onlyIfEmpty` is set, syncs first and returns `false` if a project is already open or saved. */
+  replace(editor: WasmEditor, onlyIfEmpty = false) {
     return this.inTurn(async () => {
+      if (onlyIfEmpty) {
+        if (this.editor) return false;
+        await this.sync();
+        if (this.editor) return false;
+      }
       this.attach(editor);
       this.drawn.clear();
+      this.isDiscarding = false;
       this.isReplaced = true;
       this.events.onProject(editor);
       await this.sync();
+      return true;
     });
   }
 
@@ -163,21 +171,8 @@ export class Autosave {
   discard = () =>
     this.inTurn(async () => {
       this.problem = undefined;
-      if (!this.editor) {
-        try {
-          await transact('readwrite', async (store) => {
-            store.delete('latest');
-            store.delete('serial');
-          });
-          this.seen = undefined;
-          this.isListChanged = false;
-        } catch (error) {
-          this.problem = { kind: 'failed', reason: messageOf(error) };
-        }
-        this.publish();
-        return;
-      }
-      this.isListChanged = true;
+      if (this.editor) this.isListChanged = true;
+      else this.isDiscarding = true;
       await this.sync();
     });
 
@@ -189,6 +184,7 @@ export class Autosave {
     this.page?.opening.abort();
     this.page = undefined;
     this.editor = undefined;
+    this.isDiscarding = false;
     this.drawn.clear();
     this.releaseHeld();
   }
@@ -248,7 +244,7 @@ export class Autosave {
       if (serial !== undefined) {
         if (!step.merged) this.seen = serial;
         for (const [item, stroke] of this.drawn) if (stroke <= step.strokes) this.drawn.delete(item);
-        this.isListChanged = this.isReplaced = false;
+        this.isListChanged = this.isReplaced = this.isDiscarding = false;
         this.channel?.postMessage(serial);
       }
       this.problem = undefined;
@@ -271,6 +267,7 @@ export class Autosave {
         const opened = WasmEditor.openJson(checked(bytes));
         this.seen = serial;
         this.isListChanged = false;
+        this.isDiscarding = false;
         this.attach(opened);
         this.events.onProject(opened);
       } else {
@@ -298,7 +295,14 @@ export class Autosave {
     } catch (refusal) {
       step.refusal = refusal;
     }
-    if (!this.editor || !this.isDirty()) return;
+    if (!this.editor) {
+      if (!this.isDiscarding) return;
+      const next = Math.max(serial ?? 0, this.seen ?? 0) + 1;
+      store.delete('latest');
+      store.put(next, 'serial');
+      return next;
+    }
+    if (!this.isDirty()) return;
     if (!step.merged) step.strokes = this.strokes;
     const json = (step.merged ?? this.current()).json();
     await pause(store);

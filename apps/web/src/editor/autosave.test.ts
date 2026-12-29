@@ -286,6 +286,33 @@ it('REQ-011 handles the no-project state: clean on empty, deletes corrupt data o
     expect(state).toEqual({ isDirty: false, problem: undefined });
     expect(await fresh.restore()).toBeUndefined();
 
+    await new Promise<void>((resolve, reject) => {
+      const req = indexedDB.open('chiyogami:');
+      req.addEventListener('error', () => reject(req.error));
+      req.addEventListener('success', () => {
+        const db = req.result;
+        const tx = db.transaction('projects', 'readwrite');
+        tx.objectStore('projects').put(new TextEncoder().encode('{bad'), 'latest');
+        tx.addEventListener('complete', () => {
+          db.close();
+          resolve();
+        });
+      });
+    });
+    expect(await fresh.restore()).toBeUndefined();
+    expect(state.problem?.kind).toBe('recovery');
+    const del = IDBObjectStore.prototype.delete;
+    vi.spyOn(IDBObjectStore.prototype, 'delete').mockImplementationOnce(function (this: IDBObjectStore, key) {
+      const req = del.call(this, key);
+      req.addEventListener('success', () => this.transaction.abort());
+      return req;
+    });
+    await fresh.discard();
+    expect(state.problem?.kind).toBe('failed');
+    await fresh.retry();
+    expect(state).toEqual({ isDirty: false, problem: undefined });
+    expect(await fresh.restore()).toBeUndefined();
+
     const other = new Autosave({ onState: () => {}, onProject: () => {} });
     const created = new WasmEditor('FromOther');
     try {

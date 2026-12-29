@@ -345,6 +345,28 @@ it('REQ-001 opens a JSON file directly from the empty screen without replacement
   expect(shownProject()).toBe('Star');
 });
 
+it('REQ-001 asks for replacement confirmation if another tab saves a project while an async JSON open is reading', async () => {
+  canvasApi();
+  render(<Page />);
+  await screen.findByRole('button', { name: 'Open…' });
+  const deferred = Promise.withResolvers<ArrayBuffer>();
+  const file = new File([PROJECT_WITH_UUIDS], 'star.chiyogami.json');
+  vi.spyOn(file, 'arrayBuffer').mockReturnValue(deferred.promise);
+  const input = screen.getAllByLabelText('Project JSON')[0];
+  fireEvent.change(input, { target: { files: [file] } });
+  const other = await openTab();
+  try {
+    await other.save.replace(new core.WasmEditor('FromOtherTab'));
+    deferred.resolve(new TextEncoder().encode(PROJECT_WITH_UUIDS).buffer);
+    expect(await screen.findByRole('button', { name: 'Replace' })).toBeDefined();
+    expect(shownProject()).toBe('FromOtherTab');
+    await confirm('Replace');
+    expect(shownProject()).toBe('Star');
+  } finally {
+    closeTabs();
+  }
+});
+
 it('REQ-008 opens a 32 by 32 canvas and releases the StrictMode session exactly once', async () => {
   await seedDefaultProject();
   const draw = canvasApi();

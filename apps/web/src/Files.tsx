@@ -39,7 +39,7 @@ type SaveProps = Pick<Props, 'editor' | 'onError'>;
 export interface Props {
   actions: readonly ('new' | Format)[];
   labels?: Partial<Record<'new' | Format, string>>;
-  replace: (next: WasmEditor) => Promise<void>;
+  replace: (next: WasmEditor, onlyIfEmpty?: boolean) => Promise<boolean>;
   editor?: WasmEditor;
   save: Autosave;
   onError: (message: string) => void;
@@ -93,7 +93,7 @@ export function Files({ actions, labels, editor, save, onError, replace }: Props
         if (editor) confirmReplacing(next);
         else {
           candidate.current = next;
-          await handOver(replace);
+          await handOver((taken) => replace(taken, true));
         }
       }
     } catch (error) {
@@ -109,7 +109,7 @@ export function Files({ actions, labels, editor, save, onError, replace }: Props
       if (editor) confirmReplacing(next);
       else {
         candidate.current = next;
-        void attempt(() => handOver(replace), setIssue);
+        void attempt(() => handOver((taken) => replace(taken, true)), setIssue);
       }
     } catch (error) {
       setIssue(messageOf(error));
@@ -124,17 +124,23 @@ export function Files({ actions, labels, editor, save, onError, replace }: Props
     await save.change((project) => project.addFirstImageOf(png));
     png.free();
   }
-  async function handOver(take: (next: WasmEditor) => Promise<void>) {
+  async function handOver(take: (next: WasmEditor) => Promise<boolean | void>) {
     const id = request.current;
     const next = candidate.current;
     if (!next) return;
     candidate.current = null;
+    let done: boolean | void;
     try {
-      await take(next);
+      done = await take(next);
     } catch (error) {
       if (id === request.current) candidate.current = next;
       else next.free();
       throw error;
+    }
+    if (done === false) {
+      if (id === request.current) confirmReplacing(next);
+      else next.free();
+      return;
     }
     close();
   }

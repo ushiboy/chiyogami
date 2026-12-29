@@ -265,6 +265,31 @@ describe('REQ-011 two tabs', () => {
     await vi.waitFor(() => expect(two.editor.name()).toBe('First'));
     expect((await record()).name).toBe('First');
   });
+
+  it('does not delete a newer valid project when another tab discards an older corrupt save', async () => {
+    await new Promise<void>((resolve, reject) => {
+      const opening = indexedDB.open('chiyogami:');
+      opening.addEventListener('upgradeneeded', () => opening.result.createObjectStore('projects'));
+      opening.addEventListener('error', () => reject(opening.error));
+      opening.addEventListener('success', () => {
+        const database = opening.result;
+        const tx = database.transaction('projects', 'readwrite');
+        tx.objectStore('projects').put(new TextEncoder().encode('{bad'), 'latest');
+        tx.objectStore('projects').put(1, 'serial');
+        tx.addEventListener('complete', () => {
+          database.close();
+          resolve();
+        });
+      });
+    });
+    const tabA = await openTab();
+    expect(tabA.state.kind).toBe('recovery');
+    const tabB = await openTab();
+    await tabB.save.discard();
+    await tabB.save.replace(new WasmEditor('FromTabB'));
+    await tabA.save.discard();
+    expect([tabA.state.kind, tabA.editor.name(), (await record()).name]).toEqual(['clean', 'FromTabB', 'FromTabB']);
+  });
 });
 
 describe('REQ-011 and REQ-020 a map in two tabs', () => {

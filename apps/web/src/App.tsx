@@ -141,8 +141,8 @@ export function App() {
   function openItem(next: Pick<Item, 'kind' | 'id'>) {
     void navigate(pathOf(next));
   }
-  async function replace(next: WasmEditor) {
-    await openSave?.replace(next);
+  async function replace(next: WasmEditor, onlyIfEmpty = false) {
+    return (await openSave?.replace(next, onlyIfEmpty)) ?? false;
   }
   return (
     <>
