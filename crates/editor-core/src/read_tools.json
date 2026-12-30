@@ -127,7 +127,7 @@
   },
   {
     "name": "get_console",
-    "description": "Read what an old console can show, before you choose a palette. No project needs to be open. `tile_limit` is the most colors in an 8x8 pixel tile, where transparency counts as one. `image_limit`, only for the Game Boy, is the most in all frames of an image, without transparency. `colors` lists the only colors of the NES as #RRGGBBAA, to pass to add_image, add_color or set_color as they are; a console without `colors` takes any opaque color. None has translucent colors. check_console finds what breaks these limits. They are simple limits of colors, not a promise that the image works on real hardware.",
+    "description": "Read what an old console can show, before you choose a palette. No project needs to be open. `tile_limit` is the most colors in an 8x8 pixel tile, where transparency counts as one. `image_limit`, only for the Game Boy, is the most in all frames of an image, without transparency. `colors` lists the only colors of the NES as #RRGGBBAA. add_color and set_color take each as it is; the palette of add_image must begin with a transparent color, so put #00000000 before those you choose. A console without `colors` takes any opaque color. No console has translucent colors. check_console finds what breaks these limits. They are simple limits of colors, not a promise that the image works on real hardware.",
     "annotations": { "readOnlyHint": true, "openWorldHint": false, "untrustedContentHint": true },
     "inputSchema": {
       "type": "object",

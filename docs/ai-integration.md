@@ -96,7 +96,7 @@ P3で、CLI、MCPの独立編集、ページの読み取り、接続中の拒否
 
 ### 操作の定義は1つ
 
-`set_pixels` から `set_tiles` までの25種類は、coreの1つの型 [`Operation`](editor-core.md#jsonの操作req-012015)（実装済み）で定義する。MCPのツールの名前・説明・引数の定義は、この型と型に付けた英語の説明から起動時に生成し、共通の `expected_revision` と、そのツールの1回の呼び出しが最大で1回のUndoになることの説明（プロジェクトの改名、画像とマップの追加・改名・削除とタイルの大きさを除く）を足す。`delete_image` と `delete_map` には、パッチにない `discard_changes` も足す。`tools/list` のツール配列は空白なしのJSONで、40個・46,806バイト。最も大きい定義は `copy_region` の2,173バイトで（`preview_image` は2,067、`apply_operations` は1,962、`set_tiles` は1,849、`update_layer` は1,824、`add_image` は1,664）、Codex CLIが削る5,000バイトに届かない（2026-12-30）。CLIのパッチと[`apply_operations`](#複数の操作をまとめた呼び出しreq-005012028)も同じ型を読む。
+`set_pixels` から `set_tiles` までの25種類は、coreの1つの型 [`Operation`](editor-core.md#jsonの操作req-012015)（実装済み）で定義する。MCPのツールの名前・説明・引数の定義は、この型と型に付けた英語の説明から起動時に生成し、共通の `expected_revision` と、そのツールの1回の呼び出しが最大で1回のUndoになることの説明（プロジェクトの改名、画像とマップの追加・改名・削除とタイルの大きさを除く）を足す。`delete_image` と `delete_map` には、パッチにない `discard_changes` も足す。`tools/list` のツール配列は空白なしのJSONで、40個・46,902バイト。最も大きい定義は `copy_region` の2,173バイトで（`preview_image` は2,067、`apply_operations` は1,962、`set_tiles` は1,849、`update_layer` は1,824、`add_image` は1,664）、Codex CLIが削る5,000バイトに届かない（2026-12-30）。CLIのパッチと[`apply_operations`](#複数の操作をまとめた呼び出しreq-005012028)も同じ型を読む。
 
 [読み取りツール](#ツール)の名前・説明・引数の定義は、coreの1つのJSON（`crates/editor-core/src/read_tools.json`、実装済み）とする。MCPはそのまま使い、ページはWasmの `readTools()` から受け取るため、TypeScriptに同じ定義を書かない。引数を解釈する型 [`Read`](editor-core.md#プロジェクトの読み取りreq-016) とJSONが一致することはcoreのテストで確かめる。
 
@@ -237,7 +237,7 @@ MCPは `isError: true` で返し、知らないツール名だけをJSON-RPCの�
 | `snes` | `{"tile_limit":16}` |
 
 - `tile_limit` は8×8ピクセルの区切りの色数で、透明も1色に数える。`image_limit` は絵の全コマの色数で、透明は数えない。
-- `colors` は `add_image`・`add_color`・`set_color` にそのまま渡せる。`colors` のない機種では、不透明ならどの色でもよい。半透明はどの機種にもない。
+- `colors` の各色は、`add_color`・`set_color` の `rgba` にそのまま渡せる。`add_image` の `palette` は0番が透明と決まっているので、先頭に `#00000000` を置き、その後に使う色を並べる。`colors` の配列をそのまま渡すと `InvalidPalette` になる。`colors` のない機種では、不透明ならどの色でもよい。半透明はどの機種にもない。
 - プロジェクトを開いていなくても、ページが空の画面や切替中でも答える。接続中は、ほかの読み取りツールと同じくページへ転送する。
 - CLIには同じコマンドを設けない。
 
