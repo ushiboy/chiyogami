@@ -658,6 +658,21 @@ test('REQ-017 and REQ-033 show the only frame at first, and give its room to the
   expect(await canvas.boundingBox()).toEqual(before);
 });
 
+test('REQ-017 keeps the buttons that add a frame in place, so pressing one again never deletes', async ({ page }) => {
+  await openImage(page);
+  for (const width of [1280, 640]) {
+    await page.setViewportSize({ width, height: 800 });
+    for (const name of ['Add frame', 'Duplicate', 'Duplicate flipped']) {
+      const box = await page.getByRole('button', { name, exact: true }).boundingBox();
+      if (!box) throw new Error(`${name} has no place`);
+      await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2, { clickCount: 4 });
+      await expect(page.getByText('5 of 5')).toBeVisible();
+      for (let count = 0; count < 4; count += 1) await page.keyboard.press('Control+z');
+      await expect(page.getByText('1 of 1')).toBeVisible();
+    }
+  }
+});
+
 test('REQ-017 opens the menu of the frames within the window and gives the keys back to it', async ({ page }) => {
   await page.setViewportSize({ width: 640, height: 600 });
   await openImage(page);

@@ -2551,26 +2551,66 @@ it.each([
   expect(screen.getByText(`· 1 × 1 px · ${count} colors`)).toBeDefined();
 });
 
-it('REQ-017 shows the only frame as the one being edited, without controls for unavailable actions', async () => {
+it('REQ-017 shows the only frame as the one being edited, with what needs more frames disabled', async () => {
   await workspace();
   expect([listedFrames(), selectedFrame()]).toEqual([['1 · 100 ms'], '1']);
-  expect(screen.getByRole('region', { name: 'Frames' }).textContent).toContain('1 of 1');
-  const row = within(screen.getByRole('region', { name: 'Frames' }));
-  expect(row.getAllByRole('button').map(({ title }) => title)).toEqual([
+  const row = screen.getByRole('region', { name: 'Frames' });
+  expect(row.textContent).toContain('1 of 1');
+  const controls = [...row.querySelectorAll<HTMLButtonElement | HTMLSelectElement>('button, select')];
+  const namesOf = (isDisabled: boolean) =>
+    controls
+      .filter((control) => control.matches(':disabled') === isDisabled)
+      .map((control) => control.ariaLabel ?? control.textContent);
+  expect(namesOf(true)).toEqual([
+    'Previous frame',
+    'Play',
+    'Next frame',
+    'Move left',
+    'Move right',
+    'Delete frame',
+    'Edit range…',
+    'Export sheet…',
+  ]);
+  expect(namesOf(false)).toEqual([
     'Hide frames',
+    'Range',
     'Add frame',
     'Duplicate',
     'Duplicate flipped',
+    'Edit duration…',
     'Frames menu',
-    '100 ms',
+    'Add range…',
+    'Export PNG',
+    'Frame 1',
   ]);
-  expect(
-    menuItems(document.querySelector('[role="menu"][aria-label="Frames menu"]') ?? document).map(
-      ({ textContent }) => textContent,
-    ),
-  ).toEqual(['Export PNG']);
-  fireEvent.keyDown(document, { key: 'p' });
-  expect(button('Add frame').matches(':disabled')).toBe(false);
+  for (const key of ['p', ',', '.']) pressKey(key);
+  expect([button('Add frame').matches(':disabled'), selectedFrame()]).toEqual([false, '1']);
+});
+
+it('REQ-017 gives the only frame a time that its copy takes over', async () => {
+  await openFrames(1);
+  await setTime(250);
+  expect(listedTimes()).toEqual([250]);
+  fireEvent.click(button('Duplicate'));
+  expect(listedTimes()).toEqual([250, 250]);
+});
+
+it('REQ-017 adds, changes and deletes a range of the only frame', async () => {
+  await openFrames(1, [{ name: 'stand', first: 0, last: 0 }]);
+  chooseMenuItem('Add range…');
+  fillRange('blink', 1, 1);
+  fireEvent.click(button('Add range'));
+  await dialogClosed();
+  fireEvent.change(rangeSelect(), { target: { value: 'stand' } });
+  chooseMenuItem('Edit range…');
+  fillRange('idle', 1, 1);
+  fireEvent.click(button('Save changes'));
+  await dialogClosed();
+  expect(bandTitles()).toEqual(['idle · 1', 'blink · 1']);
+  chooseMenuItem('Edit range…');
+  fireEvent.click(button('Delete range'));
+  await dialogClosed();
+  expect(bandTitles()).toEqual(['blink · 1']);
 });
 
 type Seen = { target: Element; isIntersecting: boolean };
@@ -3088,7 +3128,11 @@ it('REQ-017 selects the frame before a deleted one, or the first, and keeps it w
   fireEvent.click(button('Delete frame'));
   expect([selectedFrame(), painted(canvas)]).toEqual(['1', [2]]);
   expect(screen.getByLabelText('Frames').textContent).toContain('1 of 1');
-  expect(screen.queryByRole('button', { name: /^(Delete frame|Move left|Move right|Edit duration…)$/ })).toBeNull();
+  expect(['Delete frame', 'Move left', 'Move right'].map((name) => button(name).matches(':disabled'))).toEqual([
+    true,
+    true,
+    true,
+  ]);
   fireEvent.click(button('Undo'));
   expect([selectedFrame(), painted(canvas)]).toEqual(['2', [2]]);
   fireEvent.click(button('Undo'));

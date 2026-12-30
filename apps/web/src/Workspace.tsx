@@ -216,7 +216,7 @@ export function Workspace({ onRevision, editor, image, chosenConsole, onChooseCo
     }
     if (isPlaying) return;
     if (!active.current && !event.shiftKey) {
-      if (!modifier && hasSeveralFrames && (event.key === ',' || event.key === '.')) {
+      if (!modifier && (event.key === ',' || event.key === '.')) {
         event.preventDefault();
         chooseFrame(frame + (event.key === ',' ? -1 : 1));
         return;
@@ -423,7 +423,7 @@ export function Workspace({ onRevision, editor, image, chosenConsole, onChooseCo
   const closeDialog = () => setDialog(undefined);
   const exports = [
     { label: 'Export PNG', onChoose: exportPng },
-    ...(hasSeveralFrames ? [{ label: 'Export sheet…', onChoose: opening('sheet') }] : []),
+    { label: 'Export sheet…', disabled: !hasSeveralFrames, onChoose: opening('sheet') },
   ];
   const rangeEdits = [
     { label: 'Add range…', disabled: isPlaying, onChoose: opening('addRange') },
@@ -542,50 +542,46 @@ export function Workspace({ onRevision, editor, image, chosenConsole, onChooseCo
         />
       </SidePanel>
       <BottomPanel name="Frames" {...panels.bottom} disabled={isDrawing}>
-        {hasSeveralFrames && (
-          <>
-            <div className="flex gap-1 border-l border-line pl-2">
-              <IconButton
-                label="Previous frame"
-                shortcut=","
-                icon={LuChevronLeft}
-                disabled={isLocked || isFirstFrame}
-                onClick={() => chooseFrame(frame - 1)}
-              />
-              <IconButton
-                label={isPlaying ? 'Stop' : 'Play'}
-                shortcut="P"
-                icon={isPlaying ? LuSquare : LuPlay}
-                disabled={isDrawing}
-                onClick={isPlaying ? stop : play}
-              />
-              <IconButton
-                label="Next frame"
-                shortcut="."
-                icon={LuChevronRight}
-                disabled={isLocked || isLastFrame}
-                onClick={() => chooseFrame(frame + 1)}
-              />
-            </div>
-            <div className="border-l border-line pl-2 closed:hidden">
-              <ViewportSelect
-                aria-label="Range"
-                className={PANEL_SELECT}
-                disabled={isLocked}
-                value={chosenRange}
-                onChoose={chooseRange}
-                focusViewport={surface.focus}
-              >
-                <option value="">All frames</option>
-                {bands.map(({ name }) => (
-                  <option key={name} value={name}>
-                    {name}
-                  </option>
-                ))}
-              </ViewportSelect>
-            </div>
-          </>
-        )}
+        <div className="flex gap-1 border-l border-line pl-2">
+          <IconButton
+            label="Previous frame"
+            shortcut=","
+            icon={LuChevronLeft}
+            disabled={isLocked || isFirstFrame}
+            onClick={() => chooseFrame(frame - 1)}
+          />
+          <IconButton
+            label={isPlaying ? 'Stop' : 'Play'}
+            shortcut="P"
+            icon={isPlaying ? LuSquare : LuPlay}
+            disabled={isDrawing || !hasSeveralFrames}
+            onClick={isPlaying ? stop : play}
+          />
+          <IconButton
+            label="Next frame"
+            shortcut="."
+            icon={LuChevronRight}
+            disabled={isLocked || isLastFrame}
+            onClick={() => chooseFrame(frame + 1)}
+          />
+        </div>
+        <div className="border-l border-line pl-2 closed:hidden">
+          <ViewportSelect
+            aria-label="Range"
+            className={PANEL_SELECT}
+            disabled={isLocked}
+            value={chosenRange}
+            onChoose={chooseRange}
+            focusViewport={surface.focus}
+          >
+            <option value="">All frames</option>
+            {bands.map(({ name }) => (
+              <option key={name} value={name}>
+                {name}
+              </option>
+            ))}
+          </ViewportSelect>
+        </div>
         <div className="ml-auto flex items-center gap-2">
           <fieldset ref={frameButtons} disabled={isLocked} className={frameTools({ isPlaying })}>
             <IconButton label="Add frame" icon={LuPlus} onClick={() => change('addFrame')} />
@@ -595,31 +591,28 @@ export function Workspace({ onRevision, editor, image, chosenConsole, onChooseCo
               icon={DuplicateFlippedIcon}
               onClick={() => change('duplicateFlippedFrame')}
             />
-            {hasSeveralFrames && (
-              <>
-                <IconButton
-                  label="Move left"
-                  icon={LuArrowLeft}
-                  disabled={isFirstFrame}
-                  onClick={() => change('moveFrameLeft')}
-                />
-                <IconButton
-                  label="Move right"
-                  icon={LuArrowRight}
-                  disabled={isLastFrame}
-                  onClick={() => change('moveFrameRight')}
-                />
-                <IconButton label="Edit duration…" icon={LuTimer} onClick={opening('duration')} />
-                <IconButton
-                  label="Delete frame"
-                  icon={LuTrash2}
-                  onClick={(event) => {
-                    change('deleteFrame');
-                    focusAfterDeletion(event);
-                  }}
-                />
-              </>
-            )}
+            <IconButton
+              label="Move left"
+              icon={LuArrowLeft}
+              disabled={isFirstFrame}
+              onClick={() => change('moveFrameLeft')}
+            />
+            <IconButton
+              label="Move right"
+              icon={LuArrowRight}
+              disabled={isLastFrame}
+              onClick={() => change('moveFrameRight')}
+            />
+            <IconButton label="Edit duration…" icon={LuTimer} onClick={opening('duration')} />
+            <IconButton
+              label="Delete frame"
+              icon={LuTrash2}
+              disabled={!hasSeveralFrames}
+              onClick={(event) => {
+                change('deleteFrame');
+                focusAfterDeletion(event);
+              }}
+            />
           </fieldset>
           <div className="relative whitespace-nowrap tabular-nums">
             <span className={isPlaying ? 'invisible' : ''}>
@@ -632,11 +625,7 @@ export function Workspace({ onRevision, editor, image, chosenConsole, onChooseCo
               </div>
             )}
           </div>
-          <Menu
-            label="Frames menu"
-            disabled={isDrawing}
-            groups={hasSeveralFrames ? [rangeEdits, exports] : [exports]}
-          />
+          <Menu label="Frames menu" disabled={isDrawing} groups={[rangeEdits, exports]} />
         </div>
         {dialog === 'sheet' && (
           <SheetDialog editor={editor} image={image} frameCount={frames.length} close={closeDialog} />
