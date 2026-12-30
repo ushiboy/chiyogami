@@ -37,7 +37,7 @@ interface LayoutProps {
 export function PanelLayout({ onClickCapture, children }: LayoutProps) {
   return (
     <div
-      className="grid min-h-0 grid-cols-[minmax(0,1fr)_auto] grid-rows-[auto_minmax(0,1fr)_auto_auto]"
+      className="grid min-h-0 grid-cols-[minmax(0,1fr)_auto] grid-rows-[auto_auto_minmax(0,1fr)_auto]"
       onClickCapture={onClickCapture}
     >
       {children}

@@ -209,6 +209,15 @@ function chooseMenuItem(name: string, root: ParentNode = document) {
   fireEvent.click(item);
 }
 
+function placeOf({ style }: HTMLElement) {
+  return [screen.getByLabelText('Zoom').textContent, style.left, style.top];
+}
+
+function scrollbar(axis: string) {
+  const bar = screen.getByRole('scrollbar', { name: `Scroll ${axis}ly` });
+  return Object.assign(bar, { setPointerCapture: vi.fn(), hasPointerCapture: () => true });
+}
+
 function selectionPosition() {
   const { left, top } = screen.getByLabelText('Selection').style;
   return [left, top];
@@ -929,22 +938,26 @@ it('REQ-008 ignores the right button and lets Undo cancel the first stroke befor
   expect(button('Undo').hasAttribute('disabled')).toBe(true);
 });
 
-async function viewport() {
-  const { canvas, draw } = await workspace();
+function layOut(canvas: HTMLElement) {
   const frame = screen.getByRole('region', { name: 'Viewport' });
   const box = new DOMRect(40.25, 60.5, 640, 576);
   vi.spyOn(frame, 'getBoundingClientRect').mockImplementation(() => DOMRect.fromRect(box));
   vi.spyOn(canvas, 'getBoundingClientRect').mockImplementation(() => {
-    const width = parseFloat(canvas.style.width);
+    const [width, height] = [parseFloat(canvas.style.width), parseFloat(canvas.style.height)];
     return new DOMRect(
       box.left + (box.width - width) / 2 + parseFloat(canvas.style.left),
-      box.top + (box.height - width) / 2 + parseFloat(canvas.style.top),
+      box.top + (box.height - height) / 2 + parseFloat(canvas.style.top),
       width,
-      width,
+      height,
     );
   });
   resizeViewport();
-  return { canvas, draw, frame, box };
+  return { frame, box };
+}
+
+async function viewport() {
+  const { canvas, draw } = await workspace();
+  return { canvas, draw, ...layOut(canvas) };
 }
 
 it('REQ-009 paints the same pixel after cursor zoom and pan', async () => {
@@ -1032,6 +1045,157 @@ it('REQ-009 disables the zoom buttons at the smallest and the largest zoom', asy
   expect([screen.getByLabelText('Zoom').textContent, ...zoomEnds()]).toEqual(['64×', false, true]);
 });
 
+it.each([
+  ['the button', () => fireEvent.click(button('Reset'), { detail: 1 })],
+  ['the key 0', () => fireEvent.keyDown(document, { key: '0' })],
+])('REQ-009 returns to the zoom and place of opening by %s', async (_name, reset) => {
+  const { frame, canvas, box } = await viewport();
+  box.height = 435;
+  resizeViewport();
+  for (let step = 0; step < 2; step++) fireEvent.keyDown(document, { key: '+' });
+  fireEvent.wheel(frame, { deltaX: 30, deltaY: 40 });
+  expect(placeOf(canvas)).toEqual(['24×', '-30px', '-40px']);
+  reset();
+  expect(placeOf(canvas)).toEqual(['12×', '0px', '0px']);
+  expect(button('Reset').title).toBe('Reset (0)');
+});
+
+it.each([
+  ['down', { deltaY: 50 }, ['0px', '-50px']],
+  ['sideways with Shift', { deltaY: 50, shiftKey: true }, ['-50px', '0px']],
+  ['sideways with Shift when the browser turns the axis itself', { deltaX: 50, shiftKey: true }, ['-50px', '0px']],
+  ['both ways on a trackpad', { deltaX: -20, deltaY: 30 }, ['20px', '-30px']],
+])('REQ-009 pans %s by the wheel at the same zoom', async (_name, wheel, place) => {
+  const { frame, canvas } = await viewport();
+  fireEvent.keyDown(document, { key: '+' });
+  expect(fireEvent.wheel(frame, wheel)).toBe(false);
+  expect(placeOf(canvas)).toEqual(['24×', ...place]);
+});
+
+it('REQ-009 leaves a picture seen whole in place by the wheel and stops a larger one at its edges', async () => {
+  const { frame, canvas } = await viewport();
+  expect(fireEvent.wheel(frame, { deltaX: 500, deltaY: 500 })).toBe(false);
+  expect(placeOf(canvas)).toEqual(['16×', '0px', '0px']);
+  expect(scrollbar('horizontal').childElementCount + scrollbar('vertical').childElementCount).toBe(0);
+  fireEvent.keyDown(document, { key: '+' });
+  fireEvent.wheel(frame, { deltaX: 500, deltaY: 500 });
+  expect(placeOf(canvas)).toEqual(['24×', '-64px', '-96px']);
+  fireEvent.wheel(frame, { deltaX: -500, deltaY: -500 });
+  expect(placeOf(canvas)).toEqual(['24×', '64px', '96px']);
+});
+
+it('REQ-009 only brings a picture dragged into the margin back by the wheel', async () => {
+  const { frame, canvas } = await viewport();
+  fireEvent.keyDown(document, { key: '+' });
+  fireEvent.pointerDown(canvas, { clientX: 280, clientY: 300, pointerId: 2, button: 1 });
+  fireEvent.pointerUp(canvas, { clientX: 480, clientY: 500, pointerId: 2 });
+  expect(placeOf(canvas)).toEqual(['24×', '200px', '200px']);
+  fireEvent.wheel(frame, { deltaX: -50, deltaY: -50 });
+  expect(placeOf(canvas)).toEqual(['24×', '200px', '200px']);
+  fireEvent.wheel(frame, { deltaX: 50, deltaY: 30 });
+  expect(placeOf(canvas)).toEqual(['24×', '150px', '170px']);
+});
+
+it('REQ-009 adds up the wheel turns that arrive before the page is drawn again', async () => {
+  const { frame, canvas } = await viewport();
+  fireEvent.keyDown(document, { key: '+' });
+  act(() => {
+    for (const deltaY of [10, 20]) frame.dispatchEvent(new WheelEvent('wheel', { deltaY, cancelable: true }));
+  });
+  expect(placeOf(canvas)).toEqual(['24×', '0px', '-30px']);
+});
+
+it('REQ-009 shows a thumb only while a part of the picture is hidden along its axis', async () => {
+  const { frame, canvas } = await viewport();
+  const range = (axis: string) => {
+    const bar = scrollbar(axis);
+    return [bar.ariaOrientation, bar.ariaValueMin, bar.ariaValueNow, bar.ariaValueMax, bar.childElementCount];
+  };
+  expect(range('horizontal')).toEqual(['horizontal', '0', '0', '0', 0]);
+  expect(range('vertical')).toEqual(['vertical', '0', '0', '0', 0]);
+  fireEvent.pointerDown(canvas, { clientX: 280, clientY: 300, pointerId: 2, button: 1 });
+  fireEvent.pointerUp(canvas, { clientX: 280, clientY: 258, pointerId: 2 });
+  expect(range('horizontal')).toEqual(['horizontal', '0', '0', '0', 0]);
+  expect(range('vertical')).toEqual(['vertical', '0', '10', '10', 1]);
+  fireEvent.keyDown(document, { key: '0' });
+  fireEvent.keyDown(document, { key: '+' });
+  expect(range('horizontal')).toEqual(['horizontal', '0', '64', '128', 1]);
+  expect(range('vertical')).toEqual(['vertical', '0', '96', '192', 1]);
+  expect(scrollbar('vertical').getAttribute('aria-controls')).toBe(frame.id);
+});
+
+it('REQ-009 pans along one axis by dragging a thumb and stops zoom and drawing meanwhile', async () => {
+  const { canvas, draw } = await viewport();
+  for (let step = 0; step < 2; step++) fireEvent.keyDown(document, { key: '+' });
+  const [across, down] = [scrollbar('horizontal'), scrollbar('vertical')];
+  const start = { pointerId: 1, button: 0, clientX: 200, clientY: 200 };
+  fireEvent.pointerDown(across, start);
+  expect(placeOf(canvas)).toEqual(['32×', '0px', '0px']);
+  fireEvent.pointerMove(across, { ...start, clientX: 250, clientY: 900 });
+  expect(placeOf(canvas)).toEqual(['32×', '-80px', '0px']);
+  fireEvent.keyDown(document, { key: '-' });
+  fireEvent.keyDown(document, { key: '0' });
+  fireEvent.click(button('Reset'));
+  fireEvent.wheel(canvas, { deltaY: 50 });
+  fireEvent.pointerDown(canvas, { pointerId: 2, button: 0, clientX: 300, clientY: 300 });
+  expect(placeOf(canvas)).toEqual(['32×', '-80px', '0px']);
+  fireEvent.pointerUp(across, { ...start, clientX: 150 });
+  fireEvent.pointerMove(across, { ...start, clientX: 200 });
+  expect(placeOf(canvas)).toEqual(['32×', '80px', '0px']);
+  fireEvent.pointerDown(down, start);
+  fireEvent.pointerUp(down, { ...start, clientY: 209 });
+  expect(placeOf(canvas)).toEqual(['32×', '80px', '-16px']);
+  expect(draw).toHaveBeenCalledTimes(1);
+});
+
+it('REQ-009 leaves the scrollbar alone during a stroke, for another button and without a thumb', async () => {
+  const { canvas } = await viewport();
+  const press = { pointerId: 2, button: 0, clientX: 600, clientY: 500 };
+  fireEvent.pointerDown(scrollbar('horizontal'), press);
+  fireEvent.pointerUp(scrollbar('horizontal'), press);
+  expect(placeOf(canvas)).toEqual(['16×', '0px', '0px']);
+  fireEvent.keyDown(document, { key: '+' });
+  fireEvent.pointerDown(scrollbar('horizontal'), { ...press, button: 2 });
+  fireEvent.pointerDown(canvas, { pointerId: 1, button: 0, clientX: 300, clientY: 300 });
+  fireEvent.pointerDown(scrollbar('horizontal'), press);
+  fireEvent.pointerMove(scrollbar('horizontal'), { ...press, clientX: 10 });
+  expect(placeOf(canvas)).toEqual(['24×', '0px', '0px']);
+});
+
+it('REQ-009 lets go of the thumb when the viewport changes its size and takes hold of it again by a press', async () => {
+  const { canvas, box } = await viewport();
+  for (let step = 0; step < 3; step++) fireEvent.keyDown(document, { key: '+' });
+  const bar = scrollbar('horizontal');
+  const press = { pointerId: 1, button: 0, clientX: 320, clientY: 5 };
+  fireEvent.pointerDown(bar, press);
+  box.width = 960;
+  resizeViewport();
+  fireEvent.pointerMove(bar, { ...press, clientX: 9999 });
+  fireEvent.pointerUp(bar, { ...press, clientX: 9999 });
+  expect(placeOf(canvas)).toEqual(['48×', '0px', '0px']);
+  fireEvent.pointerDown(bar, { ...press, clientX: 480 });
+  fireEvent.pointerMove(bar, { ...press, clientX: 9999 });
+  expect(placeOf(canvas)).toEqual(['48×', '-288px', '0px']);
+});
+
+it('REQ-004 and REQ-009 keep the floating pixels and the history while a scrollbar is dragged', async () => {
+  const { canvas } = await viewport();
+  fireEvent.keyDown(document, { key: 'a', ctrlKey: true });
+  fireEvent.click(button('Rotate'));
+  fireEvent.keyDown(document, { key: '+' });
+  const bar = scrollbar('horizontal');
+  const press = { pointerId: 1, button: 0, clientX: 639, clientY: 5 };
+  fireEvent.pointerDown(bar, press);
+  expect(placeOf(canvas)).toEqual(['24×', '-64px', '0px']);
+  fireEvent.lostPointerCapture(bar, press);
+  fireEvent.pointerMove(bar, { ...press, clientX: 0 });
+  expect(placeOf(canvas)).toEqual(['24×', '-64px', '0px']);
+  fireEvent.keyDown(document, { key: 'ArrowRight' });
+  expect(selectionPosition()).toEqual(['24px', '0px']);
+  fireEvent.keyDown(document, { key: 'Escape' });
+  expect(button('Undo').hasAttribute('disabled')).toBe(true);
+});
+
 it('REQ-009 bounds Space panning and draws again once Space is released or the window loses focus', async () => {
   const { frame, canvas, draw } = await viewport();
   const start = { clientX: 280, clientY: 300, pointerId: 2, button: 0 };
@@ -1085,19 +1249,23 @@ it('REQ-009 selects tools by their displayed shortcuts and navigates history wit
 
 it('REQ-009 leaves typing, composition and native button Space activation alone', async () => {
   const { canvas } = await viewport();
+  fireEvent.keyDown(document, { key: '+' });
+  const bar = scrollbar('horizontal');
   chooseMenuItem('Connect…');
   const input = screen.getByRole('textbox', { name: 'Connection code' });
   const point = { pointerId: 2, button: 1, clientX: 200, clientY: 300 };
   function checkPanBlocked() {
     fireEvent.pointerDown(canvas, point);
     fireEvent.pointerUp(canvas, { ...point, clientX: 240 });
+    fireEvent.pointerDown(bar, { ...point, button: 0, clientX: 639 });
+    fireEvent.pointerUp(bar, { ...point, button: 0, clientX: 639 });
     expect(canvas.style.left).toBe('0px');
   }
   input.focus();
   expect(fireEvent.keyDown(input, { key: 'l' })).toBe(true);
   expect(fireEvent.keyDown(input, { key: 'z', ctrlKey: true })).toBe(true);
   fireEvent.wheel(canvas, { ctrlKey: true, deltaY: -1 });
-  expect(screen.getByLabelText('Zoom').textContent).toBe('16×');
+  expect(screen.getByLabelText('Zoom').textContent).toBe('24×');
   checkPanBlocked();
   fireEvent.click(button('Cancel'));
   fireEvent.compositionStart(document);
@@ -3273,6 +3441,7 @@ describe('REQ-017 playback', () => {
     expect(available.map((entry) => entry.textContent || entry.title)).toEqual([
       'Zoom out (-)',
       'Zoom in (+)',
+      'Reset',
       'Hide side panel',
       'Layers',
       'Console check',
@@ -3306,6 +3475,9 @@ describe('REQ-017 playback', () => {
     fireEvent.pointerMove(canvas, { pointerId: 1, clientX: -50, clientY: 0 });
     fireEvent.pointerUp(canvas, { pointerId: 1, clientX: -50, clientY: 0 });
     expect(canvas.style.left).not.toBe(left);
+    const top = canvas.style.top;
+    fireEvent.wheel(canvas, { deltaY: 30 });
+    expect(canvas.style.top).not.toBe(top);
     pass(100);
     expect(played()).toBe('Playing 2 / 3');
     pressKey('Escape');
@@ -4969,6 +5141,32 @@ describe('REQ-020 the page of a map', () => {
     expect(parseInt(screen.getByLabelText('Zoom').textContent ?? '')).toBeLessThan(before);
     fireEvent.click(button('Zoom in'));
     expect(screen.getByLabelText('Zoom').textContent).toBe(`${before}×`);
+    fireEvent.click(button('Zoom out'));
+    fireEvent.click(button('Reset'));
+    expect(screen.getByLabelText('Zoom').textContent).toBe(`${before}×`);
+    expect(screen.getAllByRole('scrollbar')).toHaveLength(2);
+  });
+
+  it('REQ-009 places a tile on the cell under the pointer after a scrollbar was dragged', async () => {
+    const { create } = downloads();
+    const { canvas } = await openVillage();
+    const { box } = layOut(canvas);
+    box.width = 100;
+    resizeViewport();
+    for (let step = 0; step < 3; step++) fireEvent.keyDown(document, { key: '+' });
+    const bar = scrollbar('horizontal');
+    fireEvent.pointerDown(bar, { pointerId: 1, button: 0, clientX: 50 });
+    fireEvent.pointerUp(bar, { pointerId: 1, button: 0, clientX: 100 });
+    expect(placeOf(canvas)).toEqual(['48×', '-22px', '0px']);
+    const point = { pointerId: 1, button: 0, clientX: box.left + 10, clientY: box.top + box.height / 2 + 24 };
+    fireEvent.pointerDown(canvas, point);
+    fireEvent.pointerUp(canvas, point);
+    expect(await placedRows(create)).toEqual([
+      [
+        [8, 1, 0],
+        [0, 7, 7],
+      ],
+    ]);
   });
 
   it('names each tool with its shortcut in the order of the image page, without a selection', async () => {

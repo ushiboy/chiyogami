@@ -12,7 +12,7 @@ const iconButton = tv({
     },
     isPressed: {
       true: 'bg-accent text-white',
-      false: 'bg-transparent enabled:hover:bg-page',
+      false: 'bg-transparent enabled:hover:bg-page enabled:active:bg-line',
     },
   },
   defaultVariants: { size: 'bar', isPressed: false },

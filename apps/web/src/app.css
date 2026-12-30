@@ -129,6 +129,8 @@ main > .notice {
 #root {
   --header-height: 61px;
   --toolbar-height: 41px;
+  --status-height: 58px;
+  --scrollbar-size: 12px;
   --side-width: 315px;
   --side-closed-width: 44px;
   --workspace-gap: 24px;
@@ -144,6 +146,7 @@ main {
 #root {
   @variant narrow {
     --side-width: 247px;
+    --status-height: 46px;
     --workspace-gap: 12px;
   }
 }
@@ -234,7 +237,7 @@ main > [role='status'] {
 .save-error {
   position: absolute;
   grid-row: 2;
-  top: calc(var(--toolbar-height) + 4px);
+  top: calc(var(--toolbar-height) + var(--status-height) + 4px);
   max-height: 25%;
   z-index: 1;
   flex-wrap: wrap;
