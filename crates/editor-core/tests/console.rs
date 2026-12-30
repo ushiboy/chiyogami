@@ -9,7 +9,7 @@ mod random;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use editor_core::{Command, Direction, Edit, Editor, EditorError, FrameEdit, LayerEdit, NewFrame, Rejection};
+use editor_core::{Command, Direction, Edit, Editor, EditorError, FrameEdit, LayerEdit, NewFrame, Read, Rejection, parse_call};
 use ids::{known_ids, known_project};
 use random::random;
 use serde_json::{Value, json};
@@ -128,6 +128,37 @@ fn req_022_the_nes_has_the_colors_of_the_published_palette() {
     let published = [[0x57, 0x57, 0x57, 0xFF], [0, 0, 0, 0xFF], [0xFD, 0xC6, 0xCA, 0xFF], [0xB0, 0xE8, 0xE3, 0xFF], [0xB3, 0xB3, 0xB3, 0xFF]];
     let colors: Vec<_> = std::iter::once(CLEAR).chain(published).collect();
     assert_eq!(answer(&editor(5, 1, &colors, &[1, 2, 3, 4, 5]), "nes")["wrong_colors"], json!([]));
+}
+
+#[test]
+fn req_022_the_limits_and_colors_of_a_console_are_those_of_the_check_and_need_no_project() {
+    let editor = editor(1, 1, &[CLEAR], &[0]);
+    let read = |console: &str| parse_call::<Read>("get_console", json!({"console": console}).as_object().expect("an object").clone()).expect("a console");
+    let limits = |console: &str| {
+        let alone = serde_json::to_value(read(console).without_project()).expect("JSON");
+        assert_eq!(serde_json::to_value(editor.read(read(console)).expect("a result")).expect("JSON"), alone, "{console}: the same with a project open");
+        alone
+    };
+    assert_eq!(limits("game_boy"), json!({"tile_limit": 4, "image_limit": 4}));
+    assert_eq!(limits("game_boy_color"), json!({"tile_limit": 4}));
+    assert_eq!(limits("snes"), json!({"tile_limit": 16}));
+
+    let nes = limits("nes");
+    let colors: Vec<_> = nes["colors"].as_array().expect("colors").iter().map(|color| color.as_str().expect("a color")).collect();
+    assert_eq!(nes, json!({"tile_limit": 4, "colors": colors}));
+    assert_eq!((colors.len(), colors[0], colors[53]), (54, "#575757FF", "#B3B3B3FF"));
+    let rgba: Vec<_> = colors.iter().map(|color| u32::from_str_radix(&color[1..], 16).expect("hexadecimal").to_be_bytes()).collect();
+    let drawn: Vec<_> = (1..=54).collect();
+    let painted = self::editor(54, 1, &[vec![CLEAR], rgba].concat(), &drawn);
+    assert_eq!(answer(&painted, "nes")["wrong_colors"], json!([]), "the check accepts every color it lists");
+}
+
+#[test]
+fn req_016_only_the_question_about_a_console_is_answered_without_a_project() {
+    for (tool, arguments) in [("get_project", json!({})), ("preview_image", json!({})), ("check_console", json!({"console": "nes"}))] {
+        let read: Read = parse_call(tool, arguments.as_object().expect("an object").clone()).expect("arguments of the tool");
+        assert!(read.without_project().is_none(), "{tool}");
+    }
 }
 
 #[test]

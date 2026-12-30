@@ -19,6 +19,7 @@ P3で、CLI、MCPの独立編集、ページの読み取り、接続中の拒否
 | `get_tiles` | layer, x, y, width, height | true | – |
 | `preview_image` | image?, frame?, map?, x?, y?, width?, height?, scale? | true | – |
 | `check_console` | console, image?, frame? | true | – |
+| `get_console` | console | true | – |
 | `set_pixels` | frame?, layer, x, y, rows | false | false |
 | `draw_line` | frame?, layer, from, to, color | false | false |
 | `draw_rectangle` | frame?, layer, from, to, color, filled? | false | false |
@@ -55,7 +56,7 @@ P3で、CLI、MCPの独立編集、ページの読み取り、接続中の拒否
 
 - `set_pixels` から `redo` までの行と、`save_project`、`export_sheet`、`export_map` は、ほかに `expected_revision` を必須とする。
 - openWorldHintはすべてfalse。編集のdestructiveがfalseなのは、[履歴の上限](requirements.md#非機能要件)まではUndoで戻せるため。`rename_project` や `rename_image` は元の名前への改名で、`add_image` は `delete_image` で戻せる。タイルの大きさとマップも同じように戻せる。`delete_image` と `delete_map` は戻せないのでtrueにする。
-- 知らない引数は無視せず拒否する。引数の誤りは、プロジェクトを開いていなくても先に `InvalidInput` を返す。`apply_operations` の各操作の中の誤りだけは、その操作の番が来た時に返す。ただし、ページの接続中の拒否（`PageConnected`）は引数より先に決める。ページは、プロジェクトを開いていない間（空の画面や切替中）は引数の誤りより先に `NoProject` を返す。
+- 知らない引数は無視せず拒否する。引数の誤りは、プロジェクトを開いていなくても先に `InvalidInput` を返す。`apply_operations` の各操作の中の誤りだけは、その操作の番が来た時に返す。ただし、ページの接続中の拒否（`PageConnected`）は引数より先に決める。ページは、プロジェクトを開いていない間（空の画面や切替中）は引数の誤りより先に `NoProject` を返す。プロジェクトが要らない `get_console` だけは、開いていなくても答え、引数の誤りは `InvalidInput` で断る。
 
 ### 引数の形
 
@@ -78,7 +79,7 @@ P3で、CLI、MCPの独立編集、ページの読み取り、接続中の拒否
 - 置ける番号は、画像の `tiles` の `first` から `count` 個。左から `c` 列、上から `r` 行（どちらも0から）のタイルは `first + c + r × columns`。マスと違う大きさのタイルや、ない番号が混じれば、最初に合わないマスの位置と番号を示して全体を断る。
 - `set_range` は、両端のコマのID `from`、`to` を含む範囲に `name` を付ける。既存の範囲を直すときは `previous_name` に変更前の名前を渡し、名前と両端を一度に変える。`previous_name` を省くと追加になり、同じ名前があれば拒否する。拒否する場合は[名前付き範囲の編集](editor-core.md#名前付き範囲の編集req-017)にある。
 - `delete_color` は、どのコマ・層でも使っていない色だけを消す。使っていれば、その層の名前と最初のコマを示して断る。消した後は後ろの番号が1つずつ小さくなるので、続く呼び出しと、同じパッチの後の操作は新しい番号で指定する。絵の見た目は変わらない。
-- `check_console` の `console` は `game_boy`、`game_boy_color`、`nes`、`snes` のどれか。毎回指定し、プロジェクトには保存しない。`frame` を省くと全コマを調べる。
+- `check_console` と `get_console` の `console` は `game_boy`、`game_boy_color`、`nes`、`snes` のどれか。毎回指定し、プロジェクトには保存しない。`check_console` で `frame` を省くと全コマを調べる。
 
 ### 対象の画像
 
@@ -95,7 +96,7 @@ P3で、CLI、MCPの独立編集、ページの読み取り、接続中の拒否
 
 ### 操作の定義は1つ
 
-`set_pixels` から `set_tiles` までの25種類は、coreの1つの型 [`Operation`](editor-core.md#jsonの操作req-012015)（実装済み）で定義する。MCPのツールの名前・説明・引数の定義は、この型と型に付けた英語の説明から起動時に生成し、共通の `expected_revision` と、そのツールの1回の呼び出しが最大で1回のUndoになることの説明（プロジェクトの改名、画像とマップの追加・改名・削除とタイルの大きさを除く）を足す。`delete_image` と `delete_map` には、パッチにない `discard_changes` も足す。`tools/list` のツール配列は空白なしのJSONで、39個・45,863バイト。最も大きい定義は `copy_region` の2,173バイトで（`preview_image` は2,067、`apply_operations` は1,962、`set_tiles` は1,849、`update_layer` は1,824、`add_image` は1,664）、Codex CLIが削る5,000バイトに届かない（2026-12-30）。CLIのパッチと[`apply_operations`](#複数の操作をまとめた呼び出しreq-005012028)も同じ型を読む。
+`set_pixels` から `set_tiles` までの25種類は、coreの1つの型 [`Operation`](editor-core.md#jsonの操作req-012015)（実装済み）で定義する。MCPのツールの名前・説明・引数の定義は、この型と型に付けた英語の説明から起動時に生成し、共通の `expected_revision` と、そのツールの1回の呼び出しが最大で1回のUndoになることの説明（プロジェクトの改名、画像とマップの追加・改名・削除とタイルの大きさを除く）を足す。`delete_image` と `delete_map` には、パッチにない `discard_changes` も足す。`tools/list` のツール配列は空白なしのJSONで、40個・46,806バイト。最も大きい定義は `copy_region` の2,173バイトで（`preview_image` は2,067、`apply_operations` は1,962、`set_tiles` は1,849、`update_layer` は1,824、`add_image` は1,664）、Codex CLIが削る5,000バイトに届かない（2026-12-30）。CLIのパッチと[`apply_operations`](#複数の操作をまとめた呼び出しreq-005012028)も同じ型を読む。
 
 [読み取りツール](#ツール)の名前・説明・引数の定義は、coreの1つのJSON（`crates/editor-core/src/read_tools.json`、実装済み）とする。MCPはそのまま使い、ページはWasmの `readTools()` から受け取るため、TypeScriptに同じ定義を書かない。引数を解釈する型 [`Read`](editor-core.md#プロジェクトの読み取りreq-016) とJSONが一致することはcoreのテストで確かめる。
 
@@ -134,6 +135,7 @@ revisionは `7f3a91c2-12` のような1つの文字列とし、プロジェク�
 | `get_pixels`、`get_tiles` | revisionと `rows` |
 | `preview_image` | PNG画像と、revision・範囲（マップではマス単位）・倍率。`"all"` なら[全コマの位置](#全コマの一覧)の `frames` も返す |
 | `check_console` | revisionと、[機種のチェック](#機種のチェックreq-022)の結果 |
+| `get_console` | [機種の上限と色](#機種の上限と色req-012022)。プロジェクトの内容ではないので、revisionは付かない |
 | 編集、`undo`、`redo` | revisionとUndo・Redoの可否。[coreの適用結果](editor-core.md#p1の編集単位req-001003005027)に追加があれば、`add_layer` は新しい層のID `layer_id`、`add_frame` は新しいコマのID `frame_id`、`add_color` は新しい番号 `color_index`、`add_image` は `image_id`・`layer_id`・`frame_id`、`add_map` は `map_id`・`layer_id` も返す。`undo` と `redo` は、変わった画像の `image_id` かマップの `map_id` と、実際に戻した（やり直した）回数 `steps` も返す |
 | `apply_operations` | 最後の操作の後のrevisionとUndo・Redoの可否。`added` に、追加した操作ごとの番号 `operation` と、上の行と同じIDか番号を並べる（例：`[{"operation":0,"frame_id":"…"}]`）。追加がなければ空の配列。どれもその操作が成功した時点の値で、後の `delete_color` などによる番号のずれや削除は反映しない |
 | `save_project` | revision（保存では変わらない）と保存先 `path` |
@@ -154,7 +156,7 @@ revisionは `7f3a91c2-12` のような1つの文字列とし、プロジェク�
 
 | 種別 | 返す条件 |
 |---|---|
-| `NoProject` | プロジェクトを開いていない |
+| `NoProject` | プロジェクトを開いていないのに、`get_console`・`connect_browser`・`create_project`・`open_project` 以外を求めた |
 | `UnsavedChanges` | 未保存のプロジェクトがあるのに、作成・開く・画像かマップの削除を求めた |
 | `PageConnected` | ページの接続中に、読み取りと `connect_browser` 以外を求めた |
 | `FileAccess` | 許可されていない場所・名前、ディレクトリなど通常のファイルでない保存先、書き出しで置き換えられないプロジェクトやリンク、または読み書きの失敗 |
@@ -223,6 +225,22 @@ MCPは `isError: true` で返し、知らないツール名だけをJSON-RPCの�
 - 並べる件数には[上限](requirements.md#p4の受入条件と上限)があり、残りは `more_colors` と `more_tiles` に件数で出す。
 - 答えの大きさは、[試用のプロジェクト](testing.md#ゲーム機のチェックの検証2026-12-28)の128×64の画像で約1 KB、32×32・32コマの歩行素材で約3 KB。
 
+### 機種の上限と色（REQ-012・022）
+
+`get_console` は、描く前にパレットを決められるよう、機種の上限と色を返す。[検査](editor-core.md#ゲーム機のチェックreq-022)と同じ表の値なので、ここにある色と色数を守った絵は `check_console` で注意されない。
+
+| 機種 | 答え |
+|---|---|
+| `nes` | `{"tile_limit":4,"colors":["#575757FF","#000C8EFF",…]}`（54色、675バイト） |
+| `game_boy` | `{"tile_limit":4,"image_limit":4}` |
+| `game_boy_color` | `{"tile_limit":4}` |
+| `snes` | `{"tile_limit":16}` |
+
+- `tile_limit` は8×8ピクセルの区切りの色数で、透明も1色に数える。`image_limit` は絵の全コマの色数で、透明は数えない。
+- `colors` は `add_image`・`add_color`・`set_color` にそのまま渡せる。`colors` のない機種では、不透明ならどの色でもよい。半透明はどの機種にもない。
+- プロジェクトを開いていなくても、ページが空の画面や切替中でも答える。接続中は、ほかの読み取りツールと同じくページへ転送する。
+- CLIには同じコマンドを設けない。
+
 ## ページとの接続
 
 ### ブリッジ（実装済み）
@@ -235,7 +253,7 @@ MCPは `isError: true` で返し、知らないツール名だけをJSON-RPCの�
 
 ### WebMCP（実装済み）
 
-`document.modelContext.registerTool` で、[読み取りツール](#ツール)だけを登録する。ツールは呼び出し時に開いているプロジェクトを読む。プロジェクトを開いていない空の画面や、Replaceを押してから新しいプロジェクトが表示されるまでの切替中は `NoProject` を返す。ファイルの読み込み中や、置き換えの確認中は、まだ開いている元のプロジェクトを読む。仕様の草案は `window.toolManager` へ移りつつあるが、Chrome 159にはまだない（2026-12-25に確認）。安定版に入ってから対応する。Chrome 159の `document.modelContext` も既定では無効で、機能フラグが要る（[実機確認](testing.md#webmcpの実機確認2026-12-26)）。ブラウザのエージェントが返した画像を画像として扱うかは未確認。
+`document.modelContext.registerTool` で、[読み取りツール](#ツール)だけを登録する。ツールは呼び出し時に開いているプロジェクトを読む。プロジェクトを開いていない空の画面や、Replaceを押してから新しいプロジェクトが表示されるまでの切替中は、[`get_console`](#機種の上限と色req-012022) のほかは `NoProject` を返す。ファイルの読み込み中や、置き換えの確認中は、まだ開いている元のプロジェクトを読む。仕様の草案は `window.toolManager` へ移りつつあるが、Chrome 159にはまだない（2026-12-25に確認）。安定版に入ってから対応する。Chrome 159の `document.modelContext` も既定では無効で、機能フラグが要る（[実機確認](testing.md#webmcpの実機確認2026-12-26)）。ブラウザのエージェントが返した画像を画像として扱うかは未確認。
 
 WebMCPが使えなくても、画面の編集と独立編集は動く。
 

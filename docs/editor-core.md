@@ -230,8 +230,11 @@ CLIの `apply` は、開いたプロジェクトの使い捨ての `Editor` を�
 | `get_tiles` | マップの1つの層の番号を、行ごとの配列にする。上限と、書き戻せることは `get_pixels` と同じ |
 | `preview_image` | 画像またはマップの可視層の合成結果を拡大し、[市松模様](ai-integration.md#プレビュー)に重ねる。PNGは不透明な8ビットRGBA。`frame` の型は `FrameChoice` で、ここだけが `"all"` を受け付け、[一覧](ai-integration.md#全コマの一覧)の余りは透明になる |
 | `check_console` | [ゲーム機のチェック](#ゲーム機のチェックreq-022)の結果。[上限](requirements.md#p4の受入条件と上限)までを並べ、残りは件数にする |
+| `get_console` | 機種の表（`Profile`）をそのままJSONにする。ない値は省く |
 
-どれも確定済みの画素だけを読み、仮表示は含めない。幅・高さ・倍率の0は引数の読み取りで拒否する。画像やマップの外にかかる範囲は `OutsideImage`、上限を超える大きさは `ResourceLimit` で、`message` に上限と、読める大きさにする方法を書く。
+`Read::without_project()` は、プロジェクトの内容を問わない `get_console` にだけ答えを返す。独立MCPと、Wasmの `readWithoutProject` が、プロジェクトを開いていないときに使う。
+
+ほかはどれも確定済みの画素だけを読み、仮表示は含めない。幅・高さ・倍率の0は引数の読み取りで拒否する。画像やマップの外にかかる範囲は `OutsideImage`、上限を超える大きさは `ResourceLimit` で、`message` に上限と、読める大きさにする方法を書く。
 
 `READ_TOOLS` は[読み取りツール](ai-integration.md#ツール)の名前、説明、引数の定義、注釈のJSON。引数の定義が `Read` と一致することは、`schemars` で型から作った定義と比べるテストで確かめる。
 

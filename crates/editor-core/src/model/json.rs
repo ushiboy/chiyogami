@@ -367,6 +367,10 @@ pub(crate) mod colors {
         serializer.collect_seq(colors.iter().map(hex))
     }
 
+    pub(crate) fn serialize_packed<S: Serializer>(colors: &[u32], serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_seq(colors.iter().map(|color| hex(&color.to_be_bytes())))
+    }
+
     pub(crate) fn serialize_one<S: Serializer>(color: &[u8; 4], serializer: S) -> Result<S::Ok, S::Error> {
         serializer.serialize_str(&hex(color))
     }

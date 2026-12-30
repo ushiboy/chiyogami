@@ -29,25 +29,29 @@ pub enum Console {
     Snes,
 }
 
-struct Profile {
-    tile_colors: usize,
-    image_colors: Option<usize>,
-    palette: &'static [u32],
+/// Without `colors`, every opaque color will do.
+#[derive(Debug, Serialize)]
+pub struct Profile {
+    tile_limit: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    image_limit: Option<usize>,
+    #[serde(skip_serializing_if = "<[_]>::is_empty", serialize_with = "colors::serialize_packed")]
+    colors: &'static [u32],
 }
 
 impl Profile {
     fn lacks(&self, color: [u8; 4]) -> bool {
-        color[3] < 255 || !self.palette.is_empty() && !self.palette.contains(&u32::from_be_bytes(color))
+        color[3] < 255 || !self.colors.is_empty() && !self.colors.contains(&u32::from_be_bytes(color))
     }
 }
 
 impl Console {
-    const fn profile(self) -> Profile {
+    pub(crate) const fn profile(self) -> Profile {
         match self {
-            Self::GameBoy => Profile { tile_colors: 4, image_colors: Some(4), palette: &[] },
-            Self::GameBoyColor => Profile { tile_colors: 4, image_colors: None, palette: &[] },
-            Self::Nes => Profile { tile_colors: 4, image_colors: None, palette: &NES_COLORS },
-            Self::Snes => Profile { tile_colors: 16, image_colors: None, palette: &[] },
+            Self::GameBoy => Profile { tile_limit: 4, image_limit: Some(4), colors: &[] },
+            Self::GameBoyColor => Profile { tile_limit: 4, image_limit: None, colors: &[] },
+            Self::Nes => Profile { tile_limit: 4, image_limit: None, colors: &NES_COLORS },
+            Self::Snes => Profile { tile_limit: 16, image_limit: None, colors: &[] },
         }
     }
 }
@@ -112,17 +116,17 @@ impl Image {
                         colors.push(color);
                     }
                 }
-                if colors.len() > profile.tile_colors {
+                if colors.len() > profile.tile_limit {
                     crowded_tiles.push(CrowdedTile { frame: self.frames[index].id, area, colors: colors.len() });
                 }
                 used.extend(colors.into_iter().filter(|&color| color != TRANSPARENT && met.insert(color)));
             }
         }
-        let image_colors = profile.image_colors.filter(|&limit| used.len() > limit).map(|limit| ImageColors { used: used.len(), limit });
+        let image_colors = profile.image_limit.filter(|&limit| used.len() > limit).map(|limit| ImageColors { used: used.len(), limit });
         used.retain(|&color| profile.lacks(color));
         let more_colors = cut(&mut used);
-        let wrong_colors = used.into_iter().map(|color| WrongColor { color, nearest: nearest(color, profile.palette) }).collect();
-        Ok(Notices { tile_limit: profile.tile_colors, image_colors, wrong_colors, more_colors, crowded_tiles })
+        let wrong_colors = used.into_iter().map(|color| WrongColor { color, nearest: nearest(color, profile.colors) }).collect();
+        Ok(Notices { tile_limit: profile.tile_limit, image_colors, wrong_colors, more_colors, crowded_tiles })
     }
 }
 

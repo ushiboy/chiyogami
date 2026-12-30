@@ -36,7 +36,7 @@ const WITHOUT_UNDO_STEP: [&str; 14] = [
     "rename_map",
     "delete_map",
 ];
-const WITHOUT_PROJECT: [&str; 3] = ["connect_browser", "create_project", "open_project"];
+const WITHOUT_PROJECT: [&str; 4] = ["get_console", "connect_browser", "create_project", "open_project"];
 
 fn example(tool: &str, project: &Value) -> Value {
     let (image, frame, layer) = (&first_image(project)["id"], &first_image(project)["frames"][0]["id"], bottom(project));
@@ -46,6 +46,7 @@ fn example(tool: &str, project: &Value) -> Value {
         "get_pixels" => json!({"frame": frame, "layer": layer, "x": 0, "y": 0, "width": 3, "height": 2}),
         "get_tiles" => json!({"layer": map_layer, "x": 0, "y": 0, "width": 2, "height": 1}),
         "preview_image" => json!({"image": image, "frame": frame, "scale": 2}),
+        "get_console" => json!({"console": "nes"}),
         "check_console" => json!({"console": "nes", "image": image, "frame": frame}),
         "create_project" => new_project(),
         "open_project" | "save_project" => json!({"path": "star.chiyogami.json"}),
@@ -363,6 +364,30 @@ async fn req_012_every_project_tool_says_when_no_project_is_open() {
 }
 
 #[tokio::test]
+async fn req_012_and_022_the_limits_and_colors_of_a_console_can_be_read_before_and_after_a_project_is_open() {
+    let client = connect(&[]).await;
+    for is_open in [false, true] {
+        if is_open {
+            success(&client, "create_project", &new_project()).await;
+        }
+        let nes = success(&client, "get_console", &json!({"console": "nes"})).await;
+        assert_eq!((&nes["tile_limit"], nes["colors"].as_array().map(Vec::len), nes.get("revision")), (&json!(4), Some(54), None), "open: {is_open}");
+        for (console, limits) in
+            [("game_boy", json!({"tile_limit": 4, "image_limit": 4})), ("game_boy_color", json!({"tile_limit": 4})), ("snes", json!({"tile_limit": 16}))]
+        {
+            assert_eq!(success(&client, "get_console", &json!({"console": console})).await, limits, "{console}, open: {is_open}");
+        }
+        for arguments in [json!({}), json!({"console": "mega_drive"}), json!({"console": "nes", "image": null})] {
+            assert_eq!(failure(&client, "get_console", &arguments).await["error"], "InvalidInput", "{arguments}, open: {is_open}");
+        }
+    }
+    let nes = success(&client, "get_console", &json!({"console": "nes"})).await;
+    let palette: Vec<_> = std::iter::once(json!("#00000000")).chain(nes["colors"].as_array().expect("colors").iter().cloned()).collect();
+    let image = edit(&client, "add_image", json!({"name": "Hero", "width": 8, "height": 8, "palette": palette})).await;
+    assert!(image["image_id"].is_string(), "add_image takes the colors as they are");
+}
+
+#[tokio::test]
 async fn req_028_creating_a_project_keeps_unsaved_changes_unless_told_to_discard_them() {
     let client = connect(&[]).await;
     success(&client, "create_project", &new_project()).await;
@@ -515,8 +540,9 @@ async fn req_012_the_tool_list_states_what_each_tool_changes_and_stays_small() {
         let hints = tool.annotations.clone().unwrap_or_default();
         (tool.name.to_string(), hints.read_only_hint, hints.destructive_hint, hints.open_world_hint)
     };
-    let mut expected: Vec<_> =
-        ["get_project", "get_pixels", "get_tiles", "preview_image", "check_console"].map(|name| (name.to_owned(), Some(true), None, Some(false))).to_vec();
+    let mut expected: Vec<_> = ["get_project", "get_pixels", "get_tiles", "preview_image", "check_console", "get_console"]
+        .map(|name| (name.to_owned(), Some(true), None, Some(false)))
+        .to_vec();
     let edits = [
         "set_pixels",
         "draw_line",

@@ -2,7 +2,7 @@ use std::str::FromStr;
 
 use editor_core::{
     Block, CelPosition, ChangeSet, ColorChange, Direction, Edit, Editor, EditorError, FrameEdit, Image, ImageId, LayerEdit, MapExport, NewFrame, NewImage,
-    NewMap, Operation, PngPalette, Project, READ_TOOLS, Reading, Rect, Refusal, Region, Rejection, Sheet, SheetLayout, Target, TargetId, Tilemap, Tool,
+    NewMap, Operation, PngPalette, Project, READ_TOOLS, Read, Reading, Rect, Refusal, Region, Rejection, Sheet, SheetLayout, Target, TargetId, Tilemap, Tool,
     Transform, parse_call,
 };
 use js_sys::Error;
@@ -12,6 +12,16 @@ use wasm_bindgen::prelude::*;
 #[wasm_bindgen(js_name = readTools)]
 pub fn read_tools() -> String {
     READ_TOOLS.into()
+}
+
+/// Answers a call as [`WasmEditor::read`] does when no project is open, or gives `undefined` if the tool needs one.
+#[wasm_bindgen(js_name = readWithoutProject, unchecked_return_type = "[isError: boolean, text: string] | undefined")]
+pub fn read_without_project(tool: &str, input: &str) -> Result<Option<js_sys::Array>, JsError> {
+    let reading = match parse_read(tool, input) {
+        Ok(read) => read.without_project().map(Ok),
+        Err(reason) => (tool == "get_console").then_some(Err(reason)),
+    };
+    reading.map(|reading| answer(reading, None)).transpose()
 }
 
 #[wasm_bindgen]
@@ -59,16 +69,7 @@ impl WasmEditor {
     /// `input` is the JSON object of its arguments. `text` is the JSON answer, or the JSON refusal when `isError`.
     #[wasm_bindgen(unchecked_return_type = "[isError: boolean, text: string, png?: Uint8Array]")]
     pub fn read(&self, tool: &str, input: &str) -> Result<js_sys::Array, JsError> {
-        let reading = serde_json::from_str(input).map_err(Rejection::from).and_then(|input| self.editor.read(parse_call(tool, input)?));
-        let text = match &reading {
-            Ok(reading) => serde_json::to_string(reading),
-            Err(reason) => serde_json::to_string(&Refusal { reason, revision: Some(self.editor.revision_token()) }),
-        }?;
-        let answer = js_sys::Array::of2(&reading.is_err().into(), &text.into());
-        if let Ok(Reading::Image { png, .. }) = reading {
-            answer.push(&js_sys::Uint8Array::from(png.as_slice()));
-        }
-        Ok(answer)
+        answer(parse_read(tool, input).and_then(|read| self.editor.read(read)), Some(self.editor.revision_token()))
     }
 
     pub fn name(&self) -> String {
@@ -627,6 +628,22 @@ impl Floating {
         self.at = at;
         Ok(())
     }
+}
+
+fn parse_read(tool: &str, input: &str) -> Result<Read, Rejection> {
+    parse_call(tool, serde_json::from_str(input)?)
+}
+
+fn answer(reading: Result<Reading, Rejection>, revision: Option<String>) -> Result<js_sys::Array, JsError> {
+    let text = match &reading {
+        Ok(reading) => serde_json::to_string(reading),
+        Err(reason) => serde_json::to_string(&Refusal { reason, revision }),
+    }?;
+    let answer = js_sys::Array::of2(&reading.is_err().into(), &text.into());
+    if let Ok(Reading::Image { png, .. }) = reading {
+        answer.push(&js_sys::Uint8Array::from(png.as_slice()));
+    }
+    Ok(answer)
 }
 
 fn drawing_tool(name: &str) -> Result<Tool, Error> {

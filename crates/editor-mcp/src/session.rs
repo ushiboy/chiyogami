@@ -26,7 +26,10 @@ impl Session {
     }
 
     pub fn read(&mut self, read: Read) -> Result<Answer, Reason> {
-        opened(&mut self.opened)?.read(read)
+        match read.without_project() {
+            Some(reading) => Ok(Answer::Reading(reading)),
+            None => opened(&mut self.opened)?.read(read),
+        }
     }
 
     pub fn change(&mut self, revision: &str, change: Change) -> Result<Answer, Reason> {

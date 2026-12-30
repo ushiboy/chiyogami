@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     Console, Editor, EditorError, EditorState, FrameId, ImageId, LayerId, ProjectSummary, Rect, Rejection, TilemapId,
     command::{Surface, Target},
-    console::{CrowdedTile, ImageColors, Notices, WrongColor, cut},
+    console::{CrowdedTile, ImageColors, Notices, Profile, WrongColor, cut},
     grid::{Grid, Size},
     model::{LIMITS, json::pixels::hex},
 };
@@ -51,6 +51,19 @@ pub enum Read {
         image: Option<ImageId>,
         frame: Option<FrameId>,
     },
+    GetConsole {
+        console: Console,
+    },
+}
+
+impl Read {
+    /// The answer if the question is not about a project, so that it can be given when none is open.
+    pub const fn without_project(&self) -> Option<Reading> {
+        match self {
+            Self::GetConsole { console } => Some(Reading::Profile(console.profile())),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Deserialize)]
@@ -114,6 +127,7 @@ pub enum Reading {
         crowded_tiles: Vec<CrowdedTiles>,
         more_tiles: usize,
     },
+    Profile(Profile),
 }
 
 /// Each tile is given by the x and y of its top-left pixel and its number of colors.
@@ -232,6 +246,7 @@ impl Editor {
                 let crowded_tiles = crowded_tiles.chunk_by(|one, next| one.frame == next.frame).map(of_frame).collect();
                 Ok(Reading::Console { revision, tile_limit, image_colors, wrong_colors, more_colors, crowded_tiles, more_tiles })
             }
+            Read::GetConsole { console } => Ok(Reading::Profile(console.profile())),
         }
     }
 }
