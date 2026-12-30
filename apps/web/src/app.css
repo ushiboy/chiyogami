@@ -445,6 +445,9 @@ dialog .check {
   background: var(--color-accent);
   color: white;
 }
+.dialog-actions > .danger {
+  background: var(--color-problem);
+}
 .dialog-actions > :disabled {
   opacity: 0.5;
 }

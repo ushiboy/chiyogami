@@ -360,6 +360,7 @@ it('REQ-001 opens an empty screen when nothing is saved, lets the user create, r
   expect(dialog.queryByLabelText('Width')).toBeNull();
   expect(dialog.queryByLabelText('Height')).toBeNull();
   expect(dialog.queryByLabelText(/Palette/)).toBeNull();
+  expect(dialogButtons()).toEqual(['Cancel', 'Create']);
   fireEvent.change(dialog.getByLabelText('Name'), { target: { value: 'Fresh' } });
   fireEvent.click(dialog.getByRole('button', { name: 'Create' }));
   await dialogClosed();
@@ -2038,6 +2039,12 @@ async function openProject(json: string) {
   await confirm('Replace');
 }
 
+function dialogButtons() {
+  return within(screen.getByRole('dialog'))
+    .getAllByRole('button')
+    .map(({ textContent, classList }) => textContent + (classList.contains('danger') ? ' (danger)' : ''));
+}
+
 async function startProject() {
   chooseMenuItem('New…');
   await screen.findByLabelText('Name');
@@ -2491,6 +2498,7 @@ it('REQ-024 and REQ-027 preserve edits on refused or cancelled PNGs and autosave
     null,
   ]);
   expect(document.activeElement).toBe(confirmation.getByRole('button', { name: 'Cancel' }));
+  expect(dialogButtons()).toEqual(['Download', 'Cancel', 'Replace (danger)']);
   expect(everything()).toEqual(before);
   await confirm('Replace');
   await saved();
@@ -4667,11 +4675,7 @@ describe('REQ-032 and REQ-033 managing the images', () => {
     expect(screen.getByRole('dialog').textContent).toContain(
       'Its layers, frames, ranges and palette go with it. Deleting an image can’t be undone. Download saves the project as it is now, with this image.',
     );
-    expect(dialog.getAllByRole('button').map(({ textContent }) => textContent)).toEqual([
-      'Download',
-      'Delete',
-      'Cancel',
-    ]);
+    expect(dialogButtons()).toEqual(['Download', 'Cancel', 'Delete (danger)']);
     expect(document.activeElement).toBe(dialog.getByRole('button', { name: 'Cancel' }));
     fireEvent.click(dialog.getByRole('button', { name: 'Download' }));
     expect(JSON.parse((await create.mock.lastCall?.[0].text()) ?? '').images).toEqual(TOWN);
@@ -4904,6 +4908,8 @@ describe('REQ-032 and REQ-033 managing the images', () => {
 
     await askToDelete('City');
     expect(openDialog().getByRole('heading').textContent).toBe('Delete map?');
+    expect(dialogButtons()).toEqual(['Download', 'Cancel', 'Delete (danger)']);
+    expect(document.activeElement).toBe(openDialog().getByRole('button', { name: 'Cancel' }));
     expect(painted(openDialog().getByLabelText<HTMLCanvasElement>('Map preview'))).toEqual([5]);
     expect(screen.getByRole('dialog').textContent).toContain('City · 3 × 2 tiles · 3 × 2 px');
     expect(screen.getByRole('dialog').textContent).toContain(
