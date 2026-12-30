@@ -138,9 +138,7 @@ impl Image {
 
     fn check_contents_and_order_cels(&mut self) -> Result<(), EditorError> {
         super::validate_palette(&self.palette)?;
-        if self.frames.iter().any(|frame| !LIMITS.duration_ms.contains(&frame.duration_ms)) {
-            return Err(EditorError::InvalidInput);
-        }
+        self.frames.iter().try_for_each(|frame| super::Frame::validate_duration(frame.duration_ms))?;
         check_names(&self.name, &self.layers)?;
         for (index, range) in self.ranges.iter().enumerate() {
             self.check_range_at(index, range).map_err(in_json)?;

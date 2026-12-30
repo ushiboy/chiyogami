@@ -417,6 +417,13 @@ impl Frame {
         Self { id, duration_ms: DEFAULT_DURATION_MS, cels }
     }
 
+    pub(crate) fn validate_duration(duration_ms: u32) -> Result<(), EditorError> {
+        if !LIMITS.duration_ms.contains(&duration_ms) {
+            return Err(EditorError::InvalidInput);
+        }
+        Ok(())
+    }
+
     pub(crate) fn payload(&self) -> usize {
         self.cels.iter().map(|cel| size_of::<Cel>() + cel.pixels.len()).sum()
     }
@@ -824,7 +831,7 @@ mod tests {
     #[test]
     fn req_017_layer_edits_and_history_keep_cels_with_their_layers_in_every_frame() {
         for (edit, expected) in [
-            (LayerEdit::AddAbove(None), [&[1, 0, 2][..], &[2, 0, 1][..]]),
+            (LayerEdit::AddAbove { id: None, name: None }, [&[1, 0, 2][..], &[2, 0, 1][..]]),
             (LayerEdit::Delete, [&[2][..], &[1][..]]),
             (LayerEdit::Reorder(1), [&[2, 1][..], &[1, 2][..]]),
         ] {
@@ -851,7 +858,7 @@ mod tests {
         let before = two_frames(LIMITS.side_px, 3);
         let mut editor = Editor::new(before.clone());
         let state = editor.change_set();
-        assert_eq!(editor.apply(0, Edit::Layer(0, LayerEdit::AddAbove(None))), Err(EditorError::ResourceLimit));
+        assert_eq!(editor.apply(0, Edit::Layer(0, LayerEdit::AddAbove { id: None, name: None })), Err(EditorError::ResourceLimit));
         assert_eq!(editor.project(), &before);
         assert_eq!(editor.change_set(), state);
     }

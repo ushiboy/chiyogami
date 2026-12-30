@@ -28,7 +28,7 @@ fn req_007_exports_the_visible_layers_in_stacking_order() {
     let palette = [[0; 4], [0, 0, 255, 128], [255, 0, 0, 128]];
     let mut editor = Editor::new(project::project_with_image("Overlap", 1, 1, &palette));
     editor.apply(0, Edit::Draw(CelPosition::FIRST, &[Command::point((0, 0), 1)])).expect("blue");
-    editor.apply(0, Edit::Layer(0, LayerEdit::AddAbove(None))).expect("add layer");
+    editor.apply(0, Edit::Layer(0, LayerEdit::AddAbove { id: None, name: None })).expect("add layer");
     editor.apply(0, Edit::Draw(CelPosition { frame: 0, layer: 1 }, &[Command::point((0, 0), 2)])).expect("red");
     assert_eq!(decode(&editor.project().images()[0].to_png(0).expect("export")), (1, 1, vec![[170, 0, 85, 192]]), "red over blue");
     editor.apply(0, Edit::Layer(1, LayerEdit::Reorder(0))).expect("move red below blue");
@@ -40,7 +40,7 @@ fn req_007_picks_the_top_visible_nontransparent_index_even_when_locked() {
     let palette = [[1, 2, 3, 0], [0, 0, 255, 255], [255, 0, 0, 1], [99, 88, 77, 0]];
     let mut editor = Editor::new(project::project_with_image("Pick", 2, 2, &palette));
     editor.apply(0, Edit::Draw(CelPosition::FIRST, &[Command::fill((0, 0), 1)])).expect("blue");
-    editor.apply(0, Edit::Layer(0, LayerEdit::AddAbove(None))).expect("add");
+    editor.apply(0, Edit::Layer(0, LayerEdit::AddAbove { id: None, name: None })).expect("add");
     editor.apply(0, Edit::Draw(CelPosition { frame: 0, layer: 1 }, &[Command::point((0, 1), 2), Command::point((1, 1), 3)])).expect("two alpha values");
     editor.apply(0, Edit::Layer(1, LayerEdit::Locked(true))).expect("lock");
     assert_eq!(editor.project().images()[0].pick(0, (0, 1)), Ok(2), "even alpha one counts");
@@ -60,7 +60,7 @@ fn req_007_rounds_every_stage_before_compositing_the_next_layer() {
     let mut editor = Editor::new(project::project_with_image("Rounding", 2, 1, &palette));
     for layer in 0..3 {
         if layer > 0 {
-            editor.apply(0, Edit::Layer(layer - 1, LayerEdit::AddAbove(None))).expect("stack");
+            editor.apply(0, Edit::Layer(layer - 1, LayerEdit::AddAbove { id: None, name: None })).expect("stack");
         }
         editor.apply(0, Edit::Draw(CelPosition { frame: 0, layer }, &[Command::fill((0, 0), layer as u8 + 1)])).expect("fill");
     }
@@ -78,9 +78,9 @@ fn req_007_preserves_the_lowest_visible_transparent_rgb_until_all_layers_are_hid
     let mut editor = Editor::new(project::project_with_image("Transparency", 1, 1, &palette));
     editor.apply(0, Edit::Draw(CelPosition::FIRST, &[Command::point((0, 0), 2)])).expect("white");
     editor.apply(0, Edit::Layer(0, LayerEdit::Visible(false))).expect("hide white");
-    editor.apply(0, Edit::Layer(0, LayerEdit::AddAbove(None))).expect("middle");
+    editor.apply(0, Edit::Layer(0, LayerEdit::AddAbove { id: None, name: None })).expect("middle");
     editor.apply(0, Edit::Draw(CelPosition { frame: 0, layer: 1 }, &[Command::point((0, 0), 1)])).expect("transparent color");
-    editor.apply(0, Edit::Layer(1, LayerEdit::AddAbove(None))).expect("transparent top layer");
+    editor.apply(0, Edit::Layer(1, LayerEdit::AddAbove { id: None, name: None })).expect("transparent top layer");
     for layer in [2, 1] {
         assert_eq!(decode(&editor.project().images()[0].to_png(0).expect("export")).2, [[4, 5, 6, 0]], "keep the middle layer's RGB");
         editor.apply(0, Edit::Layer(layer, LayerEdit::Visible(false))).expect("hide");

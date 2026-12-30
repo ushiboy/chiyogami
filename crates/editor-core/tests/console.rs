@@ -86,7 +86,7 @@ fn req_022_what_is_left_at_the_right_and_bottom_is_a_tile_too() {
 #[test]
 fn req_022_only_the_visible_layers_as_they_are_put_together_count() {
     let mut editor = editor(8, 1, &grays(8), &[1, 2, 3, 4, 5, 6, 7, 8]);
-    editor.apply(0, Edit::Layer(0, LayerEdit::AddAbove(None))).expect("a layer");
+    editor.apply(0, Edit::Layer(0, LayerEdit::AddAbove { id: None, name: None })).expect("a layer");
     paint(&mut editor, (0, 1), &[0, 0, 0, 0, 1, 1, 1, 1]);
     assert_eq!(tiles(&answer(&editor, "nes")), Vec::<[u64; 3]>::new(), "the covered pixels do not count");
     editor.apply(0, Edit::Layer(1, LayerEdit::Visible(false))).expect("hide");
@@ -97,7 +97,7 @@ fn req_022_only_the_visible_layers_as_they_are_put_together_count() {
 fn req_022_a_translucent_color_is_on_no_console_but_what_it_makes_of_the_color_below_may_be() {
     let shadow = [0, 0, 0, 0x50];
     let mut editor = editor(3, 1, &[CLEAR, shadow, [200, 100, 50, 255], [0, 0, 0, 1]], &[2, 0, 3]);
-    editor.apply(0, Edit::Layer(0, LayerEdit::AddAbove(None))).expect("a layer");
+    editor.apply(0, Edit::Layer(0, LayerEdit::AddAbove { id: None, name: None })).expect("a layer");
     paint(&mut editor, (0, 1), &[1, 1, 0]);
     for (console, _) in CONSOLES {
         let mut expected = ["#00000050", "#00000001"].map(|color| json!({"color": color, "nearest": "#000000FF"})).to_vec();
@@ -164,7 +164,9 @@ fn req_016_only_the_question_about_a_console_is_answered_without_a_project() {
 #[test]
 fn req_022_the_game_boy_shows_4_colors_in_all_the_frames_asked_for() {
     let mut editor = editor(16, 1, &grays(5), &[1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 0, 0]);
-    editor.apply(0, Edit::Frame(0, FrameEdit::AddAfter { id: Some(known_ids("frame-2").parse().expect("an ID")), content: NewFrame::Empty })).expect("a frame");
+    editor
+        .apply(0, Edit::Frame(0, FrameEdit::AddAfter { id: Some(known_ids("frame-2").parse().expect("an ID")), duration_ms: None, content: NewFrame::Empty }))
+        .expect("a frame");
     paint(&mut editor, (1, 0), &[3, 4, 0, 0]);
     assert_eq!(answer(&editor, "game_boy").get("image_colors"), None, "4 colors and transparency");
     paint(&mut editor, (1, 0), &[3, 4, 0, 0, 0, 0, 0, 0, 5]);
@@ -182,7 +184,7 @@ fn req_022_the_answer_groups_the_tiles_by_frame_and_one_frame_can_be_asked_for()
     let mut editor = editor(8, 1, &grays(6), &[1, 2, 3, 4, 5]);
     for (after, id) in [(0, "frame-2"), (1, "frame-3")] {
         editor
-            .apply(0, Edit::Frame(after, FrameEdit::AddAfter { id: Some(known_ids(id).parse().expect("an ID")), content: NewFrame::Empty }))
+            .apply(0, Edit::Frame(after, FrameEdit::AddAfter { id: Some(known_ids(id).parse().expect("an ID")), duration_ms: None, content: NewFrame::Empty }))
             .expect("a frame");
     }
     paint(&mut editor, (2, 0), &[1, 2, 3, 4, 5, 6]);
@@ -268,9 +270,9 @@ fn req_022_random_pictures_give_the_notices_counted_pixel_by_pixel() {
         let mut editor = editor(width, height, &colors, &[]);
         let shown: Vec<bool> = (0..3).map(|_| random(4) > 0).collect();
         for layer in 1..3 {
-            editor.apply(0, Edit::Layer(layer - 1, LayerEdit::AddAbove(None))).expect("a layer");
+            editor.apply(0, Edit::Layer(layer - 1, LayerEdit::AddAbove { id: None, name: None })).expect("a layer");
         }
-        editor.apply(0, Edit::Frame(0, FrameEdit::AddAfter { id: None, content: NewFrame::Empty })).expect("a frame");
+        editor.apply(0, Edit::Frame(0, FrameEdit::AddAfter { id: None, duration_ms: None, content: NewFrame::Empty })).expect("a frame");
         let spread = 2 + random(18);
         let mut pictures = Vec::new();
         for frame in 0..2 {

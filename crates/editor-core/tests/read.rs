@@ -32,7 +32,7 @@ fn frames(width: u32, height: u32, painted: &[&[(u32, u32)]]) -> Editor {
     let mut editor = editor(width, height, &[]);
     for (frame, points) in painted.iter().enumerate() {
         if frame > 0 {
-            editor.apply(0, Edit::Frame(frame - 1, FrameEdit::AddAfter { id: None, content: NewFrame::Empty })).expect("another frame");
+            editor.apply(0, Edit::Frame(frame - 1, FrameEdit::AddAfter { id: None, duration_ms: None, content: NewFrame::Empty })).expect("another frame");
         }
         let points: Vec<_> = points.iter().map(|&at| Command::point(at, 1)).collect();
         editor.apply(0, Edit::Draw(CelPosition { frame, layer: 0 }, &points)).expect("draw");
@@ -116,7 +116,7 @@ fn req_016_translucent_pixels_are_blended_over_each_gray() {
 #[test]
 fn req_016_visible_layers_are_composited_and_hidden_ones_leave_the_checkerboard() {
     let mut editor = editor(2, 1, &[1, 1]);
-    editor.apply(0, Edit::Layer(0, LayerEdit::AddAbove(None))).expect("add a layer");
+    editor.apply(0, Edit::Layer(0, LayerEdit::AddAbove { id: None, name: None })).expect("add a layer");
     editor.apply(0, Edit::Draw(CelPosition { frame: 0, layer: 1 }, &[Command::point((0, 0), 2)])).expect("draw above");
     assert_eq!(preview(&editor, json!({"scale": 1})), [[[227, 0, 50, 255], RED]], "the upper layer is blended over the lower one");
     editor.apply(0, Edit::Layer(0, LayerEdit::Visible(false))).expect("hide");

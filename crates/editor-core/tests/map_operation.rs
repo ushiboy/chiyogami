@@ -230,6 +230,11 @@ fn req_020_the_tools_for_layers_work_on_a_map_by_the_id_of_the_layer() {
     }
     apply(&mut editor, r#"{"op":"delete_layer","layer":"layer-4"}"#);
     assert_eq!(names(&editor), [("Layer 1".into(), true)]);
+    apply(&mut editor, r#"{"op":"add_layer","above":"layer-3","name":"Sky"}"#);
+    assert_eq!(names(&editor), [("Layer 1".into(), true), ("Sky".into(), true)], "named as it is added");
+    assert_refused(&mut editor, r#"{"op":"add_layer","above":"layer-3","name":" "}"#, EditorError::InvalidLayerName, &["name"]);
+    editor.step(Direction::Undo).expect("one undo");
+    assert_eq!(names(&editor), [("Layer 1".into(), true)], "one undo takes the layer and its name back");
     assert_refused(&mut editor, r#"{"op":"delete_layer","layer":"layer-3"}"#, EditorError::LastLayer, &["last layer"]);
     assert_eq!(editor.project().images(), images, "the images stay");
     for _ in 1..16 {

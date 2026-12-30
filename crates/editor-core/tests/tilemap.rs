@@ -248,7 +248,11 @@ fn req_020_a_map_beyond_the_limits_or_with_an_id_of_the_project_is_not_added() {
     let taken = assert_refused(&mut editor, EditorError::InvalidReference, |editor| editor.add_image(NewImage { id: Some(map_id), ..image("Moon") }));
     assert!(taken.contains("a map already has the ID"), "{taken}");
     assert_refused(&mut editor, EditorError::InvalidReference, |editor| editor.add_image(NewImage { layer: Some(id(1)), ..image("Moon") }));
-    assert_eq!(editor.apply(0, Edit::Layer(0, LayerEdit::AddAbove(Some(id(1))))), Err(EditorError::InvalidReference), "a layer of the map has it");
+    assert_eq!(
+        editor.apply(0, Edit::Layer(0, LayerEdit::AddAbove { id: Some(id(1)), name: None })),
+        Err(EditorError::InvalidReference),
+        "a layer of the map has it"
+    );
     for _ in 1..64 {
         editor.add_map(FOREST).expect("up to 64 maps");
     }
@@ -271,7 +275,7 @@ fn req_020_a_map_is_renamed_and_deleted_alone_and_a_locked_layer_keeps_it() {
     assert_one_revision(&editor.delete_map(1).expect("delete"), &state);
     assert_eq!((editor.project().maps(), editor.project().images()), (&before.maps()[..1], before.images()), "the rest stays");
 
-    editor.apply_to_map(0, MapEdit::Layer(0, LayerEdit::AddAbove(None))).expect("a second layer");
+    editor.apply_to_map(0, MapEdit::Layer(0, LayerEdit::AddAbove { id: None, name: None })).expect("a second layer");
     for layer in 0..2 {
         let mut locked = edited(&editor, |document| document["maps"][0]["layers"][layer]["locked"] = json!(true));
         let message = assert_refused(&mut locked, EditorError::LayerLocked, |editor| editor.delete_map(0));
@@ -334,7 +338,7 @@ fn req_011_a_map_edited_here_goes_into_the_saved_project_without_taking_back_wha
     elsewhere.set_tile_size(2, Some((1, 1))).expect("a size of tiles that this map does not use");
     let mut mine = Editor::new(here.project().clone());
     mine.apply_to_map(0, MapEdit::Draw(0, &[Command::point((2, 1), 6)])).expect("place a tile");
-    mine.apply_to_map(0, MapEdit::Layer(0, LayerEdit::AddAbove(None))).expect("a layer");
+    mine.apply_to_map(0, MapEdit::Layer(0, LayerEdit::AddAbove { id: None, name: None })).expect("a layer");
 
     let mut saved = elsewhere.project().clone();
     saved.take_contents(mine.project(), Target::Map(0)).expect("the map and its tiles are still there");
@@ -428,7 +432,7 @@ fn req_019_no_undo_and_no_stroke_brings_back_a_tile_or_a_map_that_other_tabs_cha
 #[test]
 fn req_020_a_tile_is_picked_from_the_top_visible_layer_and_placed_from_an_area_of_its_image() {
     let mut editor = placed(&town(), json!([[1, 6, 0], [0, 0, 0]]));
-    editor.edit_layer(Target::Map(0), 0, LayerEdit::AddAbove(None)).expect("a layer above");
+    editor.edit_layer(Target::Map(0), 0, LayerEdit::AddAbove { id: None, name: None }).expect("a layer above");
     editor.apply_to_map(0, MapEdit::Draw(1, &[Command::point((0, 0), 11)])).expect("cover a tile");
     let pick = |editor: &Editor, at| editor.project().pick_tile(0, at);
     assert_eq!(pick(&editor, (0, 0)), Ok(Some((2, 0, 1))), "the third tile of the third image");
@@ -496,9 +500,11 @@ fn req_019_after_any_mix_of_edits_every_cell_has_the_tile_put_there_and_a_refuse
             4 if maps > 0 => editor.delete_map(map_index),
             5 if maps > 0 => editor.rename_map(map_index, ["Forest", " ", "River"][random(3)]),
             6 if images > 0 => editor.apply(image_index, Edit::Draw(CelPosition::FIRST, &[Command::point((random(4) as u32, 0), 1)])).map_err(Into::into),
-            7 if images > 0 => editor.apply(image_index, Edit::Layer(0, [LayerEdit::AddAbove(None), LayerEdit::Delete][random(2)])).map_err(Into::into),
+            7 if images > 0 => {
+                editor.apply(image_index, Edit::Layer(0, [LayerEdit::AddAbove { id: None, name: None }, LayerEdit::Delete][random(2)])).map_err(Into::into)
+            }
             8 if maps > 0 => {
-                let edit = [LayerEdit::AddAbove(None), LayerEdit::Delete, LayerEdit::Reorder(1), LayerEdit::Rename("Roofs")][random(4)];
+                let edit = [LayerEdit::AddAbove { id: None, name: None }, LayerEdit::Delete, LayerEdit::Reorder(1), LayerEdit::Rename("Roofs")][random(4)];
                 editor.apply_to_map(map_index, MapEdit::Layer(0, edit)).map_err(Into::into)
             }
             9 => editor.step(Direction::Undo).map(|(change, ..)| change).map_err(Into::into),

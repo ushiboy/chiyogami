@@ -156,8 +156,8 @@ fn undo_and_redo_restore_every_pixel_changed_by_a_batch() {
 #[test]
 fn req_010_inserts_a_transparent_layer_above_the_selected_layer() {
     let mut e = editor(3, 1);
-    e.apply(0, Edit::Layer(0, LayerEdit::AddAbove(None))).expect("second layer");
-    e.apply(0, Edit::Layer(0, LayerEdit::AddAbove(None))).expect("insert between");
+    e.apply(0, Edit::Layer(0, LayerEdit::AddAbove { id: None, name: None })).expect("second layer");
+    e.apply(0, Edit::Layer(0, LayerEdit::AddAbove { id: None, name: None })).expect("insert between");
     assert_eq!(e.project().images()[0].layers().iter().map(|l| l.name.as_str()).collect::<Vec<_>>(), ["Layer 1", "Layer 3", "Layer 2"], "bottom to top");
     assert_eq!(e.project().images()[0].pixels(CelPosition { frame: 0, layer: 1 }), Some([0; 3].as_slice()), "the entire new cel is transparent");
     assert_eq!(e.revision(), 2, "one revision per layer");
@@ -168,23 +168,23 @@ fn req_010_a_new_layer_never_takes_the_default_name_of_another_one() {
     let mut e = editor(1, 1);
     let names = |e: &Editor| e.project().images()[0].layers().iter().map(|layer| layer.name.clone()).collect::<Vec<_>>();
     for _ in 0..2 {
-        e.apply(0, Edit::Layer(0, LayerEdit::AddAbove(None))).expect("add");
+        e.apply(0, Edit::Layer(0, LayerEdit::AddAbove { id: None, name: None })).expect("add");
     }
     e.apply(0, Edit::Layer(0, LayerEdit::Delete)).expect("delete the first layer");
-    e.apply(0, Edit::Layer(1, LayerEdit::AddAbove(None))).expect("add on top");
+    e.apply(0, Edit::Layer(1, LayerEdit::AddAbove { id: None, name: None })).expect("add on top");
     assert_eq!(names(&e), ["Layer 3", "Layer 2", "Layer 4"], "three layers, but Layer 3 is there already");
     e.apply(0, Edit::Layer(2, LayerEdit::Delete)).expect("delete the top layer");
-    e.apply(0, Edit::Layer(1, LayerEdit::AddAbove(None))).expect("add on top");
+    e.apply(0, Edit::Layer(1, LayerEdit::AddAbove { id: None, name: None })).expect("add on top");
     assert_eq!(names(&e), ["Layer 3", "Layer 2", "Layer 4"], "a name that is free again");
     e.apply(0, Edit::Layer(1, LayerEdit::Delete)).expect("delete the middle layer");
-    e.apply(0, Edit::Layer(1, LayerEdit::AddAbove(None))).expect("add on top");
+    e.apply(0, Edit::Layer(1, LayerEdit::AddAbove { id: None, name: None })).expect("add on top");
     assert_eq!(names(&e), ["Layer 3", "Layer 4", "Layer 5"], "Layer 3 and Layer 4 are both there");
 }
 
 #[test]
 fn req_005_restores_deleted_pixels_and_layer_order_with_one_undo() {
     let mut e = editor(3, 1);
-    e.apply(0, Edit::Layer(0, LayerEdit::AddAbove(None))).expect("add");
+    e.apply(0, Edit::Layer(0, LayerEdit::AddAbove { id: None, name: None })).expect("add");
     e.apply(0, Edit::Draw(CelPosition { frame: 0, layer: 1 }, &[MIDDLE])).expect("draw on upper layer");
     let before = e.project().clone();
     e.apply(0, Edit::Layer(1, LayerEdit::Delete)).expect("delete");
@@ -198,10 +198,10 @@ fn req_005_restores_deleted_pixels_and_layer_order_with_one_undo() {
     e.step(Direction::Undo).expect("undo drawing");
     assert_eq!(e.project().images()[0].pixels(CelPosition { frame: 0, layer: 1 }), Some([0; 3].as_slice()), "the correct cel is cleared");
     e.step(Direction::Undo).expect("undo addition");
-    e.apply(0, Edit::Layer(0, LayerEdit::AddAbove(None))).expect("branch");
+    e.apply(0, Edit::Layer(0, LayerEdit::AddAbove { id: None, name: None })).expect("branch");
     assert_ne!(e.project().images()[0].layers()[1].id, before.images()[0].layers()[1].id, "each added layer has an ID of its own");
     e.apply(0, Edit::Layer(1, LayerEdit::Delete)).expect("delete on branch");
-    let next = e.apply(0, Edit::Layer(0, LayerEdit::AddAbove(None))).expect("add after delete");
+    let next = e.apply(0, Edit::Layer(0, LayerEdit::AddAbove { id: None, name: None })).expect("add after delete");
     assert_eq!(e.project().images()[0].layers()[1].name, "Layer 2", "the name counts the layers there are");
     assert_eq!(next.revision, 11, "every operation advances");
 }
@@ -211,7 +211,7 @@ fn req_005_undo_restores_layer_order_after_moving_a_painted_cel() {
     let mut e = editor(3, 1);
     e.apply(0, Edit::Draw(CelPosition::FIRST, &[MIDDLE])).expect("draw");
     for _ in 0..2 {
-        e.apply(0, Edit::Layer(0, LayerEdit::AddAbove(None))).expect("insert");
+        e.apply(0, Edit::Layer(0, LayerEdit::AddAbove { id: None, name: None })).expect("insert");
     }
     let before = e.project().clone();
     e.apply(0, Edit::Layer(0, LayerEdit::Reorder(2))).expect("move to top");
@@ -227,7 +227,7 @@ fn req_005_undo_restores_layer_order_after_moving_a_painted_cel() {
 #[test]
 fn req_005_rename_accepts_duplicate_names_and_undo_restores_the_old_name() {
     let mut e = editor(1, 1);
-    e.apply(0, Edit::Layer(0, LayerEdit::AddAbove(None))).expect("add");
+    e.apply(0, Edit::Layer(0, LayerEdit::AddAbove { id: None, name: None })).expect("add");
     let change = e.apply(0, Edit::Layer(1, LayerEdit::Rename("Layer 1"))).expect("duplicate name");
     assert_eq!(change.revision, 2, "rename advances");
     assert_eq!(e.project().images()[0].layers()[1].name, "Layer 1", "duplicates allowed");
@@ -267,7 +267,7 @@ fn req_005_consecutive_toggles_of_the_same_layer_attribute_cancel_only_their_his
 #[test]
 fn req_005_toggles_do_not_merge_across_layers_attributes_or_a_redo_branch() {
     let mut e = editor(1, 1);
-    e.apply(0, Edit::Layer(0, LayerEdit::AddAbove(None))).expect("add");
+    e.apply(0, Edit::Layer(0, LayerEdit::AddAbove { id: None, name: None })).expect("add");
     for (i, op) in [(0, LayerEdit::Visible(false)), (1, LayerEdit::Visible(false)), (1, LayerEdit::Locked(true))] {
         e.apply(0, Edit::Layer(i, op)).expect("toggle");
     }
@@ -286,7 +286,7 @@ fn req_005_toggles_do_not_merge_across_layers_attributes_or_a_redo_branch() {
 #[test]
 fn req_031_changes_every_layer_using_the_edited_palette_entry() {
     let mut editor = editor(3, 1);
-    editor.apply(0, Edit::Layer(0, LayerEdit::AddAbove(None))).expect("second layer");
+    editor.apply(0, Edit::Layer(0, LayerEdit::AddAbove { id: None, name: None })).expect("second layer");
     for index in 0..2 {
         editor.apply(0, Edit::Draw(CelPosition { frame: 0, layer: index }, &[MIDDLE])).expect("use color one");
     }
@@ -351,8 +351,8 @@ fn req_031_deleting_an_unused_color_renumbers_every_cel_and_steps_with_the_drawi
     let palette = [[0; 4], [10, 0, 0, 255], [20, 0, 0, 255], [30, 0, 0, 255], [40, 0, 0, 128]];
     let mut editor = Editor::new(project::project_with_image("Star", 5, 1, &palette));
     let cels = [(0, 0), (0, 1), (1, 0), (1, 1)].map(|(frame, layer)| CelPosition { frame, layer });
-    editor.apply(0, Edit::Layer(0, LayerEdit::AddAbove(None))).expect("second layer");
-    editor.apply(0, Edit::Frame(0, FrameEdit::AddAfter { id: None, content: NewFrame::Empty })).expect("second frame");
+    editor.apply(0, Edit::Layer(0, LayerEdit::AddAbove { id: None, name: None })).expect("second layer");
+    editor.apply(0, Edit::Frame(0, FrameEdit::AddAfter { id: None, duration_ms: None, content: NewFrame::Empty })).expect("second frame");
     for cel in cels {
         editor.apply(0, Edit::Draw(cel, &[0, 1, 3, 4].map(|color| Command::point((color, 0), color as u8)))).expect("every color but one");
     }

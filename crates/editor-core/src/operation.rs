@@ -91,13 +91,15 @@ pub enum Operation {
         #[serde(default)]
         erase_source: bool,
     },
-    /// Add a frame directly after another one: an empty one shown for 100 ms, or with duplicate a copy to change on its own.
+    /// Add a frame directly after another one: an empty one, or with duplicate a copy to change on its own.
     AddFrame {
         /// ID of the frame before the new one, and the one to copy
         after: FrameId,
-        /// true copies the pixels of every layer and the duration; the new frame is empty if omitted
+        /// true copies the pixels of every layer, and the duration unless duration_ms is given; the new frame is empty if omitted
         #[serde(default)]
         duplicate: bool,
+        /// How long the new frame is shown, 1 to 60000 milliseconds; if omitted, 100, or as long as the copied frame
+        duration_ms: Option<u32>,
         /// UUID for the new frame, not used by any other frame; a random one if omitted. The answer gives it as frame_id
         id: Option<FrameId>,
     },
@@ -150,6 +152,8 @@ pub enum Operation {
     AddLayer {
         /// ID of the layer below the new one
         above: LayerId,
+        /// Name of the new layer, up to 300 bytes; Layer and the next free number if omitted
+        name: Option<String>,
         /// UUID for the new layer, not used by any other layer; a random one if omitted. The answer gives it as layer_id
         id: Option<LayerId>,
     },
@@ -303,9 +307,9 @@ impl Operation {
                 let region = if erase_source { Region::Move(source, to.into(), &block) } else { Region::Paste(to.into(), &block) };
                 (image_index, Edit::Region(cel, region))
             }
-            Self::AddFrame { after, duplicate, id } => {
+            Self::AddFrame { after, duplicate, duration_ms, id } => {
                 let content = if duplicate { NewFrame::Copy } else { NewFrame::Empty };
-                in_image(project.frame_position(None, Some(after))?, |index| Edit::Frame(index, FrameEdit::AddAfter { id, content }))
+                in_image(project.frame_position(None, Some(after))?, |index| Edit::Frame(index, FrameEdit::AddAfter { id, duration_ms, content }))
             }
             Self::DeleteFrame { frame } => in_image(project.frame_position(None, Some(frame))?, |index| Edit::Frame(index, FrameEdit::Delete)),
             Self::UpdateFrame { frame, change } => in_image(project.frame_position(None, Some(frame))?, |index| {
@@ -331,7 +335,7 @@ impl Operation {
                 let area = Rect { x, y, width: side(width, rows.first().map_or(0, Vec::len)), height: side(height, rows.len()) };
                 return set_tiles(editor, layer, &rows, area);
             }
-            Self::AddLayer { above, id } => return edit_layer(editor, above, LayerEdit::AddAbove(id)),
+            Self::AddLayer { above, name, id } => return edit_layer(editor, above, LayerEdit::AddAbove { id, name: name.as_deref() }),
             Self::DeleteLayer { layer } => return edit_layer(editor, layer, LayerEdit::Delete),
             Self::UpdateLayer { layer, change } => return edit_layer(editor, layer, change.edit()),
             Self::SetColor { image, index, rgba } => (project.image_position(image)?, Edit::SetColor(index, rgba)),
@@ -529,11 +533,11 @@ fn edit_layer(editor: &mut Editor, layer: LayerId, edit: LayerEdit<'_>) -> Resul
 fn layer_reason(edit: LayerEdit<'_>, error: EditorError, layer_count: usize) -> String {
     match (edit, error) {
         (LayerEdit::Reorder(to), EditorError::InvalidReference) => format!("position {to} is out of range; use 0 (bottom) to {} (top)", layer_count - 1),
-        (LayerEdit::AddAbove(Some(LayerId(id))), EditorError::InvalidReference) => taken_id("a layer", "id", &id),
-        (LayerEdit::AddAbove(_), EditorError::ResourceLimit) if layer_count == LIMITS.layers => {
+        (LayerEdit::AddAbove { id: Some(LayerId(id)), .. }, EditorError::InvalidReference) => taken_id("a layer", "id", &id),
+        (LayerEdit::AddAbove { .. }, EditorError::ResourceLimit) if layer_count == LIMITS.layers => {
             format!("at most {layer_count} layers can be stacked; delete one first")
         }
-        (LayerEdit::AddAbove(_), EditorError::ResourceLimit) => over_file_size("another layer"),
+        (LayerEdit::AddAbove { .. }, EditorError::ResourceLimit) => over_file_size("another layer"),
         (LayerEdit::Rename(_), EditorError::ResourceLimit) => over_file_size("a longer name"),
         _ => plain_reason(error),
     }
@@ -588,7 +592,7 @@ fn reason(edit: Edit<'_>, error: EditorError, image: &Image) -> String {
             format!("position {to} is out of range; use 0 (first) to {} (last)", image.frames.len() - 1)
         }
         (Edit::Frame(index, FrameEdit::Reorder(to)), EditorError::InvalidReference) => held_by(image.ranges_broken_by_move(index, to)),
-        (Edit::Frame(_, FrameEdit::Duration { .. }), EditorError::InvalidInput) => {
+        (Edit::Frame(_, FrameEdit::AddAfter { .. } | FrameEdit::Duration { .. }), EditorError::InvalidInput) => {
             format!("the duration must be a whole number of milliseconds from {} to {}", LIMITS.duration_ms.start(), LIMITS.duration_ms.end())
         }
         (Edit::Frame(_, FrameEdit::Duration { .. }), EditorError::ResourceLimit) => over_file_size("a longer number"),

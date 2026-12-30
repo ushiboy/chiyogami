@@ -60,7 +60,7 @@ fn assembled_as_a_game_does(map: &Value, files: &[(String, Vec<u8>)], shows: imp
 fn add_drawn_image(editor: &mut Editor, name: &str, (width, height): (u32, u32), random: &mut impl FnMut(usize) -> usize) {
     editor.add_image(NewImage { name, width, height, colors: &COLORS, id: None, layer: None, frame: None }).expect("an image");
     let image = editor.project().images().len() - 1;
-    editor.apply(image, Edit::Layer(0, LayerEdit::AddAbove(None))).expect("a layer");
+    editor.apply(image, Edit::Layer(0, LayerEdit::AddAbove { id: None, name: None })).expect("a layer");
     for layer in 0..2 {
         let points: Vec<_> = (0..width * height).map(|at| Command::point((at % width, at / width), random(COLORS.len()) as u8)).collect();
         editor.apply(image, Edit::Draw(CelPosition { frame: 0, layer }, &points)).expect("draw");
@@ -88,7 +88,7 @@ fn random_town(seed: u32) -> Editor {
         editor.project().images()[1..4].iter().filter_map(|image| Some((image.tiles()?.first, image.width() / 2 * (image.height() / 3)))).collect();
     for layer in 0..1 + random(3) {
         if layer > 0 {
-            editor.apply_to_map(0, MapEdit::Layer(layer - 1, LayerEdit::AddAbove(None))).expect("a layer");
+            editor.apply_to_map(0, MapEdit::Layer(layer - 1, LayerEdit::AddAbove { id: None, name: None })).expect("a layer");
         }
         for at in 0..width * height {
             let (first, count) = placeable[random(placeable.len())];
@@ -135,7 +135,7 @@ fn req_021_the_file_has_the_map_in_the_form_of_tiled_with_numbers_packed_from_on
         editor.set_tile_size(image, Some(TILE)).expect("tiles");
     }
     editor.add_map(NewMap { name: "Village", width: 3, height: 2, tile_size: TILE, id: None, layer: None }).expect("a map");
-    editor.apply_to_map(0, MapEdit::Layer(0, LayerEdit::AddAbove(None))).expect("a layer");
+    editor.apply_to_map(0, MapEdit::Layer(0, LayerEdit::AddAbove { id: None, name: None })).expect("a layer");
     editor.apply_to_map(0, MapEdit::Draw(0, &[Command::point((0, 0), 10), Command::point((2, 1), 2)])).expect("place tiles");
     editor.apply_to_map(0, MapEdit::Layer(1, LayerEdit::Visible(false))).expect("hide");
     editor.apply_to_map(0, MapEdit::Layer(1, LayerEdit::Locked(true))).expect("lock");

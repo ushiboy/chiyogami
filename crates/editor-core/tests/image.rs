@@ -121,8 +121,8 @@ fn req_027_a_65th_image_and_one_that_cannot_be_saved_are_not_added() {
 fn moon() -> Image {
     let mut moon = Editor::new(project::project_with_image("Moon", 2, 1, &[[0; 4], [9; 4]]));
     draw(&mut moon, 0, 1);
-    moon.apply(0, Edit::Layer(0, LayerEdit::AddAbove(None))).expect("a second layer");
-    moon.apply(0, Edit::Frame(0, FrameEdit::AddAfter { id: None, content: NewFrame::Copy })).expect("a second frame");
+    moon.apply(0, Edit::Layer(0, LayerEdit::AddAbove { id: None, name: None })).expect("a second layer");
+    moon.apply(0, Edit::Frame(0, FrameEdit::AddAfter { id: None, duration_ms: None, content: NewFrame::Copy })).expect("a second frame");
     moon.project().images()[0].clone()
 }
 
@@ -287,7 +287,7 @@ fn req_005_undo_and_redo_change_only_the_image_edited_last_and_name_it() {
     let ids = [0, 1, 2].map(|image| TargetId::Image(editor.project().images()[image].id()));
     let blank = editor.project().clone();
     draw(&mut editor, 1, 0);
-    editor.apply(1, Edit::Layer(0, LayerEdit::AddAbove(None))).expect("a layer");
+    editor.apply(1, Edit::Layer(0, LayerEdit::AddAbove { id: None, name: None })).expect("a layer");
     let drawn = editor.project().clone();
     let undone = editor.step(Direction::Undo).expect("the layer");
     assert_eq!((undone.1, undone.2), (ids[1], None), "the image, and every frame of it");
@@ -305,7 +305,7 @@ fn req_005_undo_and_redo_change_only_the_image_edited_last_and_name_it() {
 #[test]
 fn req_005_a_layer_id_used_again_in_another_image_or_a_moved_image_cannot_be_reached_by_the_history() {
     let mut editor = three_images();
-    let add = Edit::Layer(0, LayerEdit::AddAbove(Some(id(7))));
+    let add = Edit::Layer(0, LayerEdit::AddAbove { id: Some(id(7)), name: None });
     editor.apply(1, add).expect("a layer");
     editor.step(Direction::Undo).expect("free its ID");
     editor.apply(2, add).expect("use the ID in another image");
@@ -375,8 +375,8 @@ fn req_011_an_image_edited_here_goes_into_the_saved_project_without_taking_back_
 
     draw(&mut here, 1, 0);
     here.apply(1, Edit::AppendColor([7; 4])).expect("a color");
-    here.apply(1, Edit::Layer(0, LayerEdit::AddAbove(None))).expect("a layer");
-    here.apply(1, Edit::Frame(0, FrameEdit::AddAfter { id: None, content: NewFrame::Copy })).expect("a frame");
+    here.apply(1, Edit::Layer(0, LayerEdit::AddAbove { id: None, name: None })).expect("a layer");
+    here.apply(1, Edit::Frame(0, FrameEdit::AddAfter { id: None, duration_ms: None, content: NewFrame::Copy })).expect("a frame");
     let mine = here.project().clone();
     let theirs = saved.clone();
     saved.take_contents(&mine, Target::Image(1)).expect("the image is still there");
@@ -401,9 +401,9 @@ fn req_011_an_image_does_not_go_into_another_project_a_full_one_or_one_that_lack
     refused(without.project().clone(), here.project(), EditorError::InvalidReference, "no longer has this image");
 
     let mut taken = Editor::new(here.project().clone());
-    taken.apply(2, Edit::Layer(0, LayerEdit::AddAbove(Some(id(7))))).expect("use the ID in another image");
+    taken.apply(2, Edit::Layer(0, LayerEdit::AddAbove { id: Some(id(7)), name: None })).expect("use the ID in another image");
     let mut own = Editor::new(here.project().clone());
-    own.apply(1, Edit::Layer(0, LayerEdit::AddAbove(Some(id(7))))).expect("use the same ID here");
+    own.apply(1, Edit::Layer(0, LayerEdit::AddAbove { id: Some(id(7)), name: None })).expect("use the same ID here");
     refused(taken.project().clone(), own.project(), EditorError::InvalidReference, "already has the ID");
 
     let mut small = three_images();

@@ -337,6 +337,26 @@ fn req_015_a_patch_cuts_an_image_adds_a_map_and_places_tiles_that_validate_lists
 }
 
 #[test]
+fn req_010_and_017_a_patch_names_a_layer_and_times_a_frame_as_it_adds_them() {
+    let directory = workspace();
+    let apply =
+        |operations: &[&str], output: &str| run_with_input(directory.path(), &["apply", PROJECT, "--patch", "-", "--output", output], &patch(operations));
+    let layer = r#"{"op":"add_layer","above":"layer-1","name":"Sky"}"#;
+    success(&apply(&[layer, r#"{"op":"add_frame","after":"frame-1","duplicate":true,"duration_ms":80}"#], "added"));
+    let listed = success(&run(directory.path(), &["validate", "added"]));
+    let image = &listed["images"][0];
+    assert_eq!(json!([image["layers"][1]["name"], image["frames"][1]["duration_ms"]]), json!(["Sky", 80]));
+    for (operation, kind) in [
+        (r#"{"op":"add_layer","above":"layer-1","name":""}"#, "InvalidLayerName"),
+        (r#"{"op":"add_frame","after":"frame-1","duration_ms":60001}"#, "InvalidInput"),
+    ] {
+        let error = failure(&apply(&[layer, operation], "refused"));
+        assert_eq!(json!([error["error"], error["operation"]]), json!([kind, 1]));
+    }
+    assert_eq!(names(&directory), ["added", PROJECT], "nothing else is written");
+}
+
+#[test]
 fn req_020_a_patch_keeps_the_maps_and_an_image_in_use() {
     let directory = tempfile::tempdir().expect("a temporary directory");
     let block = include_str!("../../../docs/file-format.md").split("```json\n").nth(1).expect("the JSON example");

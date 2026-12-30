@@ -57,6 +57,35 @@ async fn req_012_one_call_adds_draws_names_cuts_and_places_what_its_earlier_oper
 }
 
 #[tokio::test]
+async fn req_010_and_017_a_layer_gets_its_name_and_a_frame_its_time_in_the_call_that_adds_it() {
+    let client = connect(&[]).await;
+    let created = create_with_image(&client, false).await;
+    let (layer, frame) = (bottom(&created).clone(), first_image(&created)["frames"][0]["id"].clone());
+    edit(&client, "add_layer", json!({"above": layer, "name": "Sky"})).await;
+    edit(&client, "add_frame", json!({"after": frame, "duration_ms": 250})).await;
+    edit(&client, "add_frame", json!({"after": frame, "duplicate": true, "duration_ms": 80})).await;
+    let listed = async || {
+        let project = project(&client).await;
+        let values = |list: &str, key: &str| first_image(&project)[list].as_array().expect("a list").iter().map(|item| item[key].clone()).collect::<Vec<_>>();
+        json!([values("layers", "name"), values("frames", "duration_ms")])
+    };
+    assert_eq!(listed().await, json!([["Layer 1", "Sky"], [100, 80, 250]]));
+    for (tool, arguments, error, reason) in [
+        ("add_layer", json!({"above": layer, "name": " "}), "InvalidLayerName", "non-whitespace"),
+        ("add_layer", json!({"above": layer, "name": "a".repeat(301)}), "NameTooLong", "300"),
+        ("add_frame", json!({"after": frame, "duration_ms": 0}), "InvalidInput", "1 to 60000"),
+        ("add_frame", json!({"after": frame, "duplicate": true, "duration_ms": 60_001}), "InvalidInput", "1 to 60000"),
+        ("add_frame", json!({"after": frame, "duration_ms": -1}), "InvalidInput", "-1"),
+    ] {
+        refused_for(&client, tool, arguments, error, &[reason]).await;
+    }
+    edit(&client, "undo", json!({"steps": 3})).await;
+    assert_eq!(listed().await, json!([["Layer 1"], [100]]), "each addition is one step");
+    edit(&client, "redo", json!({"steps": 3})).await;
+    assert_eq!(listed().await, json!([["Layer 1", "Sky"], [100, 80, 250]]));
+}
+
+#[tokio::test]
 async fn req_005_undo_takes_back_the_operations_of_one_call_one_by_one() {
     let client = connect(&[]).await;
     let layer = bottom(&create_with_image(&client, false).await).clone();

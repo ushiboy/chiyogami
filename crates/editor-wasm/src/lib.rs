@@ -411,7 +411,7 @@ impl WasmEditor {
             "up" => LayerEdit::Reorder(index + 1),
             "down" => LayerEdit::Reorder(index.checked_sub(1).ok_or_else(|| error(EditorError::InvalidReference))?),
             "delete" => LayerEdit::Delete,
-            "add" => LayerEdit::AddAbove(None),
+            "add" => LayerEdit::AddAbove { id: None, name: None },
             "lock" => LayerEdit::Locked(!layer.locked),
             "visibility" => LayerEdit::Visible(!layer.visible),
             _ => return Err(Error::new("unknown layer action")),
@@ -422,9 +422,9 @@ impl WasmEditor {
     pub fn frame(&mut self, id: &str, action: &str) -> Result<(), Error> {
         let (image_index, position) = self.editor.project().frame_position(None, Some(parse_id(id)?)).map_err(error)?;
         let edit = match action {
-            "addFrame" => FrameEdit::AddAfter { id: None, content: NewFrame::Empty },
-            "duplicateFrame" => FrameEdit::AddAfter { id: None, content: NewFrame::Copy },
-            "duplicateFlippedFrame" => FrameEdit::AddAfter { id: None, content: NewFrame::FlippedCopy },
+            "addFrame" => FrameEdit::AddAfter { id: None, duration_ms: None, content: NewFrame::Empty },
+            "duplicateFrame" => FrameEdit::AddAfter { id: None, duration_ms: None, content: NewFrame::Copy },
+            "duplicateFlippedFrame" => FrameEdit::AddAfter { id: None, duration_ms: None, content: NewFrame::FlippedCopy },
             "deleteFrame" => FrameEdit::Delete,
             "moveFrameLeft" => FrameEdit::Reorder(position.checked_sub(1).ok_or_else(|| error(EditorError::InvalidReference))?),
             "moveFrameRight" => FrameEdit::Reorder(position + 1),

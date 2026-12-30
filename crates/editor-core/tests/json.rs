@@ -350,7 +350,7 @@ fn req_027_project_image_and_layer_names_hold_300_utf8_bytes_and_one_more_is_ref
 fn req_027_a_document_that_fills_the_json_budget_stays_editable_and_reloads() {
     let mut editor = Editor::new(known_project(&project::project_with_image("Star", 1004, 928, &[[0; 4]; 256])));
     for _ in 1..9 {
-        editor.apply(0, Edit::Layer(0, LayerEdit::AddAbove(None))).expect("nine layers of 931,712 pixels");
+        editor.apply(0, Edit::Layer(0, LayerEdit::AddAbove { id: None, name: None })).expect("nine layers of 931,712 pixels");
     }
     let room = 16 * 1024 * 1024 - editor.project().to_json().expect("measure").len() + "Layer 1".len();
     let name = "\0".repeat(room / r"\u0000".len()) + &"x".repeat(room % r"\u0000".len());
@@ -554,7 +554,10 @@ fn req_006_an_added_layer_or_frame_cannot_take_an_id_from_another_image() {
     let before = editor.project().clone();
     let layer = before.images()[0].layers()[0].id;
     let frame = before.images()[0].frame_ids().next();
-    for edit in [Edit::Layer(0, LayerEdit::AddAbove(Some(layer))), Edit::Frame(0, FrameEdit::AddAfter { id: frame, content: NewFrame::Copy })] {
+    for edit in [
+        Edit::Layer(0, LayerEdit::AddAbove { id: Some(layer), name: None }),
+        Edit::Frame(0, FrameEdit::AddAfter { id: frame, duration_ms: None, content: NewFrame::Copy }),
+    ] {
         assert_eq!(editor.apply(1, edit), Err(EditorError::InvalidReference), "the saved project could not be opened again");
     }
     assert_eq!(editor.project(), &before, "nothing was added");

@@ -25,12 +25,12 @@ P3で、CLI、MCPの独立編集、ページの読み取り、接続中の拒否
 | `draw_rectangle` | frame?, layer, from, to, color, filled? | false | false |
 | `flood_fill` | frame?, layer, at, color | false | false |
 | `copy_region` | frame?, layer, x, y, width, height, to, transform?, erase_source? | false | false |
-| `add_frame` | after, duplicate?, id? | false | false |
+| `add_frame` | after, duplicate?, duration_ms?, id? | false | false |
 | `delete_frame` | frame | false | false |
 | `update_frame` | frame, change | false | false |
 | `set_range` | name, from, to, previous_name? | false | false |
 | `delete_range` | image?, name | false | false |
-| `add_layer` | above, id? | false | false |
+| `add_layer` | above, name?, id? | false | false |
 | `delete_layer` | layer | false | false |
 | `update_layer` | layer, change | false | false |
 | `set_color` | image?, index, rgba | false | false |
@@ -69,8 +69,8 @@ P3で、CLI、MCPの独立編集、ページの読み取り、接続中の拒否
 - `draw_rectangle` は外周だけを描き、`filled: true` で中も塗る。0番なら消去になる。
 - `copy_region` は同じコマの同じ層の中で複製し、0番だけが配置先を残す（0番以外は完全透明の色でも複製する）。`transform` は `flip_x`、`flip_y`、`rotate_right` のどれか。`erase_source: true` で移動になり、`to` を元の左上にするとその場で反転・回転する。
 - `change` は `{"name":…}`、`{"visible":…}`、`{"locked":…}`、`{"position":…}` のどれか1つ。`position` は最下層を0とする移動後の位置。
-- `add_layer` は、指定した層のすぐ上に空の層を足す。`add_layer`・`delete_layer`・`update_layer` は、層のIDがマップのものならマップの層に働く。
-- `add_frame` は、`after` のコマの直後に空のコマを足し、`duplicate: true` ならそのコマを複製する。`id` を省くと自動で付く。`delete_frame` は `frame` を必ず指定する。拒否する場合は[コマの追加と削除](editor-core.md#コマの追加と削除req-017)にある。
+- `add_layer` は、指定した層のすぐ上に空の層を足す。`name` を省くと[番号の名前](data-model.md#p2の設計複数層層操作パレット編集を実装済み)になる。空白だけの名前は `InvalidLayerName`、300バイトを超える名前は `NameTooLong` で断る。`add_layer`・`delete_layer`・`update_layer` は、層のIDがマップのものならマップの層に働く。
+- `add_frame` は、`after` のコマの直後に空のコマを足し、`duplicate: true` ならそのコマを複製する。`duration_ms` は表示時間（1〜60,000ミリ秒）で、省くと空のコマは100、複製は元のコマと同じになる。複製と一緒に渡せば、絵だけを複製して渡した時間にする。範囲の外は `InvalidInput` で断る。`id` を省くと自動で付く。`delete_frame` は `frame` を必ず指定する。拒否する場合は[コマの追加と削除](editor-core.md#コマの追加と削除req-017)にある。
 - `update_frame` は `frame` を必ず指定し、`change` に `position`（先頭を0とする移動後の位置）か `duration_ms` のちょうど一方を渡す。名前付き範囲の扱いと拒否する場合は[コマの並べ替えと表示時間](editor-core.md#コマの並べ替えと表示時間req-017)にある。
 - `create_project` は名前だけを受け取り、画像のないプロジェクトを作る。画像は `add_image` で足す。`rename_project` はプロジェクトの名前を変える。画像やマップの改名と同じくUndoできず、成功すると履歴が消える。今と同じ名前への改名は変更ではなく、履歴もrevisionも変わらない。
 - `add_image` は画像を末尾に足す。透明な層とコマを1つずつと、専用のパレットを持つ。`rename_image` と `delete_image` は `image` を必ず指定する。3つともUndoできず、成功すると[履歴が消える](editor-core.md#複数の画像と履歴)。今と同じ名前への改名は変更ではなく、履歴もrevisionも変わらない。
@@ -96,7 +96,7 @@ P3で、CLI、MCPの独立編集、ページの読み取り、接続中の拒否
 
 ### 操作の定義は1つ
 
-`set_pixels` から `set_tiles` までの25種類は、coreの1つの型 [`Operation`](editor-core.md#jsonの操作req-012015)（実装済み）で定義する。MCPのツールの名前・説明・引数の定義は、この型と型に付けた英語の説明から起動時に生成し、共通の `expected_revision` と、そのツールの1回の呼び出しが最大で1回のUndoになることの説明（プロジェクトの改名、画像とマップの追加・改名・削除とタイルの大きさを除く）を足す。`delete_image` と `delete_map` には、パッチにない `discard_changes` も足す。`tools/list` のツール配列は空白なしのJSONで、40個・46,902バイト。最も大きい定義は `copy_region` の2,173バイトで（`preview_image` は2,067、`apply_operations` は1,962、`set_tiles` は1,849、`update_layer` は1,824、`add_image` は1,664）、Codex CLIが削る5,000バイトに届かない（2026-12-30）。CLIのパッチと[`apply_operations`](#複数の操作をまとめた呼び出しreq-005012028)も同じ型を読む。
+`set_pixels` から `set_tiles` までの25種類は、coreの1つの型 [`Operation`](editor-core.md#jsonの操作req-012015)（実装済み）で定義する。MCPのツールの名前・説明・引数の定義は、この型と型に付けた英語の説明から起動時に生成し、共通の `expected_revision` と、そのツールの1回の呼び出しが最大で1回のUndoになることの説明（プロジェクトの改名、画像とマップの追加・改名・削除とタイルの大きさを除く）を足す。`delete_image` と `delete_map` には、パッチにない `discard_changes` も足す。`tools/list` のツール配列は空白なしのJSONで、40個・47,240バイト。最も大きい定義は `copy_region` の2,173バイトで（`preview_image` は2,067、`apply_operations` は1,962、`set_tiles` は1,849、`update_layer` は1,824、`add_image` は1,664）、Codex CLIが削る5,000バイトに届かない（2026-12-30）。CLIのパッチと[`apply_operations`](#複数の操作をまとめた呼び出しreq-005012028)も同じ型を読む。
 
 [読み取りツール](#ツール)の名前・説明・引数の定義は、coreの1つのJSON（`crates/editor-core/src/read_tools.json`、実装済み）とする。MCPはそのまま使い、ページはWasmの `readTools()` から受け取るため、TypeScriptに同じ定義を書かない。引数を解釈する型 [`Read`](editor-core.md#プロジェクトの読み取りreq-016) とJSONが一致することはcoreのテストで確かめる。
 

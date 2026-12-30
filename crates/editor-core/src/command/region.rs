@@ -436,7 +436,7 @@ mod tests {
     fn req_004_previews_one_layer_through_the_visible_stack() {
         let mut e = Editor::new(Project::with_image("Stack", 2, 1, &[[0; 4], [10, 20, 30, 255], [110, 120, 130, 128]]));
         e.apply(0, Edit::Draw(CelPosition::FIRST, &[Command::fill((0, 0), 1)])).expect("opaque bottom");
-        e.apply(0, Edit::Layer(0, LayerEdit::AddAbove(None))).expect("top");
+        e.apply(0, Edit::Layer(0, LayerEdit::AddAbove { id: None, name: None })).expect("top");
         e.apply(0, Edit::Draw(CelPosition { frame: 0, layer: 1 }, &[Command::point((0, 0), 2)])).expect("translucent top");
         let rect = Rect { x: 0, y: 0, width: 1, height: 1 };
         let block = e.project().images()[0].copy(CelPosition { frame: 0, layer: 1 }, rect).expect("top pixel");

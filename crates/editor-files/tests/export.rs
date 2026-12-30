@@ -9,7 +9,7 @@ use tempfile::TempDir;
 fn project() -> Project {
     let mut editor = Editor::new(Project::new("Walk").expect("a project"));
     editor.add_image(NewImage { name: "Image 1", width: 2, height: 1, colors: &[[0; 4]], id: None, layer: None, frame: None }).expect("an image");
-    editor.apply(0, Edit::Frame(0, FrameEdit::AddAfter { id: None, content: NewFrame::Empty })).expect("a second frame");
+    editor.apply(0, Edit::Frame(0, FrameEdit::AddAfter { id: None, duration_ms: None, content: NewFrame::Empty })).expect("a second frame");
     editor.project().clone()
 }
 
