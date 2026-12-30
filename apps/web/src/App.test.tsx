@@ -173,9 +173,9 @@ function canvasApi() {
     },
   );
 
-  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(
-    Object.assign(Object.create(null), { putImageData }),
-  );
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(function (this: HTMLCanvasElement) {
+    return Object.assign(Object.create(null), { putImageData: this.dataset.picture ? vi.fn() : putImageData });
+  });
   return putImageData;
 }
 
@@ -187,6 +187,12 @@ function resizeViewport() {
 
 function button(name: string) {
   return screen.getByRole('button', { name });
+}
+
+function dismissal(message: string | RegExp) {
+  const { nextElementSibling } = screen.getByText(message);
+  expect(nextElementSibling).toHaveProperty('title', 'Dismiss');
+  return nextElementSibling ?? document.body;
 }
 
 function menuItems(root: ParentNode = document) {
@@ -323,7 +329,7 @@ describe('App', () => {
     expect(screen.getByText('This project has no image at that address.')).toBeDefined();
     expect(screen.getByText(/Could not connect/)).toBeDefined();
     expect(screen.queryByRole('dialog')).toBeNull();
-    fireEvent.click(button('Dismiss'));
+    fireEvent.click(dismissal(/Could not connect/));
     expect(screen.queryByText(/Could not connect/)).toBeNull();
     expect(screen.getByText('This project has no image at that address.')).toBeDefined();
   });
@@ -360,6 +366,7 @@ it('REQ-001 opens an empty screen when nothing is saved, lets the user create, r
   expect(dialog.queryByLabelText('Width')).toBeNull();
   expect(dialog.queryByLabelText('Height')).toBeNull();
   expect(dialog.queryByLabelText(/Palette/)).toBeNull();
+  expect(dialogButtons()).toEqual(['Cancel', 'Create']);
   fireEvent.change(dialog.getByLabelText('Name'), { target: { value: 'Fresh' } });
   fireEvent.click(dialog.getByRole('button', { name: 'Create' }));
   await dialogClosed();
@@ -2038,6 +2045,12 @@ async function openProject(json: string) {
   await confirm('Replace');
 }
 
+function dialogButtons() {
+  return within(screen.getByRole('dialog'))
+    .getAllByRole('button')
+    .map(({ textContent, classList }) => textContent + (classList.contains('danger') ? ' (danger)' : ''));
+}
+
 async function startProject() {
   chooseMenuItem('New…');
   await screen.findByLabelText('Name');
@@ -2491,6 +2504,7 @@ it('REQ-024 and REQ-027 preserve edits on refused or cancelled PNGs and autosave
     null,
   ]);
   expect(document.activeElement).toBe(confirmation.getByRole('button', { name: 'Cancel' }));
+  expect(dialogButtons()).toEqual(['Download', 'Cancel', 'Replace (danger)']);
   expect(everything()).toEqual(before);
   await confirm('Replace');
   await saved();
@@ -2537,24 +2551,66 @@ it.each([
   expect(screen.getByText(`· 1 × 1 px · ${count} colors`)).toBeDefined();
 });
 
-it('REQ-017 shows one compact frame row without controls for unavailable actions', async () => {
+it('REQ-017 shows the only frame as the one being edited, with what needs more frames disabled', async () => {
   await workspace();
-  expect(screen.getByRole('region', { name: 'Frames' }).textContent).toContain('1 of 1');
-  const row = within(screen.getByRole('region', { name: 'Frames' }));
-  expect(row.getAllByRole('button').map(({ title }) => title)).toEqual([
+  expect([listedFrames(), selectedFrame()]).toEqual([['1 · 100 ms'], '1']);
+  const row = screen.getByRole('region', { name: 'Frames' });
+  expect(row.textContent).toContain('1 of 1');
+  const controls = [...row.querySelectorAll<HTMLButtonElement | HTMLSelectElement>('button, select')];
+  const namesOf = (isDisabled: boolean) =>
+    controls
+      .filter((control) => control.matches(':disabled') === isDisabled)
+      .map((control) => control.ariaLabel ?? control.textContent);
+  expect(namesOf(true)).toEqual([
+    'Previous frame',
+    'Play',
+    'Next frame',
+    'Move left',
+    'Move right',
+    'Delete frame',
+    'Edit range…',
+    'Export sheet…',
+  ]);
+  expect(namesOf(false)).toEqual([
     'Hide frames',
+    'Range',
     'Add frame',
     'Duplicate',
+    'Duplicate flipped',
+    'Edit duration…',
     'Frames menu',
+    'Add range…',
+    'Export PNG',
+    'Frame 1',
   ]);
-  expect(
-    menuItems(document.querySelector('[role="menu"][aria-label="Frames menu"]') ?? document).map(
-      ({ textContent }) => textContent,
-    ),
-  ).toEqual(['Export PNG']);
-  expect(screen.queryByRole('button', { name: 'Frame 1' })).toBeNull();
-  fireEvent.keyDown(document, { key: 'p' });
-  expect(button('Add frame').matches(':disabled')).toBe(false);
+  for (const key of ['p', ',', '.']) pressKey(key);
+  expect([button('Add frame').matches(':disabled'), selectedFrame()]).toEqual([false, '1']);
+});
+
+it('REQ-017 gives the only frame a time that its copy takes over', async () => {
+  await openFrames(1);
+  await setTime(250);
+  expect(listedTimes()).toEqual([250]);
+  fireEvent.click(button('Duplicate'));
+  expect(listedTimes()).toEqual([250, 250]);
+});
+
+it('REQ-017 adds, changes and deletes a range of the only frame', async () => {
+  await openFrames(1, [{ name: 'stand', first: 0, last: 0 }]);
+  chooseMenuItem('Add range…');
+  fillRange('blink', 1, 1);
+  fireEvent.click(button('Add range'));
+  await dialogClosed();
+  fireEvent.change(rangeSelect(), { target: { value: 'stand' } });
+  chooseMenuItem('Edit range…');
+  fillRange('idle', 1, 1);
+  fireEvent.click(button('Save changes'));
+  await dialogClosed();
+  expect(bandTitles()).toEqual(['idle · 1', 'blink · 1']);
+  chooseMenuItem('Edit range…');
+  fireEvent.click(button('Delete range'));
+  await dialogClosed();
+  expect(bandTitles()).toEqual(['blink · 1']);
 });
 
 type Seen = { target: Element; isIntersecting: boolean };
@@ -2693,15 +2749,35 @@ function fillRange(name: string, from: number, through: number) {
   }
 }
 
-function openFrameEdit() {
-  fireEvent.click(button('Edit frame…'));
+function openDurationEdit() {
+  fireEvent.click(button('Edit duration…'));
   return screen.getByLabelText<HTMLInputElement>('Duration (ms)');
 }
 
-async function setTime(milliseconds: number, span = 'This frame') {
-  openFrameEdit().valueAsNumber = milliseconds;
-  const list = screen.getByLabelText<HTMLSelectElement>('Apply to');
-  fireEvent.change(list, { target: { value: [...list.options].find(({ text }) => text === span)?.value } });
+function durationTargets() {
+  const dialog = within(screen.getByRole('dialog', { name: 'Edit duration' }));
+  return {
+    radio: (name: string) => dialog.getByRole<HTMLInputElement>('radio', { name }),
+    list: (name: string) => dialog.getByRole<HTMLSelectElement>('combobox', { name }),
+    shown: () => [
+      ...dialog
+        .getAllByRole<HTMLInputElement>('radio')
+        .map(({ value, checked, disabled }) => value + (checked ? '*' : '') + (disabled ? ' (disabled)' : '')),
+      ...dialog
+        .getAllByRole<HTMLSelectElement>('combobox')
+        .map(({ selectedOptions: [option], disabled }) => option.text + (disabled ? ' (disabled)' : '')),
+    ],
+  };
+}
+
+async function setTime(milliseconds: number, target = 'Frame', choice?: string) {
+  openDurationEdit().valueAsNumber = milliseconds;
+  const { radio, list } = durationTargets();
+  fireEvent.click(radio(target));
+  if (choice) {
+    const { options } = list(target);
+    fireEvent.change(list(target), { target: { value: [...options].find(({ text }) => text === choice)?.value } });
+  }
   fireEvent.click(button('Save changes'));
   await dialogClosed();
 }
@@ -2816,7 +2892,16 @@ it('REQ-017 a failed commit keeps a floating edit on its frame and stops what wa
   fireEvent.click(button('Flip horizontal'));
   const commit = vi.spyOn(core.WasmEditor.prototype, 'commit');
   const png = vi.spyOn(core.WasmEditor.prototype, 'png');
-  const buttons = ['Next frame', 'Add frame', 'Duplicate', 'Move right', 'Edit frame…', 'Delete frame', 'Play'];
+  const buttons = [
+    'Next frame',
+    'Add frame',
+    'Duplicate',
+    'Duplicate flipped',
+    'Move right',
+    'Edit duration…',
+    'Delete frame',
+    'Play',
+  ];
   const actions = [
     ...buttons.map((name) => () => fireEvent.click(button(name))),
     ...['Export PNG', 'Export sheet…', 'Add range…', 'Edit range…'].map((name) => () => chooseMenuItem(name)),
@@ -2876,26 +2961,24 @@ it('REQ-017 names the range that keeps a frame from moving out and leaves it in 
   expect(selectedFrame()).toBe('1');
 });
 
-it('REQ-017 gives a time to the selected frame, the chosen range or every frame, one undo each', async () => {
-  await openFrames(4, [{ name: 'walk', first: 1, last: 2 }]);
-  const offered = () => {
-    openFrameEdit();
-    const { options } = screen.getByLabelText<HTMLSelectElement>('Apply to');
-    fireEvent.click(button('Cancel'));
-    return [...options].map(({ text }) => text);
-  };
-  expect(offered()).toEqual(['This frame', 'All frames']);
-  fireEvent.click(button('walk · 2–3'));
-  expect(offered()).toEqual(['This frame', 'walk · 2–3', 'All frames']);
+it('REQ-017 gives a time to any one frame, any range or every frame, one undo each, and keeps what is chosen', async () => {
+  await openFrames(4, [
+    { name: 'stand', first: 0, last: 0 },
+    { name: 'walk', first: 1, last: 2 },
+  ]);
   fireEvent.click(button('Frame 2'));
   await setTime(80);
   expect(listedTimes()).toEqual([100, 80, 100, 100]);
-  await setTime(250, 'walk · 2–3');
-  expect(listedTimes()).toEqual([100, 250, 250, 100]);
+  await setTime(70, 'Frame', '4 · 100 ms');
+  expect(listedTimes()).toEqual([100, 80, 100, 70]);
+  await setTime(250, 'Range', 'walk · 2–3');
+  expect([listedTimes(), selectedFrame(), chosenBands()]).toEqual([[100, 250, 250, 70], '2', []]);
+  fireEvent.click(button('stand · 1'));
   await setTime(60, 'All frames');
-  expect([listedTimes(), selectedFrame(), chosenBands()]).toEqual([[60, 60, 60, 60], '2', ['walk · 2–3']]);
+  expect([listedTimes(), selectedFrame(), chosenBands()]).toEqual([[60, 60, 60, 60], '2', ['stand · 1']]);
   for (const before of [
-    [100, 250, 250, 100],
+    [100, 250, 250, 70],
+    [100, 80, 100, 70],
     [100, 80, 100, 100],
     [100, 100, 100, 100],
   ]) {
@@ -2906,11 +2989,45 @@ it('REQ-017 gives a time to the selected frame, the chosen range or every frame,
   expect(button('Redo').hasAttribute('disabled')).toBe(false);
 });
 
+it('REQ-017 starts from the edited frame and lets only the list of the chosen target be used', async () => {
+  await openFrames(3, [
+    { name: 'stand', first: 0, last: 0 },
+    { name: 'walk', first: 1, last: 2 },
+  ]);
+  fireEvent.click(button('Frame 2'));
+  await setTime(80);
+  fireEvent.click(button('walk · 2–3'));
+  const input = openDurationEdit();
+  const { radio, shown } = durationTargets();
+  const atFirst = ['All frames', 'Range', 'Frame*', 'walk · 2–3 (disabled)', '2 · 80 ms'];
+  expect([input.value, shown()]).toEqual(['80', atFirst]);
+  fireEvent.change(input, { target: { value: '90' } });
+  fireEvent.click(radio('Range'));
+  expect(shown()).toEqual(['All frames', 'Range*', 'Frame', 'walk · 2–3', '2 · 80 ms (disabled)']);
+  fireEvent.click(radio('All frames'));
+  expect(shown()).toEqual(['All frames*', 'Range', 'Frame', 'walk · 2–3 (disabled)', '2 · 80 ms (disabled)']);
+  expect(input.value).toBe('90');
+  fireEvent.click(button('Cancel'));
+  expect([openDurationEdit().value, durationTargets().shown()]).toEqual(['80', atFirst]);
+});
+
+it('REQ-017 shows that a range could be given a time while there is none', async () => {
+  await openFrames(2);
+  openDurationEdit();
+  expect(durationTargets().shown()).toEqual([
+    'All frames',
+    'Range (disabled)',
+    'Frame*',
+    'No ranges (disabled)',
+    '1 · 100 ms',
+  ]);
+});
+
 it('REQ-017 explains a time out of range in the dialog, keeps what was typed and changes nothing', async () => {
   await openFrames(2);
   fireEvent.click(button('Frame 2'));
-  const input = openFrameEdit();
-  expect([screen.getByRole('dialog', { name: 'Edit frame 2' }), input.value]).toEqual([expect.anything(), '100']);
+  const input = openDurationEdit();
+  expect(input.value).toBe('100');
   for (const typed of ['0', '60001', '1.5', '']) {
     fireEvent.change(input, { target: { value: typed } });
     fireEvent.click(button('Save changes'));
@@ -2918,7 +3035,7 @@ it('REQ-017 explains a time out of range in the dialog, keeps what was typed and
     expect([input.value, listedFrames()[1]]).toEqual([typed, '2 · 100 ms']);
   }
   fireEvent.click(button('Cancel'));
-  expect([openFrameEdit().value, screen.queryByRole('alert')]).toEqual(['100', null]);
+  expect([openDurationEdit().value, screen.queryByRole('alert')]).toEqual(['100', null]);
   expect(button('Undo').hasAttribute('disabled')).toBe(true);
 });
 
@@ -2983,6 +3100,18 @@ it('REQ-017 adds or duplicates a frame after the selected one and draws on the n
   expect([selectedFrame(), thumbnails()]).toEqual(['1', [[0], [0], []]]);
 });
 
+it('REQ-017 puts a copy of the only frame flipped left to right after it, selects it and takes it back in one undo', async () => {
+  const { canvas, painted, thumbnail } = await openFrames(1);
+  const thumbnails = () => listedFrames().map((_, index) => painted(thumbnail(index + 1)));
+  dot(canvas, 2);
+  fireEvent.click(button('Duplicate flipped'));
+  expect([selectedFrame(), painted(canvas), thumbnails()]).toEqual(['2', [29], [[2], [29]]]);
+  fireEvent.click(button('Undo'));
+  expect([selectedFrame(), painted(canvas), thumbnails()]).toEqual(['1', [2], [[2]]]);
+  fireEvent.click(button('Redo'));
+  expect(thumbnails()).toEqual([[2], [29]]);
+});
+
 it('REQ-017 selects the frame before a deleted one, or the first, and keeps it when the deletion is undone', async () => {
   const { canvas, painted } = await openFrames(3);
   for (const [name, column] of [
@@ -2997,9 +3126,13 @@ it('REQ-017 selects the frame before a deleted one, or the first, and keeps it w
   expect([selectedFrame(), painted(canvas), screen.queryByRole('alert')]).toEqual(['2', [2], null]);
   fireEvent.click(button('Frame 1'));
   fireEvent.click(button('Delete frame'));
-  expect([selectedFrame(), painted(canvas)]).toEqual([undefined, [2]]);
+  expect([selectedFrame(), painted(canvas)]).toEqual(['1', [2]]);
   expect(screen.getByLabelText('Frames').textContent).toContain('1 of 1');
-  expect(screen.queryByRole('button', { name: /^(Delete frame|Move left|Move right|Edit frame…)$/ })).toBeNull();
+  expect(['Delete frame', 'Move left', 'Move right'].map((name) => button(name).matches(':disabled'))).toEqual([
+    true,
+    true,
+    true,
+  ]);
   fireEvent.click(button('Undo'));
   expect([selectedFrame(), painted(canvas)]).toEqual(['2', [2]]);
   fireEvent.click(button('Undo'));
@@ -3012,7 +3145,7 @@ it('REQ-017 explains why a frame cannot be added or deleted and keeps the select
   const { canvas } = await openFrames(256);
   fireEvent.click(button('Frame 200'));
   dot(canvas, 0);
-  for (const name of ['Add frame', 'Duplicate']) {
+  for (const name of ['Add frame', 'Duplicate', 'Duplicate flipped']) {
     fireEvent.click(button(name));
     expect(screen.getByRole('alert').textContent).toContain('Cannot add another frame (256 present) — ');
     expect(selectedFrame()).toBe('200');
@@ -3027,13 +3160,14 @@ it('REQ-017 explains why a frame cannot be added or deleted and keeps the select
   expect(selectedFrame()).toBe('199');
 });
 
-it('REQ-017 keeps the picture in reach when the frame list first takes room from the viewport', async () => {
+it('REQ-017 keeps the picture in reach when the frame list takes room from the viewport', async () => {
   thumbnailObservers();
   const { canvas, frame, box } = await viewport();
+  fireEvent.click(button('Hide frames'));
   const start = { clientX: 280, clientY: 300, pointerId: 2, button: 1 };
   fireEvent.pointerDown(canvas, start);
   fireEvent.pointerUp(canvas, { ...start, clientY: 5000 });
-  fireEvent.click(button('Add frame'));
+  fireEvent.click(button('Show frames'));
   box.height = 400;
   resizeViewport();
   expect(canvas.getBoundingClientRect().top).toBeLessThan(frame.getBoundingClientRect().bottom);
@@ -3895,6 +4029,10 @@ describe('REQ-033 pages', () => {
     await screen.findByText('1 image');
     expect([location.pathname, history.length]).toEqual(['/', length]);
     expect(screen.queryByRole('alert')?.textContent).toBe(notice);
+    if (notice) {
+      fireEvent.click(dismissal(notice));
+      expect(screen.queryByRole('alert')).toBeNull();
+    }
     await openImage();
     expect(screen.queryByRole('alert')).toBeNull();
   });
@@ -4303,12 +4441,13 @@ describe('REQ-033 the list of images on the page of one', () => {
     const { painted, scroll, observers } = await openTown();
     visit(HERO);
     await shownCanvas(2);
+    const observersBefore = observers.size;
     openDrawer();
     const [, tree] = drawerPictures();
     scroll(tree, false);
     expect(painted(tree)).toBe('blank');
     fireEvent.click(button('Assets'));
-    expect(observers.size).toBe(0);
+    expect(observers.size).toBe(observersBefore);
   });
 });
 
@@ -4612,11 +4751,7 @@ describe('REQ-032 and REQ-033 managing the images', () => {
     expect(screen.getByRole('dialog').textContent).toContain(
       'Its layers, frames, ranges and palette go with it. Deleting an image can’t be undone. Download saves the project as it is now, with this image.',
     );
-    expect(dialog.getAllByRole('button').map(({ textContent }) => textContent)).toEqual([
-      'Download',
-      'Delete',
-      'Cancel',
-    ]);
+    expect(dialogButtons()).toEqual(['Download', 'Cancel', 'Delete (danger)']);
     expect(document.activeElement).toBe(dialog.getByRole('button', { name: 'Cancel' }));
     fireEvent.click(dialog.getByRole('button', { name: 'Download' }));
     expect(JSON.parse((await create.mock.lastCall?.[0].text()) ?? '').images).toEqual(TOWN);
@@ -4759,6 +4894,17 @@ describe('REQ-032 and REQ-033 managing the images', () => {
     expect([screen.queryByRole('dialog'), cardNames()]).toEqual([null, ['Hero', 'Tree']]);
   });
 
+  it('dismisses why an action was refused, and tells it again when the action is refused again', async () => {
+    await openTown(TOWN_WITH_MAP);
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      chooseMenuItem('Delete…', cardNode('Tree'));
+      const reason = (await screen.findByRole('alert')).textContent;
+      expect(reason).toContain('Tree is used on map Village');
+      fireEvent.click(dismissal(reason));
+      expect(screen.queryByRole('alert')).toBeNull();
+    }
+  });
+
   it('REQ-033 looks the same without maps, with each card menu offering Rename, Tiles and Delete', async () => {
     await openTown();
     expect(headings()).toEqual([]);
@@ -4849,6 +4995,8 @@ describe('REQ-032 and REQ-033 managing the images', () => {
 
     await askToDelete('City');
     expect(openDialog().getByRole('heading').textContent).toBe('Delete map?');
+    expect(dialogButtons()).toEqual(['Download', 'Cancel', 'Delete (danger)']);
+    expect(document.activeElement).toBe(openDialog().getByRole('button', { name: 'Cancel' }));
     expect(painted(openDialog().getByLabelText<HTMLCanvasElement>('Map preview'))).toEqual([5]);
     expect(screen.getByRole('dialog').textContent).toContain('City · 3 × 2 tiles · 3 × 2 px');
     expect(screen.getByRole('dialog').textContent).toContain(
@@ -5538,7 +5686,7 @@ describe('REQ-032 editing the second image', () => {
     });
     await dialogClosed();
     edit(() => {
-      openFrameEdit().valueAsNumber = 90;
+      openDurationEdit().valueAsNumber = 90;
       fireEvent.click(button('Save changes'));
     });
     await dialogClosed();
@@ -5682,7 +5830,7 @@ describe('REQ-011 save notices', () => {
     vi.spyOn(core, 'loadCore').mockRejectedValueOnce(new Error('Wasm is blocked'));
     render(<Page />);
     expect((await screen.findByRole('alert')).textContent).toBe('Wasm is blocked');
-    expect(screen.queryByRole('status')).toBeNull();
+    expect([screen.queryByRole('status'), screen.queryByRole('button', { name: 'Dismiss' })]).toEqual([null, null]);
   });
 
   const pages = { images: manage, editor: () => {} };
@@ -5695,6 +5843,7 @@ describe('REQ-011 save notices', () => {
       pages[page]();
       fireEvent(window, new Event('pagehide'));
       await vi.waitFor(() => expect(saveProblem()).toBe('Save failed QuotaExceededError: Full storage'));
+      expect(screen.queryByRole('button', { name: 'Dismiss' })).toBeNull();
       fireEvent.click(button('Retry'));
       await vi.waitFor(() => expect(savesOf(put)).toBe(2));
       await vi.waitFor(() => expect(saveProblem()).toBe('Save failed QuotaExceededError: Full storage'));

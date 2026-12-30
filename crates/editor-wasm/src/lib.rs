@@ -1,7 +1,7 @@
 use std::str::FromStr;
 
 use editor_core::{
-    Block, CelPosition, ChangeSet, ColorChange, Direction, Edit, Editor, EditorError, FrameEdit, FrameProperty, Image, ImageId, LayerEdit, MapExport, NewImage,
+    Block, CelPosition, ChangeSet, ColorChange, Direction, Edit, Editor, EditorError, FrameEdit, Image, ImageId, LayerEdit, MapExport, NewFrame, NewImage,
     NewMap, Operation, PngPalette, Project, READ_TOOLS, Reading, Rect, Refusal, Region, Rejection, Sheet, SheetLayout, Target, TargetId, Tilemap, Tool,
     Transform, parse_call,
 };
@@ -419,18 +419,17 @@ impl WasmEditor {
     }
 
     pub fn frame(&mut self, id: &str, action: &str) -> Result<(), Error> {
-        let frame = parse_id(id)?;
-        let (_, position) = self.editor.project().frame_position(None, Some(frame)).map_err(error)?;
-        let reorder = |position| Operation::UpdateFrame { frame, change: FrameProperty::Position(position) };
-        let operation = match action {
-            "addFrame" => Operation::AddFrame { after: frame, duplicate: false, id: None },
-            "duplicateFrame" => Operation::AddFrame { after: frame, duplicate: true, id: None },
-            "deleteFrame" => Operation::DeleteFrame { frame },
-            "moveFrameLeft" => reorder(position.checked_sub(1).ok_or_else(|| error(EditorError::InvalidReference))?),
-            "moveFrameRight" => reorder(position + 1),
+        let (image_index, position) = self.editor.project().frame_position(None, Some(parse_id(id)?)).map_err(error)?;
+        let edit = match action {
+            "addFrame" => FrameEdit::AddAfter { id: None, content: NewFrame::Empty },
+            "duplicateFrame" => FrameEdit::AddAfter { id: None, content: NewFrame::Copy },
+            "duplicateFlippedFrame" => FrameEdit::AddAfter { id: None, content: NewFrame::FlippedCopy },
+            "deleteFrame" => FrameEdit::Delete,
+            "moveFrameLeft" => FrameEdit::Reorder(position.checked_sub(1).ok_or_else(|| error(EditorError::InvalidReference))?),
+            "moveFrameRight" => FrameEdit::Reorder(position + 1),
             _ => return Err(Error::new("unknown frame action")),
         };
-        operation.apply(&mut self.editor).map(|_| ()).map_err(error)
+        self.editor.apply_with_reason(image_index, Edit::Frame(position, edit)).map(|_| ()).map_err(error)
     }
 
     /// Gives every frame between two of an image the same time. `from` and `to` are their IDs, both included.

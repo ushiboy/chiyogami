@@ -11,7 +11,8 @@ mod room;
 
 use blend::blended;
 use editor_core::{
-    Block, CelPosition, Command, Direction, Edit, Editor, EditorError, FrameEdit, LayerEdit, LayerId, MapEdit, NewImage, NewMap, Project, Rect, TargetId, Tool,
+    Block, CelPosition, Command, Direction, Edit, Editor, EditorError, FrameEdit, LayerEdit, LayerId, MapEdit, NewFrame, NewImage, NewMap, Project, Rect,
+    TargetId, Tool,
 };
 use random::random;
 use room::{LARGEST_JSON, editor_with_json_room};
@@ -327,7 +328,7 @@ fn req_020_the_picture_of_a_map_is_the_one_its_file_describes() {
     let mut editor = town();
     for image in 0..2 {
         editor.apply(image, Edit::Layer(0, LayerEdit::AddAbove(None))).expect("a second layer");
-        editor.apply(image, Edit::Frame(0, FrameEdit::AddAfter { id: None, duplicate: false })).expect("a second frame");
+        editor.apply(image, Edit::Frame(0, FrameEdit::AddAfter { id: None, content: NewFrame::Empty })).expect("a second frame");
     }
     for _ in 1..4 {
         editor.apply_to_map(0, MapEdit::Layer(0, LayerEdit::AddAbove(None))).expect("a layer");

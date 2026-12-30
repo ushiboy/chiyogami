@@ -1,4 +1,5 @@
 import { useRef, useLayoutEffect, useState } from 'react';
+import { LuX } from 'react-icons/lu';
 import { Link, useLocation, useMatch, useNavigate } from 'react-router';
 import { tv } from 'tailwind-variants/lite';
 
@@ -6,6 +7,7 @@ import { BridgeConnection } from './bridge/BridgeConnection';
 import { Autosave, type SaveState } from './editor/autosave';
 import { type Asset, listAssets, loadCore, type WasmEditor } from './editor/core';
 import { downloadBlob, downloadProject, Files, type FilesHandle, projectName } from './Files';
+import { IconButton } from './IconButton';
 import { ImageDrawer } from './ImageDrawer';
 import { ImagesPage } from './ImagesPage';
 import { AddImageDialog, AddMapDialog, type TileSizeOption, tileSizesOf } from './ItemDialogs';
@@ -29,6 +31,15 @@ const saveError = tv({
     isBesideOpen: {
       true: 'right-[calc(var(--side-width)+var(--workspace-gap))]',
       false: 'right-[calc(var(--side-closed-width)+var(--workspace-gap))]',
+    },
+  },
+});
+const message = tv({
+  base: 'pointer-events-none fixed bottom-3.5 left-1/2 z-2 flex max-h-[25dvh] max-w-[80vw] -translate-x-1/2 items-start gap-2 px-4 py-1.5 [&>button]:pointer-events-auto',
+  variants: {
+    isNotice: {
+      true: 'bg-accent [--color-highlight:white] [--color-line:#ffffff55] [--color-page:#ffffff33] *:text-white',
+      false: 'bg-problem-surface',
     },
   },
 });
@@ -306,15 +317,18 @@ export function App() {
                 <p role="alert" tabIndex={0}>
                   {bridgeProblem}
                 </p>
-                <button onClick={() => setBridgeProblem('')}>Dismiss</button>
+                <IconButton label="Dismiss" icon={LuX} size="row" onClick={() => setBridgeProblem('')} />
               </>
             )}
           </div>
         )}
         {problem && (
-          <p role="alert" className={isNotice(problem) ? 'notice' : undefined}>
-            {problem}
-          </p>
+          <div className={message({ isNotice: isNotice(problem) })}>
+            <p role="alert" className="m-0 min-w-0 overflow-auto bg-transparent px-0 py-0.5">
+              {problem}
+            </p>
+            {session && <IconButton label="Dismiss" icon={LuX} size="row" onClick={() => setProblem('')} />}
+          </div>
         )}
         {!session && !problem && <p role="status">Loading…</p>}
         {session &&

@@ -5,7 +5,7 @@ mod picture;
 #[path = "common/project.rs"]
 mod project;
 
-use editor_core::{CelPosition, Command, Edit, Editor, EditorError, FrameEdit, LayerEdit, Project, RangeEdit, SheetLayout};
+use editor_core::{CelPosition, Command, Edit, Editor, EditorError, FrameEdit, LayerEdit, NewFrame, Project, RangeEdit, SheetLayout};
 use picture::decode;
 use serde_json::{Value, json};
 
@@ -17,7 +17,7 @@ const RED_OVER_BLUE: [u8; 4] = [170, 0, 85, 192];
 fn frames(width: u32, height: u32, count: usize) -> Editor {
     let mut editor = Editor::new(project::project_with_image("Walk", width, height, &[CLEAR, BLUE, RED]));
     for frame in 1..count {
-        editor.apply(0, Edit::Frame(frame - 1, FrameEdit::AddAfter { id: None, duplicate: false })).expect("another frame");
+        editor.apply(0, Edit::Frame(frame - 1, FrameEdit::AddAfter { id: None, content: NewFrame::Empty })).expect("another frame");
     }
     editor
 }

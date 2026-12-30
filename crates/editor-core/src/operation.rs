@@ -7,7 +7,7 @@ use serde::{
 use serde_json::{Map, Value, value::RawValue};
 
 use crate::{
-    ChangeSet, Command, Edit, Editor, EditorError, FrameEdit, FrameId, Image, ImageId, Layer, LayerEdit, LayerId, MapEdit, NewImage, NewMap, Project,
+    ChangeSet, Command, Edit, Editor, EditorError, FrameEdit, FrameId, Image, ImageId, Layer, LayerEdit, LayerId, MapEdit, NewFrame, NewImage, NewMap, Project,
     RangeEdit, Rect, Region, TilemapId, Transform,
     command::{MapLayer, Target, remaining_visits},
     model::{
@@ -304,7 +304,8 @@ impl Operation {
                 (image_index, Edit::Region(cel, region))
             }
             Self::AddFrame { after, duplicate, id } => {
-                in_image(project.frame_position(None, Some(after))?, |index| Edit::Frame(index, FrameEdit::AddAfter { id, duplicate }))
+                let content = if duplicate { NewFrame::Copy } else { NewFrame::Empty };
+                in_image(project.frame_position(None, Some(after))?, |index| Edit::Frame(index, FrameEdit::AddAfter { id, content }))
             }
             Self::DeleteFrame { frame } => in_image(project.frame_position(None, Some(frame))?, |index| Edit::Frame(index, FrameEdit::Delete)),
             Self::UpdateFrame { frame, change } => in_image(project.frame_position(None, Some(frame))?, |index| {

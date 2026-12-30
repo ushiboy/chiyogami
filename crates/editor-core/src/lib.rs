@@ -13,7 +13,9 @@ mod summary;
 mod target;
 
 pub use codec::PngPalette;
-pub use command::{Block, ChangeSet, Command, Edit, Editor, FrameEdit, LayerEdit, MapEdit, RangeEdit, Rect, Region, Target, TargetId, Tool, Transform};
+pub use command::{
+    Block, ChangeSet, Command, Edit, Editor, FrameEdit, LayerEdit, MapEdit, NewFrame, RangeEdit, Rect, Region, Target, TargetId, Tool, Transform,
+};
 pub use console::Console;
 pub use history::Direction;
 pub use map_export::MapExport;
