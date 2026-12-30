@@ -2694,15 +2694,35 @@ function fillRange(name: string, from: number, through: number) {
   }
 }
 
-function openFrameEdit() {
-  fireEvent.click(button('Edit frame…'));
+function openDurationEdit() {
+  fireEvent.click(button('Edit duration…'));
   return screen.getByLabelText<HTMLInputElement>('Duration (ms)');
 }
 
-async function setTime(milliseconds: number, span = 'This frame') {
-  openFrameEdit().valueAsNumber = milliseconds;
-  const list = screen.getByLabelText<HTMLSelectElement>('Apply to');
-  fireEvent.change(list, { target: { value: [...list.options].find(({ text }) => text === span)?.value } });
+function durationTargets() {
+  const dialog = within(screen.getByRole('dialog', { name: 'Edit duration' }));
+  return {
+    radio: (name: string) => dialog.getByRole<HTMLInputElement>('radio', { name }),
+    list: (name: string) => dialog.getByRole<HTMLSelectElement>('combobox', { name }),
+    shown: () => [
+      ...dialog
+        .getAllByRole<HTMLInputElement>('radio')
+        .map(({ value, checked, disabled }) => value + (checked ? '*' : '') + (disabled ? ' (disabled)' : '')),
+      ...dialog
+        .getAllByRole<HTMLSelectElement>('combobox')
+        .map(({ selectedOptions: [option], disabled }) => option.text + (disabled ? ' (disabled)' : '')),
+    ],
+  };
+}
+
+async function setTime(milliseconds: number, target = 'Frame', choice?: string) {
+  openDurationEdit().valueAsNumber = milliseconds;
+  const { radio, list } = durationTargets();
+  fireEvent.click(radio(target));
+  if (choice) {
+    const { options } = list(target);
+    fireEvent.change(list(target), { target: { value: [...options].find(({ text }) => text === choice)?.value } });
+  }
   fireEvent.click(button('Save changes'));
   await dialogClosed();
 }
@@ -2817,7 +2837,7 @@ it('REQ-017 a failed commit keeps a floating edit on its frame and stops what wa
   fireEvent.click(button('Flip horizontal'));
   const commit = vi.spyOn(core.WasmEditor.prototype, 'commit');
   const png = vi.spyOn(core.WasmEditor.prototype, 'png');
-  const buttons = ['Next frame', 'Add frame', 'Duplicate', 'Move right', 'Edit frame…', 'Delete frame', 'Play'];
+  const buttons = ['Next frame', 'Add frame', 'Duplicate', 'Move right', 'Edit duration…', 'Delete frame', 'Play'];
   const actions = [
     ...buttons.map((name) => () => fireEvent.click(button(name))),
     ...['Export PNG', 'Export sheet…', 'Add range…', 'Edit range…'].map((name) => () => chooseMenuItem(name)),
@@ -2877,26 +2897,24 @@ it('REQ-017 names the range that keeps a frame from moving out and leaves it in 
   expect(selectedFrame()).toBe('1');
 });
 
-it('REQ-017 gives a time to the selected frame, the chosen range or every frame, one undo each', async () => {
-  await openFrames(4, [{ name: 'walk', first: 1, last: 2 }]);
-  const offered = () => {
-    openFrameEdit();
-    const { options } = screen.getByLabelText<HTMLSelectElement>('Apply to');
-    fireEvent.click(button('Cancel'));
-    return [...options].map(({ text }) => text);
-  };
-  expect(offered()).toEqual(['This frame', 'All frames']);
-  fireEvent.click(button('walk · 2–3'));
-  expect(offered()).toEqual(['This frame', 'walk · 2–3', 'All frames']);
+it('REQ-017 gives a time to any one frame, any range or every frame, one undo each, and keeps what is chosen', async () => {
+  await openFrames(4, [
+    { name: 'stand', first: 0, last: 0 },
+    { name: 'walk', first: 1, last: 2 },
+  ]);
   fireEvent.click(button('Frame 2'));
   await setTime(80);
   expect(listedTimes()).toEqual([100, 80, 100, 100]);
-  await setTime(250, 'walk · 2–3');
-  expect(listedTimes()).toEqual([100, 250, 250, 100]);
+  await setTime(70, 'Frame', '4 · 100 ms');
+  expect(listedTimes()).toEqual([100, 80, 100, 70]);
+  await setTime(250, 'Range', 'walk · 2–3');
+  expect([listedTimes(), selectedFrame(), chosenBands()]).toEqual([[100, 250, 250, 70], '2', []]);
+  fireEvent.click(button('stand · 1'));
   await setTime(60, 'All frames');
-  expect([listedTimes(), selectedFrame(), chosenBands()]).toEqual([[60, 60, 60, 60], '2', ['walk · 2–3']]);
+  expect([listedTimes(), selectedFrame(), chosenBands()]).toEqual([[60, 60, 60, 60], '2', ['stand · 1']]);
   for (const before of [
-    [100, 250, 250, 100],
+    [100, 250, 250, 70],
+    [100, 80, 100, 70],
     [100, 80, 100, 100],
     [100, 100, 100, 100],
   ]) {
@@ -2907,11 +2925,45 @@ it('REQ-017 gives a time to the selected frame, the chosen range or every frame,
   expect(button('Redo').hasAttribute('disabled')).toBe(false);
 });
 
+it('REQ-017 starts from the edited frame and lets only the list of the chosen target be used', async () => {
+  await openFrames(3, [
+    { name: 'stand', first: 0, last: 0 },
+    { name: 'walk', first: 1, last: 2 },
+  ]);
+  fireEvent.click(button('Frame 2'));
+  await setTime(80);
+  fireEvent.click(button('walk · 2–3'));
+  const input = openDurationEdit();
+  const { radio, shown } = durationTargets();
+  const atFirst = ['All frames', 'Range', 'Frame*', 'walk · 2–3 (disabled)', '2 · 80 ms'];
+  expect([input.value, shown()]).toEqual(['80', atFirst]);
+  fireEvent.change(input, { target: { value: '90' } });
+  fireEvent.click(radio('Range'));
+  expect(shown()).toEqual(['All frames', 'Range*', 'Frame', 'walk · 2–3', '2 · 80 ms (disabled)']);
+  fireEvent.click(radio('All frames'));
+  expect(shown()).toEqual(['All frames*', 'Range', 'Frame', 'walk · 2–3 (disabled)', '2 · 80 ms (disabled)']);
+  expect(input.value).toBe('90');
+  fireEvent.click(button('Cancel'));
+  expect([openDurationEdit().value, durationTargets().shown()]).toEqual(['80', atFirst]);
+});
+
+it('REQ-017 shows that a range could be given a time while there is none', async () => {
+  await openFrames(2);
+  openDurationEdit();
+  expect(durationTargets().shown()).toEqual([
+    'All frames',
+    'Range (disabled)',
+    'Frame*',
+    'No ranges (disabled)',
+    '1 · 100 ms',
+  ]);
+});
+
 it('REQ-017 explains a time out of range in the dialog, keeps what was typed and changes nothing', async () => {
   await openFrames(2);
   fireEvent.click(button('Frame 2'));
-  const input = openFrameEdit();
-  expect([screen.getByRole('dialog', { name: 'Edit frame 2' }), input.value]).toEqual([expect.anything(), '100']);
+  const input = openDurationEdit();
+  expect(input.value).toBe('100');
   for (const typed of ['0', '60001', '1.5', '']) {
     fireEvent.change(input, { target: { value: typed } });
     fireEvent.click(button('Save changes'));
@@ -2919,7 +2971,7 @@ it('REQ-017 explains a time out of range in the dialog, keeps what was typed and
     expect([input.value, listedFrames()[1]]).toEqual([typed, '2 · 100 ms']);
   }
   fireEvent.click(button('Cancel'));
-  expect([openFrameEdit().value, screen.queryByRole('alert')]).toEqual(['100', null]);
+  expect([openDurationEdit().value, screen.queryByRole('alert')]).toEqual(['100', null]);
   expect(button('Undo').hasAttribute('disabled')).toBe(true);
 });
 
@@ -3000,7 +3052,7 @@ it('REQ-017 selects the frame before a deleted one, or the first, and keeps it w
   fireEvent.click(button('Delete frame'));
   expect([selectedFrame(), painted(canvas)]).toEqual(['1', [2]]);
   expect(screen.getByLabelText('Frames').textContent).toContain('1 of 1');
-  expect(screen.queryByRole('button', { name: /^(Delete frame|Move left|Move right|Edit frame…)$/ })).toBeNull();
+  expect(screen.queryByRole('button', { name: /^(Delete frame|Move left|Move right|Edit duration…)$/ })).toBeNull();
   fireEvent.click(button('Undo'));
   expect([selectedFrame(), painted(canvas)]).toEqual(['2', [2]]);
   fireEvent.click(button('Undo'));
@@ -5541,7 +5593,7 @@ describe('REQ-032 editing the second image', () => {
     });
     await dialogClosed();
     edit(() => {
-      openFrameEdit().valueAsNumber = 90;
+      openDurationEdit().valueAsNumber = 90;
       fireEvent.click(button('Save changes'));
     });
     await dialogClosed();

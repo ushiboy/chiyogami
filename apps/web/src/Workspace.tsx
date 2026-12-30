@@ -15,16 +15,17 @@ import {
   LuScissors,
   LuSquare,
   LuSquareDashed,
+  LuTimer,
   LuTrash2,
 } from 'react-icons/lu';
 import { tv } from 'tailwind-variants/lite';
 
 import { ConsoleCheck, OutlineMark, TileMarks, useConsoleCheck } from './ConsoleCheck';
+import { DurationDialog } from './DurationDialog';
 import { rangeBands } from './editor/bands';
 import { paint, snapshot, type WasmEditor } from './editor/core';
 import { areaBetween, ARROWS, clampTo, pasteOrigin, type Point, type Size } from './editor/viewport';
 import { downloadBlob, exportStem } from './Files';
-import { FrameDialog } from './FrameDialog';
 import { FrameList } from './FrameList';
 import { IconButton } from './IconButton';
 import { changeLayer, type LayerAction, layerAfter, Layers } from './Layers';
@@ -96,7 +97,7 @@ export function Workspace({ onRevision, editor, image, chosenConsole, onChooseCo
   const [color, setColor] = useState(colors.length > 1 ? 1 : 0);
   const frameList = useRef<HTMLDivElement>(null);
   const frameButtons = useRef<HTMLFieldSetElement>(null);
-  const [dialog, setDialog] = useState<'addRange' | 'editRange' | 'sheet'>();
+  const [dialog, setDialog] = useState<'duration' | 'addRange' | 'editRange' | 'sheet'>();
   const pictureOfFrame = useCallback(
     (id: string) => ({ ...size, pixels: editor.frameRgba(image, state.frames.indexOf(id)) }),
     [editor, image, state, size],
@@ -606,16 +607,7 @@ export function Workspace({ onRevision, editor, image, chosenConsole, onChooseCo
                   disabled={isLastFrame}
                   onClick={() => change('moveFrameRight')}
                 />
-                <FrameDialog
-                  frame={frame}
-                  durationMs={durationsMs[frame]}
-                  range={chosenBand}
-                  editor={editor}
-                  frames={frames}
-                  onOpen={prepareAction}
-                  onChange={framesChanged}
-                  onError={onError}
-                />
+                <IconButton label="Edit duration…" icon={LuTimer} onClick={opening('duration')} />
                 <IconButton
                   label="Delete frame"
                   icon={LuTrash2}
@@ -644,24 +636,36 @@ export function Workspace({ onRevision, editor, image, chosenConsole, onChooseCo
             groups={hasSeveralFrames ? [rangeEdits, exports] : [exports]}
           />
         </div>
-        {dialog === 'sheet' ? (
+        {dialog === 'sheet' && (
           <SheetDialog editor={editor} image={image} frameCount={frames.length} close={closeDialog} />
-        ) : (
-          dialog && (
-            <RangeDialog
-              range={dialog === 'editRange' ? chosenBand : undefined}
-              frame={frame}
-              editor={editor}
-              image={image}
-              frames={frames}
-              close={closeDialog}
-              onChange={(name) => {
-                setChosenRange(name);
-                framesChanged();
-              }}
-              onError={onError}
-            />
-          )
+        )}
+        {dialog === 'duration' && (
+          <DurationDialog
+            frame={frame}
+            durationsMs={durationsMs}
+            bands={bands}
+            chosenBand={chosenBand}
+            editor={editor}
+            frames={frames}
+            close={closeDialog}
+            onChange={framesChanged}
+            onError={onError}
+          />
+        )}
+        {(dialog === 'addRange' || dialog === 'editRange') && (
+          <RangeDialog
+            range={dialog === 'editRange' ? chosenBand : undefined}
+            frame={frame}
+            editor={editor}
+            image={image}
+            frames={frames}
+            close={closeDialog}
+            onChange={(name) => {
+              setChosenRange(name);
+              framesChanged();
+            }}
+            onError={onError}
+          />
         )}
         <FrameList
           list={frameList}

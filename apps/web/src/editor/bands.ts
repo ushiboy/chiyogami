@@ -15,6 +15,10 @@ export function rangeBands(ranges: FrameRange[], frames: string[]): Band[] {
   });
 }
 
+export function frameLabel(index: number, durationsMs: Uint32Array) {
+  return `${index + 1} · ${durationsMs[index]} ms`;
+}
+
 export function bandRows(spans: Span[]) {
   const ends: number[] = [];
   const rows: number[] = [];

@@ -1,7 +1,7 @@
 import { type RefObject, useLayoutEffect } from 'react';
 import { tv } from 'tailwind-variants/lite';
 
-import { type Band, bandRows } from './editor/bands';
+import { type Band, bandRows, frameLabel } from './editor/bands';
 import type { Size } from './editor/viewport';
 import { KEEPS_SCROLL_WHEN_CLOSED } from './Panels';
 import { reveal } from './reveal';
@@ -62,7 +62,7 @@ export function FrameList(props: Props) {
             width={0}
             height={0}
           />
-          {`${index + 1} · ${durationsMs[index]} ms`}
+          {frameLabel(index, durationsMs)}
         </button>
       ))}
       {bands.map(({ name, first, last, label }, index) => (
