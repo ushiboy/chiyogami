@@ -81,16 +81,8 @@ canvas {
 [role='alert'] {
   color: var(--color-problem);
   background: var(--color-problem-surface);
-  position: fixed;
-  bottom: 0;
-  left: 50%;
-  transform: translateX(-50%);
   padding: 8px 16px;
-  max-width: 80vw;
-  white-space: normal;
   overflow-wrap: anywhere;
-  pointer-events: none;
-  z-index: 1;
 }
 
 .viewport > * {
@@ -118,14 +110,6 @@ canvas {
   stroke-width: 4px;
 }
 
-main > [role='alert'] {
-  max-height: 25dvh;
-  overflow: auto;
-}
-main > .notice {
-  color: white;
-  background: var(--color-accent);
-}
 #root {
   --header-height: 61px;
   --toolbar-height: 41px;
@@ -254,12 +238,10 @@ main > [role='status'] {
 .save-error p {
   flex: 1 1 12rem;
   min-width: 0;
-  max-width: none;
   max-height: 4.5em;
   margin: 0;
   padding: 0;
   overflow: auto;
-  pointer-events: auto;
 }
 .save-error button {
   max-width: 100%;
@@ -450,10 +432,6 @@ dialog .check {
 }
 .dialog-actions > :disabled {
   opacity: 0.5;
-}
-:is(dialog, .save-error) [role='alert'] {
-  position: static;
-  transform: none;
 }
 dialog.wide:has(.sheet-preview, .tiles-preview, .map-preview) {
   width: 490px;

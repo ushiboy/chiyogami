@@ -189,6 +189,12 @@ function button(name: string) {
   return screen.getByRole('button', { name });
 }
 
+function dismissal(message: string | RegExp) {
+  const { nextElementSibling } = screen.getByText(message);
+  expect(nextElementSibling).toHaveProperty('title', 'Dismiss');
+  return nextElementSibling ?? document.body;
+}
+
 function menuItems(root: ParentNode = document) {
   return [...root.querySelectorAll<HTMLElement>('[role="menuitem"]')];
 }
@@ -323,7 +329,7 @@ describe('App', () => {
     expect(screen.getByText('This project has no image at that address.')).toBeDefined();
     expect(screen.getByText(/Could not connect/)).toBeDefined();
     expect(screen.queryByRole('dialog')).toBeNull();
-    fireEvent.click(button('Dismiss'));
+    fireEvent.click(dismissal(/Could not connect/));
     expect(screen.queryByText(/Could not connect/)).toBeNull();
     expect(screen.getByText('This project has no image at that address.')).toBeDefined();
   });
@@ -3979,6 +3985,10 @@ describe('REQ-033 pages', () => {
     await screen.findByText('1 image');
     expect([location.pathname, history.length]).toEqual(['/', length]);
     expect(screen.queryByRole('alert')?.textContent).toBe(notice);
+    if (notice) {
+      fireEvent.click(dismissal(notice));
+      expect(screen.queryByRole('alert')).toBeNull();
+    }
     await openImage();
     expect(screen.queryByRole('alert')).toBeNull();
   });
@@ -4838,6 +4848,17 @@ describe('REQ-032 and REQ-033 managing the images', () => {
       'Tree is used on map Village: 2 cells of layer Ground (first at 1, 0). Erase them or delete the map first',
     );
     expect([screen.queryByRole('dialog'), cardNames()]).toEqual([null, ['Hero', 'Tree']]);
+  });
+
+  it('dismisses why an action was refused, and tells it again when the action is refused again', async () => {
+    await openTown(TOWN_WITH_MAP);
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      chooseMenuItem('Delete…', cardNode('Tree'));
+      const reason = (await screen.findByRole('alert')).textContent;
+      expect(reason).toContain('Tree is used on map Village');
+      fireEvent.click(dismissal(reason));
+      expect(screen.queryByRole('alert')).toBeNull();
+    }
   });
 
   it('REQ-033 looks the same without maps, with each card menu offering Rename, Tiles and Delete', async () => {
@@ -5765,7 +5786,7 @@ describe('REQ-011 save notices', () => {
     vi.spyOn(core, 'loadCore').mockRejectedValueOnce(new Error('Wasm is blocked'));
     render(<Page />);
     expect((await screen.findByRole('alert')).textContent).toBe('Wasm is blocked');
-    expect(screen.queryByRole('status')).toBeNull();
+    expect([screen.queryByRole('status'), screen.queryByRole('button', { name: 'Dismiss' })]).toEqual([null, null]);
   });
 
   const pages = { images: manage, editor: () => {} };
@@ -5778,6 +5799,7 @@ describe('REQ-011 save notices', () => {
       pages[page]();
       fireEvent(window, new Event('pagehide'));
       await vi.waitFor(() => expect(saveProblem()).toBe('Save failed QuotaExceededError: Full storage'));
+      expect(screen.queryByRole('button', { name: 'Dismiss' })).toBeNull();
       fireEvent.click(button('Retry'));
       await vi.waitFor(() => expect(savesOf(put)).toBe(2));
       await vi.waitFor(() => expect(saveProblem()).toBe('Save failed QuotaExceededError: Full storage'));

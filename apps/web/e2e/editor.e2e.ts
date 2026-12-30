@@ -321,6 +321,25 @@ test('REQ-009 and REQ-011 show a problem below the zoom buttons', async ({ page 
   await expect(page.getByLabel('Zoom', { exact: true })).toHaveText('8×');
 });
 
+test('REQ-017 and REQ-033 dismiss a refusal, which lets clicks through to the frames below it', async ({ page }) => {
+  await openImage(page);
+  const add = page.getByRole('button', { name: 'Add frame' });
+  for (let count = 1; count < 16; count += 1) await add.click();
+  await page.getByRole('button', { name: 'Locked — Layer 1' }).click();
+  const remove = page.getByRole('button', { name: 'Delete frame' });
+  await remove.click();
+  const alert = page.getByRole('alert');
+  await expect(alert).toContainText('unlock it first');
+  const box = await alert.boundingBox();
+  if (!box) throw new Error('The refusal has no place');
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await expect(page.getByRole('button', { name: 'Frame 16', exact: true })).toHaveAttribute('aria-pressed', 'false');
+  await remove.click();
+  await expect(alert).toBeVisible();
+  await page.getByRole('button', { name: 'Dismiss' }).click();
+  await expect(alert).toHaveCount(0);
+});
+
 test('REQ-004 keeps the floating pixels while Enter is held on a zoom button that reaches its limit', async ({
   page,
 }) => {
