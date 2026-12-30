@@ -5,7 +5,7 @@ mod ids;
 #[path = "common/project.rs"]
 mod project;
 
-use editor_core::{CelPosition, Command, Direction, Edit, Editor, EditorError, FrameEdit, LayerEdit, Project, Rect};
+use editor_core::{CelPosition, Command, Direction, Edit, Editor, EditorError, FrameEdit, LayerEdit, NewFrame, Project, Rect};
 use ids::{known_ids, known_project};
 use serde_json::{Value, json};
 
@@ -554,7 +554,7 @@ fn req_006_an_added_layer_or_frame_cannot_take_an_id_from_another_image() {
     let before = editor.project().clone();
     let layer = before.images()[0].layers()[0].id;
     let frame = before.images()[0].frame_ids().next();
-    for edit in [Edit::Layer(0, LayerEdit::AddAbove(Some(layer))), Edit::Frame(0, FrameEdit::AddAfter { id: frame, duplicate: true })] {
+    for edit in [Edit::Layer(0, LayerEdit::AddAbove(Some(layer))), Edit::Frame(0, FrameEdit::AddAfter { id: frame, content: NewFrame::Copy })] {
         assert_eq!(editor.apply(1, edit), Err(EditorError::InvalidReference), "the saved project could not be opened again");
     }
     assert_eq!(editor.project(), &before, "nothing was added");

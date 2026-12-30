@@ -5,7 +5,7 @@ mod ids;
 #[path = "common/project.rs"]
 mod project;
 
-use editor_core::{Added, ChangeSet, Direction, Edit, Editor, EditorError, FrameEdit, Operation, Project, Rejection};
+use editor_core::{Added, ChangeSet, Direction, Edit, Editor, EditorError, FrameEdit, NewFrame, Operation, Project, Rejection};
 use ids::{known_ids, known_project};
 use serde_json::{Value, json};
 
@@ -14,6 +14,7 @@ const TWO_LAYERS: &str = r#"{"op":"add_layer","above":"layer-1","id":"layer-2"}"
 const SECOND: &str = r#"{"op":"add_frame","after":"frame-1","id":"frame-2"}"#;
 const COPY: &str = r#"{"op":"add_frame","after":"frame-1","duplicate":true,"id":"frame-2"}"#;
 const DELETE_FIRST: &str = r#"{"op":"delete_frame","frame":"frame-1"}"#;
+const FLIPPED_COPY_OF_FIRST: Edit = Edit::Frame(0, FrameEdit::AddAfter { id: None, content: NewFrame::FlippedCopy });
 const LARGEST_JSON: usize = 16 * 1024 * 1024;
 
 fn update(name: &str, property: &str, value: usize) -> String {
@@ -262,6 +263,38 @@ fn req_017_a_refused_deletion_says_what_to_fix_and_changes_nothing() {
 }
 
 #[test]
+fn req_017_a_flipped_copy_mirrors_every_layer_about_the_middle_of_the_image_in_one_step() {
+    for (width, drawn, flipped) in [
+        (3, ["010203000001", "000102030000"], ["030201010000", "020100000003"]),
+        (4, ["0102030000000001", "0001020303000000"], ["0003020101000000", "0302010000000003"]),
+        (1, ["0102", "0300"], ["0102", "0300"]),
+    ] {
+        let mut editor = editor(width, 2);
+        apply(&mut editor, TWO_LAYERS);
+        apply(&mut editor, SECOND);
+        apply(&mut editor, r#"{"op":"update_layer","layer":"layer-1","change":{"locked":true}}"#);
+        apply(&mut editor, r#"{"op":"update_layer","layer":"layer-2","change":{"visible":false}}"#);
+        let mut editor = changed(&editor, |image| {
+            image["frames"][0]["duration_ms"] = 80.into();
+            for (layer, pixels) in drawn.iter().enumerate() {
+                image["frames"][0]["cels"][layer]["pixels"] = (*pixels).into();
+            }
+        });
+        let before = editor.project().clone();
+        editor.apply(0, FLIPPED_COPY_OF_FIRST).expect("a flipped copy");
+        let [first, copy, last] = frames(&editor).try_into().expect("three frames");
+        assert_eq!(first, frame("frame-1", 80, &drawn), "the source stays");
+        assert_eq!((copy.1, copy.2.as_slice()), (80, flipped.map(str::to_owned).as_slice()), "{width} pixels wide");
+        assert_eq!(last.0, known_ids("frame-2"), "the copy follows its source");
+        let after = editor.project().clone();
+        editor.step(Direction::Undo).expect("one undo");
+        assert_eq!(editor.project(), &before);
+        editor.step(Direction::Redo).expect("one redo");
+        assert_eq!(editor.project(), &after);
+    }
+}
+
+#[test]
 fn req_017_an_unknown_frame_or_a_repeated_id_is_refused_and_named() {
     let mut editor = editor(1, 1);
     apply(&mut editor, SECOND);
@@ -292,6 +325,11 @@ fn req_017_a_257th_frame_and_one_that_cannot_be_saved_are_refused_before_committ
             let operation = json!({"op": "add_frame", "after": known_ids("frame-1"), "duplicate": duplicate}).to_string();
             assert_refused(editor, &operation, EditorError::ResourceLimit, &reasons);
         }
+        let before = (editor.project().clone(), editor.change_set());
+        let rejection = editor.apply_with_reason(0, FLIPPED_COPY_OF_FIRST).expect_err("a flipped copy");
+        assert_eq!(rejection.error, EditorError::ResourceLimit);
+        assert!(reasons.iter().all(|reason| rejection.message.contains(reason)), "{}", rejection.message);
+        assert_eq!((editor.project(), editor.change_set()), (&before.0, before.1));
     }
 }
 

@@ -6,8 +6,8 @@ mod project;
 mod room;
 
 use editor_core::{
-    CelPosition, ChangeSet, Command, Direction, Edit, Editor, EditorError, FrameEdit, Image, ImageId, LayerEdit, LayerId, NewImage, Project, RangeEdit, Rect,
-    Rejection, Target, TargetId, Tool,
+    CelPosition, ChangeSet, Command, Direction, Edit, Editor, EditorError, FrameEdit, Image, ImageId, LayerEdit, LayerId, NewFrame, NewImage, Project,
+    RangeEdit, Rect, Rejection, Target, TargetId, Tool,
 };
 use room::{LARGEST_JSON, editor_with_json_room};
 use serde::de::DeserializeOwned;
@@ -122,7 +122,7 @@ fn moon() -> Image {
     let mut moon = Editor::new(project::project_with_image("Moon", 2, 1, &[[0; 4], [9; 4]]));
     draw(&mut moon, 0, 1);
     moon.apply(0, Edit::Layer(0, LayerEdit::AddAbove(None))).expect("a second layer");
-    moon.apply(0, Edit::Frame(0, FrameEdit::AddAfter { id: None, duplicate: true })).expect("a second frame");
+    moon.apply(0, Edit::Frame(0, FrameEdit::AddAfter { id: None, content: NewFrame::Copy })).expect("a second frame");
     moon.project().images()[0].clone()
 }
 
@@ -376,7 +376,7 @@ fn req_011_an_image_edited_here_goes_into_the_saved_project_without_taking_back_
     draw(&mut here, 1, 0);
     here.apply(1, Edit::AppendColor([7; 4])).expect("a color");
     here.apply(1, Edit::Layer(0, LayerEdit::AddAbove(None))).expect("a layer");
-    here.apply(1, Edit::Frame(0, FrameEdit::AddAfter { id: None, duplicate: true })).expect("a frame");
+    here.apply(1, Edit::Frame(0, FrameEdit::AddAfter { id: None, content: NewFrame::Copy })).expect("a frame");
     let mine = here.project().clone();
     let theirs = saved.clone();
     saved.take_contents(&mine, Target::Image(1)).expect("the image is still there");

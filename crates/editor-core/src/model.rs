@@ -420,6 +420,14 @@ impl Frame {
     pub(crate) fn payload(&self) -> usize {
         self.cels.iter().map(|cel| size_of::<Cel>() + cel.pixels.len()).sum()
     }
+
+    pub(crate) fn flipped_x(&self, width: usize) -> Self {
+        let mut flipped = self.clone();
+        for cel in &mut flipped.cels {
+            cel.pixels.chunks_exact_mut(width).for_each(<[u8]>::reverse);
+        }
+        flipped
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

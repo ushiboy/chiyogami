@@ -2554,6 +2554,7 @@ it('REQ-017 shows the only frame as the one being edited, without controls for u
     'Hide frames',
     'Add frame',
     'Duplicate',
+    'Duplicate flipped',
     'Frames menu',
     '100 ms',
   ]);
@@ -2845,7 +2846,16 @@ it('REQ-017 a failed commit keeps a floating edit on its frame and stops what wa
   fireEvent.click(button('Flip horizontal'));
   const commit = vi.spyOn(core.WasmEditor.prototype, 'commit');
   const png = vi.spyOn(core.WasmEditor.prototype, 'png');
-  const buttons = ['Next frame', 'Add frame', 'Duplicate', 'Move right', 'Edit duration…', 'Delete frame', 'Play'];
+  const buttons = [
+    'Next frame',
+    'Add frame',
+    'Duplicate',
+    'Duplicate flipped',
+    'Move right',
+    'Edit duration…',
+    'Delete frame',
+    'Play',
+  ];
   const actions = [
     ...buttons.map((name) => () => fireEvent.click(button(name))),
     ...['Export PNG', 'Export sheet…', 'Add range…', 'Edit range…'].map((name) => () => chooseMenuItem(name)),
@@ -3044,6 +3054,18 @@ it('REQ-017 adds or duplicates a frame after the selected one and draws on the n
   expect([selectedFrame(), thumbnails()]).toEqual(['1', [[0], [0], []]]);
 });
 
+it('REQ-017 puts a copy of the only frame flipped left to right after it, selects it and takes it back in one undo', async () => {
+  const { canvas, painted, thumbnail } = await openFrames(1);
+  const thumbnails = () => listedFrames().map((_, index) => painted(thumbnail(index + 1)));
+  dot(canvas, 2);
+  fireEvent.click(button('Duplicate flipped'));
+  expect([selectedFrame(), painted(canvas), thumbnails()]).toEqual(['2', [29], [[2], [29]]]);
+  fireEvent.click(button('Undo'));
+  expect([selectedFrame(), painted(canvas), thumbnails()]).toEqual(['1', [2], [[2]]]);
+  fireEvent.click(button('Redo'));
+  expect(thumbnails()).toEqual([[2], [29]]);
+});
+
 it('REQ-017 selects the frame before a deleted one, or the first, and keeps it when the deletion is undone', async () => {
   const { canvas, painted } = await openFrames(3);
   for (const [name, column] of [
@@ -3073,7 +3095,7 @@ it('REQ-017 explains why a frame cannot be added or deleted and keeps the select
   const { canvas } = await openFrames(256);
   fireEvent.click(button('Frame 200'));
   dot(canvas, 0);
-  for (const name of ['Add frame', 'Duplicate']) {
+  for (const name of ['Add frame', 'Duplicate', 'Duplicate flipped']) {
     fireEvent.click(button(name));
     expect(screen.getByRole('alert').textContent).toContain('Cannot add another frame (256 present) — ');
     expect(selectedFrame()).toBe('200');

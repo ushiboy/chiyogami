@@ -572,6 +572,20 @@ it('REQ-017 adds, duplicates and deletes frames, one undo each, and says why a d
   expect([editor.json(), editor.revision()]).toEqual(before);
 });
 
+it('REQ-017 puts a copy flipped left to right after a frame, a locked and hidden layer too, in one undo', () => {
+  const editor = town();
+  editor.layer(TREE, 0, 'lock');
+  editor.layer(TREE, 0, 'visibility');
+  const before = savedImages(editor)[1];
+  editor.frame(TREE_LAST_FRAME, 'duplicateFlippedFrame');
+  const [trunk, leaves] = before.frames[1].cels;
+  const cels = [{ ...trunk, pixels: '000000020000' }, leaves];
+  const copy = { id: expect.any(String), duration_ms: 70, cels };
+  expect(savedImages(editor)[1]).toEqual({ ...before, frames: [...before.frames, copy] });
+  editor.undo();
+  expect(savedImages(editor)[1]).toEqual(before);
+});
+
 it('REQ-017 moves a frame and changes its time through the core, one undo each', () => {
   const editor = releasing(projectWithImage('Walk', 1, 1, PALETTE));
   const [image] = editor.images();
@@ -758,6 +772,7 @@ it.each([
   ['an added color', (editor) => editor.appendColor(TREE, 1, 2, 3, 4)],
   ['an added frame', (editor) => editor.frame(TREE_FRAME, 'addFrame')],
   ['a copied frame', (editor) => editor.frame(TREE_FRAME, 'duplicateFrame')],
+  ['a flipped copy of a frame', (editor) => editor.frame(TREE_FRAME, 'duplicateFlippedFrame')],
   ['a deleted frame', (editor) => editor.frame(TREE_FRAME, 'deleteFrame')],
   ['a moved frame', (editor) => editor.frame(TREE_FRAME, 'moveFrameRight')],
   ['a frame time', (editor) => editor.setDuration(TREE_LAST_FRAME, TREE_LAST_FRAME, 90)],

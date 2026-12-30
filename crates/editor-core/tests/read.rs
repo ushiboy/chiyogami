@@ -8,8 +8,8 @@ mod picture;
 mod project;
 
 use editor_core::{
-    Block, CelPosition, Command, Direction, Edit, Editor, EditorError, FrameEdit, LayerEdit, Operation, READ_TOOLS, Read, Reading, Rect, Region, Rejection,
-    Tool,
+    Block, CelPosition, Command, Direction, Edit, Editor, EditorError, FrameEdit, LayerEdit, NewFrame, Operation, READ_TOOLS, Read, Reading, Rect, Region,
+    Rejection, Tool,
 };
 use ids::{known_ids, known_project};
 use picture::decode;
@@ -32,7 +32,7 @@ fn frames(width: u32, height: u32, painted: &[&[(u32, u32)]]) -> Editor {
     let mut editor = editor(width, height, &[]);
     for (frame, points) in painted.iter().enumerate() {
         if frame > 0 {
-            editor.apply(0, Edit::Frame(frame - 1, FrameEdit::AddAfter { id: None, duplicate: false })).expect("another frame");
+            editor.apply(0, Edit::Frame(frame - 1, FrameEdit::AddAfter { id: None, content: NewFrame::Empty })).expect("another frame");
         }
         let points: Vec<_> = points.iter().map(|&at| Command::point(at, 1)).collect();
         editor.apply(0, Edit::Draw(CelPosition { frame, layer: 0 }, &points)).expect("draw");

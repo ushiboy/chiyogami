@@ -9,7 +9,7 @@ mod random;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use editor_core::{Command, Direction, Edit, Editor, EditorError, FrameEdit, LayerEdit, Rejection};
+use editor_core::{Command, Direction, Edit, Editor, EditorError, FrameEdit, LayerEdit, NewFrame, Rejection};
 use ids::{known_ids, known_project};
 use random::random;
 use serde_json::{Value, json};
@@ -133,7 +133,7 @@ fn req_022_the_nes_has_the_colors_of_the_published_palette() {
 #[test]
 fn req_022_the_game_boy_shows_4_colors_in_all_the_frames_asked_for() {
     let mut editor = editor(16, 1, &grays(5), &[1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 0, 0]);
-    editor.apply(0, Edit::Frame(0, FrameEdit::AddAfter { id: Some(known_ids("frame-2").parse().expect("an ID")), duplicate: false })).expect("a frame");
+    editor.apply(0, Edit::Frame(0, FrameEdit::AddAfter { id: Some(known_ids("frame-2").parse().expect("an ID")), content: NewFrame::Empty })).expect("a frame");
     paint(&mut editor, (1, 0), &[3, 4, 0, 0]);
     assert_eq!(answer(&editor, "game_boy").get("image_colors"), None, "4 colors and transparency");
     paint(&mut editor, (1, 0), &[3, 4, 0, 0, 0, 0, 0, 0, 5]);
@@ -150,7 +150,9 @@ fn req_022_the_game_boy_shows_4_colors_in_all_the_frames_asked_for() {
 fn req_022_the_answer_groups_the_tiles_by_frame_and_one_frame_can_be_asked_for() {
     let mut editor = editor(8, 1, &grays(6), &[1, 2, 3, 4, 5]);
     for (after, id) in [(0, "frame-2"), (1, "frame-3")] {
-        editor.apply(0, Edit::Frame(after, FrameEdit::AddAfter { id: Some(known_ids(id).parse().expect("an ID")), duplicate: false })).expect("a frame");
+        editor
+            .apply(0, Edit::Frame(after, FrameEdit::AddAfter { id: Some(known_ids(id).parse().expect("an ID")), content: NewFrame::Empty }))
+            .expect("a frame");
     }
     paint(&mut editor, (2, 0), &[1, 2, 3, 4, 5, 6]);
     let expected = |tiles: Value| {
@@ -237,7 +239,7 @@ fn req_022_random_pictures_give_the_notices_counted_pixel_by_pixel() {
         for layer in 1..3 {
             editor.apply(0, Edit::Layer(layer - 1, LayerEdit::AddAbove(None))).expect("a layer");
         }
-        editor.apply(0, Edit::Frame(0, FrameEdit::AddAfter { id: None, duplicate: false })).expect("a frame");
+        editor.apply(0, Edit::Frame(0, FrameEdit::AddAfter { id: None, content: NewFrame::Empty })).expect("a frame");
         let spread = 2 + random(18);
         let mut pictures = Vec::new();
         for frame in 0..2 {

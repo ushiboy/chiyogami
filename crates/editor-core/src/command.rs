@@ -67,14 +67,22 @@ pub enum LayerEdit<'a> {
     Reorder(usize),
 }
 
-/// `AddAfter` takes the ID of the new frame, or `None` for a random one, and copies the given frame when `duplicate`.
+/// `AddAfter` takes the ID of the new frame, or `None` for a random one.
 /// `Reorder` takes the final position, and `Duration` gives the same time to the frames from the given one to the position `through`, both included.
 #[derive(Clone, Copy)]
 pub enum FrameEdit {
-    AddAfter { id: Option<FrameId>, duplicate: bool },
+    AddAfter { id: Option<FrameId>, content: NewFrame },
     Delete,
     Reorder(usize),
     Duration { through: usize, duration_ms: u32 },
+}
+
+/// The copies are of the frame the new one follows. `FlippedCopy` mirrors every layer left to right about the middle of the image, hidden and locked ones too.
+#[derive(Clone, Copy)]
+pub enum NewFrame {
+    Empty,
+    Copy,
+    FlippedCopy,
 }
 
 /// `Set` at the position after the last range adds one. Both ends are included.
@@ -439,7 +447,7 @@ impl Editor {
         let image = &self.project.images[image_index];
         let frame = image.frames.get(index).ok_or(EditorError::InvalidReference)?;
         let (index, change, payload, visits) = match op {
-            FrameEdit::AddAfter { id, duplicate } => {
+            FrameEdit::AddAfter { id, content } => {
                 if id.is_some_and(|id| self.project.has_frame(id)) {
                     return Err(EditorError::InvalidReference);
                 }
@@ -448,7 +456,11 @@ impl Editor {
                 }
                 let layers = image.layers();
                 let id = id.unwrap_or_else(FrameId::random);
-                let mut added = if duplicate { frame.clone() } else { Frame::blank(id, layers, image.pixel_count()) };
+                let mut added = match content {
+                    NewFrame::Empty => Frame::blank(id, layers, image.pixel_count()),
+                    NewFrame::Copy => frame.clone(),
+                    NewFrame::FlippedCopy => frame.flipped_x(image.width() as usize),
+                };
                 added.id = id;
                 (index + 1, FrameChange::Presence(Some(Box::new(added))), frame.payload(), layers.len() * image.pixel_count())
             }
@@ -1057,7 +1069,7 @@ mod tests {
             let (add, delete) = (fixed + "Layer 2".len() + cels, fixed + name.len() + cels);
             let mut e = blank_editor(3, 1);
             for _ in 1..frames {
-                e.apply(0, Edit::Frame(0, FrameEdit::AddAfter { id: None, duplicate: false })).expect("another frame");
+                e.apply(0, Edit::Frame(0, FrameEdit::AddAfter { id: None, content: NewFrame::Empty })).expect("another frame");
             }
             e.history = History::new(add + 72 + rename + delete - excess);
             e.apply(0, Edit::Layer(0, LayerEdit::AddAbove(None))).expect("add");
@@ -1079,12 +1091,12 @@ mod tests {
     fn req_017_frames_in_the_history_cost_their_cels_and_pixels_and_evict_the_oldest_first() {
         let cel = size_of::<crate::model::Cel>() + 3;
         let frame = 64 + size_of::<crate::model::Frame>() + 2 * cel;
-        for excess in [0, 1] {
+        for (content, excess) in [(NewFrame::Copy, 0), (NewFrame::Copy, 1), (NewFrame::FlippedCopy, 0), (NewFrame::FlippedCopy, 1)] {
             let mut e = blank_editor(3, 1);
             e.apply(0, Edit::Layer(0, LayerEdit::AddAbove(None))).expect("two layers");
             e.history = History::new(3 * frame - excess);
-            e.apply(0, Edit::Frame(0, FrameEdit::AddAfter { id: None, duplicate: false })).expect("an empty frame");
-            e.apply(0, Edit::Frame(0, FrameEdit::AddAfter { id: None, duplicate: true })).expect("a copy");
+            e.apply(0, Edit::Frame(0, FrameEdit::AddAfter { id: None, content: NewFrame::Empty })).expect("an empty frame");
+            e.apply(0, Edit::Frame(0, FrameEdit::AddAfter { id: None, content })).expect("a copy");
             e.apply(0, Edit::Frame(1, FrameEdit::Delete)).expect("delete");
             e.step(Direction::Undo).expect("restore the copy");
             e.step(Direction::Undo).expect("remove the copy");
@@ -1095,7 +1107,7 @@ mod tests {
     #[test]
     fn req_017_a_move_in_the_history_also_costs_the_range_ends_it_changed() {
         let mut e = blank_editor(1, 1);
-        e.apply(0, Edit::Frame(0, FrameEdit::AddAfter { id: None, duplicate: false })).expect("a second frame");
+        e.apply(0, Edit::Frame(0, FrameEdit::AddAfter { id: None, content: NewFrame::Empty })).expect("a second frame");
         let ids: Vec<_> = e.project().images()[0].frame_ids().collect();
         e.apply(0, Edit::Range(0, RangeEdit::Set { name: "walk", from: ids[0], to: ids[1] })).expect("a range of both frames");
         let project = e.into_project();
@@ -1146,9 +1158,12 @@ mod tests {
     fn req_017_frame_and_range_edits_wait_for_the_preview_to_end() {
         let mut e = blank_editor(1, 1);
         e.begin(0, CelPosition::FIRST, Tool::Pencil, (0, 0), 1).expect("preview");
-        for edit in
-            [FrameEdit::AddAfter { id: None, duplicate: true }, FrameEdit::Delete, FrameEdit::Reorder(0), FrameEdit::Duration { through: 0, duration_ms: 1 }]
-        {
+        for edit in [
+            FrameEdit::AddAfter { id: None, content: NewFrame::Copy },
+            FrameEdit::Delete,
+            FrameEdit::Reorder(0),
+            FrameEdit::Duration { through: 0, duration_ms: 1 },
+        ] {
             assert_eq!(e.apply(0, Edit::Frame(0, edit)), Err(EditorError::PreviewActive));
         }
         assert_eq!(e.apply(0, Edit::Range(0, RangeEdit::Delete)), Err(EditorError::PreviewActive));

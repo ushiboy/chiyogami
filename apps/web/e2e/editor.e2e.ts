@@ -472,7 +472,7 @@ test('REQ-010 scrolls only the list of layers, which takes the free height, and 
 }) => {
   await page.setViewportSize({ width: 640, height: 700 });
   await openImage(page);
-  await page.getByRole('button', { name: 'Duplicate' }).click();
+  await page.getByRole('button', { name: 'Duplicate', exact: true }).click();
   const add = page.getByRole('button', { name: 'Add layer' });
   for (let count = 0; count < 15; count++) await add.click();
   const frames = await page.getByRole('region', { name: 'Frames' }).boundingBox();
@@ -501,7 +501,7 @@ test('REQ-010 and REQ-031 keep the palette above the layers in one column beside
   const colors = Array.from({ length: 255 }, (_, index) => `0000${index.toString(16).padStart(2, '0')}ff`);
   await page.getByLabel('Palette (RRGGBBAA)').fill(['00000000', ...colors].join(' '));
   await page.getByRole('dialog').getByRole('button', { name: 'Add image' }).click();
-  await page.getByRole('button', { name: 'Duplicate' }).click();
+  await page.getByRole('button', { name: 'Duplicate', exact: true }).click();
   const add = page.getByRole('button', { name: 'Add layer' });
   for (let count = 0; count < 15; count++) await add.click();
   const column = page.getByRole('complementary');
@@ -574,7 +574,7 @@ test('REQ-033 folds the panels away from the canvas, keeps what they show and le
   await page.setViewportSize({ width: 640, height: 600 });
   await openImage(page);
   for (let count = 0; count < 15; count++) await page.getByRole('button', { name: 'Add layer' }).click();
-  for (let count = 0; count < 11; count++) await page.getByRole('button', { name: 'Duplicate' }).click();
+  for (let count = 0; count < 11; count++) await page.getByRole('button', { name: 'Duplicate', exact: true }).click();
   const canvas = page.getByRole('region', { name: 'Viewport' });
   const side = page.getByRole('complementary');
   const bottom = page.getByRole('region', { name: 'Frames' });
@@ -642,7 +642,7 @@ test('REQ-017 and REQ-033 show the only frame at first, and give its room to the
 test('REQ-017 opens the menu of the frames within the window and gives the keys back to it', async ({ page }) => {
   await page.setViewportSize({ width: 640, height: 600 });
   await openImage(page);
-  await page.getByRole('button', { name: 'Duplicate' }).click();
+  await page.getByRole('button', { name: 'Duplicate', exact: true }).click();
   const opener = page.getByRole('button', { name: 'Frames menu' });
   const menu = page.getByRole('menu', { name: 'Frames menu' });
   const item = (name: string) => page.getByRole('menuitem', { name });

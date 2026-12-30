@@ -3,7 +3,7 @@
 #[path = "common/project.rs"]
 mod project;
 
-use editor_core::{CelPosition, ColorChange, Command, Direction, Edit, Editor, EditorError, FrameEdit, LayerEdit, Project};
+use editor_core::{CelPosition, ColorChange, Command, Direction, Edit, Editor, EditorError, FrameEdit, LayerEdit, NewFrame, Project};
 
 const MIDDLE: Command = Command::point((1, 0), 1);
 const LEFT: Command = Command::fill((0, 0), 2);
@@ -352,7 +352,7 @@ fn req_031_deleting_an_unused_color_renumbers_every_cel_and_steps_with_the_drawi
     let mut editor = Editor::new(project::project_with_image("Star", 5, 1, &palette));
     let cels = [(0, 0), (0, 1), (1, 0), (1, 1)].map(|(frame, layer)| CelPosition { frame, layer });
     editor.apply(0, Edit::Layer(0, LayerEdit::AddAbove(None))).expect("second layer");
-    editor.apply(0, Edit::Frame(0, FrameEdit::AddAfter { id: None, duplicate: false })).expect("second frame");
+    editor.apply(0, Edit::Frame(0, FrameEdit::AddAfter { id: None, content: NewFrame::Empty })).expect("second frame");
     for cel in cels {
         editor.apply(0, Edit::Draw(cel, &[0, 1, 3, 4].map(|color| Command::point((color, 0), color as u8)))).expect("every color but one");
     }

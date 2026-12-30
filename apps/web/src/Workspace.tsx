@@ -21,6 +21,7 @@ import {
 import { tv } from 'tailwind-variants/lite';
 
 import { ConsoleCheck, OutlineMark, TileMarks, useConsoleCheck } from './ConsoleCheck';
+import { DuplicateFlippedIcon } from './DuplicateFlippedIcon';
 import { DurationDialog } from './DurationDialog';
 import { rangeBands } from './editor/bands';
 import { paint, snapshot, type WasmEditor } from './editor/core';
@@ -60,7 +61,8 @@ const frameTools = tv({
   base: 'flex-row gap-1 border-r border-line pr-2 closed:hidden',
   variants: { isPlaying: { true: 'invisible' } },
 });
-const FRAME_ACTIONS = ['addFrame', 'duplicateFrame', 'deleteFrame', 'moveFrameLeft', 'moveFrameRight'] as const;
+const NEW_FRAME_ACTIONS = ['addFrame', 'duplicateFrame', 'duplicateFlippedFrame'] as const;
+const FRAME_ACTIONS = [...NEW_FRAME_ACTIONS, 'deleteFrame', 'moveFrameLeft', 'moveFrameRight'] as const;
 type RegionAction = (typeof ACTIONS)[number][number][0];
 type Tool = (typeof TOOLS)[number][number][0];
 
@@ -341,7 +343,7 @@ export function Workspace({ onRevision, editor, image, chosenConsole, onChooseCo
       setArea(undefined);
     } else if (isFrameAction(action)) {
       editor.frame(frameId, action);
-      if (action === 'addFrame' || action === 'duplicateFrame') shown = frame + 1;
+      if (addsFrame(action)) shown = frame + 1;
     } else changeLayer(editor, image, action, targetLayer, layerName);
     const next = snapshot(editor, image);
     const nextId =
@@ -371,13 +373,8 @@ export function Workspace({ onRevision, editor, image, chosenConsole, onChooseCo
       settle();
       apply(action, targetLayer);
     } catch (error) {
-      const additions: Partial<Record<Change, [noun: string, count: number]>> = {
-        add: ['layer', layers.length],
-        addFrame: ['frame', frames.length],
-        duplicateFrame: ['frame', frames.length],
-      };
-      const addition = additions[action];
-      onError(addition ? additionIssue(...addition, error) : messageOf(error));
+      if (action === 'add') onError(additionIssue('layer', layers.length, error));
+      else onError(addsFrame(action) ? additionIssue('frame', frames.length, error) : messageOf(error));
     }
   }
   function colorChanged(index: number) {
@@ -593,6 +590,11 @@ export function Workspace({ onRevision, editor, image, chosenConsole, onChooseCo
           <fieldset ref={frameButtons} disabled={isLocked} className={frameTools({ isPlaying })}>
             <IconButton label="Add frame" icon={LuPlus} onClick={() => change('addFrame')} />
             <IconButton label="Duplicate" icon={LuCopy} onClick={() => change('duplicateFrame')} />
+            <IconButton
+              label="Duplicate flipped"
+              icon={DuplicateFlippedIcon}
+              onClick={() => change('duplicateFlippedFrame')}
+            />
             {hasSeveralFrames && (
               <>
                 <IconButton
@@ -693,6 +695,10 @@ function selectionBounds({ x, y, width, height }: Area) {
 
 function isFrameAction(action: Change): action is FrameAction {
   return FRAME_ACTIONS.some((entry) => entry === action);
+}
+
+function addsFrame(action: Change) {
+  return NEW_FRAME_ACTIONS.some((entry) => entry === action);
 }
 
 function isTransform(action: RegionAction) {

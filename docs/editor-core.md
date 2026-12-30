@@ -266,9 +266,10 @@ CLIの `apply` が使う。MCPは操作を1件ずつ `Operation::apply` に渡�
 
 ## コマの追加と削除（REQ-017）
 
-`Edit::Frame(コマ位置, FrameEdit)` で、指定したコマの直後への追加と、削除を行う。画面もMCPもパッチも `Operation` の `add_frame` と `delete_frame` を通すので、規則と拒否の文は共通になる。
+`Edit::Frame(コマ位置, FrameEdit)` で、指定したコマの直後への追加と、削除を行う。MCPとパッチは `Operation` の `add_frame` と `delete_frame` を通し、画面は `Edit` を直接渡す。どちらも `apply_with_reason` に行き着くので、規則と拒否の文は共通になる。
 
-- 空のコマは全画素を透明にし、表示時間は常に[初期値](data-model.md#コマと範囲req-017)にする。今あるコマの時間は引き継がない。複製は表示時間と、非表示・ロック中を含む全層の画素をコピーする。画素は共有しない。どちらも新しいIDを付け、範囲は変えない。範囲の両端の間に足したコマは、その範囲に入る。
+- `FrameEdit::AddAfter` は、足すコマの中身を `NewFrame` の `Empty`（空）、`Copy`（複製）、`FlippedCopy`（左右反転した複製）から選ぶ。`add_frame` の `duplicate` は前の2つだけを選び、左右反転は画面だけが使う。
+- 空のコマは全画素を透明にし、表示時間は常に[初期値](data-model.md#コマと範囲req-017)にする。今あるコマの時間は引き継がない。複製は表示時間と、非表示・ロック中を含む全層の画素をコピーする。画素は共有しない。左右反転した複製は、コピーした全層の画素を画像の横幅の中心で左右に入れ替え、ほかは複製と同じにする。どれも新しいIDを付け、範囲は変えない。範囲の両端の間に足したコマは、その範囲に入る。
 - IDの重複は `InvalidReference`、件数か保存容量の超過は `ResourceLimit` で拒否する。
 - 削除は、1コマしかなければ `LastFrame`、ロックした層があれば `LayerLocked`、[範囲](data-model.md#コマと範囲req-017)の端なら `InvalidReference` で、この順に調べて拒否する。`message` には、ロックを外す層か、直す範囲の名前をすべて書く。非表示の層があっても削除できる。
 
@@ -276,7 +277,7 @@ CLIの `apply` が使う。MCPは操作を1件ずつ `Operation::apply` に渡�
 
 ## コマの並べ替えと表示時間（REQ-017）
 
-どちらも `Edit::Frame` で行う。MCPとパッチは `Operation` の `update_frame` で1コマずつ変える。画面も並べ替えは同じ操作を通し、表示時間は、続いたコマにまとめて付けられるよう `Edit` を直接渡す。拒否の理由は `apply_with_reason` が同じ文で返す。1回の操作が1回のUndoになる。同じ位置や時間を指定しても変更とせず、Redoを保つ。層のロックは妨げない。
+どちらも `Edit::Frame` で行う。MCPとパッチは `Operation` の `update_frame` で1コマずつ変える。画面は `Edit` を直接渡し、表示時間を続いたコマにまとめて付ける。拒否の理由は `apply_with_reason` が同じ文で返す。1回の操作が1回のUndoになる。同じ位置や時間を指定しても変更とせず、Redoを保つ。層のロックは妨げない。
 
 - 並べ替え（`FrameEdit::Reorder`）は、移動後の位置で指定する。画素と表示時間はコマと一緒に動く。全範囲を[付け替えの規則](data-model.md#範囲の付け替え)で調べ、1つでも端のコマが外へ出るなら `InvalidReference` で拒否し、`message` にその範囲の名前をすべて書く。位置が範囲外でも `InvalidReference`。
 - 表示時間（`FrameEdit::Duration`）は、指定したコマから `through` の位置まで、両端を含む全コマに同じ時間を付ける。`through` が範囲外なら `InvalidReference`、[上限と下限](requirements.md#p4の受入条件と上限)を外れると `InvalidInput`、桁が増えて保存容量を超えると `ResourceLimit` で拒否する。
