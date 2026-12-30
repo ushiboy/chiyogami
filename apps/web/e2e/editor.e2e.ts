@@ -122,7 +122,7 @@ test('REQ-008, REQ-011 and REQ-026 restore a saved stroke on reload, at index.ht
   page,
 }) => {
   await openImage(page);
-  await page.getByLabel('Canvas').click({ position: { x: 16 * 2 + 8, y: 16 * 3 + 8 } });
+  await page.getByLabel('Canvas').click({ position: { x: 12 * 2 + 6, y: 12 * 3 + 6 } });
   await expect.poll(() => savedPixels(page)).toBe('00'.repeat(3 * 32 + 2) + '01' + '00'.repeat(32 * 32 - 3 * 32 - 3));
   const deepUrl = page.url() + '?x=1&y=2#a&b';
   const statuses: number[] = [];
@@ -179,10 +179,10 @@ test('REQ-024 and REQ-007 export the imported PNG pixels at their original dimen
 
 test('REQ-009 draws at the intended image coordinate after zooming', async ({ page }) => {
   await openImage(page);
-  await expect(page.getByLabel('Zoom', { exact: true })).toHaveText('16×');
-  await page.keyboard.press('-');
   await expect(page.getByLabel('Zoom', { exact: true })).toHaveText('12×');
-  await page.getByLabel('Canvas').click({ position: { x: 12 * 9 + 6, y: 12 * 19 + 6 } });
+  await page.keyboard.press('-');
+  await expect(page.getByLabel('Zoom', { exact: true })).toHaveText('8×');
+  await page.getByLabel('Canvas').click({ position: { x: 8 * 9 + 4, y: 8 * 19 + 4 } });
   expect(await pixel(page, 9, 19)).toEqual([24, 24, 24, 255]);
 });
 
@@ -318,7 +318,7 @@ test('REQ-009 and REQ-011 show a problem below the zoom buttons', async ({ page 
   );
   expect(problem && controls && problem.y > controls.y + controls.height).toBe(true);
   await page.getByRole('button', { name: 'Zoom out' }).click();
-  await expect(page.getByLabel('Zoom', { exact: true })).toHaveText('12×');
+  await expect(page.getByLabel('Zoom', { exact: true })).toHaveText('8×');
 });
 
 test('REQ-004 keeps the floating pixels while Enter is held on a zoom button that reaches its limit', async ({
@@ -622,6 +622,23 @@ test('REQ-033 folds the panels away from the canvas, keeps what they show and le
   await expect(page.getByRole('button', { name: 'Stop' })).toBeVisible();
 });
 
+test('REQ-017 and REQ-033 show the only frame at first, and give its room to the canvas while folded', async ({
+  page,
+}) => {
+  await openImage(page);
+  const canvas = page.getByRole('region', { name: 'Viewport' });
+  const frame = page.getByRole('button', { name: 'Frame 1', exact: true });
+  await expect(frame).toBeInViewport({ ratio: 1 });
+  await expect(frame).toHaveAttribute('aria-pressed', 'true');
+  const before = await canvas.boundingBox();
+  await page.getByRole('button', { name: 'Hide frames' }).click();
+  await expect(frame).toBeHidden();
+  expect((await canvas.boundingBox())?.height).toBeGreaterThan((before?.height ?? Infinity) + 80);
+  await page.getByRole('button', { name: 'Show frames' }).click();
+  await expect(frame).toBeInViewport({ ratio: 1 });
+  expect(await canvas.boundingBox()).toEqual(before);
+});
+
 test('REQ-017 opens the menu of the frames within the window and gives the keys back to it', async ({ page }) => {
   await page.setViewportSize({ width: 640, height: 600 });
   await openImage(page);
@@ -680,7 +697,7 @@ test('REQ-011 keeps what two tabs draw on different images, while a tab waits fo
   await page.getByRole('link', { name: 'Untitled' }).click();
   await chooseAsset(page, 'Add Image…');
   await page.getByRole('dialog').getByRole('button', { name: 'Add image' }).click();
-  await page.getByLabel('Canvas').click({ position: { x: 16 * 2 + 8, y: 8 } });
+  await page.getByLabel('Canvas').click({ position: { x: 12 * 2 + 6, y: 6 } });
   const other = await context.newPage();
   await other.goto('./');
   await other.getByRole('link', { name: /^Image 2/ }).click();
@@ -689,8 +706,8 @@ test('REQ-011 keeps what two tabs draw on different images, while a tab waits fo
   );
   await other.getByRole('link', { name: 'Untitled' }).click();
   await other.getByRole('link', { name: /^Image 1/ }).click();
-  await other.getByLabel('Canvas').click({ position: { x: 16 * 5 + 8, y: 8 } });
-  await page.getByLabel('Canvas').click({ position: { x: 16 * 3 + 8, y: 8 } });
+  await other.getByLabel('Canvas').click({ position: { x: 12 * 5 + 6, y: 6 } });
+  await page.getByLabel('Canvas').click({ position: { x: 12 * 3 + 6, y: 6 } });
   await expect.poll(() => savedPixels(other)).toMatch(/^(00){5}01(00)+$/);
   await other.goto(page.url());
   await expect(other.getByRole('status')).toHaveText(/^This image is open in another tab/);

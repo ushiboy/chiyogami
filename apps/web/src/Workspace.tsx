@@ -185,11 +185,11 @@ export function Workspace({ onRevision, editor, image, chosenConsole, onChooseCo
     editor.takeDirty(image);
     onError('');
   }
-  const hasFrameList = frames.length > 1;
+  const hasSeveralFrames = frames.length > 1;
   const isFirstFrame = frame === 0;
   const isLastFrame = frame === frames.length - 1;
   const focusAfterDeletion = useFocusAfterDeletion(() =>
-    hasFrameList ? undefined : frameButtons.current?.querySelector('button'),
+    hasSeveralFrames ? undefined : frameButtons.current?.querySelector('button'),
   );
   function selectTool(name: Tool) {
     if (active.current) return;
@@ -205,7 +205,7 @@ export function Workspace({ onRevision, editor, image, chosenConsole, onChooseCo
         if (!event.repeat) (isPlaying ? stop : cancel)();
         return;
       }
-      if (hasFrameList && shortcut === 'P') {
+      if (hasSeveralFrames && shortcut === 'P') {
         event.preventDefault();
         if (!event.repeat) (isPlaying ? stop : play)();
         return;
@@ -213,7 +213,7 @@ export function Workspace({ onRevision, editor, image, chosenConsole, onChooseCo
     }
     if (isPlaying) return;
     if (!active.current && !event.shiftKey) {
-      if (!modifier && hasFrameList && (event.key === ',' || event.key === '.')) {
+      if (!modifier && hasSeveralFrames && (event.key === ',' || event.key === '.')) {
         event.preventDefault();
         chooseFrame(frame + (event.key === ',' ? -1 : 1));
         return;
@@ -425,7 +425,7 @@ export function Workspace({ onRevision, editor, image, chosenConsole, onChooseCo
   const closeDialog = () => setDialog(undefined);
   const exports = [
     { label: 'Export PNG', onChoose: exportPng },
-    ...(hasFrameList ? [{ label: 'Export sheet…', onChoose: opening('sheet') }] : []),
+    ...(hasSeveralFrames ? [{ label: 'Export sheet…', onChoose: opening('sheet') }] : []),
   ];
   const rangeEdits = [
     { label: 'Add range…', disabled: isPlaying, onChoose: opening('addRange') },
@@ -467,7 +467,7 @@ export function Workspace({ onRevision, editor, image, chosenConsole, onChooseCo
             colors={colors}
             color={color}
             note={
-              hasFrameList && (
+              hasSeveralFrames && (
                 <>
                   {' '}
                   <small>· all frames</small>
@@ -507,8 +507,8 @@ export function Workspace({ onRevision, editor, image, chosenConsole, onChooseCo
                   layer={layer}
                   legend={
                     <>
-                      <span className="unseen">{hasFrameList ? 'Layers ·' : 'Layers'}</span>{' '}
-                      {hasFrameList && <small>all frames</small>}
+                      <span className="unseen">{hasSeveralFrames ? 'Layers ·' : 'Layers'}</span>{' '}
+                      {hasSeveralFrames && <small>all frames</small>}
                     </>
                   }
                   disabled={isLocked}
@@ -544,7 +544,7 @@ export function Workspace({ onRevision, editor, image, chosenConsole, onChooseCo
         />
       </SidePanel>
       <BottomPanel name="Frames" {...panels.bottom} disabled={isDrawing}>
-        {hasFrameList && (
+        {hasSeveralFrames && (
           <>
             <div className="flex gap-1 border-l border-line pl-2">
               <IconButton
@@ -592,7 +592,7 @@ export function Workspace({ onRevision, editor, image, chosenConsole, onChooseCo
           <fieldset ref={frameButtons} disabled={isLocked} className={frameTools({ isPlaying })}>
             <IconButton label="Add frame" icon={LuPlus} onClick={() => change('addFrame')} />
             <IconButton label="Duplicate" icon={LuCopy} onClick={() => change('duplicateFrame')} />
-            {hasFrameList && (
+            {hasSeveralFrames && (
               <>
                 <IconButton
                   label="Move left"
@@ -638,7 +638,11 @@ export function Workspace({ onRevision, editor, image, chosenConsole, onChooseCo
               </div>
             )}
           </div>
-          <Menu label="Frames menu" disabled={isDrawing} groups={hasFrameList ? [rangeEdits, exports] : [exports]} />
+          <Menu
+            label="Frames menu"
+            disabled={isDrawing}
+            groups={hasSeveralFrames ? [rangeEdits, exports] : [exports]}
+          />
         </div>
         {dialog === 'sheet' ? (
           <SheetDialog editor={editor} image={image} frameCount={frames.length} close={closeDialog} />
@@ -659,23 +663,21 @@ export function Workspace({ onRevision, editor, image, chosenConsole, onChooseCo
             />
           )
         )}
-        {hasFrameList && (
-          <FrameList
-            list={frameList}
-            frames={frames}
-            durationsMs={durationsMs}
-            frame={frame}
-            playingFrame={playingFrame}
-            isSideOpen={panels.side.isOpen}
-            bands={bands}
-            chosenRange={chosenRange}
-            disabled={isLocked}
-            pictureOf={pictureOfFrame}
-            onChooseFrame={chooseFrame}
-            onChooseRange={setChosenRange}
-            onError={onError}
-          />
-        )}
+        <FrameList
+          list={frameList}
+          frames={frames}
+          durationsMs={durationsMs}
+          frame={frame}
+          playingFrame={playingFrame}
+          isSideOpen={panels.side.isOpen}
+          bands={bands}
+          chosenRange={chosenRange}
+          disabled={isLocked}
+          pictureOf={pictureOfFrame}
+          onChooseFrame={chooseFrame}
+          onChooseRange={setChosenRange}
+          onError={onError}
+        />
       </BottomPanel>
     </PanelLayout>
   );

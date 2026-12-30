@@ -173,9 +173,9 @@ function canvasApi() {
     },
   );
 
-  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(
-    Object.assign(Object.create(null), { putImageData }),
-  );
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(function (this: HTMLCanvasElement) {
+    return Object.assign(Object.create(null), { putImageData: this.dataset.picture ? vi.fn() : putImageData });
+  });
   return putImageData;
 }
 
@@ -2537,8 +2537,9 @@ it.each([
   expect(screen.getByText(`· 1 × 1 px · ${count} colors`)).toBeDefined();
 });
 
-it('REQ-017 shows one compact frame row without controls for unavailable actions', async () => {
+it('REQ-017 shows the only frame as the one being edited, without controls for unavailable actions', async () => {
   await workspace();
+  expect([listedFrames(), selectedFrame()]).toEqual([['1 · 100 ms'], '1']);
   expect(screen.getByRole('region', { name: 'Frames' }).textContent).toContain('1 of 1');
   const row = within(screen.getByRole('region', { name: 'Frames' }));
   expect(row.getAllByRole('button').map(({ title }) => title)).toEqual([
@@ -2546,13 +2547,13 @@ it('REQ-017 shows one compact frame row without controls for unavailable actions
     'Add frame',
     'Duplicate',
     'Frames menu',
+    '100 ms',
   ]);
   expect(
     menuItems(document.querySelector('[role="menu"][aria-label="Frames menu"]') ?? document).map(
       ({ textContent }) => textContent,
     ),
   ).toEqual(['Export PNG']);
-  expect(screen.queryByRole('button', { name: 'Frame 1' })).toBeNull();
   fireEvent.keyDown(document, { key: 'p' });
   expect(button('Add frame').matches(':disabled')).toBe(false);
 });
@@ -2997,7 +2998,7 @@ it('REQ-017 selects the frame before a deleted one, or the first, and keeps it w
   expect([selectedFrame(), painted(canvas), screen.queryByRole('alert')]).toEqual(['2', [2], null]);
   fireEvent.click(button('Frame 1'));
   fireEvent.click(button('Delete frame'));
-  expect([selectedFrame(), painted(canvas)]).toEqual([undefined, [2]]);
+  expect([selectedFrame(), painted(canvas)]).toEqual(['1', [2]]);
   expect(screen.getByLabelText('Frames').textContent).toContain('1 of 1');
   expect(screen.queryByRole('button', { name: /^(Delete frame|Move left|Move right|Edit frame…)$/ })).toBeNull();
   fireEvent.click(button('Undo'));
@@ -3027,13 +3028,14 @@ it('REQ-017 explains why a frame cannot be added or deleted and keeps the select
   expect(selectedFrame()).toBe('199');
 });
 
-it('REQ-017 keeps the picture in reach when the frame list first takes room from the viewport', async () => {
+it('REQ-017 keeps the picture in reach when the frame list takes room from the viewport', async () => {
   thumbnailObservers();
   const { canvas, frame, box } = await viewport();
+  fireEvent.click(button('Hide frames'));
   const start = { clientX: 280, clientY: 300, pointerId: 2, button: 1 };
   fireEvent.pointerDown(canvas, start);
   fireEvent.pointerUp(canvas, { ...start, clientY: 5000 });
-  fireEvent.click(button('Add frame'));
+  fireEvent.click(button('Show frames'));
   box.height = 400;
   resizeViewport();
   expect(canvas.getBoundingClientRect().top).toBeLessThan(frame.getBoundingClientRect().bottom);
@@ -4303,12 +4305,13 @@ describe('REQ-033 the list of images on the page of one', () => {
     const { painted, scroll, observers } = await openTown();
     visit(HERO);
     await shownCanvas(2);
+    const observersBefore = observers.size;
     openDrawer();
     const [, tree] = drawerPictures();
     scroll(tree, false);
     expect(painted(tree)).toBe('blank');
     fireEvent.click(button('Assets'));
-    expect(observers.size).toBe(0);
+    expect(observers.size).toBe(observersBefore);
   });
 });
 
