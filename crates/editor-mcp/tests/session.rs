@@ -20,7 +20,8 @@ const CODEX_DEFINITION_BYTES: usize = 5_000;
 const PNG_IN_THE_PAGE: &str =
     "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAECAYAAACzzX7wAAAANklEQVR4nIXMOw0AMBACUNKcI0TVQi1UAqLQ1M/QpMMl9xYWICQtHCRvoI+JX0Mh3tJ2WigfNgNHB9hM0gMeAAAAAElFTkSuQmCC";
 const EVERY_FRAME_IN_THE_PAGE: &str = "iVBORw0KGgoAAAANSUhEUgAAABAAAAAECAYAAACHtL/sAAAARElEQVR4nKWOywkAIAxDg3SjruAKrqAruIIjdKjO5Ocg1IKnvksIgSQkIhMbZj6C1gcstWTYXFUfnxCEfLPnt3x9+MEC7BEScDEy6X4AAAAASUVORK5CYII=";
-const WITHOUT_UNDO_STEP: [&str; 13] = [
+const WITHOUT_UNDO_STEP: [&str; 14] = [
+    "apply_operations",
     "undo",
     "redo",
     "save_project",
@@ -75,6 +76,7 @@ fn example(tool: &str, project: &Value) -> Value {
         "rename_map" => json!({"map": map, "name": "Harbor"}),
         "delete_map" => json!({"map": map, "discard_changes": true}),
         "set_tiles" => json!({"layer": map_layer, "x": 0, "y": 0, "rows": [[1]], "width": 2}),
+        "apply_operations" => json!({"operations": [{"op": "rename_project", "name": "Galaxy"}]}),
         _ => panic!("give an example of the arguments of {tool}, so that it is checked too"),
     }
 }
@@ -210,7 +212,7 @@ async fn req_012_additions_end_the_answer_with_the_new_id_or_index_and_history_s
 async fn req_028_every_changing_tool_refuses_revisions_that_are_not_the_current_one() {
     let (folder, client) = folder_and_client().await;
     let changes: Vec<_> = tools(&client).await.into_iter().filter(is_change).collect();
-    assert_eq!(changes.len(), 30, "twenty-five edits, undo, redo, save and two exports");
+    assert_eq!(changes.len(), 31, "twenty-five edits, several at once, undo, redo, save and two exports");
     for tool in changes {
         let name = tool.name.as_ref();
         let other_session = project_with_undo_and_redo(&client).await.0["revision"].clone();
@@ -257,7 +259,7 @@ async fn req_028_editing_while_a_page_is_connected_is_refused_and_continues_afte
 
     let tools = tools(&client).await;
     let refused: Vec<_> = tools.iter().filter(|tool| !is_read_only(tool) && tool.name != "connect_browser").collect();
-    assert_eq!(refused.len(), 32, "twenty-five edits, undo, redo, save, two exports, create and open");
+    assert_eq!(refused.len(), 33, "twenty-five edits, several at once, undo, redo, save, two exports, create and open");
     for tool in refused {
         let mut possible = example(&tool.name, &before.0);
         possible[if is_change(tool) { "expected_revision" } else { "discard_changes" }] =
@@ -347,7 +349,7 @@ async fn req_028_of_two_edits_sent_with_one_revision_only_one_is_made() {
 async fn req_012_every_project_tool_says_when_no_project_is_open() {
     let client = connect(&[]).await;
     let tools: Vec<_> = tools(&client).await.into_iter().filter(|tool| !WITHOUT_PROJECT.contains(&tool.name.as_ref())).collect();
-    assert_eq!(tools.len(), 35, "five reads, twenty-five edits, undo, redo, save and two exports");
+    assert_eq!(tools.len(), 36, "five reads, twenty-five edits, several at once, undo, redo, save and two exports");
     for tool in &tools {
         let id = json!("5b0f7a52-3c1e-4f0a-9a57-0c5d1f0e6b11");
         let mut arguments =
@@ -539,6 +541,7 @@ async fn req_012_the_tool_list_states_what_each_tool_changes_and_stays_small() {
         "add_map",
         "rename_map",
         "set_tiles",
+        "apply_operations",
         "undo",
         "redo",
         "connect_browser",
@@ -619,7 +622,9 @@ async fn req_027_the_limits_in_the_descriptions_are_the_ones_that_are_kept() {
         arguments
     };
     let duration = |duration_ms: u32| json!({"frame": first_image(&created)["frames"][0]["id"], "change": {"duration_ms": duration_ms}});
+    let operations = |count: usize| json!({"operations": vec![json!({"op": "rename_project", "name": "Star"}); count]});
     for (tool, limit, within_limit, over_limit) in [
+        ("apply_operations", "up to 10000", operations(10_000), operations(10_001)),
         ("preview_image", "at most 1024 pixels on each side", json!({"width": 1, "height": 1, "scale": 1024}), json!({"width": 1, "height": 1, "scale": 1025})),
         ("get_pixels", "at most 10000 pixels", area(100, 100), area(137, 73)),
         ("set_pixels", "up to 10000 pixels", block(100, 100), block(137, 73)),

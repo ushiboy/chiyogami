@@ -2,6 +2,8 @@
 
 #[path = "common/ids.rs"]
 mod ids;
+#[path = "common/patch.rs"]
+mod patching;
 #[path = "common/png.rs"]
 mod picture;
 #[path = "common/project.rs"]
@@ -11,6 +13,7 @@ mod room;
 
 use editor_core::{ChangeSet, Direction, Editor, EditorError, LayerEdit, MapEdit, Operation, Read, Reading, Rejection};
 use ids::{known_ids, known_project};
+use patching::ApplyPatch;
 use picture::decode;
 use room::editor_with_json_room;
 use serde_json::{Value, json};

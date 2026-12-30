@@ -2,11 +2,14 @@
 
 #[path = "common/ids.rs"]
 mod ids;
+#[path = "common/patch.rs"]
+mod patching;
 #[path = "common/project.rs"]
 mod project;
 
-use editor_core::{CelPosition, Command, Edit, Editor, EditorError, Project, Rejection};
+use editor_core::{CelPosition, Command, Direction, Edit, Editor, EditorError, Patch, Project, Rejection};
 use ids::{known_ids, known_project};
+use patching::ApplyPatch;
 
 const FILL: &str = r#"{"op":"flood_fill","layer":"layer-1","at":[0,0],"color":0}"#;
 const POINT: &str = r#"{"op":"draw_line","layer":"layer-1","from":[0,0],"to":[0,0],"color":0}"#;
@@ -41,6 +44,30 @@ fn req_015_each_operation_of_a_patch_sees_the_results_of_those_before_it() {
         "the new layer is painted and moved down"
     );
     assert_eq!(patched.images()[0].colors(), [[0; 4], [255; 4], [0x11, 0x22, 0x33, 0x44]], "the new color");
+}
+
+#[test]
+fn req_005_each_operation_of_a_patch_is_an_undo_step_of_its_own_and_names_what_it_added() {
+    let mut editor = Editor::with_session(blank(2, 1), 7);
+    editor.apply(0, Edit::Draw(CelPosition::FIRST, &[Command::point((0, 0), 1)])).expect("a point before the patch");
+    let operations = patch(&[
+        POINT,
+        POINT,
+        r##"{"op":"add_color","rgba":"#11223344"}"##,
+        r#"{"op":"add_frame","after":"frame-1","id":"frame-2"}"#,
+        r#"{"op":"draw_line","frame":"frame-2","layer":"layer-1","from":[1,0],"to":[1,0],"color":2}"#,
+    ]);
+    let (mut editor, added) = editor.apply_patch(Patch::from_json(operations).expect("a patch")).expect("a valid patch");
+    let ids = known_ids(r#"[{"operation":2,"color_index":2},{"operation":3,"frame_id":"frame-2"}]"#);
+    assert_eq!(serde_json::to_string(&added).expect("JSON"), ids, "numbers count from 0, and other operations are left out");
+    assert_eq!(editor.revision_token(), "00000007-5", "the session goes on, and the second point changed nothing");
+    let mut counts = Vec::new();
+    while editor.step(Direction::Undo).is_ok() {
+        let image = &editor.project().images()[0];
+        counts.push((image.frame_ids().count(), image.colors().len(), image.pixels(CelPosition::FIRST).map(<[u8]>::to_vec)));
+    }
+    let [blank, drawn] = [Some(vec![0, 0]), Some(vec![1, 0])];
+    assert_eq!(counts, [(2, 3, blank.clone()), (1, 3, blank.clone()), (1, 2, blank.clone()), (1, 2, drawn), (1, 2, blank)], "back to before the first point");
 }
 
 #[test]

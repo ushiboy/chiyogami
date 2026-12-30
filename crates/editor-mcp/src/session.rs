@@ -3,7 +3,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use editor_core::{Added, Direction, Editor, EditorError, EditorState, ImageId, Project, Read, Reading, Refusal, Rejection, SheetLayout, TargetId, TilemapId};
+use editor_core::{
+    Added, Addition, Direction, Editor, EditorError, EditorState, ImageId, Project, Read, Reading, Refusal, Rejection, SheetLayout, TargetId, TilemapId,
+};
 use editor_files::{Existing, Failure, FileErrorKind, Place, parse_project, read_file, write, write_map, write_sheet};
 use serde::Serialize;
 
@@ -39,6 +41,11 @@ impl Session {
             Change::Edit(operation) | Change::Deletion { operation, .. } => {
                 let added = operation.apply(editor)?.added;
                 Ok(Answer::Changed { state: editor.state(), added })
+            }
+            Change::Batch(patch) => {
+                let (edited, added) = editor.clone().apply_patch(patch)?;
+                *editor = edited;
+                Ok(Answer::ChangedTogether { state: editor.state(), added })
             }
             Change::History(tool) => {
                 let direction = match tool {
@@ -177,6 +184,11 @@ pub enum Answer {
         state: EditorState,
         #[serde(flatten)]
         added: Option<Added>,
+    },
+    ChangedTogether {
+        #[serde(flatten)]
+        state: EditorState,
+        added: Vec<Addition>,
     },
     Stepped {
         #[serde(flatten)]

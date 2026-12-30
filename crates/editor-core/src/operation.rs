@@ -7,8 +7,8 @@ use serde::{
 use serde_json::{Map, Value, value::RawValue};
 
 use crate::{
-    ChangeSet, Command, Edit, Editor, EditorError, FrameEdit, FrameId, Image, ImageId, Layer, LayerEdit, LayerId, MapEdit, NewFrame, NewImage, NewMap, Project,
-    RangeEdit, Rect, Region, TilemapId, Transform,
+    Added, ChangeSet, Command, Edit, Editor, EditorError, FrameEdit, FrameId, Image, ImageId, Layer, LayerEdit, LayerId, MapEdit, NewFrame, NewImage, NewMap,
+    Project, RangeEdit, Rect, Region, TilemapId, Transform,
     command::{MapLayer, Target, remaining_visits},
     model::{
         FrameRange, LIMITS,
@@ -363,22 +363,17 @@ impl Editor {
     pub fn apply_with_reason(&mut self, image_index: usize, edit: Edit<'_>) -> Result<(ChangeSet, usize), Rejection> {
         self.apply_with_visits(image_index, edit).map_err(|error| Rejection::new(error, reason(edit, error, &self.project().images()[image_index])))
     }
-}
 
-impl Project {
-    /// Applies `{"operations": [...]}` in order, all or nothing.
-    pub fn apply_patch(self, json: impl AsRef<[u8]>) -> Result<Self, Rejection> {
-        Self::check_json_size_bytes(json.as_ref().len())?;
-        let Object(Patch { operations }) = serde_json::from_slice(json.as_ref())?;
-        if operations.len() > LIMITS.batch_commands {
-            return Err(EditorError::ResourceLimit.into());
-        }
-        let mut editor = Editor::new(self);
+    /// Applies the operations in order, each as an edit of its own. A refusal drops the editor with those already applied, so pass a clone to go on from here.
+    pub fn apply_patch(mut self, patch: Patch) -> Result<(Self, Vec<Addition>), Rejection> {
         let mut remaining = LIMITS.batch_pixel_visits;
-        for (number, operation) in operations.into_iter().enumerate() {
-            remaining = apply_json(operation, &mut editor, remaining).map_err(|rejection| Rejection { operation: Some(number), ..rejection })?;
+        let mut additions = Vec::new();
+        for (operation, json) in patch.operations.into_iter().enumerate() {
+            let (added, visits) = apply_json(&json, &mut self, remaining).map_err(|rejection| Rejection { operation: Some(operation), ..rejection })?;
+            remaining = visits;
+            additions.extend(added.map(|added| Addition { operation, added }));
         }
-        Ok(editor.into_project())
+        Ok((self, additions))
     }
 }
 
@@ -444,11 +439,32 @@ pub struct Refusal<R> {
     pub revision: Option<String>,
 }
 
+/// Operations to apply together. The arguments of each are read when its turn comes.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Patch<'a> {
-    #[serde(borrow, deserialize_with = "operations")]
-    operations: Vec<&'a RawValue>,
+pub struct Patch {
+    #[serde(deserialize_with = "operations")]
+    operations: Vec<Box<RawValue>>,
+}
+
+impl Patch {
+    /// Reads `{"operations": [...]}`.
+    pub fn from_json(json: impl AsRef<[u8]>) -> Result<Self, Rejection> {
+        Project::check_json_size_bytes(json.as_ref().len())?;
+        let Object(patch) = serde_json::from_slice::<Object<Self>>(json.as_ref())?;
+        if patch.operations.len() > LIMITS.batch_commands {
+            return Err(EditorError::ResourceLimit.into());
+        }
+        Ok(patch)
+    }
+}
+
+/// What the operation of a patch with this number, counted from zero, added.
+#[derive(Serialize)]
+pub struct Addition {
+    operation: usize,
+    #[serde(flatten)]
+    added: Added,
 }
 
 #[derive(Debug, Deserialize)]
@@ -494,13 +510,13 @@ pub fn parse_call<T: DeserializeOwned>(tool: &str, mut arguments: Map<String, Va
     Ok(serde_json::from_value(arguments.into())?)
 }
 
-fn apply_json(operation: &RawValue, editor: &mut Editor, remaining: usize) -> Result<usize, Rejection> {
+fn apply_json(operation: &RawValue, editor: &mut Editor, remaining: usize) -> Result<(Option<Added>, usize), Rejection> {
     let Object(operation) = serde_json::from_str::<Object<Operation>>(operation.get())?;
-    let (_, visits) = operation.apply_with_visits(editor)?;
-    Ok(remaining_visits(remaining, visits)?)
+    let (change, visits) = operation.apply_with_visits(editor)?;
+    Ok((change.added, remaining_visits(remaining, visits)?))
 }
 
-fn operations<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<&'de RawValue>, D::Error> {
+fn operations<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<Box<RawValue>>, D::Error> {
     deserializer.deserialize_seq(Entries(LIMITS.batch_commands, PhantomData))
 }
 

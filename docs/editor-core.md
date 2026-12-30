@@ -202,7 +202,7 @@ Meadow is used on map Town: 312 cells of layer Ground (first at 0, 0) and 67 cel
 
 ### パッチ（REQ-015）
 
-`Project::apply_patch(JSONのバイト列)` は、[パッチ](ai-integration.md#clireq-015)の操作を使い捨ての `Editor` に順に適用し、すべて成功したときだけ新しい `Project` を返す。失敗したら `Editor` を履歴ごと捨て、`Rejection` だけを返す。検査の順は次のとおり。
+`Patch::from_json(JSONのバイト列)` は[パッチ](ai-integration.md#clireq-015)を読み、`Editor::apply_patch(Patch)` は `Editor` を受け取って操作を順に適用する。すべて成功したときだけ、適用後の `Editor` と、操作が足したもの（`Addition`：操作の番号と `added`）の一覧を返す。失敗したら `Editor` を履歴ごと捨て、`Rejection` だけを返す。履歴とrevisionの扱いは、操作を1件ずつ適用したときと変わらない。検査の順は次のとおりで、3までを `from_json` が行う。
 
 1. バイト数が[上限](requirements.md#p3の受入条件と上限)を超えれば、読まずに `ResourceLimit`。
 2. 全体の形とJSONの構文。違えば `InvalidInput`。操作の中の構文の誤りやUTF-8でないバイトもここで見つかるため、番号は付かない。
@@ -213,7 +213,7 @@ Meadow is used on map Town: 312 cells of layer Ground (first at 0, 0) and 67 cel
 
 core内では編集の適用結果として `ChangeSet` とその操作の推定訪問数を組にして返す。画素の差分がなくても検査で求めた分を数える。`add_frame` は空でも複製でも、作った全層の画素数を数える。`delete_color` は番号を直す全コマ・全層の画素数を、`add_image` は画像の画素数を、`add_map` と `set_tiles` はマスの数を数える。コマの削除・移動・表示時間、範囲、層の操作、色の変更・追加、プロジェクトの改名、画像とマップの改名・削除、タイルの大きさは訪問数を消費しない。1コマの画素数は保存できるプロジェクトなら上限に届かないため、1件だけでは拒否しない。`apply_patch` は操作が成功するたびにその分を残りから引き、足りなければその操作の番号で拒否する。`Editor` に累計は持たせず、仮表示や単独の編集では今回の訪問数を捨てる。
 
-CLIの `apply` が使う。MCPは操作を1件ずつ `Operation::apply` に渡す。
+CLIの `apply` は、開いたプロジェクトの使い捨ての `Editor` を渡す。MCPの[`apply_operations`](ai-integration.md#複数の操作をまとめた呼び出しreq-005012028)は `Editor` の複製を渡し、成功したら差し替えるので、失敗しても元のプロジェクト、履歴、revisionが残る。複製は履歴も含むので、適用中のメモリはおよそ2倍になる（[計測](testing.md#複数の操作をまとめた呼び出しの計測2026-12-30)）。MCPのほかの編集は、1件を `Operation::apply` に渡す。
 
 ### プロジェクトの要約（REQ-015）
 

@@ -2,11 +2,14 @@
 
 #[path = "common/ids.rs"]
 mod ids;
+#[path = "common/patch.rs"]
+mod patching;
 #[path = "common/project.rs"]
 mod project;
 
 use editor_core::{ChangeSet, Direction, Editor, EditorError, Operation, Read, Reading, Rejection};
 use ids::{known_ids, known_project};
+use patching::ApplyPatch;
 use serde_json::{Value, json};
 
 const COLORS: [[u8; 4]; 2] = [[0; 4], [255, 0, 0, 255]];

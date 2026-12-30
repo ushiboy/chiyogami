@@ -2,6 +2,8 @@
 
 #[path = "../../editor-core/tests/common/ids.rs"]
 mod ids;
+#[path = "../../editor-core/tests/common/patch.rs"]
+mod patching;
 
 use std::{
     fs,
@@ -12,6 +14,7 @@ use std::{
 
 use editor_core::{Editor, NewImage, Project};
 use ids::{known_ids, known_project};
+use patching::ApplyPatch;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 

@@ -128,6 +128,7 @@ impl Tool {
 }
 type Point = (i64, i64);
 
+#[derive(Clone)]
 pub struct Editor {
     project: Project,
     session: u32,
@@ -151,10 +152,6 @@ impl Editor {
 
     pub const fn project(&self) -> &Project {
         &self.project
-    }
-
-    pub(crate) fn into_project(self) -> Project {
-        self.project
     }
 
     pub const fn revision(&self) -> u64 {
@@ -1110,7 +1107,7 @@ mod tests {
         e.apply(0, Edit::Frame(0, FrameEdit::AddAfter { id: None, content: NewFrame::Empty })).expect("a second frame");
         let ids: Vec<_> = e.project().images()[0].frame_ids().collect();
         e.apply(0, Edit::Range(0, RangeEdit::Set { name: "walk", from: ids[0], to: ids[1] })).expect("a range of both frames");
-        let project = e.into_project();
+        let project = e.project;
         let fixed = 64 + size_of::<crate::model::Frame>();
         let ends = size_of::<crate::model::RangeEnds>();
         for excess in [0, 1] {
