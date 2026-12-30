@@ -185,7 +185,7 @@ async fn req_012_additions_end_the_answer_with_the_new_id_or_index_and_history_s
     let created = create_with_image(&client, false).await;
     let layer = bottom(&created);
     let id = "5b0f7a52-3c1e-4f0a-9a57-0c5d1f0e6b11";
-    let changed = format!(r#","image_id":{}"#, first_image(&created)["id"]);
+    let changed = format!(r#","image_id":{},"steps":1"#, first_image(&created)["id"]);
     let mut revision = created["revision"].clone();
     for (tool, args, added, redo) in [
         ("add_layer", json!({"above":layer,"id":id}), format!(r#","layer_id":"{id}""#), false),

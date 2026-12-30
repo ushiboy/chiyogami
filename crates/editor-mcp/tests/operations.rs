@@ -71,6 +71,52 @@ async fn req_005_undo_takes_back_the_operations_of_one_call_one_by_one() {
 }
 
 #[tokio::test]
+async fn req_005_undo_and_redo_take_as_many_steps_as_asked_for_or_as_there_are() {
+    let client = connect(&[]).await;
+    let created = create_with_image(&client, false).await;
+    let (image, layer) = (&first_image(&created)["id"], bottom(&created));
+    let point = |x: u32| json!({"op": "draw_line", "layer": layer, "from": [x, 0], "to": [x, 0], "color": 1});
+    for tool in ["undo", "redo"] {
+        refused_for(&client, tool, json!({"steps": 3}), "HistoryEmpty", &[]).await;
+    }
+    edit(&client, "apply_operations", json!({"operations": [point(0), point(1), point(1), point(2)]})).await;
+    for (tool, arguments, taken, row) in [
+        ("undo", json!({"steps": 2}), 2, "010000"),
+        ("redo", json!({"steps": 1}), 1, "010100"),
+        ("redo", json!({"steps": 5}), 1, "010101"),
+        ("undo", json!({}), 1, "010100"),
+        ("undo", json!({"steps": u32::MAX}), 2, "000000"),
+        ("redo", json!({"steps": 3}), 3, "010101"),
+    ] {
+        let before = project(&client).await;
+        for steps in [json!(0), json!(-1), json!(1.5), json!("2"), json!(u64::from(u32::MAX) + 1)] {
+            refused_for(&client, tool, json!({"steps": steps}), "InvalidInput", &[]).await;
+        }
+        let answer = edit(&client, tool, arguments.clone()).await;
+        let number = |revision: &Value| revision.as_str().and_then(|text| text.split_once('-')).and_then(|(_, number)| number.parse::<u32>().ok());
+        let revision = &answer["revision"];
+        assert_eq!(number(revision), number(&before["revision"]).map(|number| number + taken), "{tool} {arguments}: each step raises the revision");
+        assert_eq!(
+            answer,
+            json!({"revision": revision, "can_undo": row != "000000", "can_redo": row != "010101", "image_id": image, "steps": taken}),
+            "{tool} {arguments}: the steps really taken"
+        );
+        assert_eq!(rows(&client, layer).await, json!([row, "000000"]), "{tool} {arguments}");
+    }
+}
+
+#[tokio::test]
+async fn req_012_added_colors_have_the_indices_from_when_their_operation_was_applied() {
+    let client = connect(&[]).await;
+    create_with_image(&client, false).await;
+    let add = |rgba: &str| json!({"op": "add_color", "rgba": rgba});
+    let operations = json!([add("#FF0000FF"), add("#00FF00FF"), {"op": "delete_color", "index": 2}]);
+    let answer = edit(&client, "apply_operations", json!({"operations": operations})).await;
+    assert_eq!(answer["added"], json!([{"operation": 0, "color_index": 2}, {"operation": 1, "color_index": 3}]), "not moved by the deletion");
+    assert_eq!(first_image(&project(&client).await)["palette"], json!(["#00000000", "#334455FF", "#00FF00FF"]), "the second one is at 2 by now");
+}
+
+#[tokio::test]
 async fn req_028_a_refused_operation_takes_back_those_before_it_and_keeps_undo_and_redo() {
     let client = connect(&[]).await;
     let created = create_with_image(&client, false).await;

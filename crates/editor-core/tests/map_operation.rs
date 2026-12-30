@@ -13,7 +13,7 @@ mod room;
 
 use editor_core::{ChangeSet, Direction, Editor, EditorError, LayerEdit, MapEdit, Operation, Read, Reading, Rejection};
 use ids::{known_ids, known_project};
-use patching::ApplyPatch;
+use patching::apply_patch;
 use picture::decode;
 use room::editor_with_json_room;
 use serde_json::{Value, json};
@@ -327,15 +327,15 @@ fn req_016_a_preview_of_a_map_is_refused_with_the_tiles_that_fit() {
 
 #[test]
 fn req_028_placed_tiles_and_added_maps_count_toward_a_patch() {
-    let start = one_image().project().clone().apply_patch(patch(&[TOWN[1], TOWN[3]])).expect("a map");
+    let start = apply_patch(one_image().project().clone(), patch(&[TOWN[1], TOWN[3]])).expect("a map");
     let add = r#"{"op":"add_map","name":"World","width":1024,"height":1024,"tile_size":[2,1],"id":"map-2"}"#;
     let delete = r#"{"op":"delete_map","map":"map-2"}"#;
     let kept = place("[[null]]", r#""x":0,"y":0,"width":4,"height":3"#);
-    let start_over = |operations: &[&str]| start.clone().apply_patch(patch(operations));
+    let start_over = |operations: &[&str]| apply_patch(start.project().clone(), patch(operations));
     let mut operations = [add, delete].repeat(8);
     start_over(&operations).expect("exactly 8,388,608 visits");
     operations.push(&kept);
-    let refusal = start_over(&operations).expect_err("twelve visits more, though nothing changes");
+    let refusal = start_over(&operations).err().expect("twelve visits more, though nothing changes");
     assert_eq!((refusal.operation, refusal.error), (Some(16), EditorError::ResourceLimit));
 }
 

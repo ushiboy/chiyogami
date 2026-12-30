@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{num::NonZeroU32, sync::Arc};
 
 use editor_core::{EditorError, ImageId, Operation, Patch, READ_TOOLS, Read, Rejection, TilemapId, parse_call};
 use rmcp::{
@@ -14,7 +14,7 @@ const REVISION_NOTE: &str = "The revision in the latest answer. If the project h
 const UNDO_NOTE: &str = "One call is at most one undo step, and none if nothing changes.";
 const DISCARD: &str = "discard_changes";
 const OPERATIONS: &str = "operations";
-const BATCH_DESCRIPTION: &str = r#"Make several edits in one call, in order and all or nothing: if one is refused, nothing changes and the refusal gives its number as `operation`, counting from 0. Write each as {"op": "flood_fill", "layer": "...", "at": [0, 0], "color": 1}, with the arguments in the definition of that tool. An operation sees the results of those before it; to use a new image, map, layer or frame in the same call, choose its UUID yourself and pass it as id, layer_id or frame_id. For undo, each operation counts as a call of its own, so undo takes back one at a time. delete_image and delete_map are refused here; call them on their own. The answer lists as `added` the new IDs and color indices with the number of their operation."#;
+const BATCH_DESCRIPTION: &str = r#"Make several edits in one call, in order and all or nothing: if one is refused, nothing changes and the refusal gives its number as `operation`, counting from 0. Write each as {"op": "flood_fill", "layer": "...", "at": [0, 0], "color": 1}, with the arguments in the definition of that tool. An operation sees the results of those before it; to use a new image, map, layer or frame in the same call, choose its UUID yourself and pass it as id, layer_id or frame_id. For undo, each operation counts as a call of its own; pass steps to undo to take back several. delete_image and delete_map are refused here; call them on their own. The answer lists as `added` the new IDs and color indices with the number of their operation, as they were when it was applied; a later operation such as delete_color may have moved or removed them."#;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -62,10 +62,16 @@ impl Kind {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum HistoryTool {
-    /// Take back the latest step of the history. That is one edit call, or one operation of apply_operations, with everything it changed, or a run of update_layer calls on visible or locked of one layer. Only the image or map edited last has steps: editing another one, renaming the project, adding, renaming or deleting an image or map, or set_tile_size clears them. The answer gives what changed as image_id or map_id.
-    Undo {},
-    /// Make the step undone last again. Possible until the next edit.
-    Redo {},
+    /// Take back the latest step of the history, or several. A step is one edit call, or one operation of apply_operations, with everything it changed, or a run of update_layer calls on visible or locked of one layer; an edit that changed nothing is none. Only the image or map edited last has steps: editing another one, renaming the project, adding, renaming or deleting an image or map, or set_tile_size clears them. The answer gives what changed as image_id or map_id, and as steps how many were taken back.
+    Undo {
+        /// How many steps to take back, 1 or more; 1 if omitted. If there are fewer, all of them
+        steps: Option<NonZeroU32>,
+    },
+    /// Make the step undone last again, or several. Possible until the next edit. Answers like undo.
+    Redo {
+        /// How many steps to make again, 1 or more; 1 if omitted. If there are fewer, all of them
+        steps: Option<NonZeroU32>,
+    },
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]

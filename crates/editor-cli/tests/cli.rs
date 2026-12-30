@@ -14,7 +14,7 @@ use std::{
 
 use editor_core::{Editor, NewImage, Project};
 use ids::{known_ids, known_project};
-use patching::ApplyPatch;
+use patching::apply_patch;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
@@ -138,7 +138,7 @@ fn req_015_apply_writes_the_patched_project_from_a_file_or_standard_input() {
         r#"{"op":"delete_range","name":"stand"}"#,
     ]);
     fs::write(directory.path().join("patch.json"), &operations).expect("write");
-    let expected = project(2, 1).apply_patch(&operations).expect("a valid patch").to_json().expect("save");
+    let expected = apply_patch(project(2, 1), &operations).expect("a valid patch").project().to_json().expect("save");
     assert!(expected.contains(r#""ranges":[{"name":"run","#), "the ranges of the last operations: {expected}");
     let from_file = run(directory.path(), &["apply", PROJECT, "--patch", "patch.json", "--output", "file"]);
     let from_input = run_with_input(directory.path(), &["apply", PROJECT, "--patch", "-", "--output", "input"], &operations);
@@ -221,13 +221,13 @@ fn req_017_export_writes_the_listed_frame_and_refuses_an_unknown_or_missing_id_b
 }
 
 fn sheet_workspace() -> (TempDir, Project) {
-    let project = project(2, 1)
-        .apply_patch(patch(&[
-            FILL,
-            r#"{"op":"add_frame","after":"frame-1","id":"frame-2"}"#,
-            r#"{"op":"set_range","name":"歩く \"1\"","from":"frame-1","to":"frame-2"}"#,
-        ]))
-        .expect("a valid patch");
+    let project = apply_patch(
+        project(2, 1),
+        patch(&[FILL, r#"{"op":"add_frame","after":"frame-1","id":"frame-2"}"#, r#"{"op":"set_range","name":"歩く \"1\"","from":"frame-1","to":"frame-2"}"#]),
+    )
+    .expect("a valid patch")
+    .project()
+    .clone();
     let directory = tempfile::tempdir().expect("a temporary directory");
     fs::write(directory.path().join(PROJECT), project.to_json().expect("save")).expect("write");
     (directory, project)
@@ -262,8 +262,8 @@ fn req_015_images_are_added_renamed_and_deleted_by_a_patch_and_exported_by_id() 
     assert_eq!(validated["name"], "Forest");
     assert_eq!(json!([images[0]["name"], images[1]["name"], images[1]["id"]]), json!(["Image 1", "Oak", known_ids("image-2")]));
 
-    let project = project(2, 1).apply_patch(&operations).expect("a valid patch");
-    let oak = &project.images()[1];
+    let forest = apply_patch(project(2, 1), &operations).expect("a valid patch");
+    let oak = &forest.project().images()[1];
     let [first, second, frame] = ["image-1", "image-2", "frame-2"].map(known_ids);
     let export = |tool: &str, arguments: &[&str]| run(directory.path(), &[&[tool, "town", "--force", "--output", "oak.png"], arguments].concat());
     for arguments in [&["--image", &second][..], &["--frame", &frame], &["--image", &second, "--frame", &frame]] {
@@ -432,16 +432,16 @@ fn req_021_export_map_writes_the_map_and_its_pictures_by_id_and_needs_force_for_
         r#"{"op":"set_tiles","layer":"layer-3","x":0,"y":0,"rows":[[2,1]]}"#,
     ];
     let project = project(2, 1);
-    let one = project.clone().apply_patch(patch(&operations)).expect("a valid patch");
-    let two = one.clone().apply_patch(patch(&[&add("map-2", "layer-4")])).expect("a valid patch");
+    let one = apply_patch(project.clone(), patch(&operations)).expect("a valid patch");
+    let two = apply_patch(one.project().clone(), patch(&[&add("map-2", "layer-4")])).expect("a valid patch");
     let export = |project: &Project, arguments: &[&str]| {
         fs::write(directory.path().join(PROJECT), project.to_json().expect("save")).expect("write");
         run(directory.path(), &[&["export-map", PROJECT, "--output", "town.tmj"], arguments].concat())
     };
     for (project, arguments, code, reason) in [
         (&project, &[][..], "InvalidInput", "the project has no map"),
-        (&two, &[], "InvalidInput", "the project has 2 maps; pass map, an ID from get_project or validate"),
-        (&two, &["--map", &known_ids("image-1")], "InvalidReference", "no map has the ID"),
+        (two.project(), &[], "InvalidInput", "the project has 2 maps; pass map, an ID from get_project or validate"),
+        (two.project(), &["--map", &known_ids("image-1")], "InvalidReference", "no map has the ID"),
     ] {
         let error = failure(&export(project, arguments));
         assert_eq!(error["error"], code);
@@ -449,7 +449,7 @@ fn req_021_export_map_writes_the_map_and_its_pictures_by_id_and_needs_force_for_
         assert_eq!(names(&directory), [PROJECT], "nothing is written");
     }
     let first = known_ids("map-1");
-    for (project, arguments) in [(&one, &[][..]), (&two, &["--map", &first, "--force"])] {
+    for (project, arguments) in [(one.project(), &[][..]), (two.project(), &["--map", &first, "--force"])] {
         assert_eq!(success(&export(project, arguments)), json!({"output": "town.tmj", "images": ["town.png", "town-tiles-1.png"]}));
         let map = project.map_export(0).expect("an export");
         for (name, contents) in map.file_names("town").iter().zip(map.contents("town").expect("contents")) {
@@ -458,7 +458,7 @@ fn req_021_export_map_writes_the_map_and_its_pictures_by_id_and_needs_force_for_
         assert_eq!(names(&directory), [PROJECT, "town-tiles-1.png", "town.png", "town.tmj"]);
     }
     fs::remove_file(directory.path().join("town.tmj")).expect("remove");
-    let refused = failure(&export(&one, &[]));
+    let refused = failure(&export(one.project(), &[]));
     assert_eq!(refused, json!({"error": "FileExists", "message": "town.png and town-tiles-1.png already exist; pass --force to overwrite"}));
     assert_eq!(names(&directory), [PROJECT, "town-tiles-1.png", "town.png"], "no map without its pictures");
 }
@@ -545,15 +545,18 @@ fn req_015_a_write_that_fails_halfway_keeps_the_old_file_and_no_temporary_file()
 fn req_018_and_021_a_last_file_that_cannot_be_completed_keeps_all_the_old_ones() {
     let (_, walk) = sheet_workspace();
     let frames = [3, 4, 5, 6].map(|number| format!(r#"{{"op":"add_frame","after":"frame-1","id":"00000000-0000-4000-8000-00000000000{number}"}}"#));
-    let walk = walk.apply_patch(patch(&frames.each_ref().map(String::as_str))).expect("a valid patch");
-    let town = project(2, 1).apply_patch(patch(&[
-        r#"{"op":"set_tile_size","image":"image-1","tile_size":[1,1]}"#,
-        r#"{"op":"add_map","name":"Village","width":20,"height":20,"tile_size":[1,1],"layer_id":"layer-3"}"#,
-        r#"{"op":"set_tiles","layer":"layer-3","x":0,"y":0,"rows":[[2,1]]}"#,
-    ]));
+    let walk = apply_patch(walk, patch(&frames.each_ref().map(String::as_str))).expect("a valid patch");
+    let town = apply_patch(
+        project(2, 1),
+        patch(&[
+            r#"{"op":"set_tile_size","image":"image-1","tile_size":[1,1]}"#,
+            r#"{"op":"add_map","name":"Village","width":20,"height":20,"tile_size":[1,1],"layer_id":"layer-3"}"#,
+            r#"{"op":"set_tiles","layer":"layer-3","x":0,"y":0,"rows":[[2,1]]}"#,
+        ]),
+    );
     for (project, export, last, others) in [
-        (&walk, "export-sheet --output walk.png", "walk.json", &["walk.png"][..]),
-        (&town.expect("a valid patch"), "export-map --output town.tmj", "town.tmj", &["town-tiles-1.png", "town.png"]),
+        (walk.project(), "export-sheet --output walk.png", "walk.json", &["walk.png"][..]),
+        (town.expect("a valid patch").project(), "export-map --output town.tmj", "town.tmj", &["town-tiles-1.png", "town.png"]),
     ] {
         let directory = tempfile::tempdir().expect("a temporary directory");
         fs::write(directory.path().join(PROJECT), project.to_json().expect("save")).expect("write");

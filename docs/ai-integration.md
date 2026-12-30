@@ -45,7 +45,7 @@ P3で、CLI、MCPの独立編集、ページの読み取り、接続中の拒否
 | `delete_map` | map, discard_changes? | false | true |
 | `set_tiles` | layer, x, y, rows, width?, height? | false | false |
 | `apply_operations` | operations | false | false |
-| `undo`、`redo` | なし | false | false |
+| `undo`、`redo` | steps? | false | false |
 | `create_project` | name, discard_changes? | false | true |
 | `open_project` | path, discard_changes? | false | true |
 | `save_project` | path?, overwrite? | false | true |
@@ -95,17 +95,17 @@ P3で、CLI、MCPの独立編集、ページの読み取り、接続中の拒否
 
 ### 操作の定義は1つ
 
-`set_pixels` から `set_tiles` までの25種類は、coreの1つの型 [`Operation`](editor-core.md#jsonの操作req-012015)（実装済み）で定義する。MCPのツールの名前・説明・引数の定義は、この型と型に付けた英語の説明から起動時に生成し、共通の `expected_revision` と、1回の呼び出しが最大で1回のUndoになることの説明（プロジェクトの改名、画像とマップの追加・改名・削除とタイルの大きさを除く）を足す。`delete_image` と `delete_map` には、パッチにない `discard_changes` も足す。`tools/list` のツール配列は空白なしのJSONで、39個・45,280バイト。最も大きい定義は `copy_region` の2,173バイトで（`preview_image` は2,067、`apply_operations` は1,850、`set_tiles` は1,849、`update_layer` は1,824、`add_image` は1,664）、Codex CLIが削る5,000バイトに届かない（2026-12-30）。CLIのパッチと[`apply_operations`](#複数の操作をまとめた呼び出しreq-005012028)も同じ型を読む。
+`set_pixels` から `set_tiles` までの25種類は、coreの1つの型 [`Operation`](editor-core.md#jsonの操作req-012015)（実装済み）で定義する。MCPのツールの名前・説明・引数の定義は、この型と型に付けた英語の説明から起動時に生成し、共通の `expected_revision` と、そのツールの1回の呼び出しが最大で1回のUndoになることの説明（プロジェクトの改名、画像とマップの追加・改名・削除とタイルの大きさを除く）を足す。`delete_image` と `delete_map` には、パッチにない `discard_changes` も足す。`tools/list` のツール配列は空白なしのJSONで、39個・45,851バイト。最も大きい定義は `copy_region` の2,173バイトで（`preview_image` は2,067、`apply_operations` は1,962、`set_tiles` は1,849、`update_layer` は1,824、`add_image` は1,664）、Codex CLIが削る5,000バイトに届かない（2026-12-30）。CLIのパッチと[`apply_operations`](#複数の操作をまとめた呼び出しreq-005012028)も同じ型を読む。
 
 [読み取りツール](#ツール)の名前・説明・引数の定義は、coreの1つのJSON（`crates/editor-core/src/read_tools.json`、実装済み）とする。MCPはそのまま使い、ページはWasmの `readTools()` から受け取るため、TypeScriptに同じ定義を書かない。引数を解釈する型 [`Read`](editor-core.md#プロジェクトの読み取りreq-016) とJSONが一致することはcoreのテストで確かめる。
 
 ### 1回の呼び出しとUndo
 
-画像またはマップの中の編集は、呼び出し1回が1回のUndoになる。点の多い絵は `set_pixels` でまとめて渡す。結果が変わらない呼び出しは成功するが、履歴もrevisionも増えない。同じ層の表示またはロックを続けて切り替えた場合だけは、画面と同じく[1回にまとまる](editor-core.md#確定と履歴)。切り替えて元に戻すと履歴は残らず、次のUndoはその前の編集を戻す。
+画像またはマップの中を変える個別の編集ツールは、呼び出し1回が1回のUndoになる。[`apply_operations`](#複数の操作をまとめた呼び出しreq-005012028)の履歴は、中の操作を個別に呼び出したときと同じになる。点の多い絵は `set_pixels` でまとめて渡す。結果が変わらない呼び出しは成功するが、履歴もrevisionも増えない。同じ層の表示またはロックを続けて切り替えた場合だけは、画面と同じく[1回にまとまる](editor-core.md#確定と履歴)。切り替えて元に戻すと履歴は残らず、次のUndoはその前の編集を戻す。
 
 `undo` と `redo` は、最後に編集した1つの画像かマップだけに行う。別の画像やマップの編集と、プロジェクトの改名、画像・マップの追加・改名・削除、タイルの大きさの変更は[履歴を消す](editor-core.md#複数の画像と履歴)。`undo` の説明にこれを書き、結果の `image_id` か `map_id` で、変わったものを返す。履歴はプロジェクトに1組なので、Undo・Redoの可否もプロジェクトに1組とする。
 
-Undoの回数の指定は[設けない](decisions.md#p3の決定事項)。
+`steps` は戻す（やり直す）回数で、1以上の整数。省くと1回。残りの履歴が指定より少なければ、残りをすべて戻して成功し、結果の `steps` で実際の回数を返す。1回もできなければ `HistoryEmpty` で断る。revisionは戻した回数だけ進む。数えるのは履歴の件数なので、何も変えなかった操作と、1回にまとまった表示・ロックの切替の分だけ、操作の数より少なくなる。操作の数をそのまま渡すと、その前の編集まで戻ることがある。
 
 ### 複数の操作をまとめた呼び出し（REQ-005・012・028）
 
@@ -115,7 +115,7 @@ Undoの回数の指定は[設けない](decisions.md#p3の決定事項)。
 {"expected_revision":"7f3a91c2-4","operations":[{"op":"add_frame","after":"8ae226ed-b6a8-4695-adfa-cba293d36485","id":"b1f7c0de-52a4-4f0e-9a3c-6d2e8f417a90"},{"op":"flood_fill","frame":"b1f7c0de-52a4-4f0e-9a3c-6d2e8f417a90","layer":"e3a8447a-d4c1-4dbb-bd57-2d0acce10ac4","at":[0,0],"color":1}]}
 ```
 
-- 履歴とrevisionは、1件ずつ呼び出したときと同じになる。`undo` は最後の操作から1つずつ戻し、画像の追加など[履歴を消す](editor-core.md#複数の画像と履歴)操作があれば、それより前へは戻れない。revisionは内容を変えた操作の数だけ進む。
+- 履歴とrevisionは、1件ずつ呼び出したときと同じになる。`undo` は最後の操作から戻し、`steps` で何回分かをまとめて戻せる。画像の追加など[履歴を消す](editor-core.md#複数の画像と履歴)操作があれば、それより前へは戻れない。revisionは内容を変えた操作の数だけ進む。
 - 足した層、コマ、画像、マップを同じ呼び出しで使うときは、パッチと同じくUUIDを決めて渡す。
 - 失敗したら、[共通のエラー](#結果とエラー)に0から数えた番号 `operation` を加えて返す。前の操作が履歴を消していても、呼び出す前のUndoとRedoが残る。
 - `delete_image` と `delete_map` は、ほかの操作を適用する前に、番号と個別のツールの名前を示して `InvalidInput` で断る。まとめると、前の操作で未保存になるため、ほぼいつも `discard_changes` が要る。クライアントが削除だけに許可を求めることもできなくなる。
@@ -134,8 +134,8 @@ revisionは `7f3a91c2-12` のような1つの文字列とし、プロジェク�
 | `get_pixels`、`get_tiles` | revisionと `rows` |
 | `preview_image` | PNG画像と、revision・範囲（マップではマス単位）・倍率。`"all"` なら[全コマの位置](#全コマの一覧)の `frames` も返す |
 | `check_console` | revisionと、[機種のチェック](#機種のチェックreq-022)の結果 |
-| 編集、`undo`、`redo` | revisionとUndo・Redoの可否。[coreの適用結果](editor-core.md#p1の編集単位req-001003005027)に追加があれば、`add_layer` は新しい層のID `layer_id`、`add_frame` は新しいコマのID `frame_id`、`add_color` は新しい番号 `color_index`、`add_image` は `image_id`・`layer_id`・`frame_id`、`add_map` は `map_id`・`layer_id` も返す。`undo` と `redo` は、変わった画像の `image_id` かマップの `map_id` も返す |
-| `apply_operations` | 最後の操作の後のrevisionとUndo・Redoの可否。`added` に、追加した操作ごとの番号 `operation` と、上の行と同じIDか番号を並べる（例：`[{"operation":0,"frame_id":"…"}]`）。追加がなければ空の配列 |
+| 編集、`undo`、`redo` | revisionとUndo・Redoの可否。[coreの適用結果](editor-core.md#p1の編集単位req-001003005027)に追加があれば、`add_layer` は新しい層のID `layer_id`、`add_frame` は新しいコマのID `frame_id`、`add_color` は新しい番号 `color_index`、`add_image` は `image_id`・`layer_id`・`frame_id`、`add_map` は `map_id`・`layer_id` も返す。`undo` と `redo` は、変わった画像の `image_id` かマップの `map_id` と、実際に戻した（やり直した）回数 `steps` も返す |
+| `apply_operations` | 最後の操作の後のrevisionとUndo・Redoの可否。`added` に、追加した操作ごとの番号 `operation` と、上の行と同じIDか番号を並べる（例：`[{"operation":0,"frame_id":"…"}]`）。追加がなければ空の配列。どれもその操作が成功した時点の値で、後の `delete_color` などによる番号のずれや削除は反映しない |
 | `save_project` | revision（保存では変わらない）と保存先 `path` |
 | `export_sheet` | revision（変わらない）、PNGとJSONのパス `path`・`json_path`、寸法 `width`・`height`、`columns`、`rows`、コマ数 `frame_count` |
 | `export_map` | revision（変わらない）、`.tmj` のパス `path` と、PNGのパス `image_paths`（全体、タイルの順） |

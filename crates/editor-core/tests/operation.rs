@@ -9,7 +9,7 @@ mod project;
 
 use editor_core::{CelPosition, ChangeSet, Direction, Editor, EditorError, Operation, Project, Rejection};
 use ids::{known_ids, known_project};
-use patching::ApplyPatch;
+use patching::apply_patch;
 
 const COLORS: [[u8; 4]; 4] = [[0; 4], [255; 4], [128; 4], [64; 4]];
 
@@ -86,7 +86,7 @@ fn req_012_a_mistake_in_rows_names_the_row_and_what_is_wrong_with_it() {
     ] {
         let operation = format!(r#"{{"op":"set_pixels","layer":"layer-1","x":0,"y":0,"rows":{rows}}}"#);
         let project = project::project_with_image("Star", 3, 3, &[[0; 4], [9, 9, 9, 255]]);
-        let refusal = project.apply_patch(known_ids(&format!(r#"{{"operations":[{operation}]}}"#))).expect_err("a mistake");
+        let refusal = apply_patch(project, known_ids(&format!(r#"{{"operations":[{operation}]}}"#))).err().expect("a mistake");
         assert_eq!((refusal.error, refusal.operation), (EditorError::InvalidInput, Some(0)), "{rows}");
         assert!(refusal.message.starts_with(reason), "{rows}: {}", refusal.message);
     }

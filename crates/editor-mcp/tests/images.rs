@@ -71,7 +71,7 @@ async fn req_012_undo_and_redo_name_the_image_they_changed_and_reach_only_the_on
     for (tool, directions) in [("undo", [false, true]), ("redo", [true, false])] {
         let current = project(&client).await["revision"].clone();
         let answer = success(&client, tool, &json!({"expected_revision": current})).await;
-        let expected = json!({"revision": answer["revision"], "can_undo": directions[0], "can_redo": directions[1], "image_id": tree["image_id"]});
+        let expected = json!({"revision": answer["revision"], "can_undo": directions[0], "can_redo": directions[1], "image_id": tree["image_id"], "steps": 1});
         assert_eq!(answer, expected, "{tool} changed the tree");
         assert_ne!(answer["revision"], revision, "the revision moves on");
     }

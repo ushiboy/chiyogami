@@ -1,5 +1,6 @@
 use std::{
     hash::{BuildHasher, BuildHasherDefault, DefaultHasher},
+    num::NonZeroU32,
     path::{Path, PathBuf},
 };
 
@@ -48,12 +49,13 @@ impl Session {
                 Ok(Answer::ChangedTogether { state: editor.state(), added })
             }
             Change::History(tool) => {
-                let direction = match tool {
-                    HistoryTool::Undo {} => Direction::Undo,
-                    HistoryTool::Redo {} => Direction::Redo,
+                let (direction, asked) = match tool {
+                    HistoryTool::Undo { steps } => (Direction::Undo, steps),
+                    HistoryTool::Redo { steps } => (Direction::Redo, steps),
                 };
                 let (_, target, _) = editor.step(direction)?;
-                Ok(Answer::Stepped { state: editor.state(), target })
+                let more = (1..asked.map_or(1, NonZeroU32::get)).take_while(|_| editor.step(direction).is_ok()).count();
+                Ok(Answer::Stepped { state: editor.state(), target, steps: 1 + more })
             }
             Change::Save(SaveTool::SaveProject { path, overwrite }) => opened.save(allowed(self.folder.as_ref())?, path, overwrite),
             Change::Save(SaveTool::ExportSheet { image, path, columns, overwrite }) => {
@@ -195,6 +197,7 @@ pub enum Answer {
         state: EditorState,
         #[serde(flatten)]
         target: TargetId,
+        steps: usize,
     },
     Saved {
         revision: String,
