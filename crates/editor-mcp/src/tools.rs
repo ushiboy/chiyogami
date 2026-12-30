@@ -64,12 +64,12 @@ impl Kind {
 pub enum HistoryTool {
     /// Take back the latest step of the history, or several. A step is one edit call, or one operation of apply_operations, with everything it changed, or a run of update_layer calls on visible or locked of one layer; an edit that changed nothing is none. Only the image or map edited last has steps: editing another one, renaming the project, adding, renaming or deleting an image or map, or set_tile_size clears them. The answer gives what changed as image_id or map_id, and as steps how many were taken back.
     Undo {
-        /// How many steps to take back, 1 or more; 1 if omitted. If there are fewer, all of them
+        /// How many steps to take back, 1 to 4294967295; 1 if omitted. If there are fewer, all of them
         steps: Option<NonZeroU32>,
     },
     /// Make the step undone last again, or several. Possible until the next edit. Answers like undo.
     Redo {
-        /// How many steps to make again, 1 or more; 1 if omitted. If there are fewer, all of them
+        /// How many steps to make again, 1 to 4294967295; 1 if omitted. If there are fewer, all of them
         steps: Option<NonZeroU32>,
     },
 }
