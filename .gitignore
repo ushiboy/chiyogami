@@ -7,3 +7,4 @@ apps/web/src/wasm
 .claude/settings.local.json
 apps/web/test-results/
 apps/web/playwright-report/
+/tmp
