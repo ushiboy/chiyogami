@@ -206,4 +206,33 @@ describe('REQ-014 and REQ-028 an edit from outside', () => {
     await expect(tab.edit('rename_image', { ...OAK, name: 'Elm' })).rejects.toThrow('Storage is busy');
     expect(tab.editor.json()).toEqual(before);
   });
+
+  it.each(['unavailable', 'recovery'])(
+    'is refused for the list while the storage is %s, which leaves changes made here possible',
+    async (kind) => {
+      if (kind === 'recovery') {
+        const put = IDBObjectStore.prototype.put;
+        const corrupts = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(function (
+          this: IDBObjectStore,
+          value,
+          key,
+        ) {
+          return put.call(this, key === 'latest' ? new TextEncoder().encode('{bad') : value, key);
+        });
+        await town();
+        corrupts.mockRestore();
+      } else
+        vi.spyOn(indexedDB, 'open').mockImplementation(() => {
+          throw new Error('Storage is blocked');
+        });
+      const tab = await openTab();
+      await tab.save.replace(WasmEditor.openJson(new TextEncoder().encode(TOWN_WITH_MAP)));
+      const before = stateOf(tab);
+      expect(tab.state.kind).toBe(kind);
+      await expect(tab.edit('rename_image', OAK)).rejects.toThrow(tab.state.reason);
+      expect(stateOf(tab)).toEqual(before);
+      await tab.save.change((editor) => editor.renameItem(TREE, 'Oak'));
+      expect([tab.names, tab.state.kind]).toEqual([['Hero', 'Oak'], kind]);
+    },
+  );
 });

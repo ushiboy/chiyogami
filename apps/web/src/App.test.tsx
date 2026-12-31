@@ -6531,6 +6531,84 @@ describe('REQ-014 and REQ-028 an edit from outside', () => {
     expect([chosenBands(), rangeSelect().value]).toEqual([[], '']);
   });
 
+  it('closes the open dialog of the chosen color when that color is deleted, though others follow it', async () => {
+    const { edit, batch } = outsideEdits();
+    await openTree();
+    for (const RGB of ['#010203', '#040506', '#070809']) await saveColor('Add color', { RGB });
+    fireEvent.click(button('Color 3'));
+    openColor('Edit color');
+    expect(await batch([deleteColor(3), deleteColor(1)])).toBe('done');
+    expect([screen.queryByRole('dialog'), currentColor()]).toEqual([null, '2#040506FF']);
+    fireEvent.click(button('Color 3'));
+    openColor('Edit color');
+    expect(await edit('undo', { steps: 3 })).toBe('done');
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('keeps the open dialog on its color when colors around it are deleted', async () => {
+    const { batch } = outsideEdits();
+    await openTree();
+    for (const RGB of ['#010203', '#040506', '#070809']) await saveColor('Add color', { RGB });
+    fireEvent.click(button('Color 4'));
+    const dialog = openColor('Edit color', { RGB: '#0A0B0C' });
+    expect(await batch([deleteColor(5), deleteColor(3), deleteColor(1)])).toBe('done');
+    expect(dialog.values()[0]).toBe('#0a0b0c');
+    dialog.save();
+    await dialogClosed();
+    expect(currentColor()).toBe('2#0A0B0CFF');
+  });
+
+  it('chooses no range and closes its open dialog when it is deleted and another is added at once', async () => {
+    const { batch } = outsideEdits();
+    await openTree();
+    fireEvent.change(rangeSelect(), { target: { value: 'same' } });
+    chooseMenuItem('Edit range…');
+    expect(await batch([addRange('walk')])).toBe('done');
+    expect(rangeFields()[0]).toBe('same');
+    const deletion = { op: 'delete_range', image: TREE, name: 'same' };
+    expect(await batch([deletion, addRange('run')])).toBe('done');
+    expect([screen.queryByRole('dialog'), bandTitles().toSorted(), chosenBands(), rangeSelect().value]).toEqual([
+      null,
+      ['run · 1', 'walk · 1'],
+      [],
+      '',
+    ]);
+  });
+
+  it('leaves the chosen range to follow its name when it is renamed, undone and redone here', async () => {
+    const { batch } = outsideEdits();
+    await openTree();
+    expect(await batch([addRange('walk')])).toBe('done');
+    fireEvent.change(rangeSelect(), { target: { value: 'same' } });
+    chooseMenuItem('Edit range…');
+    fillField('Name', 'run');
+    fireEvent.click(button('Save changes'));
+    await dialogClosed();
+    const chosenAfter = (step: string) => {
+      fireEvent.click(button(step));
+      return rangeSelect().value;
+    };
+    expect([rangeSelect().value, chosenAfter('Undo'), chosenAfter('Redo')]).toEqual(['run', 'same', 'run']);
+  });
+
+  it('goes on playing when it succeeds without a change, which leaves the history and what is saved', async () => {
+    const { edit, project } = outsideEdits();
+    const { canvas } = await openTree();
+    click(canvas, 0, 0);
+    click(canvas, 0, 1);
+    fireEvent.click(button('Undo'));
+    await saved();
+    const { pass, waiting } = animationFrames();
+    fireEvent.click(button('Play'));
+    pass(0);
+    pass(50);
+    const before = project();
+    expect(await edit('set_pixels', { ...CORNER, x: 1, y: 0 })).toBe('done');
+    expect([played(), waiting.size, project(), warnsOnClose()]).toEqual(['Playing 2 / 2', 1, before, false]);
+    fireEvent.click(button('Stop'));
+    expect(['Undo', 'Redo'].map((step) => button(step).matches(':disabled'))).toEqual([false, false]);
+  });
+
   it('stops playback, and then shows the frame being edited', async () => {
     const { edit } = outsideEdits();
     const { canvas, painted } = await openTree();

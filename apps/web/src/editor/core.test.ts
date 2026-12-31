@@ -540,6 +540,15 @@ describe('REQ-014 and REQ-028 edits called from outside', () => {
     const followed = () => [2, 3, 4, 9, 10, 254].map((color) => editor.followColor(color));
     expect(callEdit(editor, 'apply_operations', { operations }, image).isError).toBe(false);
     expect(followed()).toEqual([2, 3, 3, 8, 8, 252]);
+    expect([2, 3, 4, 9, 10, 254, 255].map((color) => editor.keepsColor(color))).toEqual([
+      true,
+      false,
+      true,
+      false,
+      true,
+      true,
+      false,
+    ]);
     callEdit(editor, 'undo', { steps: 3 }, image);
     expect(followed()).toEqual([2, 4, 5, 11, 12, 255]);
     editor.paste(image, 0, 0, 1, 0);

@@ -388,6 +388,12 @@ impl WasmEditor {
         self.color_changes.iter().fold(color, |color, change| change.follow(color))
     }
 
+    /// Whether the color whose new number [`WasmEditor::follow_color`] gives is still that color, and not the one after a color that is gone.
+    #[wasm_bindgen(js_name=keepsColor)]
+    pub fn keeps_color(&self, color: u8) -> bool {
+        self.color_changes.iter().try_fold(color, |color, &change| (change != ColorChange::Removed(color)).then(|| change.follow(color))).is_some()
+    }
+
     pub fn frames(&self, image: &str) -> Result<Vec<String>, Error> {
         Ok(self.image(image)?.frame_ids().map(|id| id.to_string()).collect())
     }

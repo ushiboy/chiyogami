@@ -162,7 +162,9 @@ export class Autosave {
     if (!editor) return answer;
     if (!page) {
       await this.change((current) => {
-        if (current === editor) answer = this.page ? [true, OPENING] : current.edit(tool, input);
+        if (current !== editor) return;
+        if (this.unreachable) throw new Error(this.unreachable.reason);
+        answer = this.page ? [true, OPENING] : current.edit(tool, input);
       });
       return answer;
     }
@@ -263,7 +265,7 @@ export class Autosave {
   private async replaceIfEmpty(editor: WasmEditor) {
     if (this.listeners.signal.aborted || this.editor) return false;
     this.clear();
-    if (this.problem && this.problem.kind !== 'failed') {
+    if (this.unreachable) {
       this.attach(editor);
       this.drawn.clear();
       this.isDiscarding = false;
@@ -313,7 +315,7 @@ export class Autosave {
   private async sync(edit?: Edit) {
     if (this.listeners.signal.aborted) return false;
     this.clear();
-    if (this.problem && this.problem.kind !== 'failed') {
+    if (this.unreachable) {
       if (edit) this.apply(edit);
       this.publish();
       return true;
@@ -408,6 +410,10 @@ export class Autosave {
   private current() {
     if (!this.editor) throw new Error('The page was closed');
     return this.editor;
+  }
+
+  private get unreachable() {
+    return this.problem?.kind === 'failed' ? undefined : this.problem;
   }
 
   private isDirty() {

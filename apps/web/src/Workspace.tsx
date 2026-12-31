@@ -99,13 +99,15 @@ export function Workspace({ onRevision, editor, item, chosenConsole, onChooseCon
   const [frameId, setFrameId] = useState(frames[0]);
   const frame = frames.indexOf(frameId);
   const [color, setColor] = useState(colors.length > 1 ? 1 : 0);
+  const [lostColors, setLostColors] = useState(0);
+  const [dialog, setDialog] = useState<'duration' | 'addRange' | 'editRange' | 'sheet'>();
   if (state.revision < listed) {
     stop();
+    if (!editor.keepsColor(color)) setLostColors(lostColors + 1);
     follow('outside', editor.followColor(color));
   }
   const frameList = useRef<HTMLDivElement>(null);
   const frameButtons = useRef<HTMLFieldSetElement>(null);
-  const [dialog, setDialog] = useState<'duration' | 'addRange' | 'editRange' | 'sheet'>();
   const pictureOfFrame = useCallback(
     (id: string) => ({ ...size, pixels: editor.frameRgba(image, state.frames.indexOf(id)) }),
     [editor, image, state, size],
@@ -362,8 +364,10 @@ export function Workspace({ onRevision, editor, item, chosenConsole, onChooseCon
       setFrameId(next.frames[nextFrame]);
       setArea(undefined);
     }
-    const renamed = next.ranges.length === ranges.length ? next.ranges[ranges.findIndex(isChosen)] : undefined;
-    setChosenRange((next.ranges.find(isChosen) ?? renamed)?.name ?? '');
+    const isSameList = action !== 'outside' && next.ranges.length === ranges.length;
+    const kept = isSameList ? next.ranges[ranges.findIndex(isChosen)] : next.ranges.find(isChosen);
+    setChosenRange(kept?.name ?? '');
+    if (!kept && dialog === 'editRange') setDialog(undefined);
     setLayer(layerAfter(action, layer, layers, next.layers));
     show(next, nextColor);
     return nextFrame;
@@ -469,6 +473,7 @@ export function Workspace({ onRevision, editor, item, chosenConsole, onChooseCon
           <Palette
             colors={colors}
             color={color}
+            lostColors={lostColors}
             note={
               hasSeveralFrames && (
                 <>
