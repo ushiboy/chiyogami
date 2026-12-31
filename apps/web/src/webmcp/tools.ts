@@ -1,8 +1,10 @@
 import type { RunTool, ToolResult } from '../bridge/connectBridge';
-import type { Answer, Autosave } from '../editor/autosave';
+import type { Autosave } from '../editor/autosave';
 import { NO_PROJECT, readToolDefinitions, readWithoutProject, WasmEditor } from '../editor/core';
 
 type CurrentEditor = () => WasmEditor | null;
+type Texts<Required extends string, Optional extends string> = Record<Required, string> &
+  Partial<Record<Optional, string>>;
 
 /**
  * The tools the page offers through WebMCP, which only read. Each call reads the project `current` gives at that time.
@@ -22,8 +24,9 @@ export function editorTools(current: CurrentEditor): readonly WebMCP.ModelContex
 export function bridgeTools(current: CurrentEditor, save: Autosave): RunTool {
   const reading = new Set(readToolDefinitions().map(({ name }) => name));
   function answerTo(name: string, input: string, signal: AbortSignal) {
-    if (name === 'give_project') return give(current(), input);
-    if (name === 'replace_project') return replace(save, input, signal);
+    if (name === 'give_project') return save.give(textsIn(name, input, ['expected_revision']).expected_revision);
+    if (name === 'replace_project')
+      return replace(save, textsIn(name, input, ['project'], ['expected_revision']), signal);
     return save.edit(name, input, signal);
   }
   return async (name, input, signal) => {
@@ -50,20 +53,33 @@ function read(current: CurrentEditor, name: string, input: string): ToolResult {
   return { content: [...image, { type: 'text', text }], isError };
 }
 
-function give(editor: WasmEditor | null, input: string): Answer {
-  if (!editor) return [true, NO_PROJECT];
-  const refusal = editor.refusalAt(String(argumentsIn(input).expected_revision));
-  return refusal ? [true, refusal] : [false, new TextDecoder().decode(editor.json())];
+function replace(save: Autosave, input: Texts<'project', 'expected_revision'>, signal: AbortSignal) {
+  const next = WasmEditor.openJson(new TextEncoder().encode(input.project));
+  return save.replaceFromOutside(next, input.expected_revision, signal);
 }
 
-function replace(save: Autosave, input: string, signal: AbortSignal) {
-  const { project, expected_revision: expected } = argumentsIn(input);
-  const next = WasmEditor.openJson(new TextEncoder().encode(String(project)));
-  return save.replaceFromOutside(next, expected === undefined ? undefined : String(expected), signal);
+function textsIn<Required extends string, Optional extends string = never>(
+  name: string,
+  input: string,
+  required: readonly Required[],
+  optional: readonly Optional[] = [],
+) {
+  const value: unknown = JSON.parse(input);
+  if (!areTexts(value, required, optional)) throw new Error(`the arguments of ${name} are not as expected`);
+  return value;
 }
 
-function argumentsIn(input: string): Record<string, unknown> {
-  return Object(JSON.parse(input));
+function areTexts<Required extends string, Optional extends string>(
+  value: unknown,
+  required: readonly Required[],
+  optional: readonly Optional[],
+): value is Texts<Required, Optional> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+  const known = new Set<string>([...required, ...optional]);
+  return (
+    required.every((field) => Object.hasOwn(value, field)) &&
+    Object.entries(value).every(([field, text]) => known.has(field) && typeof text === 'string')
+  );
 }
 
 function exactNumber(_key: string, value: unknown): unknown {

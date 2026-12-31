@@ -99,6 +99,7 @@ impl Bridge {
     }
 
     /// Sends the tool `name` to the connected page at once, and gives its answer or why there is none.
+    /// A page that does not answer in time is disconnected, which tells it to give up what it has not done yet.
     pub fn call(&self, name: &str, input: &JsonObject) -> impl Future<Output = Result<CallToolResult, String>> + use<> {
         let connection = Arc::clone(&self.page);
         let id = self.next_call_id.fetch_add(1, Ordering::Relaxed);
@@ -109,7 +110,7 @@ impl Bridge {
                 Ok(Ok(answer)) => serde_json::from_value(answer?).map_err(|error| format!("the page answered in another form: {error}")),
                 Ok(Err(_)) => Err("the page went away before it answered".into()),
                 Err(_) => {
-                    take_answer(&connection, id);
+                    disconnect(&connection, id);
                     Err(format!("the page did not answer in {} seconds", PAGE_ANSWER_TIMEOUT.as_secs()))
                 }
             }
@@ -203,6 +204,12 @@ fn take_answer(page: &Mutex<Option<Page>>, id: u64) -> Option<Answer> {
     page.lock().ok()?.as_mut()?.answers.remove(&id)
 }
 
+fn disconnect(page: &Mutex<Option<Page>>, unanswered: u64) {
+    if let Ok(mut page) = page.lock() {
+        page.take_if(|page| page.answers.contains_key(&unanswered));
+    }
+}
+
 fn random_u64() -> std::io::Result<u64> {
     getrandom::u64().map_err(std::io::Error::other)
 }
@@ -229,35 +236,40 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn req_028_a_page_that_never_answers_gives_an_error_and_its_late_answer_reaches_no_other_call() {
+    async fn req_028_a_page_that_does_not_answer_in_time_is_disconnected_so_that_it_does_nothing_later() {
         let bridge = Bridge::open(vec![]).await.expect("a free port");
-        let mut page = connect(&bridge).await;
+        let mut late = connect(&bridge).await;
         let input = JsonObject::new();
 
         tokio::time::pause();
         let asked = tokio::time::Instant::now();
-        let unanswered = bridge.call("get_project", &input).await;
+        let unanswered = bridge.call("replace_project", &input);
+        let waiting = async {
+            tokio::time::sleep(Duration::from_secs(10)).await;
+            bridge.call("rename_project", &input).await
+        };
+        let (unanswered, waiting) = tokio::join!(unanswered, waiting);
         let waited_ms = asked.elapsed().as_millis();
         assert!((30_000..30_100).contains(&waited_ms), "after 30 seconds, before the client gives up on the server: {waited_ms}");
-        for _ in 0..3 {
-            assert!(bridge.call("get_project", &input).await.is_err(), "still no answer");
-        }
-        assert_eq!(bridge.page.lock().expect("the page").as_ref().map(|page| page.answers.len()), Some(0), "nothing waits for calls that were given up");
+        assert!(!bridge.has_page(), "no more calls go to it");
         tokio::time::resume();
         assert_eq!(unanswered.err().as_deref(), Some("the page did not answer in 30 seconds"), "it gives up");
-        assert!(bridge.has_page(), "the page may still answer the next call");
+        assert_eq!(waiting.err().as_deref(), Some("the page went away before it answered"), "the calls after it end with the connection");
+        for name in ["replace_project", "rename_project"] {
+            assert_eq!(next_call(&mut late).await.expect("a call")["name"], name, "in order");
+        }
+        assert_eq!(next_call(&mut late).await, None, "the page is told that the connection ended");
 
+        let mut page = connect(&bridge).await;
         let page_side = async {
-            for name in ["get_project", "get_project", "get_project", "get_project", "preview_image"] {
-                let call = next_call(&mut page).await.expect("a call");
-                assert_eq!(call["name"], name, "in order");
-                let value = json!({"content": [{"type": "text", "text": name}], "isError": false});
-                page.send(Message::text(json!({"type": "done", "id": call["id"], "value": value}).to_string())).await.expect("answer");
-            }
+            let call = next_call(&mut page).await.expect("a call");
+            let value = json!({"content": [{"type": "text", "text": "in time"}], "isError": false});
+            page.send(Message::text(json!({"type": "done", "id": call["id"], "value": value}).to_string())).await.expect("answer");
         };
         let (answered, ()) = tokio::join!(bridge.call("preview_image", &input), page_side);
-        assert_eq!(answered.expect("an answer").content[0].as_text().map(|text| text.text.as_str()), Some("preview_image"), "its own answer");
+        assert_eq!(answered.expect("an answer").content[0].as_text().map(|text| text.text.as_str()), Some("in time"), "a page can connect again");
     }
+
     #[tokio::test]
     async fn req_028_edits_that_wait_to_be_sent_never_reach_a_page_that_gave_way_to_another_one() {
         const MORE_THAN_A_SOCKET_HOLDS: usize = 16;

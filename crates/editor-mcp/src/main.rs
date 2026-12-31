@@ -8,6 +8,7 @@ use std::{error::Error, ffi::OsString, path::Path};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use bridge::Bridge;
 use editor_core::{EXPECTED_REVISION, EditorError, Refusal};
+use editor_files::parse_project;
 use folder::Folder;
 use rmcp::{
     ErrorData, RoleServer, ServerHandler, ServiceExt,
@@ -19,6 +20,7 @@ use rmcp::{
     service::RequestContext,
     transport::stdio,
 };
+use serde::Deserialize;
 use serde_json::{Value, json};
 use session::{Answer, Reason, Session};
 use tokio::sync::{Mutex, OnceCell};
@@ -114,12 +116,16 @@ async fn save_from_page(bridge: &Bridge, session: &mut Session, revision: String
     if let Err(failure) = session.folder() {
         return refused(failure.into(), None);
     }
-    let given = from_page(bridge.call(GIVE_PROJECT, &object!({ EXPECTED_REVISION: revision })), TRY_AGAIN).await?;
-    if given.is_error == Some(true) {
-        return Ok(given);
+    let answer = bridge.call(GIVE_PROJECT, &object!({ EXPECTED_REVISION: revision }));
+    let read_project = |text: &str| parse_project(text.as_bytes(), "the project of the page").ok();
+    match checked(answer, read_project, TRY_AGAIN).await {
+        Ok(PageAnswer::Done(project, _)) => {
+            let answer = session.save_from_page(&project, revision.clone(), tool);
+            answered(answer, Some(revision))
+        }
+        Ok(PageAnswer::Refused(_, result)) => Ok(result),
+        Err(reason) => refused(reason, None),
     }
-    let answer = session.save_from_page(last_text(&given), revision.clone(), tool);
-    answered(answer, Some(revision))
 }
 
 async fn open_in_page(bridge: &Bridge, session: &mut Session, tool: OpenTool, discard_changes: bool) -> Result<CallToolResult, ErrorData> {
@@ -135,23 +141,43 @@ async fn open_in_page(bridge: &Bridge, session: &mut Session, tool: OpenTool, di
     if !discard_changes {
         input.insert(EXPECTED_REVISION.into(), session.saved_page_revision().into());
     }
-    let opened = from_page(bridge.call(REPLACE_PROJECT, &input), LOOK_BEFORE_RETRY).await?;
-    let answer: Value = serde_json::from_str(last_text(&opened)).unwrap_or_default();
-    let revision = answer["revision"].as_str().map(str::to_owned);
-    match revision {
-        Some(revision) if opened.is_error != Some(true) => session.opened_in_page(&project, file, revision),
-        revision if answer["error"] == json!(EditorError::RevisionConflict) => return refused(Reason::REPLACES_UNSAVED_CHANGES, revision),
-        _ => {}
+    let read_opened = |text: &str| {
+        let opened: OpenedInPage = serde_json::from_str(text).ok()?;
+        (opened.name == project.name() && !opened.revision.is_empty()).then_some(opened)
+    };
+    match checked(bridge.call(REPLACE_PROJECT, &input), read_opened, LOOK_BEFORE_RETRY).await {
+        Ok(PageAnswer::Done(opened, result)) => {
+            session.opened_in_page(&project, file, opened.revision);
+            Ok(result)
+        }
+        Ok(PageAnswer::Refused(refusal, _)) if refusal.is_conflict() => refused(Reason::REPLACES_UNSAVED_CHANGES, refusal.revision),
+        Ok(PageAnswer::Refused(_, result)) => Ok(result),
+        Err(reason) => refused(reason, None),
     }
-    Ok(opened)
+}
+
+/// Reads the answer of the page to a call that only the server makes: `read` gives what a success says, or nothing if it is in another form.
+async fn checked<T>(
+    answer: impl Future<Output = Result<CallToolResult, String>>,
+    read: impl FnOnce(&str) -> Option<T>,
+    advice: &str,
+) -> Result<PageAnswer<T>, Reason> {
+    let failed = |reason: String| Reason::page_failed(format!("{reason}; {advice}"));
+    let result = answer.await.map_err(failed)?;
+    let text = match result.content.as_slice() {
+        [block] => block.as_text().map_or("", |block| &block.text),
+        _ => "",
+    };
+    let answer = match result.is_error {
+        Some(false) => read(text).map(|done| PageAnswer::Done(done, result)),
+        Some(true) => PageRefusal::read(text).map(|refusal| PageAnswer::Refused(refusal, result)),
+        None => None,
+    };
+    answer.ok_or_else(|| failed("the page answered in another form".into()))
 }
 
 async fn from_page(answer: impl Future<Output = Result<CallToolResult, String>>, advice: &str) -> Result<CallToolResult, ErrorData> {
     answer.await.or_else(|reason| refused(Reason::page_failed(format!("{reason}; {advice}")), None))
-}
-
-fn last_text(result: &CallToolResult) -> &str {
-    result.content.last().and_then(ContentBlock::as_text).map_or("", |block| &block.text)
 }
 
 fn answered(answer: Result<Answer, Reason>, revision: Option<String>) -> Result<CallToolResult, ErrorData> {
@@ -166,6 +192,42 @@ fn answered(answer: Result<Answer, Reason>, revision: Option<String>) -> Result<
 
 fn refused(reason: Reason, revision: Option<String>) -> Result<CallToolResult, ErrorData> {
     Ok(CallToolResult::error(vec![ContentBlock::json(Refusal { reason, revision })?]))
+}
+
+enum PageAnswer<T> {
+    Done(T, CallToolResult),
+    Refused(PageRefusal, CallToolResult),
+}
+
+#[derive(Deserialize)]
+struct PageRefusal {
+    error: String,
+    #[serde(rename = "message")]
+    _message: String,
+    revision: Option<String>,
+}
+
+impl PageRefusal {
+    fn read(text: &str) -> Option<Self> {
+        let refusal: Self = serde_json::from_str(text).ok()?;
+        (!refusal.is_conflict() || refusal.revision.is_some()).then_some(refusal)
+    }
+
+    fn is_conflict(&self) -> bool {
+        json!(EditorError::RevisionConflict) == self.error.as_str()
+    }
+}
+
+#[derive(Deserialize)]
+struct OpenedInPage {
+    revision: String,
+    name: String,
+    #[serde(rename = "can_undo")]
+    _can_undo: bool,
+    #[serde(rename = "can_redo")]
+    _can_redo: bool,
+    #[serde(rename = "images")]
+    _images: Vec<Value>,
 }
 
 #[derive(Default)]

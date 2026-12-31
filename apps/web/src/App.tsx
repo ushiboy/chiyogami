@@ -139,8 +139,10 @@ export function App() {
     };
   }, [openSave, kind, itemId, navigate]);
   const [assetDialog, setAssetDialog] = useState<
-    | { kind: 'image'; opener: HTMLButtonElement | null }
-    | { kind: 'map'; opener: HTMLButtonElement | null; tiles: TileSizeOption[] }
+    { projectId: string; opener: HTMLButtonElement | null } & (
+      | { kind: 'image' }
+      | { kind: 'map'; tiles: TileSizeOption[] }
+    )
   >();
   const isReady = session !== undefined;
   useLayoutEffect(() => {
@@ -152,6 +154,7 @@ export function App() {
       arrivalNotice.current = '';
     };
   }, [isReady, itemId, location, navigate]);
+  if (assetDialog && assetDialog.projectId !== editor?.projectId()) setAssetDialog(undefined);
   const title =
     session && (editor ? [item?.name, projectName(editor), 'chiyogami'].filter(Boolean).join(' – ') : 'chiyogami');
   useLayoutEffect(() => {
@@ -169,13 +172,13 @@ export function App() {
   function openAddImage(opener: HTMLButtonElement | null) {
     if (!editor) return;
     setProblem('');
-    setAssetDialog({ kind: 'image', opener });
+    setAssetDialog({ kind: 'image', projectId: editor.projectId(), opener });
   }
   function openAddMap(opener: HTMLButtonElement | null) {
     if (!editor) return;
     const tiles = tileSizesOf(editor);
     setProblem(tiles.length ? '' : 'No image is used as tiles yet. Choose Tiles… on an image first');
-    if (tiles.length) setAssetDialog({ kind: 'map', opener, tiles });
+    if (tiles.length) setAssetDialog({ kind: 'map', projectId: editor.projectId(), opener, tiles });
   }
   function closeAssetDialog() {
     const opener = assetDialog?.opener;

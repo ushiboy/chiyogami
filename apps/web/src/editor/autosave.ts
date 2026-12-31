@@ -93,17 +93,39 @@ export class Autosave {
     this.flush();
   }
 
-  get hasProject() {
-    return this.editor !== undefined;
+  get projectId() {
+    return this.editor?.projectId();
   }
 
-  /** Puts another project in the place of the open one and of the saved one. When `onlyIfEmpty` is set, checks and writes in one transaction and returns `false` if a project is already open or saved or cannot be verified. */
+  /**
+   * Puts another project in the place of the open one and of the saved one. Rejects when the open one was replaced before its turn came. When `onlyIfEmpty` is
+   * set, checks and writes in one transaction and returns `false` if a project is already open or saved or cannot be verified.
+   */
   replace(editor: WasmEditor, onlyIfEmpty = false) {
+    const { projectId } = this;
     return this.inTurn(async () => {
       if (onlyIfEmpty) return this.replaceIfEmpty(editor);
+      this.expectProject(projectId);
       this.adopt(editor);
       await this.sync();
       return true;
+    });
+  }
+
+  /**
+   * Answers a call from outside with the JSON of the open project, if that is at the revision `expected`. Brings its latest saved state first, unless an image or
+   * a map is being edited, and rejects when that cannot be brought. While the storage cannot be used at all, the project open here is the latest.
+   */
+  give(expected: string): Promise<Answer> {
+    const given = async (): Promise<Answer> => {
+      if (!this.editor) return [true, NO_PROJECT];
+      const refusal = this.editor.refusalAt(expected);
+      return refusal ? [true, refusal] : [false, new TextDecoder().decode(this.editor.json())];
+    };
+    if (this.page?.isEditing) return given();
+    return this.inTurn(async () => {
+      if (!(await this.sync())) throw this.unanswered();
+      return given();
     });
   }
 
@@ -128,14 +150,14 @@ export class Autosave {
       try {
         signal.throwIfAborted();
         if (this.page) answer = [true, LIST_ONLY];
-        else if (this.hasProject) await this.sync(replaceIfAllowed);
+        else if (this.projectId !== undefined) await this.sync(replaceIfAllowed);
         else {
           if (this.unreachable) throw new Error(this.unreachable.reason);
-          const isPut = await this.replaceIfEmpty(next);
+          const isPut = await this.replaceIfEmpty(next, signal);
           const { editor } = this;
           if (editor) answer = isPut ? projectOf(editor) : [true, editor.refusalAt('') ?? NO_PROJECT];
         }
-        if (!answer) throw new Error(this.problem?.reason ?? 'The page was closed');
+        if (!answer) throw this.unanswered();
         if (this.editor === next) this.events.onEdit(next);
         return answer;
       } finally {
@@ -187,9 +209,18 @@ export class Autosave {
     if (!this.turn) this.schedule();
   };
 
-  /** Changes the list of images and maps in its latest saved state, and saves it. Resolves once that is done, also when only the save failed. */
+  /**
+   * Changes the list of images and maps in its latest saved state, and saves it. Resolves once that is done, also when only the save failed. Rejects when another
+   * project took the place of the open one before that.
+   */
   change(edit: Edit) {
-    return this.inTurn(async () => void (await this.sync(edit)));
+    const { projectId } = this;
+    return this.inTurn(async () => {
+      await this.sync((editor) => {
+        this.expectProject(projectId);
+        edit(editor);
+      });
+    });
   }
 
   /**
@@ -202,12 +233,13 @@ export class Autosave {
     let answer: Answer = [true, NO_PROJECT];
     if (!editor) return answer;
     if (!page) {
-      await this.change((current) => {
+      const editIfOpen = (current: WasmEditor) => {
         signal?.throwIfAborted();
         if (current !== editor) return;
         if (this.unreachable) throw new Error(this.unreachable.reason);
         answer = this.page ? [true, OPENING] : current.edit(tool, input);
-      });
+      };
+      await this.inTurn(() => this.sync(editIfOpen));
       return answer;
     }
     if (!page.isEditing) return [true, OPENING];
@@ -263,6 +295,14 @@ export class Autosave {
     this.releaseHeld();
   }
 
+  private expectProject(id: string | undefined) {
+    if (this.projectId !== id) throw new Error('another project was saved in the place of this one');
+  }
+
+  private unanswered() {
+    return new Error(this.problem?.reason ?? 'The page was closed');
+  }
+
   private attach(editor: WasmEditor) {
     this.editor = editor;
     this.revision = editor.revision();
@@ -312,7 +352,7 @@ export class Autosave {
     }
   }
 
-  private async replaceIfEmpty(editor: WasmEditor) {
+  private async replaceIfEmpty(editor: WasmEditor, signal?: AbortSignal) {
     if (this.listeners.signal.aborted || this.editor) return false;
     this.clear();
     if (this.unreachable) {
@@ -328,6 +368,7 @@ export class Autosave {
           opened = WasmEditor.openJson(checked(bytes));
           return { kind: 'existing' as const, serial };
         }
+        signal?.throwIfAborted();
         const next = Math.max(serial ?? 0, this.seen ?? 0) + 1;
         store.put(editor.json(), 'latest');
         store.put(next, 'serial');
@@ -349,6 +390,7 @@ export class Autosave {
       return true;
     } catch (error) {
       opened?.free();
+      if (signal?.aborted) throw error;
       this.problem = { kind: 'failed', reason: messageOf(error) };
       return false;
     } finally {

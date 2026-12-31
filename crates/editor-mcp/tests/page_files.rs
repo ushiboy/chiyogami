@@ -322,5 +322,74 @@ async fn req_028_a_text_as_long_as_the_largest_project_arrives_even_when_every_b
     };
     let arguments = at_revision(json!({"path": STAR}), &json!("1-2"));
     let (read, ()) = tokio::join!(failure(&client, "save_project", &arguments), page_side);
-    assert_eq!(read["error"], "InvalidJson", "the server read it all, though it is no project: {read}");
+    assert_eq!(read["error"], "PageFailed");
+    assert!(message(&read).contains("another form"), "the server read it all, though it is no project: {read}");
+}
+
+#[tokio::test]
+async fn req_028_an_answer_of_the_page_in_another_form_is_a_failure_and_leaves_what_the_server_remembers() {
+    let (folder, client) = folder_and_client().await;
+    let mut browser = Browser::connect(&client, Some(shown(town()))).await;
+    browser.save(&client, json!({"path": STAR})).await;
+    let kept = files(folder.path());
+    let block = |text: &str| json!({"type": "text", "text": text});
+    let whole = json!({"revision": "1-3", "can_undo": false, "can_redo": false, "name": "New", "images": []});
+    let without = |field: &str| {
+        let mut partial = whole.clone();
+        partial.as_object_mut().expect("an object").remove(field);
+        partial.to_string()
+    };
+    let with = |field: &str, value: Value| {
+        let mut changed = whole.clone();
+        changed[field] = value;
+        changed.to_string()
+    };
+    let mut answers = vec![
+        json!({"content": [], "isError": false}),
+        json!({"content": [], "isError": true}),
+        json!({"content": [block(&whole.to_string())]}),
+        json!({"content": [block(&whole.to_string()), block("more")], "isError": false}),
+        json!({"content": [block(&json!({"error": "RevisionConflict", "message": "from the page"}).to_string())], "isError": true}),
+        json!({"content": [block(&json!({"error": "NotOpenInPage"}).to_string())], "isError": true}),
+        json!({"content": [block(&whole.to_string())], "isError": true}),
+    ];
+    let mut texts = vec!["no JSON".to_owned(), "null".to_owned(), "{}".to_owned(), with("revision", Value::Null), with("revision", json!(""))];
+    texts.extend([with("name", json!("Other")), with("can_undo", json!("no")), with("images", json!({}))]);
+    texts.extend(["revision", "can_undo", "can_redo", "name", "images"].map(without));
+    answers.extend(texts.iter().map(|text| json!({"content": [block(text)], "isError": false})));
+    let revision = browser.revision();
+    for answer in &answers {
+        for (tool, arguments, advice) in [
+            ("create_project", json!({"name": "New"}), "unknown whether"),
+            ("save_project", at_revision(json!({"path": MOON}), &revision), "try again"),
+            ("export_map", at_revision(json!({"path": "town.tmj"}), &revision), "try again"),
+        ] {
+            let page_side = async {
+                let request = next_call(&mut browser.page).await;
+                send(&mut browser.page, json!({"type": "done", "id": request["id"], "value": answer})).await;
+            };
+            let (failed, ()) = tokio::join!(failure(&client, tool, &arguments), page_side);
+            assert_eq!((&failed["error"], failed.get("revision")), (&json!("PageFailed"), None), "{tool} after {answer}: {failed}");
+            assert!(message(&failed).contains("another form") && message(&failed).contains(advice), "{tool} after {answer}: {failed}");
+        }
+    }
+    assert_eq!(files(folder.path()), kept, "nothing is written");
+    browser.save(&client, json!({})).await;
+    browser.succeeds(&client, "create_project", json!({"name": "New"})).await;
+}
+
+#[tokio::test]
+async fn req_012_and_028_the_project_of_the_page_comes_without_a_file_or_unsaved_changes() {
+    let (_folder, client) = folder_and_client().await;
+    let fields = |project: &Value| project.as_object().expect("an object").keys().cloned().collect::<Vec<_>>();
+    let own = success(&client, "create_project", &json!({"name": "Own"})).await;
+    assert_eq!(fields(&own), ["can_redo", "can_undo", "images", "name", "path", "revision", "unsaved_changes"]);
+    let mut browser = Browser::connect(&client, Some(shown(town()))).await;
+    browser.save(&client, json!({"path": STAR})).await;
+    for (tool, arguments) in [("get_project", json!({})), ("open_project", json!({"path": STAR}))] {
+        let project = browser.succeeds(&client, tool, arguments).await;
+        assert_eq!(fields(&project), ["can_redo", "can_undo", "images", "maps", "name", "revision"], "{tool}");
+    }
+    let created = browser.succeeds(&client, "create_project", json!({"name": "New"})).await;
+    assert_eq!(fields(&created), ["can_redo", "can_undo", "images", "name", "revision"]);
 }

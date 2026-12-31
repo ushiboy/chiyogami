@@ -884,18 +884,22 @@ it('REQ-013 and REQ-014 lets chiyogami-mcp read and edit through the bridge, and
   expect([...tools.keys()]).toEqual(READING_TOOLS);
 });
 
-it('REQ-012 and REQ-028 shows a project from chiyogami-mcp before it answers, and closes the dialog of what it replaced', async () => {
+async function connectedTown() {
   const connect = vi.spyOn(bridge, 'connectBridge').mockReturnValue(() => {});
-  await openTown();
+  await openTown(TOWN_WITH_MAP);
   chooseMenuItem('Connect…');
   fireEvent.change(screen.getByLabelText('Connection code'), { target: { value: '1-f00d' } });
   fireEvent.click(button('Connect'));
   act(() => connect.mock.calls[0]?.[2].onOpen());
-  chooseMenuItem('Rename…', cardNode('Tree'));
-  const run = async (name: string, input: object) => {
+  return async (name: string, input: object) => {
     const answer = await connect.mock.calls[0]?.[1](name, JSON.stringify(input), new AbortController().signal);
     return JSON.parse(answer?.content.at(-1)?.text ?? '');
   };
+}
+
+it('REQ-012 and REQ-028 shows a project from chiyogami-mcp before it answers, and closes the dialog of what it replaced', async () => {
+  const run = await connectedTown();
+  chooseMenuItem('Rename…', cardNode('Tree'));
   const [replaced, read] = await act(async () => [
     await run('replace_project', { project: PROJECT_WITH_UUIDS.replace('Image 1', 'Sword') }),
     await run('get_project', {}),
@@ -907,6 +911,50 @@ it('REQ-012 and REQ-028 shows a project from chiyogami-mcp before it answers, an
     null,
     null,
   ]);
+  await saved();
+});
+
+it.each([
+  ['Add image', () => chooseMenuItem('Add Image…')],
+  ['Add map', () => chooseMenuItem('Add Map…')],
+  ['Rename project', () => chooseMenuItem('Rename…')],
+  ['Import PNG', () => importPng('sprite.png')],
+  ['Replace project', () => chooseJson(PROJECT_WITH_UUIDS)],
+])('REQ-028 closes %s, which belongs to the project that chiyogami-mcp replaced', async (title, open) => {
+  const run = await connectedTown();
+  open();
+  await screen.findByRole('dialog', { name: title });
+  await act(() => run('replace_project', { project: projectNamed('Moon') }));
+  expect([shownProject(), screen.queryByRole('dialog'), screen.queryByRole('alert')]).toEqual(['Moon', null, null]);
+  await saved();
+});
+
+it('REQ-028 keeps the name of a new project being typed while chiyogami-mcp replaces the open one', async () => {
+  const run = await connectedTown();
+  chooseMenuItem('New…');
+  fillField('Name', 'Mine');
+  await act(() => run('replace_project', { project: projectNamed('Moon') }));
+  fireEvent.click(openDialog().getByRole('button', { name: 'Create' }));
+  expect(openDialogText()).toMatch(/MoonNew projectMine/);
+  await confirm('Replace');
+  expect(shownProject()).toBe('Mine');
+});
+
+it.each([
+  ['Add image', () => chooseMenuItem('Add Image…')],
+  ['Add to this project', () => importPng('sprite.png')],
+  ['Replace', () => chooseJson(PROJECT_WITH_UUIDS)],
+])('REQ-028 refuses %s that waits while chiyogami-mcp replaces its project, and says so', async (action, open) => {
+  const run = await connectedTown();
+  open();
+  await screen.findByRole('button', { name: action });
+  await act(async () => {
+    const replacing = run('replace_project', { project: projectNamed('Moon') });
+    fireEvent.click(openDialog().getByRole('button', { name: action }));
+    await replacing;
+  });
+  expect((await screen.findByRole('alert')).textContent).toBe('another project was saved in the place of this one');
+  expect([shownProject(), screen.queryByRole('dialog'), cardNames()]).toEqual(['Moon', null, ['Image ']]);
   await saved();
 });
 
@@ -2093,6 +2141,10 @@ function togglePopover(popover: HTMLElement, isShown: boolean) {
   popover.style.display = isShown ? 'flex' : '';
   announce('toggle');
 }
+function chooseJson(json: string) {
+  fireEvent.change(screen.getByLabelText('Project JSON'), { target: { files: [new File([json], 'chosen.json')] } });
+}
+
 async function openProject(json: string) {
   chooseMenuItem('Open…');
   fireEvent.change(screen.getByLabelText('Project JSON'), { target: { files: [new File([json], 'opened.json')] } });
@@ -6115,16 +6167,20 @@ describe('REQ-011 another tab', () => {
     expect(hero.frames[0].cels[0].pixels).toBe('0101');
   });
 
-  it('refuses a stale Rename project dialog if another tab replaced the project', async () => {
+  it('closes Rename project when another tab replaced the project, and refuses it before the page is told', async () => {
     const other = await townInTwoTabs();
     chooseMenuItem('Rename…');
-    const rename = within(screen.getByRole('dialog', { name: 'Rename project' }));
     await other.save.replace(new core.WasmEditor('Replacement'));
-    await vi.waitFor(() => expect(shownProject()).toBe('Replacement'));
-    fireEvent.change(rename.getByLabelText('Name'), { target: { value: 'StaleName' } });
-    fireEvent.click(rename.getByRole('button', { name: 'Rename' }));
-    expect((await rename.findByRole('alert')).textContent).toBe('another project was saved in the place of this one');
+    await vi.waitFor(() => expect([shownProject(), screen.queryByRole('dialog')]).toEqual(['Replacement', null]));
+    vi.stubGlobal('BroadcastChannel', undefined);
+    const untold = await openTab();
+    chooseMenuItem('Rename…');
+    fillField('Name', 'StaleName');
+    await untold.save.replace(new core.WasmEditor('Another'));
     expect(shownProject()).toBe('Replacement');
+    fireEvent.click(openDialog().getByRole('button', { name: 'Rename' }));
+    expect((await screen.findByRole('alert')).textContent).toBe('another project was saved in the place of this one');
+    expect([shownProject(), screen.queryByRole('dialog')]).toEqual(['Another', null]);
   });
 
   it.each(['Rename', 'Delete'])(

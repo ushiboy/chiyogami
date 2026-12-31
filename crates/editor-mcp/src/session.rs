@@ -52,12 +52,11 @@ impl Session {
         Ok(answer)
     }
 
-    /// Does what [`Session::save`] does with the project that the page gave at `revision` as `json`. The project of the session stays as it is.
-    pub fn save_from_page(&mut self, json: &str, revision: String, tool: SaveTool) -> Result<Answer, Reason> {
-        let project = parse_project(json.as_bytes(), "the project of the page")?;
+    /// Does what [`Session::save`] does with the `project` that the page gave at `revision`. The project of the session stays as it is.
+    pub fn save_from_page(&mut self, project: &Project, revision: String, tool: SaveTool) -> Result<Answer, Reason> {
         let id = project.id().to_string();
         let own = self.page.as_ref().filter(|page| page.id == id).and_then(|page| page.saved.file.as_ref());
-        let (answer, file) = write_files(self.folder()?, &project, &revision, own, tool)?;
+        let (answer, file) = write_files(self.folder()?, project, &revision, own, tool)?;
         if file.is_some() {
             self.page = Some(PageProject { id, saved: Saved { revision, file } });
         }

@@ -51,7 +51,7 @@ async function town() {
 }
 
 async function call(tab: Tab, name: string, input: object, signal = new AbortController().signal) {
-  const run = bridgeTools(() => (tab.save.hasProject ? tab.editor : null), tab.save);
+  const run = bridgeTools(() => (tab.save.projectId ? tab.editor : null), tab.save);
   const { content, isError } = await run(name, JSON.stringify(input), signal);
   return { isError, answer: JSON.parse(content[0].text ?? ''), text: content[0].text };
 }
@@ -62,6 +62,15 @@ function replace(tab: Tab, expected?: string, signal?: AbortSignal) {
 
 function stateOf({ editor, state }: Tab) {
   return [revisionOf(editor), editor.canUndo(), state.kind, jsonOf(editor)];
+}
+
+function abortAfterReading(key: string, caller: AbortController) {
+  const get = IDBObjectStore.prototype.get;
+  return vi.spyOn(IDBObjectStore.prototype, 'get').mockImplementation(function (this: IDBObjectStore, asked) {
+    const request = get.call(this, asked);
+    if (asked === key) request.addEventListener('success', () => caller.abort(new Error('Disconnected')));
+    return request;
+  });
 }
 
 async function savedName() {
@@ -95,6 +104,70 @@ describe('REQ-012 and REQ-028 the project given to chiyogami-mcp', () => {
       isError: true,
       answer: { error: 'RevisionConflict', revision: revisionOf(tab.editor) },
     });
+  });
+});
+
+describe('REQ-028 the project given to chiyogami-mcp while other tabs save theirs', () => {
+  it('is the one saved last, though no message told of it', async () => {
+    vi.stubGlobal('BroadcastChannel', undefined);
+    const [tab, other] = [await town(), await openTab()];
+    const before = revisionOf(tab.editor);
+    await other.save.change((editor) => editor.renameItem(TREE, 'Oak'));
+    const refused = await call(tab, 'give_project', { expected_revision: before });
+    expect([refused.isError, refused.answer.error]).toEqual([true, 'RevisionConflict']);
+    expect(refused.answer.revision).not.toBe(before);
+    const given = await call(tab, 'give_project', { expected_revision: refused.answer.revision });
+    expect([given.isError, given.answer.images.map(({ name }: { name: string }) => name)]).toEqual([
+      false,
+      ['Hero', 'Oak'],
+    ]);
+  });
+
+  it('is not given while the one saved last cannot be read, but is while nothing can be saved', async () => {
+    const tab = await town();
+    const expected = { expected_revision: revisionOf(tab.editor) };
+    const reads = vi.spyOn(indexedDB, 'open').mockImplementation(() => {
+      throw new Error('Storage is busy');
+    });
+    await expect(call(tab, 'give_project', expected)).rejects.toThrow('Storage is busy');
+    reads.mockRestore();
+    expect((await call(tab, 'give_project', expected)).text).toBe(jsonOf(tab.editor));
+    vi.spyOn(indexedDB, 'open').mockImplementation(() => {
+      throw new Error('Storage is blocked');
+    });
+    const unsaved = await openTab();
+    await unsaved.save.replace(opened(TOWN_WITH_MAP));
+    expect(unsaved.state.kind).toBe('unavailable');
+    const given = await call(unsaved, 'give_project', { expected_revision: revisionOf(unsaved.editor) });
+    expect(given.text).toBe(jsonOf(unsaved.editor));
+  });
+});
+
+describe('REQ-028 the arguments of the calls that only chiyogami-mcp makes', () => {
+  it.each([
+    ['give_project', {}],
+    ['give_project', null],
+    ['give_project', []],
+    ['give_project', 'text'],
+    ['give_project', { expected_revison: '1-2' }],
+    ['give_project', { expected_revision: 1 }],
+    ['give_project', { expected_revision: '1-2', image: HERO }],
+    ['replace_project', {}],
+    ['replace_project', null],
+    ['replace_project', [MOON]],
+    ['replace_project', { project: JSON.parse(MOON) }],
+    ['replace_project', { project: MOON, expected_revison: '1-2' }],
+    ['replace_project', { project: MOON, expected_revision: null }],
+    ['replace_project', { project: MOON, expected_revision: 1 }],
+    ['replace_project', { project: MOON, expected_revision: '1-2', discard_changes: true }],
+  ])('are refused before %s does anything with %j', async (name, input) => {
+    const tab = await town();
+    const before = stateOf(tab);
+    const run = bridgeTools(() => tab.editor, tab.save);
+    await expect(run(name, JSON.stringify(input), new AbortController().signal)).rejects.toThrow(
+      `the arguments of ${name} are not as expected`,
+    );
+    expect([stateOf(tab), await savedName()]).toEqual([before, 'Town']);
   });
 });
 
@@ -188,6 +261,35 @@ describe('REQ-012 and REQ-028 a project from chiyogami-mcp', () => {
     expect(tab.names).toEqual(['Knight', 'Tree']);
   });
 
+  it('changes nothing when its caller goes while the saved project is read, with a project or on the empty page', async () => {
+    for (const start of [openTab, town]) {
+      const tab = await start();
+      const before = tab.save.projectId;
+      const caller = new AbortController();
+      const reads = abortAfterReading('serial', caller);
+      await expect(replace(tab, undefined, caller.signal)).rejects.toThrow('Disconnected');
+      reads.mockRestore();
+      expect([tab.save.projectId, tab.state.kind]).toEqual([before, 'clean']);
+      expect((await openTab()).save.projectId).toBe(before);
+    }
+  });
+
+  it('refuses the changes of the project it replaced that still wait for their turn', async () => {
+    const tab = await town();
+    const answering = replace(tab);
+    const waiting = [
+      tab.save.change((editor) => editor.addImage('House', 1, 1, new Uint8Array(4))),
+      tab.save.replace(opened(TOWN_WITH_MAP)),
+    ];
+    const refusal = 'another project was saved in the place of this one';
+    const outcomes = await Promise.allSettled(waiting);
+    expect(outcomes.map((outcome) => outcome.status === 'rejected' && outcome.reason.message)).toEqual([
+      refusal,
+      refusal,
+    ]);
+    expect([(await answering).isError, tab.names, await savedName()]).toEqual([false, [], 'Moon']);
+  });
+
   it('stays in the page when it cannot be saved, and changes nothing when the saved one cannot be read', async () => {
     const tab = await town();
     const reads = vi.spyOn(indexedDB, 'open').mockImplementation(() => {
@@ -226,7 +328,7 @@ describe('REQ-012 and REQ-028 a project from chiyogami-mcp', () => {
       const tab = await openTab();
       expect(tab.state.kind).toBe(kind);
       await expect(replace(tab)).rejects.toThrow(tab.state.reason);
-      expect(tab.save.hasProject).toBe(false);
+      expect(tab.save.projectId).toBeUndefined();
       await tab.save.replace(opened(TOWN_WITH_MAP));
       const before = stateOf(tab);
       await expect(replace(tab)).rejects.toThrow(tab.state.reason);
