@@ -396,6 +396,113 @@ describe('REQ-031 deleting a color', () => {
   });
 });
 
+function revisionOf(editor: WasmEditor) {
+  return JSON.parse(editor.read('get_project', '{}')[1]).revision;
+}
+
+function callEdit(editor: WasmEditor, tool: string, args: object, item?: string) {
+  const input = JSON.stringify({ ...args, expected_revision: revisionOf(editor) });
+  const [isError, text] = editor.edit(tool, input, item);
+  return { isError, answer: JSON.parse(text) };
+}
+
+describe('REQ-014 and REQ-028 edits called from outside', () => {
+  const [LAYER] = TOWN[0].layers.map(({ id }) => id);
+  const DOT = { layer: LAYER, x: 1, y: 0, rows: ['01'] };
+  const dot = (x: string, expected: string) =>
+    `{"layer":"${LAYER}","x":${x},"y":0,"rows":["00"],"expected_revision":"${expected}"}`;
+
+  it('answers like the MCP server and leaves the changed area and one undo step', () => {
+    const editor = town();
+    expect(callEdit(editor, 'set_pixels', DOT, HERO)).toEqual({
+      isError: false,
+      answer: { revision: revisionOf(editor), can_undo: true, can_redo: false },
+    });
+    expect(editor.takeDirty(HERO)).toEqual(new Uint32Array([1, 0, 1, 1]));
+    expect(callEdit(editor, 'undo', {}, HERO).answer).toMatchObject({ image_id: HERO, steps: 1, can_undo: false });
+    expect(callEdit(editor, 'rename_project', { name: 'City' }).isError).toBe(false);
+    expect(editor.name()).toBe('City');
+  });
+
+  it('joins the areas changed by every operation of a batch', () => {
+    const editor = town();
+    const operations = [0, 1].map((x) => ({ op: 'set_pixels', ...DOT, x, rows: [x ? '01' : '00'] }));
+    expect(callEdit(editor, 'apply_operations', { operations }, HERO).isError).toBe(false);
+    expect(editor.takeDirty(HERO)).toEqual(new Uint32Array([0, 0, 2, 1]));
+  });
+
+  it('refuses an outdated revision, what the page does not show and numbers like 2.0, and changes nothing', () => {
+    const editor = town();
+    callEdit(editor, 'set_pixels', DOT, HERO);
+    editor.takeDirty(HERO);
+    const revision = revisionOf(editor);
+    const before = [editor.json(), editor.revision(), editor.canUndo(), editor.canRedo()];
+    for (const [tool, input, item, error] of [
+      ['set_pixels', dot('1', 'ffffffff-0'), HERO, 'RevisionConflict'],
+      ['set_pixels', dot('1', revision), TREE, 'NotOpenInPage'],
+      ['set_pixels', dot('1', revision), undefined, 'NotOpenInPage'],
+      ['delete_image', JSON.stringify({ image: TREE, expected_revision: revision }), undefined, 'NotOpenInPage'],
+      ['set_pixels', dot('1.0', revision), HERO, 'InvalidInput'],
+      ['set_pixels', JSON.stringify(DOT), HERO, 'InvalidInput'],
+      ['set_pixels', '[', HERO, 'InvalidInput'],
+      ['save_project', JSON.stringify({ expected_revision: revision }), HERO, 'InvalidInput'],
+    ] as const) {
+      const [isError, text] = editor.edit(tool, input, item);
+      expect([isError, JSON.parse(text)]).toEqual([
+        true,
+        expect.objectContaining({ error, message: expect.any(String), revision }),
+      ]);
+      expect([editor.json(), editor.revision(), editor.canUndo(), editor.canRedo()]).toEqual(before);
+    }
+    expect(editor.takeDirty(HERO)).toHaveLength(0);
+  });
+
+  it('keeps floating pixels when it refuses an undo, and they can still be placed', () => {
+    const editor = town();
+    callEdit(editor, 'set_pixels', DOT, HERO);
+    editor.selection(HERO, 0, 0, 'float', [0, 0, 1, 1]);
+    editor.moveTo(1, 0);
+    const shown = editor.rgba(HERO, 0, 0, 0, 2, 1);
+    expect(callEdit(editor, 'undo', { steps: 2 }, HERO)).toMatchObject({
+      isError: true,
+      answer: { error: 'PreviewActive', message: expect.stringContaining('get_project') },
+    });
+    expect(editor.rgba(HERO, 0, 0, 0, 2, 1)).toEqual(shown);
+    editor.commit();
+    expect(editor.revision()).toBe(2n);
+  });
+
+  it('REQ-031 tells the new number of a color after several palette changes and forgets a copy that uses a moved one', () => {
+    const colors = Uint8Array.from({ length: 1024 }, (_, index) => (index < 4 ? 0 : index % 251));
+    const editor = releasing(projectWithImage('Full', 2, 1, colors));
+    const [image] = editor.images();
+    editor.selection(image, 0, 0, 'copy', [0, 0, 1, 1]);
+    const operations = [
+      { op: 'delete_color', index: 255 },
+      { op: 'delete_color', index: 9 },
+      { op: 'delete_color', index: 3 },
+      { op: 'add_color', rgba: '#010203FF' },
+    ];
+    const followed = () => [2, 3, 4, 9, 10, 254].map((color) => editor.followColor(color));
+    expect(callEdit(editor, 'apply_operations', { operations }, image).isError).toBe(false);
+    expect(followed()).toEqual([2, 3, 3, 8, 8, 252]);
+    callEdit(editor, 'undo', { steps: 3 }, image);
+    expect(followed()).toEqual([2, 4, 5, 11, 12, 255]);
+    editor.paste(image, 0, 0, 1, 0);
+    editor.cancel();
+    callEdit(editor, 'add_color', { rgba: '#010203FF' }, image);
+    editor.begin(image, 0, 0, 'pencil', [0, 0], 255);
+    editor.commit();
+    editor.selection(image, 0, 0, 'copy', [0, 0, 1, 1]);
+    editor.begin(image, 0, 0, 'eraser', [0, 0], 0);
+    editor.commit();
+    const replaced = [{ op: 'delete_color', index: 255 }, operations[3]];
+    callEdit(editor, 'apply_operations', { operations: replaced }, image);
+    expect(editor.followColor(255)).toBe(255);
+    refusesToPaste(editor, image);
+  });
+});
+
 it('REQ-006 and REQ-027 reopen only valid UTF-8 JSON v5 without history and check size before reading', () => {
   const e = releasing(projectWithImage('空', 3, 1, PALETTE));
   const [image] = e.images();

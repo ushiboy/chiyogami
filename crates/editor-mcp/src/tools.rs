@@ -1,15 +1,17 @@
-use std::{num::NonZeroU32, sync::Arc};
+use std::sync::Arc;
 
-use editor_core::{EditorError, ImageId, Operation, Patch, READ_TOOLS, Read, Rejection, TilemapId, parse_call};
+use editor_core::{
+    APPLY_OPERATIONS, DELETIONS, EXPECTED_REVISION, EditCall, EditorError, HistoryTool, ImageId, Operation, READ_TOOLS, Read, Rejection, TilemapId, parse_call,
+    take_revision,
+};
 use rmcp::{
     model::{JsonObject, Tool, ToolAnnotations},
     schemars::{self, JsonSchema, generate::SchemaSettings},
 };
-use serde::{Deserialize, de::DeserializeOwned};
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 const TAG: &str = "op";
-const REVISION: &str = "expected_revision";
 const REVISION_NOTE: &str = "The revision in the latest answer. If the project has changed since then, the call is refused, nothing changes and the refusal gives the current revision; look at the project again before you retry";
 const UNDO_NOTE: &str = "One call is at most one undo step, and none if nothing changes.";
 const DISCARD: &str = "discard_changes";
@@ -33,7 +35,7 @@ impl Kind {
     fn of_operation(tool: &str) -> Self {
         match tool {
             "rename_project" | "add_image" | "rename_image" | "set_tile_size" | "add_map" | "rename_map" => Self::EditWithoutUndo,
-            "delete_image" | "delete_map" => Self::Deletion,
+            _ if DELETIONS.contains(&tool) => Self::Deletion,
             _ => Self::Edit,
         }
     }
@@ -57,21 +59,6 @@ impl Kind {
             _ => None,
         }
     }
-}
-
-#[derive(Debug, Deserialize, JsonSchema)]
-#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
-pub enum HistoryTool {
-    /// Take back the latest step of the history, or several. A step is one edit call, or one operation of apply_operations, with everything it changed, or a run of update_layer calls on visible or locked of one layer; an edit that changed nothing is none. Only the image or map edited last has steps: editing another one, renaming the project, adding, renaming or deleting an image or map, or set_tile_size clears them. The answer gives what changed as image_id or map_id, and as steps how many were taken back.
-    Undo {
-        /// How many steps to take back, 1 to 4294967295; 1 if omitted. If there are fewer, all of them
-        steps: Option<NonZeroU32>,
-    },
-    /// Make the step undone last again, or several. Possible until the next edit. Answers like undo.
-    Redo {
-        /// How many steps to make again, 1 to 4294967295; 1 if omitted. If there are fewer, all of them
-        steps: Option<NonZeroU32>,
-    },
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -152,10 +139,7 @@ pub enum Request {
 }
 
 pub enum Change {
-    Edit(Operation),
-    Deletion { operation: Operation, discard_changes: bool },
-    Batch(Patch),
-    History(HistoryTool),
+    Edit { call: EditCall, discard_changes: bool },
     Save(SaveTool),
 }
 
@@ -163,32 +147,15 @@ impl Request {
     pub fn parse(kind: Kind, tool: &str, mut arguments: JsonObject) -> Result<Self, Rejection> {
         Ok(match kind {
             Kind::Read => Self::Read(parse_call(tool, arguments)?),
-            Kind::Edit | Kind::EditWithoutUndo => Self::change(tool, arguments, Change::Edit)?,
-            Kind::Deletion => {
-                let discard_changes = take_discard(&mut arguments)?;
-                Self::change(tool, arguments, |operation| Change::Deletion { operation, discard_changes })?
-            }
-            Kind::Batch => {
+            Kind::Edit | Kind::EditWithoutUndo | Kind::Deletion | Kind::Batch | Kind::History => {
+                let discard_changes = kind == Kind::Deletion && take_discard(&mut arguments)?;
                 let expected_revision = take_revision(&mut arguments)?;
-                refuse_deletions(&arguments)?;
-                Self::Change { expected_revision, change: Change::Batch(Patch::from_json(serde_json::to_vec(&arguments)?)?) }
+                Self::Change { expected_revision, change: Change::Edit { call: EditCall::parse(tool, arguments)?, discard_changes } }
             }
-            Kind::History => Self::change(tool, arguments, Change::History)?,
-            Kind::Save => Self::change(tool, arguments, Change::Save)?,
+            Kind::Save => Self::Change { expected_revision: take_revision(&mut arguments)?, change: Change::Save(parse_call(tool, arguments)?) },
             Kind::Open => Self::Open { discard_changes: take_discard(&mut arguments)?, tool: parse_call(tool, arguments)? },
             Kind::Page => Self::Page(parse_call(tool, arguments)?),
         })
-    }
-
-    fn change<T: DeserializeOwned>(tool: &str, mut arguments: JsonObject, change: impl FnOnce(T) -> Change) -> Result<Self, Rejection> {
-        Ok(Self::Change { expected_revision: take_revision(&mut arguments)?, change: change(parse_call(tool, arguments)?) })
-    }
-}
-
-fn take_revision(arguments: &mut JsonObject) -> Result<String, Rejection> {
-    match arguments.remove(REVISION) {
-        Some(Value::String(revision)) => Ok(revision),
-        _ => Err(Rejection::new(EditorError::InvalidInput, format!("{REVISION} must be a string, the revision in the latest answer"))),
     }
 }
 
@@ -198,15 +165,6 @@ fn take_discard(arguments: &mut JsonObject) -> Result<bool, Rejection> {
         Some(Value::Bool(discard)) => Ok(discard),
         Some(_) => Err(Rejection::new(EditorError::InvalidInput, format!("{DISCARD} must be true or false"))),
     }
-}
-
-fn refuse_deletions(arguments: &JsonObject) -> Result<(), Rejection> {
-    let operations = arguments.get(OPERATIONS).and_then(Value::as_array).into_iter().flatten();
-    let mut names = operations.map(|operation| operation[TAG].as_str().unwrap_or_default()).enumerate();
-    names.find(|(_, name)| Kind::of_operation(name) == Kind::Deletion).map_or(Ok(()), |(number, name)| {
-        let message = format!("{name} cannot be undone and may need the user's consent, so it cannot be one of the operations; call {name} on its own");
-        Err(Rejection { operation: Some(number), ..Rejection::new(EditorError::InvalidInput, message) })
-    })
 }
 
 fn batch(edits: &[(Kind, Tool)]) -> Option<(Kind, Tool)> {
@@ -220,7 +178,7 @@ fn batch(edits: &[(Kind, Tool)]) -> Option<(Kind, Tool)> {
         "type": "object",
         "description": BATCH_DESCRIPTION,
         "properties": {
-            TAG: {"const": "apply_operations"},
+            TAG: {"const": APPLY_OPERATIONS},
             OPERATIONS: {
                 "type": "array",
                 "description": "The edits in order, up to 10000. Each is an object with op and the arguments of the tool of that name, without expected_revision",
@@ -246,7 +204,7 @@ fn tool(kind: fn(&str) -> Kind, variant: Value) -> Option<(Kind, Tool)> {
     let name = properties.remove(TAG)?["const"].as_str()?.to_owned();
     let kind = kind(&name);
     if kind.needs_revision() {
-        properties.insert(REVISION.into(), json!({"type": "string", "description": REVISION_NOTE}));
+        properties.insert(EXPECTED_REVISION.into(), json!({"type": "string", "description": REVISION_NOTE}));
     }
     if let Some(note) = kind.discard_note() {
         properties.insert(DISCARD.into(), json!({"type": "boolean", "default": false, "description": note}));
@@ -258,7 +216,7 @@ fn tool(kind: fn(&str) -> Kind, variant: Value) -> Option<(Kind, Tool)> {
     let required = schema.get_mut("required")?.as_array_mut()?;
     required.retain(|name| name != TAG);
     if kind.needs_revision() {
-        required.push(REVISION.into());
+        required.push(EXPECTED_REVISION.into());
     }
     let hints = ToolAnnotations::new().read_only(false).destructive(kind.can_lose_work()).open_world(false);
     Some((kind, Tool::new(name, description, Arc::new(schema)).with_annotations(hints)))

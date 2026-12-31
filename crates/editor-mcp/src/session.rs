@@ -1,18 +1,15 @@
 use std::{
     hash::{BuildHasher, BuildHasherDefault, DefaultHasher},
-    num::NonZeroU32,
     path::{Path, PathBuf},
 };
 
-use editor_core::{
-    Added, Addition, Direction, Editor, EditorError, EditorState, ImageId, Project, Read, Reading, Refusal, Rejection, SheetLayout, TargetId, TilemapId,
-};
+use editor_core::{EditAnswer, EditCall, EditScope, Editor, EditorError, ImageId, Project, Read, Reading, Refusal, Rejection, SheetLayout, TilemapId};
 use editor_files::{Existing, Failure, FileErrorKind, Place, parse_project, read_file, write, write_map, write_sheet};
 use serde::Serialize;
 
 use crate::{
     folder::Folder,
-    tools::{Change, HistoryTool, OpenTool, SaveTool},
+    tools::{Change, OpenTool, SaveTool},
 };
 
 pub struct Session {
@@ -35,31 +32,11 @@ impl Session {
     pub fn change(&mut self, revision: &str, change: Change) -> Result<Answer, Reason> {
         let opened = opened(&mut self.opened)?;
         opened.editor.expect_revision(revision)?;
-        if matches!(change, Change::Deletion { discard_changes: false, .. }) && opened.has_unsaved_changes() {
-            return Err(Reason::unsaved_changes(
-                "the project has unsaved changes, and only a saved file brings a deleted image or map back; save them with save_project first, or pass discard_changes: true only if the user agrees to lose what is not saved of it",
-            ));
-        }
-        let editor = &mut opened.editor;
         match change {
-            Change::Edit(operation) | Change::Deletion { operation, .. } => {
-                let added = operation.apply(editor)?.added;
-                Ok(Answer::Changed { state: editor.state(), added })
-            }
-            Change::Batch(patch) => {
-                let (edited, added) = editor.clone().apply_patch(patch)?;
-                *editor = edited;
-                Ok(Answer::ChangedTogether { state: editor.state(), added })
-            }
-            Change::History(tool) => {
-                let (direction, asked) = match tool {
-                    HistoryTool::Undo { steps } => (Direction::Undo, steps),
-                    HistoryTool::Redo { steps } => (Direction::Redo, steps),
-                };
-                let (_, target, _) = editor.step(direction)?;
-                let more = (1..asked.map_or(1, NonZeroU32::get)).take_while(|_| editor.step(direction).is_ok()).count();
-                Ok(Answer::Stepped { state: editor.state(), target, steps: 1 + more })
-            }
+            Change::Edit { call: EditCall::Deletion(_), discard_changes: false } if opened.has_unsaved_changes() => Err(Reason::unsaved_changes(
+                "the project has unsaved changes, and only a saved file brings a deleted image or map back; save them with save_project first, or pass discard_changes: true only if the user agrees to lose what is not saved of it",
+            )),
+            Change::Edit { call, .. } => Ok(Answer::Edited(opened.editor.apply_call(call, EditScope::Project)?.answer)),
             Change::Save(SaveTool::SaveProject { path, overwrite }) => opened.save(allowed(self.folder.as_ref())?, path, overwrite),
             Change::Save(SaveTool::ExportSheet { image, path, columns, overwrite }) => {
                 opened.export_sheet(allowed(self.folder.as_ref())?, image, &path, columns, overwrite)
@@ -184,24 +161,7 @@ pub enum Answer {
         unsaved_changes: bool,
     },
     Reading(Reading),
-    Changed {
-        #[serde(flatten)]
-        state: EditorState,
-        #[serde(flatten)]
-        added: Option<Added>,
-    },
-    ChangedTogether {
-        #[serde(flatten)]
-        state: EditorState,
-        added: Vec<Addition>,
-    },
-    Stepped {
-        #[serde(flatten)]
-        state: EditorState,
-        #[serde(flatten)]
-        target: TargetId,
-        steps: usize,
-    },
+    Edited(EditAnswer),
     Saved {
         revision: String,
         path: String,

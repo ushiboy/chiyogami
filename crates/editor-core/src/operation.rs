@@ -7,8 +7,8 @@ use serde::{
 use serde_json::{Map, Value, value::RawValue};
 
 use crate::{
-    Added, ChangeSet, Command, Edit, Editor, EditorError, FrameEdit, FrameId, Image, ImageId, Layer, LayerEdit, LayerId, MapEdit, NewFrame, NewImage, NewMap,
-    Project, RangeEdit, Rect, Region, TilemapId, Transform,
+    Added, ChangeSet, ColorChange, Command, Edit, EditScope, Editor, EditorError, FrameEdit, FrameId, Image, ImageId, Layer, LayerEdit, LayerId, MapEdit,
+    NewFrame, NewImage, NewMap, Project, RangeEdit, Rect, Region, TilemapId, Transform,
     command::{MapLayer, Target, remaining_visits},
     model::{
         FrameRange, LIMITS,
@@ -264,11 +264,41 @@ pub enum Operation {
 
 impl Operation {
     pub fn apply(self, editor: &mut Editor) -> Result<ChangeSet, Rejection> {
-        self.apply_with_visits(editor).map(|(change, _)| change)
+        self.apply_within(editor, EditScope::Project).map(|(change, _)| change)
     }
 
-    fn apply_with_visits(self, editor: &mut Editor) -> Result<(ChangeSet, usize), Rejection> {
+    pub(crate) fn target(&self, project: &Project) -> Result<Option<Target>, Rejection> {
+        let image_index = match *self {
+            Self::SetPixels { layer, .. }
+            | Self::DrawLine { layer, .. }
+            | Self::DrawRectangle { layer, .. }
+            | Self::FloodFill { layer, .. }
+            | Self::CopyRegion { layer, .. }
+            | Self::SetTiles { layer, .. }
+            | Self::AddLayer { above: layer, .. }
+            | Self::DeleteLayer { layer }
+            | Self::UpdateLayer { layer, .. } => return Ok(Some(project.layer_position(layer)?.0)),
+            Self::AddFrame { after: frame, .. } | Self::DeleteFrame { frame } | Self::UpdateFrame { frame, .. } | Self::SetRange { from: frame, .. } => {
+                project.frame_position(None, Some(frame))?.0
+            }
+            Self::DeleteRange { image, .. } | Self::SetColor { image, .. } | Self::AddColor { image, .. } | Self::DeleteColor { image, .. } => {
+                project.image_position(image)?
+            }
+            Self::RenameProject { .. }
+            | Self::AddImage { .. }
+            | Self::RenameImage { .. }
+            | Self::DeleteImage { .. }
+            | Self::SetTileSize { .. }
+            | Self::AddMap { .. }
+            | Self::RenameMap { .. }
+            | Self::DeleteMap { .. } => return Ok(None),
+        };
+        Ok(Some(Target::Image(image_index)))
+    }
+
+    pub(crate) fn apply_within(self, editor: &mut Editor, scope: EditScope) -> Result<(ChangeSet, usize), Rejection> {
         let project = editor.project();
+        scope.check(&self, project)?;
         let (commands, mut block, range_name): (Vec<_>, _, String);
         let (image_index, edit) = match self {
             Self::SetPixels { frame, layer, x, y, rows } => {
@@ -369,15 +399,17 @@ impl Editor {
     }
 
     /// Applies the operations in order, each as an edit of its own. A refusal drops the editor with those already applied, so pass a clone to go on from here.
-    pub fn apply_patch(mut self, patch: Patch) -> Result<(Self, Vec<Addition>), Rejection> {
+    pub fn apply_patch(mut self, patch: Patch, scope: EditScope) -> Result<(Self, Vec<Addition>, Vec<ColorChange>), Rejection> {
         let mut remaining = LIMITS.batch_pixel_visits;
-        let mut additions = Vec::new();
+        let (mut additions, mut color_changes) = (Vec::new(), Vec::new());
         for (operation, json) in patch.operations.into_iter().enumerate() {
-            let (added, visits) = apply_json(&json, &mut self, remaining).map_err(|rejection| Rejection { operation: Some(operation), ..rejection })?;
-            remaining = visits;
+            let (ChangeSet { added, color_change, .. }, left) =
+                apply_json(&json, &mut self, scope, remaining).map_err(|rejection| Rejection { operation: Some(operation), ..rejection })?;
+            remaining = left;
             additions.extend(added.map(|added| Addition { operation, added }));
+            color_changes.extend(color_change);
         }
-        Ok((self, additions))
+        Ok((self, additions, color_changes))
     }
 }
 
@@ -514,10 +546,10 @@ pub fn parse_call<T: DeserializeOwned>(tool: &str, mut arguments: Map<String, Va
     Ok(serde_json::from_value(arguments.into())?)
 }
 
-fn apply_json(operation: &RawValue, editor: &mut Editor, remaining: usize) -> Result<(Option<Added>, usize), Rejection> {
+fn apply_json(operation: &RawValue, editor: &mut Editor, scope: EditScope, remaining: usize) -> Result<(ChangeSet, usize), Rejection> {
     let Object(operation) = serde_json::from_str::<Object<Operation>>(operation.get())?;
-    let (change, visits) = operation.apply_with_visits(editor)?;
-    Ok((change.added, remaining_visits(remaining, visits)?))
+    let (change, visits) = operation.apply_within(editor, scope)?;
+    Ok((change, remaining_visits(remaining, visits)?))
 }
 
 fn operations<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<Box<RawValue>>, D::Error> {
