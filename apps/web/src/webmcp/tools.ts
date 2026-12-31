@@ -1,9 +1,4 @@
-import { readToolDefinitions, readWithoutProject, type WasmEditor } from '../editor/core';
-
-const NO_PROJECT = JSON.stringify({
-  error: 'NoProject',
-  message: 'the page has no project open; create or open one in the page first',
-});
+import { NO_PROJECT, readToolDefinitions, readWithoutProject, type WasmEditor } from '../editor/core';
 
 /**
  * The tools the page offers through WebMCP and the bridge. Each call reads the project `current` gives at that time.

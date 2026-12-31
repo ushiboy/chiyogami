@@ -24,7 +24,8 @@ import { ConsoleCheck, OutlineMark, TileMarks, useConsoleCheck } from './Console
 import { DuplicateFlippedIcon } from './DuplicateFlippedIcon';
 import { DurationDialog } from './DurationDialog';
 import { rangeBands } from './editor/bands';
-import { paint, snapshot, type WasmEditor } from './editor/core';
+import { type Asset, paint, snapshot, type WasmEditor } from './editor/core';
+import { followId } from './editor/followId';
 import { areaBetween, ARROWS, clampTo, pasteOrigin, type Point, type Size } from './editor/viewport';
 import { downloadBlob, exportStem } from './Files';
 import { FrameList } from './FrameList';
@@ -74,13 +75,14 @@ type Change = Step | LayerAction | FrameAction;
 interface Props {
   onRevision: (revision: bigint, image: string) => void;
   editor: WasmEditor;
-  image: string;
+  item: Asset;
   chosenConsole: string;
   onChooseConsole: (chosenConsole: string) => void;
   panels: Panels;
   onError: (message: string) => void;
 }
-export function Workspace({ onRevision, editor, image, chosenConsole, onChooseConsole, panels, onError }: Props) {
+export function Workspace({ onRevision, editor, item, chosenConsole, onChooseConsole, panels, onError }: Props) {
+  const { id: image, revision: listed } = item;
   const [size] = useState(() => ({ width: editor.width(image), height: editor.height(image) }));
   const [tool, setTool] = useState<Tool>('pencil');
   const [area, setArea] = useState<Area>();
@@ -97,6 +99,10 @@ export function Workspace({ onRevision, editor, image, chosenConsole, onChooseCo
   const [frameId, setFrameId] = useState(frames[0]);
   const frame = frames.indexOf(frameId);
   const [color, setColor] = useState(colors.length > 1 ? 1 : 0);
+  if (state.revision < listed) {
+    stop();
+    follow('outside', editor.followColor(color));
+  }
   const frameList = useRef<HTMLDivElement>(null);
   const frameButtons = useRef<HTMLFieldSetElement>(null);
   const [dialog, setDialog] = useState<'duration' | 'addRange' | 'editRange' | 'sheet'>();
@@ -126,11 +132,11 @@ export function Workspace({ onRevision, editor, image, chosenConsole, onChooseCo
   const shownFrame = playingFrame ?? frame;
   useLayoutEffect(() => {
     try {
-      paint(canvas.current, editor.rgba(image, shownFrame, 0, 0, size.width, size.height), 0, 0, size.width);
+      paint(canvas.current, editor.rgba(item.id, shownFrame, 0, 0, size.width, size.height), 0, 0, size.width);
     } catch (error) {
       onError(messageOf(error));
     }
-  }, [editor, image, shownFrame, size, canvas, onError]);
+  }, [editor, item, shownFrame, size, canvas, onError]);
   useLayoutEffect(() => {
     if (!isPlaying) return;
     const controller = new AbortController();
@@ -345,23 +351,22 @@ export function Workspace({ onRevision, editor, image, chosenConsole, onChooseCo
       editor.frame(frameId, action);
       if (addsFrame(action)) shown = frame + 1;
     } else changeLayer(editor, image, action, targetLayer, layerName);
-    const next = snapshot(editor, image);
-    const nextId =
-      shown === undefined
-        ? (frames.findLast((id, index) => index <= frame && next.frames.includes(id)) ?? next.frames[0])
-        : next.frames[shown];
-    if (nextId !== frameId) {
-      setFrameId(nextId);
-      setArea(undefined);
-    }
-    const kept =
-      next.ranges.length === ranges.length ? next.ranges[ranges.findIndex(isChosen)] : next.ranges.find(isChosen);
-    setChosenRange(kept?.name ?? '');
-    setLayer(layerAfter(action, layer, layers, next.layers));
-    show(next, followed);
-    if (next.frames[frame] === nextId) refresh();
+    if (follow(action, followed, shown) === frame) refresh();
     else editor.takeDirty(image);
     onError('');
+  }
+  function follow(action: Change | 'outside', nextColor: number, shown?: number) {
+    const next = snapshot(editor, image);
+    const nextFrame = shown ?? followId(frames, frame, next.frames);
+    if (next.frames[nextFrame] !== frameId) {
+      setFrameId(next.frames[nextFrame]);
+      setArea(undefined);
+    }
+    const renamed = next.ranges.length === ranges.length ? next.ranges[ranges.findIndex(isChosen)] : undefined;
+    setChosenRange((next.ranges.find(isChosen) ?? renamed)?.name ?? '');
+    setLayer(layerAfter(action, layer, layers, next.layers));
+    show(next, nextColor);
+    return nextFrame;
   }
   function change(action: Change, targetLayer?: number) {
     if (action === 'undo' && area?.floating) return cancel();
@@ -632,6 +637,7 @@ export function Workspace({ onRevision, editor, image, chosenConsole, onChooseCo
         )}
         {dialog === 'duration' && (
           <DurationDialog
+            key={[...frames, ...bands.map(({ label }) => label)].join()}
             frame={frame}
             durationsMs={durationsMs}
             bands={bands}

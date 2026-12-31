@@ -14,7 +14,7 @@ beforeEach(async () => {
   vi.stubGlobal('indexedDB', new IDBFactory());
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
   editor = projectWithImage('Test', 2, 1, palette);
-  save = new Autosave({ onState: (state) => (status = state), onProject: () => {} });
+  save = new Autosave({ onState: (state) => (status = state), onProject: () => {}, onEdit: () => {} });
   save.start(editor);
   await save.retry();
 });
@@ -260,6 +260,7 @@ it('REQ-011 handles the no-project state: clean on empty, deletes corrupt data o
       if (opened && opened !== next) opened.free();
       opened = next;
     },
+    onEdit: () => {},
   });
   try {
     expect(await fresh.restore()).toBeUndefined();
@@ -313,7 +314,7 @@ it('REQ-011 handles the no-project state: clean on empty, deletes corrupt data o
     expect(state).toEqual({ isDirty: false, problem: undefined });
     expect(await fresh.restore()).toBeUndefined();
 
-    const other = new Autosave({ onState: () => {}, onProject: () => {} });
+    const other = new Autosave({ onState: () => {}, onProject: () => {}, onEdit: () => {} });
     const created = new WasmEditor('FromOther');
     try {
       await other.replace(created);
@@ -332,7 +333,7 @@ it('REQ-011 handles the no-project state: clean on empty, deletes corrupt data o
 it('REQ-011 replace with onlyIfEmpty checks and writes in one transaction and refuses when verification fails', async () => {
   let state: SaveState = { isDirty: false };
   const onProject = vi.fn();
-  const fresh = new Autosave({ onState: (next) => (state = next), onProject });
+  const fresh = new Autosave({ onState: (next) => (state = next), onProject, onEdit: onProject });
   const candidate = new WasmEditor('Candidate');
   try {
     expect(await fresh.restore()).toBeUndefined();

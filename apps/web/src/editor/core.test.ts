@@ -4,6 +4,7 @@ import { itemSnapshot, listImages, listMaps, loadCore, snapshot, WasmEditor } fr
 import {
   HERO,
   projectWithImage,
+  revisionOf,
   TOWN,
   TOWN_PROJECT,
   TOWN_WITH_MAP,
@@ -396,10 +397,6 @@ describe('REQ-031 deleting a color', () => {
     expect(() => editor.deleteColor(image, 2)).toThrow(expect.objectContaining({ name: 'PreviewActive' }));
   });
 });
-
-function revisionOf(editor: WasmEditor) {
-  return JSON.parse(editor.read('get_project', '{}')[1]).revision;
-}
 
 function callEdit(editor: WasmEditor, tool: string, args: object, item?: string) {
   const input = JSON.stringify({ ...args, expected_revision: revisionOf(editor) });

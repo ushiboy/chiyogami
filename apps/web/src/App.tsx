@@ -1,4 +1,5 @@
 import { useRef, useLayoutEffect, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { LuX } from 'react-icons/lu';
 import { Link, useLocation, useMatch, useNavigate } from 'react-router';
 import { tv } from 'tailwind-variants/lite';
@@ -71,6 +72,7 @@ export function App() {
     const save = new Autosave({
       onState: setSaveState,
       onProject: show,
+      onEdit: (next) => flushSync(() => show(next)),
     });
     function show(next: WasmEditor) {
       if (next !== open.current && next !== pending.current) {
@@ -353,9 +355,9 @@ export function App() {
                 </div>
               </div>
             )
-          ) : !editor || page?.item !== itemId || page.kind === 'waiting' ? (
+          ) : !editor || !item || page?.item !== itemId || page.kind === 'waiting' ? (
             <p role="status">{page?.item === itemId ? NOTICES[kind].waiting : 'Loading…'}</p>
-          ) : item?.kind === 'map' ? (
+          ) : item.kind === 'map' ? (
             <MapWorkspace
               onRevision={session.save.changed}
               key={itemId}
@@ -370,7 +372,7 @@ export function App() {
               onRevision={session.save.changed}
               key={itemId}
               editor={editor}
-              image={itemId}
+              item={item}
               chosenConsole={chosenConsole}
               onChooseConsole={setChosenConsole}
               panels={panels}

@@ -3,6 +3,7 @@ import { LuArrowDown, LuArrowUp, LuEye, LuEyeOff, LuLock, LuLockOpen, LuPencil, 
 
 import { DialogButton, type Props as DialogProps } from './DialogButton';
 import type { Layer, WasmEditor } from './editor/core';
+import { followId } from './editor/followId';
 import { IconButton } from './IconButton';
 import { ItemForm } from './ItemDialogs';
 import { reveal } from './reveal';
@@ -114,6 +115,6 @@ export function changeLayer(editor: WasmEditor, item: string, action: LayerActio
 
 export function layerAfter(action: string, layer: number, layers: Layer[], next: Layer[]) {
   if (action === 'add') return layer + 1;
-  const retained = next.findIndex(({ id }) => id === layers[layer].id);
-  return retained < 0 ? Math.max(0, layer - 1) : retained;
+  const [ids, nextIds] = [layers, next].map((list) => list.map(({ id }) => id));
+  return followId(ids, layer, nextIds);
 }

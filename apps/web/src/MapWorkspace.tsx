@@ -44,10 +44,10 @@ export function MapWorkspace({ onRevision, editor, items, item, panels, onError 
   const [tool, setTool] = useState<Tool>('pencil');
   const [hovered, setHovered] = useState<Point>();
   const [state, setState] = useState(() => itemSnapshot(editor, map));
-  if (state.revision < listed) setState(itemSnapshot(editor, map));
   useLayoutEffect(() => onRevision(state.revision, map), [onRevision, state.revision, map]);
   const [layer, setLayer] = useState(0);
   const { layers } = state;
+  if (state.revision < listed) follow('outside');
   const surface = useViewport<'draw'>(size, {
     cell: tile,
     onPointer: pointer,
@@ -107,11 +107,14 @@ export function MapWorkspace({ onRevision, editor, items, item, panels, onError 
   function apply(action: Step | LayerAction, targetLayer = layer, layerName = '') {
     if (action === 'undo' || action === 'redo') editor[action]();
     else changeLayer(editor, map, action, targetLayer, layerName);
+    follow(action);
+    refresh();
+    onError('');
+  }
+  function follow(action: Step | LayerAction | 'outside') {
     const next = itemSnapshot(editor, map);
     setLayer(layerAfter(action, layer, layers, next.layers));
     setState(next);
-    refresh();
-    onError('');
   }
   function change(action: Step | LayerAction, targetLayer?: number) {
     if (active.current) {

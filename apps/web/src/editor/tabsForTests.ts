@@ -3,7 +3,7 @@ import { expect, vi } from 'vitest';
 
 import { Autosave, type SaveState } from './autosave';
 import { listImages, type WasmEditor } from './core';
-import { TREE } from './townForTests';
+import { revisionOf, TREE } from './townForTests';
 
 const cleanups: (() => void)[] = [];
 
@@ -18,6 +18,7 @@ export async function openTab() {
   const save = new Autosave({
     onState: (next) => (state = next),
     onProject: show,
+    onEdit: show,
   });
   const first = await save.restore();
   if (first) {
@@ -50,6 +51,10 @@ export async function openTab() {
       tab.editor.beginOnMap(map, 0, 'pencil', [x, 0], TREE, [0, 0, 1, 1]);
       tab.editor.commit();
       save.changed(tab.editor.revision(), map);
+    },
+    async edit(tool: string, args: object, revision = revisionOf(tab.editor)) {
+      const [isError, text] = await save.edit(tool, JSON.stringify({ ...args, expected_revision: revision }));
+      return { isError, answer: JSON.parse(text) };
     },
     async flushed() {
       window.dispatchEvent(new Event('pagehide'));

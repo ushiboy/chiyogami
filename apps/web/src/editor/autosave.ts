@@ -1,10 +1,14 @@
 import { deploymentKey } from '../deploymentKey';
 import { messageOf } from '../messageOf';
-import { itemIds, WasmEditor } from './core';
+import { itemIds, NO_PROJECT, WasmEditor } from './core';
 import { lockItem } from './itemLock';
 
 const IDLE_MS = 500;
 const MAX_WAIT_MS = 5000;
+const OPENING = JSON.stringify({
+  error: 'NotOpenInPage',
+  message: 'the page is opening an image or a map; wait until it is open, then call get_project and retry',
+});
 
 type SaveProblem =
   | { kind: 'failed' | 'unavailable'; reason: string }
@@ -28,6 +32,8 @@ interface Events {
   onState: (state: SaveState) => void;
   /** The open project is `editor` from now on, or its images or maps changed. */
   onProject: (editor: WasmEditor) => void;
+  /** {@link Autosave.edit} changed the item being edited. The page has to show it before it takes the next input. */
+  onEdit: (editor: WasmEditor) => void;
 }
 
 /**
@@ -144,6 +150,30 @@ export class Autosave {
   /** Changes the list of images and maps in its latest saved state, and saves it. Resolves once that is done, also when only the save failed. */
   change(edit: Edit) {
     return this.inTurn(async () => void (await this.sync(edit)));
+  }
+
+  /**
+   * Applies an edit called from outside as {@link WasmEditor.edit} does: to the item that {@link open} opened, at once, or without one to the list, as
+   * {@link change} does. Rejects, having changed nothing, when the latest saved state of the list cannot be brought.
+   */
+  async edit(tool: string, input: string): Promise<ReturnType<WasmEditor['edit']>> {
+    const { page, editor } = this;
+    let answer: ReturnType<WasmEditor['edit']> = [true, NO_PROJECT];
+    if (!editor) return answer;
+    if (!page) {
+      await this.change((current) => {
+        if (current === editor) answer = this.page ? [true, OPENING] : current.edit(tool, input);
+      });
+      return answer;
+    }
+    if (!page.isEditing) return [true, OPENING];
+    const before = editor.revision();
+    answer = editor.edit(tool, input, page.item);
+    if (editor.revision() !== before) {
+      this.changed(editor.revision(), page.item);
+      this.events.onEdit(editor);
+    }
+    return answer;
   }
 
   retry = () =>

@@ -14,7 +14,16 @@ import * as bridge from './bridge/connectBridge';
 import { Autosave } from './editor/autosave';
 import * as core from './editor/core';
 import { closeTabs, failWrites, openTab } from './editor/tabsForTests';
-import { HERO, projectWithImage, TOWN, TOWN_PROJECT, TOWN_WITH_MAP, TREE } from './editor/townForTests';
+import {
+  HERO,
+  projectWithImage,
+  TOWN,
+  TOWN_PROJECT,
+  TOWN_WITH_MAP,
+  TREE,
+  TREE_FRAME,
+  TREE_LAST_FRAME,
+} from './editor/townForTests';
 import { DEFAULTS, exportStem } from './Files';
 
 const READING_TOOLS = ['get_project', 'get_pixels', 'get_tiles', 'preview_image', 'check_console', 'get_console'];
@@ -5886,12 +5895,7 @@ function released() {
 }
 
 function mapChoices() {
-  return [
-    toolStates(),
-    chosen().slice(1),
-    screen.getByLabelText('Zoom').textContent,
-    layerButtons().find(({ ariaPressed }) => ariaPressed === 'true')?.textContent,
-  ];
+  return [toolStates(), chosen().slice(1), screen.getByLabelText('Zoom').textContent, chosenLayer()];
 }
 
 async function townInTwoTabs(json = TOWN_PROJECT) {
@@ -6403,5 +6407,235 @@ describe('REQ-022 Console check', () => {
     await shownCanvas(20);
     fireEvent.click(tab('Console check'));
     expect([consoleChoice().value, notices(), marks()]).toEqual(['', [], undefined]);
+  });
+});
+
+function outsideEdits() {
+  const { call } = agent();
+  const starts = vi.spyOn(Autosave.prototype, 'start');
+  const project = () => call('get_project').answer;
+  async function edit(tool: string, args: object, next = () => {}) {
+    const { revision } = project();
+    const answering = act(() => {
+      const [save] = starts.mock.contexts.slice(-1);
+      if (!(save instanceof Autosave)) throw new Error('The page saves its project');
+      const answer = save.edit(tool, JSON.stringify({ ...args, expected_revision: revision }));
+      next();
+      return answer;
+    });
+    const [isError, text] = await answering;
+    return isError ? JSON.parse(text).error : 'done';
+  }
+  const batch = (operations: object[], next?: () => void) => edit('apply_operations', { operations }, next);
+  return { edit, batch, project };
+}
+
+function chosenLayer() {
+  return layerButtons().find(({ ariaPressed }) => ariaPressed === 'true')?.textContent;
+}
+
+async function downloadedTree() {
+  const { create } = downloads();
+  manage();
+  return (await savedImages(create))[1];
+}
+
+function deleteColor(index: number) {
+  return { op: 'delete_color', image: TREE, index };
+}
+
+function addRange(name: string) {
+  return { op: 'set_range', name, from: TREE_FRAME, to: TREE_FRAME };
+}
+
+describe('REQ-014 and REQ-028 an edit from outside', () => {
+  const [TRUNK, LEAVES] = TOWN[1].layers.map(({ id }) => id);
+  const [GROUND] = VILLAGE.layers.map(({ id }: { id: string }) => id);
+  const SKY = GROUND.replace(/31$/, '32');
+  const CORNER = { frame: TREE_FRAME, layer: TRUNK, x: 2, y: 1, rows: ['02'] };
+
+  it('is painted and saved at once, and undone here like an edit made here', async () => {
+    const { edit } = outsideEdits();
+    const { canvas, painted } = await openTree();
+    await saved();
+    expect(await edit('set_pixels', CORNER)).toBe('done');
+    expect([painted(canvas), painted(frameThumbnail(1)), warnsOnClose()]).toEqual([[1, 5], [1, 5], true]);
+    fireEvent.click(button('Undo'));
+    expect(painted(canvas)).toEqual([1]);
+    expect(await edit('redo', {})).toBe('done');
+    expect(painted(canvas)).toEqual([1, 5]);
+    await saved();
+    cleanup();
+    render(<Page />);
+    expect(painted(await shownCanvas(3))).toEqual([1, 5]);
+  });
+
+  it('keeps the chosen layer when layers move, for a press that follows at once', async () => {
+    const { edit } = outsideEdits();
+    const { canvas } = await openTree();
+    fireEvent.click(button('Leaves'));
+    await edit('update_layer', { layer: LEAVES, change: { position: 0 } }, () => click(canvas, 0, 0));
+    expect([layerOrder(), chosenLayer()]).toEqual([['Trunk', 'Leaves'], 'Leaves']);
+    const [{ cels }] = (await downloadedTree()).frames;
+    expect(cels.map(({ pixels }: { pixels: string }) => pixels)).toEqual(['010000000000', '000200000000']);
+  });
+
+  it('chooses the layer left below when one call deletes the chosen layer and others', async () => {
+    const { batch } = outsideEdits();
+    await openTree();
+    fireEvent.click(button('Leaves'));
+    const added = ['51', '52', '53'].map((end) => TRUNK.replace(/..$/, end));
+    expect(await batch(added.map((id) => ({ op: 'add_layer', above: TRUNK, id })))).toBe('done');
+    expect(chosenLayer()).toBe('Leaves');
+    expect(await batch([LEAVES, ...added].map((layer) => ({ op: 'delete_layer', layer })))).toBe('done');
+    expect([layerOrder(), chosenLayer()]).toEqual([['Trunk'], 'Trunk']);
+  });
+
+  it('keeps the chosen frame when frames move, and goes to the one before when it is deleted', async () => {
+    const { edit, batch } = outsideEdits();
+    const { canvas, painted } = await openTree();
+    fireEvent.click(button('Frame 2'));
+    expect(await edit('update_frame', { frame: TREE_LAST_FRAME, change: { position: 0 } })).toBe('done');
+    expect([selectedFrame(), painted(canvas)]).toEqual(['1', [5]]);
+    expect(await edit('update_frame', { frame: TREE_LAST_FRAME, change: { position: 1 } })).toBe('done');
+    expect([selectedFrame(), painted(canvas)]).toEqual(['2', [5]]);
+    expect(
+      await batch([
+        { op: 'delete_range', image: TREE, name: 'same' },
+        { op: 'delete_frame', frame: TREE_LAST_FRAME },
+      ]),
+    ).toBe('done');
+    expect([selectedFrame(), painted(canvas), listedTimes()]).toEqual(['1', [1], [50]]);
+  });
+
+  it('keeps the chosen color when the colors before it are deleted, and one of the palette when it is gone', async () => {
+    const { edit, batch } = outsideEdits();
+    await openTree();
+    for (let count = 0; count < 2; count++) await saveColor('Add color', { RGB: '#010203' });
+    expect(currentColor()).toBe('4#010203FF');
+    expect(await batch([deleteColor(3), deleteColor(1)])).toBe('done');
+    expect(currentColor()).toBe('2#010203FF');
+    expect(await edit('undo', { steps: 2 })).toBe('done');
+    expect(currentColor()).toBe('4#010203FF');
+    expect(await batch([deleteColor(4), deleteColor(3)])).toBe('done');
+    expect(currentColor()).toBe('2#778899FF');
+  });
+
+  it('keeps the chosen range by its name', async () => {
+    const { batch } = outsideEdits();
+    await openTree();
+    fireEvent.change(rangeSelect(), { target: { value: 'same' } });
+    expect(await batch([addRange('walk'), addRange('run')])).toBe('done');
+    expect(chosenBands()).toEqual(['same · 2']);
+    expect(await batch([{ op: 'delete_range', image: TREE, name: 'same' }])).toBe('done');
+    expect([chosenBands(), rangeSelect().value]).toEqual([[], '']);
+  });
+
+  it('stops playback, and then shows the frame being edited', async () => {
+    const { edit } = outsideEdits();
+    const { canvas, painted } = await openTree();
+    const { pass, waiting } = animationFrames();
+    fireEvent.click(button('Play'));
+    pass(0);
+    pass(50);
+    expect([played(), painted(canvas)]).toEqual(['Playing 2 / 2', [5]]);
+    expect(await edit('set_pixels', { ...CORNER, x: 0 })).toBe('done');
+    expect([played(), waiting.size, painted(canvas)]).toEqual([undefined, 0, [1, 3]]);
+  });
+
+  it('is refused during playback without stopping it when it changes nothing', async () => {
+    const { edit } = outsideEdits();
+    await openTree();
+    const { pass } = animationFrames();
+    fireEvent.click(button('Play'));
+    pass(0);
+    expect(await edit('undo', {})).toBe('HistoryEmpty');
+    expect(played()).toBe('Playing 1 / 2');
+  });
+
+  it('is refused during a stroke and while pixels float, which stay as they are', async () => {
+    const { edit, project } = outsideEdits();
+    const { canvas, painted } = await openTree();
+    const { revision } = project();
+    fireEvent.pointerDown(canvas, at(0, 0));
+    expect([await edit('set_pixels', CORNER), await edit('undo', {})]).toEqual(['PreviewActive', 'PreviewActive']);
+    expect([painted(canvas), project().revision]).toEqual([[0, 1], revision]);
+    fireEvent.pointerUp(canvas, at(0, 0));
+    pressKey('a', { ctrlKey: true });
+    fireEvent.click(button('Flip vertical'));
+    const floating = () => [painted(canvas), selectionPosition(), chosenLayer(), project().revision];
+    const before = floating();
+    expect([await edit('set_pixels', CORNER), await edit('undo', {})]).toEqual(['PreviewActive', 'PreviewActive']);
+    expect(floating()).toEqual(before);
+    pressKey('Escape');
+    expect(painted(canvas)).toEqual([0, 1]);
+    expect(await edit('undo', {})).toBe('done');
+    expect(painted(canvas)).toEqual([1]);
+  });
+
+  it('REQ-022 checks the frame again against the chosen console', async () => {
+    const { edit } = outsideEdits();
+    await openTree();
+    fireEvent.click(tab('Console check'));
+    chooseConsole('NES / Famicom');
+    const before = notices();
+    expect(await edit('add_color', { image: TREE, rgba: '#FF0000FF' })).toBe('done');
+    expect(await edit('set_pixels', { ...CORNER, rows: ['03'] })).toBe('done');
+    expect(notices()).not.toEqual(before);
+  });
+
+  it('never gives the duration in an open dialog to another frame', async () => {
+    const { edit } = outsideEdits();
+    await openTree();
+    fireEvent.click(button('Frame 2'));
+    openDurationEdit();
+    expect(await edit('update_frame', { frame: TREE_LAST_FRAME, change: { position: 0 } })).toBe('done');
+    expect(durationTargets().shown().at(-1)).toBe('1 · 70 ms');
+    screen.getByLabelText<HTMLInputElement>('Duration (ms)').valueAsNumber = 90;
+    fireEvent.click(button('Save changes'));
+    await dialogClosed();
+    expect(listedTimes()).toEqual([90, 50]);
+  });
+
+  it('REQ-020 is painted on the open map, whose chosen layer it keeps', async () => {
+    const { edit, batch } = outsideEdits();
+    const { canvas, painted } = await openVillage();
+    const { create } = downloads();
+    const before = painted(canvas);
+    expect(await edit('add_layer', { above: GROUND, name: 'Sky', id: SKY })).toBe('done');
+    expect([layerOrder(), chosenLayer()]).toEqual([['Sky', 'Ground'], 'Ground']);
+    fireEvent.click(button('Sky'));
+    chooseImage('Tree');
+    chooseTiles([1, 0]);
+    await edit('update_layer', { layer: SKY, change: { position: 0 } }, () => click(canvas, 2, 0));
+    expect([layerOrder(), chosenLayer()]).toEqual([['Ground', 'Sky'], 'Sky']);
+    expect(painted(canvas)).toEqual([...new Set([...[before].flat(), 2])].toSorted());
+    expect(await batch([{ op: 'delete_layer', layer: SKY }])).toBe('done');
+    expect([layerOrder(), chosenLayer(), painted(canvas)]).toEqual([['Ground'], 'Ground', before]);
+    fireEvent.click(button('Undo'));
+    expect(await placedRows(create)).toEqual([
+      [
+        [0, 0, 2],
+        [0, 0, 0],
+      ],
+      [
+        [8, 1, 0],
+        [0, 6, 7],
+      ],
+    ]);
+  });
+
+  it('REQ-033 changes the list on the page of images, under an open dialog', async () => {
+    const { edit } = outsideEdits();
+    await openTown();
+    chooseMenuItem('Rename…', cardNode('Tree'));
+    expect(await edit('rename_image', { image: HERO, name: 'Knight' })).toBe('done');
+    expect(await edit('rename_project', { name: 'City' })).toBe('done');
+    expect(await edit('set_pixels', CORNER)).toBe('NotOpenInPage');
+    expect([shownProject(), cardNames()]).toEqual(['City', ['Knight', 'Tree']]);
+    fillField('Name', 'Oak');
+    await confirm('Rename');
+    expect(cardNames()).toEqual(['Knight', 'Oak']);
+    await saved();
   });
 });
