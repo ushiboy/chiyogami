@@ -404,11 +404,7 @@ impl Editor {
                 if layers.len() == LIMITS.layers {
                     return Err(EditorError::ResourceLimit);
                 }
-                let mut pair = stack.blank_layer(id);
-                if let Some(name) = name {
-                    Layer::validate_name(name)?;
-                    pair.0.name = name.into();
-                }
+                let pair = stack.blank_layer(id, name)?;
                 changed += 1;
                 let bytes = stack.layer_payload(&pair.0);
                 (LayerChange::Presence(Some(pair)), bytes)
@@ -455,6 +451,7 @@ impl Editor {
                 if image.frames.len() == LIMITS.frames {
                     return Err(EditorError::ResourceLimit);
                 }
+                duration_ms.map(Frame::validate_duration).transpose()?;
                 let layers = image.layers();
                 let id = id.unwrap_or_else(FrameId::random);
                 let mut added = match content {
@@ -463,10 +460,7 @@ impl Editor {
                     NewFrame::FlippedCopy => frame.flipped_x(image.width() as usize),
                 };
                 added.id = id;
-                if let Some(duration_ms) = duration_ms {
-                    Frame::validate_duration(duration_ms)?;
-                    added.duration_ms = duration_ms;
-                }
+                added.duration_ms = duration_ms.unwrap_or(added.duration_ms);
                 (index + 1, FrameChange::Presence(Some(Box::new(added))), frame.payload(), layers.len() * image.pixel_count())
             }
             FrameEdit::Delete => {

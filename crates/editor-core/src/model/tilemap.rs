@@ -45,7 +45,7 @@ impl Tilemap {
     pub(crate) fn new(NewMap { name, width, height, tile_size: (tile_width, tile_height), id, layer }: NewMap<'_>) -> Result<Self, Rejection> {
         Self::check_size((width, height), (tile_width, tile_height))?;
         let id = id.unwrap_or_else(|| TilemapId(Uuid::new_v4()));
-        let layer = Layer::new(layer, &[]);
+        let layer = Layer::new(layer, None, &[])?;
         let cells = vec![LayerCells::blank(layer.id, Rect::whole(width, height))];
         Ok(Self { id, name: name.to_owned(), width, height, tile_width, tile_height, layers: vec![layer], cells })
     }
@@ -117,10 +117,10 @@ impl LayerStack for Tilemap {
         &mut self.layers[index]
     }
 
-    fn blank_layer(&self, id: Option<LayerId>) -> (Layer, LayerCells) {
-        let layer = Layer::new(id, &self.layers);
+    fn blank_layer(&self, id: Option<LayerId>, name: Option<&str>) -> Result<(Layer, LayerCells), EditorError> {
+        let layer = Layer::new(id, name, &self.layers)?;
         let cells = LayerCells::blank(layer.id, self.rect());
-        (layer, cells)
+        Ok((layer, cells))
     }
 
     fn layer_payload(&self, layer: &Layer) -> usize {

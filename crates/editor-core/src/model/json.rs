@@ -419,7 +419,7 @@ mod tests {
         {
             let mut project = Project::with_image(&names.concat(), 5, 3, &[[0; 4], [255; 4]]);
             for number in 2..=layers {
-                let (mut layer, cels) = project.images[0].blank_layer(None);
+                let (mut layer, cels) = project.images[0].blank_layer(None, None).expect("a layer");
                 layer.name = names[number % names.len()].into();
                 layer.locked = number % 3 == 0;
                 project.images[0].insert(number - 1, (layer, cels));
