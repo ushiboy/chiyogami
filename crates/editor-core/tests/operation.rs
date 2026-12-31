@@ -67,6 +67,27 @@ fn req_028_set_pixels_counts_kept_pixels_toward_the_batch_limit() {
 }
 
 #[test]
+fn req_027_a_block_of_pixels_that_is_refused_says_what_fits() {
+    let mut editor = editor(137, 101);
+    let limit = "at most 10000 pixels fit in one call, and at most 1024 on each side; use a smaller area, or split it into several calls";
+    let outside = "a part of the area is outside the image, which is 137 × 101 pixels; x and y count from 0";
+    for (x, y, width, height, error, message) in [
+        (0, 0, 137, 73, EditorError::ResourceLimit, limit),
+        (0, 0, 1025, 1, EditorError::ResourceLimit, limit),
+        (0, 0, 1, 1025, EditorError::ResourceLimit, limit),
+        (136, 0, 2, 1, EditorError::OutsideImage, outside),
+        (0, 101, 1, 1, EditorError::OutsideImage, outside),
+        (u32::MAX, u32::MAX, 2, 2, EditorError::OutsideImage, outside),
+        (1, 0, 137, 73, EditorError::OutsideImage, outside),
+    ] {
+        let rows = vec!["01".repeat(width); height];
+        let refusal = answer(&mut editor, &format!(r#"{{"op":"set_pixels","layer":"layer-1","x":{x},"y":{y},"rows":{rows:?}}}"#)).expect_err("too much");
+        assert_eq!((refusal.error, refusal.message.as_str()), (error, message), "{width}×{height} pixels at [{x}, {y}]");
+    }
+    assert_eq!(editor.revision(), 0, "nothing is written");
+}
+
+#[test]
 fn req_027_set_pixels_refuses_a_block_reaching_outside_even_with_kept_pixels() {
     let mut editor = editor(2, 2);
     for (x, y, rows) in [(1, 0, r#"["01.."]"#), (0, 1, r#"["01",".."]"#), (u32::MAX, 0, r#"["0101"]"#), (0, u32::MAX, r#"["01","01"]"#)] {
@@ -79,6 +100,9 @@ fn req_027_set_pixels_refuses_a_block_reaching_outside_even_with_kept_pixels() {
 #[test]
 fn req_012_a_mistake_in_rows_names_the_row_and_what_is_wrong_with_it() {
     for (rows, reason) in [
+        ("[]", "rows needs at least one pixel"),
+        (r#"[""]"#, "rows needs at least one pixel"),
+        (r#"["",""]"#, "rows needs at least one pixel"),
         (r#"["010101","010101","0101"]"#, "rows[2] is 4 characters long but rows[0] is 6; every row needs the same number of pixels, two characters each"),
         (r#"["01","010"]"#, "rows[1] is 3 characters long but rows[0] is 2; every row needs the same number of pixels, two characters each"),
         (r#"["0101","01é1"]"#, r#"rows[1] has "é" as pixel 1, counting from 0; write two hex digits, or .. to keep the pixel"#),

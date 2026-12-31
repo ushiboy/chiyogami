@@ -273,11 +273,11 @@ impl Operation {
         let (image_index, edit) = match self {
             Self::SetPixels { frame, layer, x, y, rows } => {
                 let (image_index, cel) = project.cel_position(frame, layer)?;
+                project.check_block(Target::Image(image_index), block_at(x, y, &rows))?;
                 let image = &project.images[image_index];
-                commands = (0..)
+                commands = (y..)
                     .zip(rows)
-                    .flat_map(|(dy, row)| (0..).zip(row).map(move |(dx, color)| ((x.saturating_add(dx), y.saturating_add(dy)), color)))
-                    .take(LIMITS.batch_commands + 1)
+                    .flat_map(|(y, row)| (x..).zip(row).map(move |(x, color)| ((x, y), color)))
                     .map(|(point, color)| Command::point(point, color.or_else(|| image.pixel(cel, point)).unwrap_or(0)))
                     .collect();
                 (image_index, Edit::Draw(cel, &commands))
@@ -331,8 +331,8 @@ impl Operation {
                 (image_index, Edit::Range(project.images[image_index].range_position(&name)?, RangeEdit::Delete))
             }
             Self::SetTiles { layer, x, y, rows, width, height } => {
-                let side = |given: Option<NonZeroU32>, length: usize| given.map_or(length as u32, NonZeroU32::get);
-                let area = Rect { x, y, width: side(width, rows.first().map_or(0, Vec::len)), height: side(height, rows.len()) };
+                let block = block_at(x, y, &rows);
+                let area = Rect { width: width.map_or(block.width, NonZeroU32::get), height: height.map_or(block.height, NonZeroU32::get), ..block };
                 return set_tiles(editor, layer, &rows, area);
             }
             Self::AddLayer { above, name, id } => return edit_layer(editor, above, LayerEdit::AddAbove { id, name: name.as_deref() }),
@@ -543,6 +543,10 @@ fn layer_reason(edit: LayerEdit<'_>, error: EditorError, layer_count: usize) -> 
     }
 }
 
+fn block_at<T>(x: u32, y: u32, rows: &[Vec<T>]) -> Rect {
+    Rect { x, y, width: rows.first().map_or(0, Vec::len) as u32, height: rows.len() as u32 }
+}
+
 fn set_tiles(editor: &mut Editor, layer: LayerId, rows: &[Vec<Option<u32>>], area: Rect) -> Result<(ChangeSet, usize), Rejection> {
     let project = editor.project();
     let MapLayer { map_index, layer } = project.map_layer(layer)?;
@@ -656,6 +660,9 @@ fn spanning(a: [u32; 2], b: [u32; 2]) -> Rect {
 fn rows<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<Vec<Option<u8>>>, D::Error> {
     let texts = Vec::<String>::deserialize(deserializer)?;
     let first = texts.first().map_or(0, |text| text.chars().count());
+    if first == 0 {
+        return Err(D::Error::custom("rows needs at least one pixel"));
+    }
     let pixel = |row: usize, column: usize, pair: &[u8]| match pair {
         b".." => Ok(None),
         _ => index(pair).map(Some).ok_or_else(|| {

@@ -164,7 +164,7 @@ Meadow is used on map Town: 312 cells of layer Ground (first at 0, 0) and 67 cel
 
 ## JSONの操作（REQ-012、015）
 
-`Operation` は、JSONから読む編集1件の型で、[ツールの引数の形](ai-integration.md#引数の形)に従う。`op` で25種類を区別し、知らないキー、長さの違う行、マスが1つもない `rows`、2桁の16進数でも `..` でもない画素、`#RRGGBBAA` でない色、ちょうど1つでない `change` は、読み込みの時点でserdeのエラーになる。16進数の読み取りはプロジェクトのJSONと共用する。
+`Operation` は、JSONから読む編集1件の型で、[ツールの引数の形](ai-integration.md#引数の形)に従う。`op` で25種類を区別し、知らないキー、長さの違う行、画素やマスが1つもない `rows`、2桁の16進数でも `..` でもない画素、`#RRGGBBAA` でない色、ちょうど1つでない `change` は、読み込みの時点でserdeのエラーになる。16進数の読み取りはプロジェクトのJSONと共用する。
 
 `Operation::apply(&mut Editor)` は、IDを[対象の画像](#対象の画像)とその中の位置に直し、`Edit` 1件に変換して `Editor::apply` を1回だけ呼ぶ。プロジェクトの改名、画像とマップの追加・改名・削除とタイルの大きさは `Edit` にせず、`Editor` の同名の処理を呼ぶ。マップの中の編集は `MapEdit` 1件にして `Editor::apply_to_map` を呼ぶ。編集の規則、検査、履歴は `Editor` だけが持つ。失敗は `Rejection` で返す。`error` は[種別](#エラー)、`message` は理由、`operation` はパッチの中の番号で、パッチでなければ `None`。serdeで[共通のエラーのJSON](ai-integration.md#結果とエラー)になり、`None` のキーは書かない。該当するIDの層がなければ `InvalidReference` とし、`message` に渡されたIDと、層の一覧のIDを使うことを書く。`position` や表示時間が範囲外なら使える範囲を、足す層のIDが使われていればそのIDと直し方を、ロック中・非表示の層なら `update_layer` での直し方を、`message` に書く。文は拒否したときだけ作る。
 
@@ -172,7 +172,7 @@ Meadow is used on map Town: 312 cells of layer Ground (first at 0, 0) and 67 cel
 
 | 操作 | 変換先 |
 |---|---|
-| `set_pixels` | 画素ごとの点を並べた `Edit::Draw`。`..` は今の番号の点にするため、変えない画素にも画像の範囲とコマンド数の検査が働く。行が空なら何も変えない |
+| `set_pixels` | 画素ごとの点を並べた `Edit::Draw`。点を作る前に、`..` も含む範囲と件数を `check_block` で調べる。`..` は今の番号の点にする |
 | `draw_line`、`draw_rectangle`（外周）、`flood_fill` | コマンド1件の `Edit::Draw` |
 | `draw_rectangle`（`filled`） | `Region::Fill`。画像より大きい矩形は、画像外の理由だけでなく寸法の上限で拒否されることもある |
 | `copy_region` | `Image::copy` と `Block::transform` の結果の `Region::Paste`。`erase_source` なら `Region::Move` |
@@ -198,7 +198,7 @@ Meadow is used on map Town: 312 cells of layer Ground (first at 0, 0) and 67 cel
 | `cel_position` | 層のIDと、コマのID（省略可） | 画像の位置と `CelPosition`。マップの層なら断る |
 | `map_layer` | 層のID | マップと層の位置（`MapLayer`）。画像の層なら断る |
 
-コマが別の画像にあるときに拒否するのは `frame_position` だけで、`cel_position` は層のある画像を渡してこれを呼ぶ。`frame_span` は先頭のコマの画像を渡して末尾のコマを引き、`set_range` と Wasm の `setDuration` が共用する。`set_range` は名前より先に両端を調べる。`check_block` は `set_tiles`・`get_tiles`・`get_pixels` の範囲と件数の上限を調べ、文の「画像とピクセル」「マップとタイル」を対象に合わせる。
+コマが別の画像にあるときに拒否するのは `frame_position` だけで、`cel_position` は層のある画像を渡してこれを呼ぶ。`frame_span` は先頭のコマの画像を渡して末尾のコマを引き、`set_range` と Wasm の `setDuration` が共用する。`set_range` は名前より先に両端を調べる。`check_block` は `set_pixels`・`get_pixels`・`set_tiles`・`get_tiles` の範囲と件数の上限を調べ、文の「画像とピクセル」「マップとタイル」を対象に合わせる。範囲外なら画像やマップの大きさを、上限を超えたら上限と、範囲を狭めるか分けて送ることを書く。両方なら範囲外とする（一辺が1,024を超える範囲だけは、先に上限で断る）。
 
 ### パッチ（REQ-015）
 

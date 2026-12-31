@@ -303,7 +303,10 @@ fn req_016_refuses_unknown_layers_and_areas_too_large_to_write_back() {
     for (width, height) in [(137, 73), (1025, 1), (1, 1025)] {
         let (error, message) = refusal(&editor, "get_pixels", area(width, height));
         assert_eq!(error, EditorError::ResourceLimit, "{width}x{height} pixels");
-        assert!(["10000", "1024", "smaller area"].iter().all(|part| message.contains(part)), "both limits and the way out: {message}");
+        assert!(
+            ["10000", "1024", "smaller area", "split it into several calls"].iter().all(|part| message.contains(part)),
+            "both limits and the way out: {message}"
+        );
     }
     assert_eq!(refusal(&editor, "get_pixels", area(1, 102)).0, EditorError::OutsideImage, "below the image");
     let (error, message) = refusal(&editor, "get_pixels", json!({"layer": known_ids("layer-9"), "x": 0, "y": 0, "width": 1, "height": 1}));

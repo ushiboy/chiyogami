@@ -86,7 +86,8 @@ impl Project {
             Ok(_) | Err(EditorError::ResourceLimit) => {
                 let (_, unit) = target.kind_and_unit();
                 let (most, side) = (LIMITS.batch_commands, LIMITS.side_px);
-                let message = format!("at most {most} {unit} fit in one call, and at most {side} on each side; use a smaller area");
+                let message =
+                    format!("at most {most} {unit} fit in one call, and at most {side} on each side; use a smaller area, or split it into several calls");
                 Err(Rejection::new(EditorError::ResourceLimit, message))
             }
             Err(error) => Err(self.misplaced(target, error)),

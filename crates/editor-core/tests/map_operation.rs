@@ -201,9 +201,10 @@ fn req_028_set_tiles_and_get_tiles_take_up_to_10_000_tiles() {
     apply(&mut editor, &place("[[1]]", r#""x":37,"y":0,"width":100,"height":100"#));
     let read_area = |editor: &Editor, area: &str| read(editor, &format!(r#"{{"op":"get_tiles","layer":"layer-3","x":0,"y":0,{area}}}"#));
     read_area(&editor, r#""width":100,"height":100"#).expect("exactly 10,000 tiles");
+    let limit = ["10000 tiles", "smaller", "split it into several calls"];
     for area in [r#""width":137,"height":73"#, r#""width":1025,"height":1"#] {
-        assert_refused(&mut editor, &place("[[1]]", &format!(r#""x":0,"y":0,{area}"#)), EditorError::ResourceLimit, &["10000 tiles", "smaller"]);
-        assert_says(area, read_area(&editor, area).expect_err("too many"), EditorError::ResourceLimit, &["10000 tiles", "smaller"]);
+        assert_refused(&mut editor, &place("[[1]]", &format!(r#""x":0,"y":0,{area}"#)), EditorError::ResourceLimit, &limit);
+        assert_says(area, read_area(&editor, area).expect_err("too many"), EditorError::ResourceLimit, &limit);
     }
     let outside = read(&editor, r#"{"op":"get_tiles","layer":"layer-3","x":137,"y":0,"width":1,"height":1}"#).expect_err("outside");
     assert_says("get_tiles", outside, EditorError::OutsideImage, &["outside the map", "137 × 100 tiles"]);
