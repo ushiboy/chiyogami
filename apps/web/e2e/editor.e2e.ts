@@ -1,4 +1,5 @@
-import { readFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 
 import { expect, test, type Page } from '@playwright/test';
 
@@ -40,6 +41,14 @@ async function openImage(page: Page) {
   await page.getByRole('button', { name: 'Add Image…' }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Add image' }).click();
   await expect(page.getByLabel('Canvas')).toBeVisible();
+}
+
+async function connect(page: Page, mcp: Awaited<ReturnType<typeof startMcp>>) {
+  await page.getByRole('button', { name: 'MCP' }).click();
+  await page.getByRole('menuitem', { name: 'Connect…' }).click();
+  await page.getByLabel('Connection code').fill((await mcp.call('connect_browser')).text);
+  await page.getByRole('button', { name: 'Connect', exact: true }).click();
+  await expect(page.getByText('MCP Connected')).toBeVisible();
 }
 
 async function savedPixels(page: Page) {
@@ -808,11 +817,7 @@ test('REQ-014 shows an edit of an AI client at once, saves it, keeps it after a 
   await openImage(page);
   const mcp = await startMcp();
   try {
-    await page.getByRole('button', { name: 'MCP' }).click();
-    await page.getByRole('menuitem', { name: 'Connect…' }).click();
-    await page.getByLabel('Connection code').fill((await mcp.call('connect_browser')).text);
-    await page.getByRole('button', { name: 'Connect', exact: true }).click();
-    await expect(page.getByText('MCP Connected')).toBeVisible();
+    await connect(page, mcp);
 
     const paint = async (x: number, rows: string[]) => {
       const { revision, images } = JSON.parse((await mcp.call('get_project')).text);
@@ -840,6 +845,64 @@ test('REQ-014 shows an edit of an AI client at once, saves it, keeps it after a 
     await expect.poll(() => pixel(page, 2, 0)).toEqual([0, 0, 0, 0]);
     expect(await pixel(page, 1, 0)).toEqual([24, 24, 24, 255]);
     expect(JSON.parse((await mcp.call('get_project')).text).can_redo).toBe(true);
+  } finally {
+    mcp.stop();
+  }
+});
+
+test('REQ-012 and REQ-028 saves, exports, opens and creates files of the project on the page for an AI client', async ({
+  page,
+}, testInfo) => {
+  const folder = testInfo.outputPath('projects');
+  await mkdir(folder, { recursive: true });
+  const mcp = await startMcp('--dir', folder);
+  const call = async (name: string, input: object = {}) => {
+    const { isError, text } = await mcp.call(name, input);
+    const answer = JSON.parse(text);
+    return isError ? answer.error : answer;
+  };
+  const change = async (name: string, input: object = {}) =>
+    call(name, { ...input, expected_revision: (await call('get_project')).revision });
+  const title = (name: string) => page.getByRole('heading', { name, level: 2, exact: true });
+  try {
+    await page.goto('./');
+    await connect(page, mcp);
+    await call('create_project', { name: 'Town' });
+    await expect(title('Town')).toBeVisible();
+    const { image_id: image } = await change('add_image', {
+      name: 'Tree',
+      width: 8,
+      height: 8,
+      palette: ['#00000000', '#334455FF'],
+    });
+    await change('set_tile_size', { image, tile_size: [8, 8] });
+    await change('add_map', { name: 'Village', width: 2, height: 1, tile_size: [8, 8] });
+    expect(await call('create_project', { name: 'Next' })).toBe('UnsavedChanges');
+    expect((await change('save_project', { path: 'town.chiyogami.json' })).path).toBe('town.chiyogami.json');
+
+    await page.getByRole('link', { name: 'Tree' }).click();
+    await expect(page.locator('canvas').first()).toBeVisible();
+    const layer = (await call('get_project')).images[0].layers[0].id;
+    await change('flood_fill', { layer, at: [0, 0], color: 1 });
+    expect(await call('create_project', { name: 'Next', discard_changes: true })).toBe('NotOpenInPage');
+    expect((await change('save_project')).path).toBe('town.chiyogami.json');
+    expect((await change('export_sheet', { path: 'tree.png' })).json_path).toBe('tree.json');
+    expect((await change('export_map', { path: 'town.tmj' })).path).toBe('town.tmj');
+    expect(await readdir(folder)).toEqual(
+      expect.arrayContaining(['town.chiyogami.json', 'tree.png', 'tree.json', 'town.tmj', 'town.png']),
+    );
+    const saved = JSON.parse(await readFile(join(folder, 'town.chiyogami.json'), 'utf8'));
+    expect(saved.images[0].frames[0].cels[0].pixels).toBe('01'.repeat(64));
+
+    await page.getByRole('link', { name: 'Town', exact: true }).click();
+    await expect(title('Town')).toBeVisible();
+    expect(await call('create_project', { name: 'Next' })).toMatchObject({ name: 'Next' });
+    await expect(title('Next')).toBeVisible();
+    await call('open_project', { path: 'town.chiyogami.json' });
+    await expect(title('Town')).toBeVisible();
+    await page.reload();
+    await expect(title('Town')).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Tree' })).toBeVisible();
   } finally {
     mcp.stop();
   }

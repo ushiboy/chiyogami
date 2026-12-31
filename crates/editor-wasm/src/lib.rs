@@ -83,6 +83,13 @@ impl WasmEditor {
         answer(&edited, Some(self.editor.revision_token()))
     }
 
+    /// The JSON refusal of a call that expects `revision`, or nothing if that is the current one.
+    #[wasm_bindgen(js_name=refusalAt)]
+    pub fn refusal_at(&self, revision: &str) -> Result<Option<String>, JsError> {
+        let refusal = |reason: EditorError| serde_json::to_string(&Refusal { reason: Rejection::from(reason), revision: Some(self.editor.revision_token()) });
+        Ok(self.editor.expect_revision(revision).err().map(refusal).transpose()?)
+    }
+
     pub fn name(&self) -> String {
         self.editor.project().name().to_owned()
     }

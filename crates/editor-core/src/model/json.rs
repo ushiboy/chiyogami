@@ -32,6 +32,8 @@ struct Document<'a> {
 }
 
 impl Project {
+    pub const MAX_JSON_BYTES: usize = LIMITS.json_bytes;
+
     pub fn check_json_size_bytes(bytes: usize) -> Result<(), EditorError> {
         if bytes > LIMITS.json_bytes {
             return Err(EditorError::ResourceLimit);

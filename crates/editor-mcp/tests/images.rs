@@ -234,6 +234,6 @@ async fn req_012_the_descriptions_tell_which_edits_undo_can_take_back() {
         describes(tool, &["Refused while a page is connected"]);
     }
     describes("undo", &["While a page is connected", "the user made there"]);
-    describes("connect_browser", &["edit", "Disconnect", "opening, creating, saving and exporting"]);
+    describes("connect_browser", &["edit", "Disconnect", "Opening, creating, saving and exporting work too", "UnsavedChanges"]);
     describes("set_tile_size", &["unless it already has this size"]);
 }

@@ -8,6 +8,7 @@ use std::{
     time::Duration,
 };
 
+use editor_core::Project;
 use futures_util::{SinkExt, StreamExt};
 use rmcp::model::{CallToolResult, JsonObject};
 use serde::{Deserialize, Serialize};
@@ -18,17 +19,21 @@ use tokio::{
     time::{sleep, timeout},
 };
 use tokio_tungstenite::{
-    WebSocketStream, accept_hdr_async,
+    WebSocketStream, accept_hdr_async_with_config,
     tungstenite::{
         Message,
         handshake::server::{ErrorResponse, Request, Response},
         http::{HeaderValue, StatusCode, header::SEC_WEBSOCKET_PROTOCOL},
+        protocol::WebSocketConfig,
     },
 };
 
 const PROTOCOL: &str = "chiyogami.bridge.2";
 const PAGE_ANSWER_TIMEOUT: Duration = Duration::from_secs(30);
 const ACCEPT_RETRY_DELAY: Duration = Duration::from_millis(100);
+const MAX_ESCAPED_BYTES_PER_BYTE: usize = 2;
+const MAX_ENVELOPE_BYTES: usize = 64 * 1024;
+const MAX_MESSAGE_BYTES: usize = MAX_ESCAPED_BYTES_PER_BYTE * Project::MAX_JSON_BYTES + MAX_ENVELOPE_BYTES;
 const LOOPBACK_ORIGIN_PREFIXES: [&str; 2] = ["http://localhost:", "http://127.0.0.1:"];
 
 pub struct Bridge {
@@ -94,18 +99,12 @@ impl Bridge {
     }
 
     /// Sends the tool `name` to the connected page at once, and gives its answer or why there is none.
-    /// Returns `None` when no page is connected.
-    pub fn call(&self, name: &str, input: &JsonObject) -> Option<impl Future<Output = Result<CallToolResult, String>> + use<>> {
-        let input = serde_json::to_string(input).ok()?;
+    pub fn call(&self, name: &str, input: &JsonObject) -> impl Future<Output = Result<CallToolResult, String>> + use<> {
         let connection = Arc::clone(&self.page);
-        let mut page = self.page.lock().ok()?;
-        let page = page.as_mut()?;
         let id = self.next_call_id.fetch_add(1, Ordering::Relaxed);
-        let request = serde_json::to_string(&ToPage::Call { id, name, input }).ok()?;
         let (answer, answered) = oneshot::channel();
-        page.answers.insert(id, answer);
-        let _ = page.calls.send(request);
-        Some(async move {
+        self.send(id, name, input, answer);
+        async move {
             match timeout(PAGE_ANSWER_TIMEOUT, answered).await {
                 Ok(Ok(answer)) => serde_json::from_value(answer?).map_err(|error| format!("the page answered in another form: {error}")),
                 Ok(Err(_)) => Err("the page went away before it answered".into()),
@@ -114,7 +113,16 @@ impl Bridge {
                     Err(format!("the page did not answer in {} seconds", PAGE_ANSWER_TIMEOUT.as_secs()))
                 }
             }
-        })
+        }
+    }
+
+    fn send(&self, id: u64, name: &str, input: &JsonObject, answer: Answer) -> Option<()> {
+        let input = serde_json::to_string(input).ok()?;
+        let request = serde_json::to_string(&ToPage::Call { id, name, input }).ok()?;
+        let mut page = self.page.lock().ok()?;
+        let page = page.as_mut()?;
+        page.answers.insert(id, answer);
+        page.calls.send(request).ok()
     }
 }
 
@@ -124,7 +132,8 @@ impl Doorway {
         let (_ends_connection_when_dropped, replaced) = oneshot::channel();
         let page = Page { calls, answers: HashMap::new(), _ends_connection_when_dropped };
         let admit = |request: &Request, response: Response| self.admit(request, response, page);
-        if let Ok(socket) = accept_hdr_async(stream, admit).await {
+        let limits = WebSocketConfig::default().max_frame_size(Some(MAX_MESSAGE_BYTES)).max_message_size(Some(MAX_MESSAGE_BYTES));
+        if let Ok(socket) = accept_hdr_async_with_config(stream, admit, Some(limits)).await {
             tokio::select! {
                 biased;
                 _ = replaced => {}
@@ -227,11 +236,11 @@ mod tests {
 
         tokio::time::pause();
         let asked = tokio::time::Instant::now();
-        let unanswered = bridge.call("get_project", &input).expect("a page is connected").await;
+        let unanswered = bridge.call("get_project", &input).await;
         let waited_ms = asked.elapsed().as_millis();
         assert!((30_000..30_100).contains(&waited_ms), "after 30 seconds, before the client gives up on the server: {waited_ms}");
         for _ in 0..3 {
-            assert!(bridge.call("get_project", &input).expect("a page is connected").await.is_err(), "still no answer");
+            assert!(bridge.call("get_project", &input).await.is_err(), "still no answer");
         }
         assert_eq!(bridge.page.lock().expect("the page").as_ref().map(|page| page.answers.len()), Some(0), "nothing waits for calls that were given up");
         tokio::time::resume();
@@ -246,7 +255,7 @@ mod tests {
                 page.send(Message::text(json!({"type": "done", "id": call["id"], "value": value}).to_string())).await.expect("answer");
             }
         };
-        let (answered, ()) = tokio::join!(bridge.call("preview_image", &input).expect("a page is connected"), page_side);
+        let (answered, ()) = tokio::join!(bridge.call("preview_image", &input), page_side);
         assert_eq!(answered.expect("an answer").content[0].as_text().map(|text| text.text.as_str()), Some("preview_image"), "its own answer");
     }
     #[tokio::test]
@@ -256,7 +265,7 @@ mod tests {
         let mut first = connect(&bridge).await;
         let large = json!({"name": "a".repeat(4 << 20)}).as_object().expect("an object").clone();
         let filling: Vec<_> = (0..MORE_THAN_A_SOCKET_HOLDS).map(|_| bridge.call("rename_project", &large)).collect();
-        let edit = bridge.call("undo", &JsonObject::new()).expect("a page is connected");
+        let edit = bridge.call("undo", &JsonObject::new());
         tokio::time::sleep(Duration::from_millis(50)).await;
 
         let mut second = connect(&bridge).await;

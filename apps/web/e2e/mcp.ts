@@ -9,9 +9,9 @@ interface ToolResult {
   content: { text: string }[];
 }
 
-/** Starts chiyogami-mcp as an AI client does, and calls its tools over stdio. */
-export async function startMcp() {
-  const server = spawn(SERVER, { stdio: ['pipe', 'pipe', 'inherit'] });
+/** Starts chiyogami-mcp with `args` as an AI client does, and calls its tools over stdio. */
+export async function startMcp(...args: string[]) {
+  const server = spawn(SERVER, args, { stdio: ['pipe', 'pipe', 'inherit'] });
   await once(server, 'spawn');
   const waiting = new Map<number, (result: ToolResult) => void>();
   let lastId = 0;

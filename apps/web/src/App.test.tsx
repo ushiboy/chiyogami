@@ -884,6 +884,32 @@ it('REQ-013 and REQ-014 lets chiyogami-mcp read and edit through the bridge, and
   expect([...tools.keys()]).toEqual(READING_TOOLS);
 });
 
+it('REQ-012 and REQ-028 shows a project from chiyogami-mcp before it answers, and closes the dialog of what it replaced', async () => {
+  const connect = vi.spyOn(bridge, 'connectBridge').mockReturnValue(() => {});
+  await openTown();
+  chooseMenuItem('Connect…');
+  fireEvent.change(screen.getByLabelText('Connection code'), { target: { value: '1-f00d' } });
+  fireEvent.click(button('Connect'));
+  act(() => connect.mock.calls[0]?.[2].onOpen());
+  chooseMenuItem('Rename…', cardNode('Tree'));
+  const run = async (name: string, input: object) => {
+    const answer = await connect.mock.calls[0]?.[1](name, JSON.stringify(input), new AbortController().signal);
+    return JSON.parse(answer?.content.at(-1)?.text ?? '');
+  };
+  const [replaced, read] = await act(async () => [
+    await run('replace_project', { project: PROJECT_WITH_UUIDS.replace('Image 1', 'Sword') }),
+    await run('get_project', {}),
+  ]);
+  expect([replaced.name, read]).toEqual(['Star', replaced]);
+  expect([shownProject(), cardNames(), screen.queryByRole('dialog'), screen.queryByRole('alert')]).toEqual([
+    'Star',
+    ['Sword'],
+    null,
+    null,
+  ]);
+  await saved();
+});
+
 it('REQ-028 keeps drawing and its history while a connection opens, fails and is tried again', async () => {
   const connect = vi.spyOn(bridge, 'connectBridge').mockReturnValue(() => {});
   const { call } = agent();

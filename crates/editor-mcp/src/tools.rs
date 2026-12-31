@@ -116,7 +116,7 @@ pub enum OpenTool {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum PageTool {
-    /// Get the connection code for a chiyogami page open in the user's browser. Give it to the user to paste into the page. While it is connected, the reading and editing tools work on the project in that page, which the user edits too, and the user sees each edit at once. A page that shows an image or a map edits only that one, and the page with the list of them edits the list and the name of the project. An answer of NotOpenInPage says what to ask the user to open. Deleting an image or a map, opening, creating, saving and exporting are refused until the user presses Disconnect there
+    /// Get the connection code for a chiyogami page open in the user's browser. Give it to the user to paste into the page. While it is connected, the reading and editing tools work on the project in that page, which the user edits too, and the user sees each edit at once. A page that shows an image or a map edits only that one, and the page with the list of them edits the list and the name of the project. An answer of NotOpenInPage says what to ask the user to open. Opening, creating, saving and exporting work too, with the files in the directory of the server (--dir); opening and creating replace the project in the page, and answer UnsavedChanges unless it is as save_project, open_project or create_project left it and the page was not loaded again since. Deleting an image or a map is refused until the user presses Disconnect there
     ConnectBrowser {},
 }
 
@@ -136,14 +136,10 @@ pub fn definitions() -> serde_json::Result<Vec<(Kind, Tool)>> {
 
 pub enum Request {
     Read(Read),
-    Change { expected_revision: String, change: Change },
+    Edit { expected_revision: String, call: EditCall },
+    Save { expected_revision: String, tool: SaveTool },
     Open { tool: OpenTool, discard_changes: bool },
     Page(PageTool),
-}
-
-pub enum Change {
-    Edit(EditCall),
-    Save(SaveTool),
 }
 
 impl Request {
@@ -151,9 +147,9 @@ impl Request {
         Ok(match kind {
             Kind::Read => Self::Read(parse_call(tool, arguments)?),
             Kind::Edit | Kind::EditWithoutUndo | Kind::Deletion | Kind::Batch | Kind::History => {
-                Self::Change { expected_revision: take_revision(&mut arguments)?, change: Change::Edit(EditCall::parse(tool, arguments)?) }
+                Self::Edit { expected_revision: take_revision(&mut arguments)?, call: EditCall::parse(tool, arguments)? }
             }
-            Kind::Save => Self::Change { expected_revision: take_revision(&mut arguments)?, change: Change::Save(parse_call(tool, arguments)?) },
+            Kind::Save => Self::Save { expected_revision: take_revision(&mut arguments)?, tool: parse_call(tool, arguments)? },
             Kind::Open => Self::Open { discard_changes: take_discard(&mut arguments)?, tool: parse_call(tool, arguments)? },
             Kind::Page => Self::Page(parse_call(tool, arguments)?),
         })

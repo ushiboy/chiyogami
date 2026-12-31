@@ -9,6 +9,13 @@ const OPENING = JSON.stringify({
   error: 'NotOpenInPage',
   message: 'the page is opening an image or a map; wait until it is open, then call get_project and retry',
 });
+const LIST_ONLY = JSON.stringify({
+  error: 'NotOpenInPage',
+  message:
+    'the page shows an image or a map, and only the list of them can give way to another project; ask the user to go back to the list, then retry',
+});
+
+export type Answer = ReturnType<WasmEditor['edit']>;
 
 type SaveProblem =
   | { kind: 'failed' | 'unavailable'; reason: string }
@@ -32,7 +39,7 @@ interface Events {
   onState: (state: SaveState) => void;
   /** The open project is `editor` from now on, or its images or maps changed. */
   onProject: (editor: WasmEditor) => void;
-  /** {@link Autosave.edit} changed the item being edited. The page has to show it before it takes the next input. */
+  /** A call from outside changed the item being edited, or put `editor` in the place of the project. The page has to show it before it takes the next input. */
   onEdit: (editor: WasmEditor) => void;
 }
 
@@ -94,13 +101,46 @@ export class Autosave {
   replace(editor: WasmEditor, onlyIfEmpty = false) {
     return this.inTurn(async () => {
       if (onlyIfEmpty) return this.replaceIfEmpty(editor);
-      this.attach(editor);
-      this.drawn.clear();
-      this.isDiscarding = false;
-      this.isReplaced = true;
-      this.events.onProject(editor);
+      this.adopt(editor);
       await this.sync();
       return true;
+    });
+  }
+
+  /**
+   * Puts `next` in the place of the open project for a call from outside, if that is at the revision `expected` or at any without it, and answers like
+   * `get_project`. On the empty page it never takes the place of a project that another tab saved. Unless it is put there, `next` is freed. Is refused while
+   * an image or a map is open, and rejects as {@link edit} does.
+   */
+  replaceFromOutside(next: WasmEditor, expected: string | undefined, signal: AbortSignal): Promise<Answer> {
+    return this.inTurn(async () => {
+      let answer: Answer | undefined;
+      const replaceIfAllowed = (current: WasmEditor) => {
+        signal.throwIfAborted();
+        if (this.unreachable) throw new Error(this.unreachable.reason);
+        const refusal = this.page ? LIST_ONLY : expected !== undefined && current.refusalAt(expected);
+        if (refusal) answer = [true, refusal];
+        else {
+          this.adopt(next);
+          answer = projectOf(next);
+        }
+      };
+      try {
+        signal.throwIfAborted();
+        if (this.page) answer = [true, LIST_ONLY];
+        else if (this.hasProject) await this.sync(replaceIfAllowed);
+        else {
+          if (this.unreachable) throw new Error(this.unreachable.reason);
+          const isPut = await this.replaceIfEmpty(next);
+          const { editor } = this;
+          if (editor) answer = isPut ? projectOf(editor) : [true, editor.refusalAt('') ?? NO_PROJECT];
+        }
+        if (!answer) throw new Error(this.problem?.reason ?? 'The page was closed');
+        if (this.editor === next) this.events.onEdit(next);
+        return answer;
+      } finally {
+        if (!answer || answer[0]) next.free();
+      }
     });
   }
 
@@ -157,9 +197,9 @@ export class Autosave {
    * {@link change} does. Rejects, having changed nothing, when the latest saved state of the list cannot be brought,
    * or when `signal` is aborted before its turn comes.
    */
-  async edit(tool: string, input: string, signal?: AbortSignal): Promise<ReturnType<WasmEditor['edit']>> {
+  async edit(tool: string, input: string, signal?: AbortSignal): Promise<Answer> {
     const { page, editor } = this;
-    let answer: ReturnType<WasmEditor['edit']> = [true, NO_PROJECT];
+    let answer: Answer = [true, NO_PROJECT];
     if (!editor) return answer;
     if (!page) {
       await this.change((current) => {
@@ -228,6 +268,14 @@ export class Autosave {
     this.revision = editor.revision();
   }
 
+  private adopt(editor: WasmEditor) {
+    this.attach(editor);
+    this.drawn.clear();
+    this.isDiscarding = false;
+    this.isReplaced = true;
+    this.events.onProject(editor);
+  }
+
   private async look() {
     try {
       const { serial, bytes } = await transact('readonly', (store) => read(store));
@@ -268,11 +316,7 @@ export class Autosave {
     if (this.listeners.signal.aborted || this.editor) return false;
     this.clear();
     if (this.unreachable) {
-      this.attach(editor);
-      this.drawn.clear();
-      this.isDiscarding = false;
-      this.isReplaced = true;
-      this.events.onProject(editor);
+      this.adopt(editor);
       this.publish();
       return true;
     }
@@ -297,13 +341,11 @@ export class Autosave {
         this.events.onProject(opened);
         return false;
       }
-      this.attach(editor);
-      this.drawn.clear();
+      this.adopt(editor);
       this.seen = result.serial;
-      this.isListChanged = this.isReplaced = this.isDiscarding = false;
+      this.isListChanged = this.isReplaced = false;
       this.problem = undefined;
       this.channel?.postMessage(result.serial);
-      this.events.onProject(editor);
       return true;
     } catch (error) {
       opened?.free();
@@ -400,7 +442,7 @@ export class Autosave {
     const editor = this.current();
     const before = new Set(itemIds(editor));
     edit(editor);
-    if (editor.revision() === this.revision) return;
+    if (this.editor !== editor || editor.revision() === this.revision) return;
     const left = new Set(itemIds(editor));
     for (const added of left.difference(before)) this.drawn.set(added, ++this.strokes);
     for (const deleted of before.difference(left)) this.drawn.delete(deleted);
@@ -448,6 +490,11 @@ export class Autosave {
     window.clearTimeout(this.deadline);
     this.deadline = undefined;
   }
+}
+
+function projectOf(editor: WasmEditor): Answer {
+  const [isError, text] = editor.read('get_project', '{}');
+  return [isError, text];
 }
 
 function newChannel() {
