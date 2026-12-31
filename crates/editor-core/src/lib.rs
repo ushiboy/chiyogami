@@ -24,5 +24,6 @@ pub use model::{
 };
 pub use operation::{Addition, FrameProperty, Operation, Patch, Refusal, Rejection, parse_call};
 pub use read::{READ_TOOLS, Read, Reading};
+pub use render::Zoom;
 pub use sheet::{Sheet, SheetLayout};
 pub use summary::{EditorState, ProjectSummary};
