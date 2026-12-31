@@ -9,11 +9,11 @@ mod page;
 use call::{call, text};
 use common::{Client, connect, connect_to, within};
 use futures_util::StreamExt;
-use page::{DEV_SERVER_ORIGIN, Page, connection_code, next_call, open_page, open_page_from_dev_server, send};
+use page::{DEV_SERVER_ORIGIN, Page, connection_code, next_call, open_page, open_page_from_dev_server, open_page_of_version, send};
 use rmcp::model::{CallToolRequestParams, CallToolResult};
 use serde_json::{Value, json};
 use tokio::{net::TcpStream, process::Command};
-use tokio_tungstenite::tungstenite::{Error, http::StatusCode};
+use tokio_tungstenite::tungstenite::{Error, Message, http::StatusCode};
 
 const PAGES_ORIGIN: &str = "https://chiyogami.example";
 const PNG_BASE64: &str = "iVBORw0KGgo=";
@@ -195,6 +195,26 @@ async fn an_origin_given_on_the_command_line_is_allowed() {
     let client = connect(&["--allow-origin", PAGES_ORIGIN]).await;
 
     assert!(open_page(&connection_code(&client).await, PAGES_ORIGIN).await.is_ok(), "the published page may connect");
+}
+
+#[tokio::test]
+async fn req_028_a_page_of_another_version_is_refused_at_once() {
+    let client = connect(&[]).await;
+    let code = connection_code(&client).await;
+    for protocol in [None, Some("chiyogami.bridge.1")] {
+        assert!(is_forbidden(open_page_of_version(&code, DEV_SERVER_ORIGIN, protocol).await), "{protocol:?}");
+    }
+}
+
+#[tokio::test]
+async fn req_028_a_page_whose_answer_cannot_be_read_is_disconnected_and_gives_page_failed_at_once() {
+    let client = connect(&[]).await;
+    for answer in [json!({"type": "done", "value": {}}), json!({"type": "finished", "id": 1}), json!("done")] {
+        let mut page = open_page_from_dev_server(&client).await;
+        let (_, result) = call_through(&client, &mut page, |_| answer.clone()).await;
+        assert_page_failed(&result, &["went away", "connect it again"]);
+        assert!(!matches!(within(page.next()).await, Some(Ok(Message::Text(_)))), "no more calls come");
+    }
 }
 
 #[cfg(unix)]

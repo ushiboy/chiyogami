@@ -11,7 +11,7 @@ const NOT_CONNECTED = () => {};
 const PERMISSION_NOTE = 'AI agents can read and edit this project while connected.';
 const CONNECTED_NOTE = `Connected to chiyogami-mcp. ${PERMISSION_NOTE}`;
 const NOT_OPENED =
-  'Could not connect. Check that the connection code is the latest one, that chiyogami-mcp is running, and that the browser allows this page to connect to apps on this device.';
+  'Could not connect. Check that the connection code is the latest one, that chiyogami-mcp is running and of the same version as this page, and that the browser allows this page to connect to apps on this device.';
 
 type Connection = { kind: 'disconnected'; problem?: string } | { kind: 'connecting' } | { kind: 'connected' };
 

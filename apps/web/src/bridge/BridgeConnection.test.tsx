@@ -211,7 +211,7 @@ describe('BridgeConnection', () => {
 
     const dialog = within(screen.getByRole('dialog', { name: 'Connect to MCP' }));
     const reason = dialog.getByRole('alert').textContent;
-    for (const check of [/connection code/, /chiyogami-mcp is running/, /browser allows/])
+    for (const check of [/connection code/, /chiyogami-mcp is running/, /same version/, /browser allows/])
       expect(reason).toMatch(check);
     expect(dialog.getByRole<HTMLInputElement>('textbox', { name: 'Connection code' }).value).toBe(CODE);
     expect(sessionStorage.getItem(STORED_CODE_KEY)).toBeNull();

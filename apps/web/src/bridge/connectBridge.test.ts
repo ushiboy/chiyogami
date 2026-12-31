@@ -43,12 +43,13 @@ afterEach(() => {
 });
 
 describe('connectBridge', () => {
-  it('connects to the port of the code with its token', async () => {
+  it('connects to the port of the code with its token and the version of its messages', async () => {
     const server = await startFakeServer();
     const events = connect(server.code);
 
-    const { path } = await server.page;
+    const { path, socket } = await server.page;
 
+    expect(socket.protocol).toBe('chiyogami.bridge.2');
     expect(path).toBe(`/${FAKE_TOKEN}`);
     await expect.poll(() => events.onOpen).toHaveBeenCalled();
   });
@@ -73,6 +74,36 @@ describe('connectBridge', () => {
 
     expect(await nextMessage(socket)).toEqual({ type: 'failed', id: 8, error: 'no such cel' });
   });
+
+  it('REQ-028 answers at once that a call of another version cannot be run', async () => {
+    const server = await startFakeServer();
+    connect(server.code);
+    const { socket } = await server.page;
+
+    for (const message of [
+      { type: 'call', name: 'set_pixels', input: { x: 2 } },
+      { type: 'call', name: 7, input: '{}' },
+      { type: 'cancel' },
+    ]) {
+      socket.send(JSON.stringify({ ...message, id: 10 }));
+      const error = expect.stringMatching(/same version/);
+      expect(await nextMessage(socket)).toEqual({ type: 'failed', id: 10, error });
+    }
+  });
+
+  it.each(['{', '7', 'null', '{"type":"call","name":"undo","input":"{}"}'])(
+    'REQ-028 disconnects from a server that sends %s, which it cannot answer',
+    async (message) => {
+      const server = await startFakeServer();
+      const events = connect(server.code);
+      const { socket } = await server.page;
+
+      socket.send(message);
+
+      await once(socket, 'close');
+      await expect.poll(() => events.onClose).toHaveBeenCalled();
+    },
+  );
 
   it('tells the caller when the server goes away', async () => {
     const server = await startFakeServer();
