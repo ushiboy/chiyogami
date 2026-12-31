@@ -56,22 +56,22 @@ impl<V: Copy + Default> Drawing<'_, V> {
     }
 }
 
-/// `Reorder` takes the final zero-based position, counted from the bottom. `AddAbove` takes the ID of the new layer, or `None` for a random one.
+/// `Reorder` takes the final zero-based position, counted from the bottom. `AddAbove` gives the new layer a random ID and the next free "Layer N" for each that is `None`.
 #[derive(Clone, Copy)]
 pub enum LayerEdit<'a> {
     Visible(bool),
     Locked(bool),
     Rename(&'a str),
-    AddAbove(Option<LayerId>),
+    AddAbove { id: Option<LayerId>, name: Option<&'a str> },
     Delete,
     Reorder(usize),
 }
 
-/// `AddAfter` takes the ID of the new frame, or `None` for a random one.
+/// `AddAfter` gives the new frame a random ID if `id` is `None`, and the usual time, or that of the copied frame, if `duration_ms` is.
 /// `Reorder` takes the final position, and `Duration` gives the same time to the frames from the given one to the position `through`, both included.
 #[derive(Clone, Copy)]
 pub enum FrameEdit {
-    AddAfter { id: Option<FrameId>, content: NewFrame },
+    AddAfter { id: Option<FrameId>, duration_ms: Option<u32>, content: NewFrame },
     Delete,
     Reorder(usize),
     Duration { through: usize, duration_ms: u32 },
@@ -128,6 +128,7 @@ impl Tool {
 }
 type Point = (i64, i64);
 
+#[derive(Clone)]
 pub struct Editor {
     project: Project,
     session: u32,
@@ -151,10 +152,6 @@ impl Editor {
 
     pub const fn project(&self) -> &Project {
         &self.project
-    }
-
-    pub(crate) fn into_project(self) -> Project {
-        self.project
     }
 
     pub const fn revision(&self) -> u64 {
@@ -400,14 +397,14 @@ impl Editor {
         let layer = layers.get(index).ok_or(EditorError::InvalidReference)?;
         let mut changed = index;
         let (change, payload) = match op {
-            LayerEdit::AddAbove(id) => {
+            LayerEdit::AddAbove { id, name } => {
                 if id.is_some_and(|id| self.project.has_layer(id)) {
                     return Err(EditorError::InvalidReference);
                 }
                 if layers.len() == LIMITS.layers {
                     return Err(EditorError::ResourceLimit);
                 }
-                let pair = stack.blank_layer(id);
+                let pair = stack.blank_layer(id, name)?;
                 changed += 1;
                 let bytes = stack.layer_payload(&pair.0);
                 (LayerChange::Presence(Some(pair)), bytes)
@@ -447,13 +444,14 @@ impl Editor {
         let image = &self.project.images[image_index];
         let frame = image.frames.get(index).ok_or(EditorError::InvalidReference)?;
         let (index, change, payload, visits) = match op {
-            FrameEdit::AddAfter { id, content } => {
+            FrameEdit::AddAfter { id, duration_ms, content } => {
                 if id.is_some_and(|id| self.project.has_frame(id)) {
                     return Err(EditorError::InvalidReference);
                 }
                 if image.frames.len() == LIMITS.frames {
                     return Err(EditorError::ResourceLimit);
                 }
+                duration_ms.map(Frame::validate_duration).transpose()?;
                 let layers = image.layers();
                 let id = id.unwrap_or_else(FrameId::random);
                 let mut added = match content {
@@ -462,6 +460,7 @@ impl Editor {
                     NewFrame::FlippedCopy => frame.flipped_x(image.width() as usize),
                 };
                 added.id = id;
+                added.duration_ms = duration_ms.unwrap_or(added.duration_ms);
                 (index + 1, FrameChange::Presence(Some(Box::new(added))), frame.payload(), layers.len() * image.pixel_count())
             }
             FrameEdit::Delete => {
@@ -486,9 +485,7 @@ impl Editor {
                 (index, FrameChange::Move { to, ends }, payload, 0)
             }
             FrameEdit::Duration { through, duration_ms } => {
-                if !LIMITS.duration_ms.contains(&duration_ms) {
-                    return Err(EditorError::InvalidInput);
-                }
+                Frame::validate_duration(duration_ms)?;
                 let frames = image.frames.get(index..=through).filter(|frames| !frames.is_empty()).ok_or(EditorError::InvalidReference)?;
                 if frames.iter().all(|frame| frame.duration_ms == duration_ms) {
                     return Ok((self.change_set(), 0));
@@ -708,7 +705,7 @@ mod tests {
     fn editor_with_json_room(bytes: usize, colors: &[[u8; 4]]) -> Editor {
         let mut editor = Editor::new(Project::with_image("Star", 1001, 931, colors));
         for _ in 1..9 {
-            editor.apply(0, Edit::Layer(0, LayerEdit::AddAbove(None))).expect("nine layers of 931,931 pixels");
+            editor.apply(0, Edit::Layer(0, LayerEdit::AddAbove { id: None, name: None })).expect("nine layers of 931,931 pixels");
         }
         let used = editor.project.to_json().expect("measure").len() - editor.project.images[0].layers()[8].name.len();
         let filler = 16 * 1024 * 1024 - bytes - used;
@@ -773,7 +770,7 @@ mod tests {
     fn req_005_a_cell_of_a_map_costs_twelve_bytes_of_history_when_drawn_and_four_in_an_added_layer() {
         let two_tiles = [Command::line((0, 0), (1, 0), 1)];
         let added_layer = size_of::<(Layer, Cel)>() + "Layer 2".len() + 2 * 4;
-        for (edit, bytes) in [(MapEdit::Draw(0, &two_tiles), 2 * 12), (MapEdit::Layer(0, LayerEdit::AddAbove(None)), added_layer)] {
+        for (edit, bytes) in [(MapEdit::Draw(0, &two_tiles), 2 * 12), (MapEdit::Layer(0, LayerEdit::AddAbove { id: None, name: None }), added_layer)] {
             for (budget, retained) in [(64 + bytes - 1, false), (64 + bytes, true)] {
                 let mut editor = blank_editor(1, 1);
                 editor.set_tile_size(0, Some((1, 1))).expect("tiles");
@@ -996,7 +993,7 @@ mod tests {
     fn req_010_protected_layers_reject_writes_without_losing_undo_or_redo() {
         for (op, error) in [(LayerEdit::Locked(true), EditorError::LayerLocked), (LayerEdit::Visible(false), EditorError::LayerHidden)] {
             let mut e = blank_editor(1, 1);
-            e.apply(0, Edit::Layer(0, LayerEdit::AddAbove(None))).expect("add");
+            e.apply(0, Edit::Layer(0, LayerEdit::AddAbove { id: None, name: None })).expect("add");
             e.apply(0, Edit::Layer(1, op)).expect("protect");
             e.apply(0, Edit::Layer(1, LayerEdit::Rename("Sky"))).expect("can rename");
             e.step(Direction::Undo).expect("leave redo");
@@ -1015,7 +1012,7 @@ mod tests {
     fn req_010_invalid_layer_edits_preserve_both_history_directions() {
         let mut e = blank_editor(1, 1);
         e.apply(0, Edit::Layer(0, LayerEdit::Rename("A"))).expect("rename");
-        e.apply(0, Edit::Layer(0, LayerEdit::AddAbove(None))).expect("second");
+        e.apply(0, Edit::Layer(0, LayerEdit::AddAbove { id: None, name: None })).expect("second");
         e.step(Direction::Undo).expect("one layer and redo");
         for (op, error) in [
             (LayerEdit::Delete, EditorError::LastLayer),
@@ -1025,22 +1022,27 @@ mod tests {
         ] {
             assert_rejected(&mut e, Edit::Layer(0, op), error);
         }
-        for op in
-            [LayerEdit::AddAbove(None), LayerEdit::Delete, LayerEdit::Reorder(0), LayerEdit::Rename("A"), LayerEdit::Visible(false), LayerEdit::Locked(true)]
-        {
+        for op in [
+            LayerEdit::AddAbove { id: None, name: None },
+            LayerEdit::Delete,
+            LayerEdit::Reorder(0),
+            LayerEdit::Rename("A"),
+            LayerEdit::Visible(false),
+            LayerEdit::Locked(true),
+        ] {
             assert_rejected(&mut e, Edit::Layer(1, op), EditorError::InvalidReference);
         }
         assert_rejected(&mut e, Edit::Draw(CelPosition { frame: 0, layer: 1 }, &[]), EditorError::InvalidReference);
         assert_eq!(e.apply(0, Edit::Layer(0, LayerEdit::Reorder(0))), Ok(e.change_set()), "same position is unchanged");
         e.step(Direction::Redo).expect("the original redo remains");
         for _ in 2..16 {
-            e.apply(0, Edit::Layer(0, LayerEdit::AddAbove(None))).expect("up to the layer limit");
+            e.apply(0, Edit::Layer(0, LayerEdit::AddAbove { id: None, name: None })).expect("up to the layer limit");
         }
         e.apply(0, Edit::Layer(0, LayerEdit::Delete)).expect("remove");
         e.step(Direction::Undo).expect("restore at limit");
         assert_eq!(e.project.images[0].layers().len(), 16, "inclusive limit");
         assert_eq!(Project::from_json(e.project.to_json().expect("save sixteen layers")), Ok(e.project.clone()), "the maximum layer count reloads");
-        assert_rejected(&mut e, Edit::Layer(0, LayerEdit::AddAbove(None)), EditorError::ResourceLimit);
+        assert_rejected(&mut e, Edit::Layer(0, LayerEdit::AddAbove { id: None, name: None }), EditorError::ResourceLimit);
     }
 
     #[test]
@@ -1049,7 +1051,7 @@ mod tests {
         e.apply(0, Edit::Draw(CelPosition::FIRST, &[Command::point((0, 0), 1)])).expect("draw");
         e.apply(0, Edit::Draw(CelPosition::FIRST, &[Command::point((0, 0), 0)])).expect("erase");
         e.step(Direction::Undo).expect("keep redo");
-        for op in [LayerEdit::AddAbove(None), LayerEdit::Rename("Layer 12"), LayerEdit::Rename("\0\0"), LayerEdit::Visible(false)] {
+        for op in [LayerEdit::AddAbove { id: None, name: None }, LayerEdit::Rename("Layer 12"), LayerEdit::Rename("\0\0"), LayerEdit::Visible(false)] {
             assert_rejected(&mut e, Edit::Layer(0, op), EditorError::ResourceLimit);
         }
         e.apply(0, Edit::Layer(0, LayerEdit::Locked(true))).expect("true takes one byte less than false");
@@ -1069,10 +1071,10 @@ mod tests {
             let (add, delete) = (fixed + "Layer 2".len() + cels, fixed + name.len() + cels);
             let mut e = blank_editor(3, 1);
             for _ in 1..frames {
-                e.apply(0, Edit::Frame(0, FrameEdit::AddAfter { id: None, content: NewFrame::Empty })).expect("another frame");
+                e.apply(0, Edit::Frame(0, FrameEdit::AddAfter { id: None, duration_ms: None, content: NewFrame::Empty })).expect("another frame");
             }
             e.history = History::new(add + 72 + rename + delete - excess);
-            e.apply(0, Edit::Layer(0, LayerEdit::AddAbove(None))).expect("add");
+            e.apply(0, Edit::Layer(0, LayerEdit::AddAbove { id: None, name: None })).expect("add");
             e.apply(0, Edit::Draw(CelPosition { frame: 0, layer: 1 }, &[Command::point((0, 0), 1)])).expect("one pixel");
             for visible in [false, true] {
                 e.apply(0, Edit::Layer(1, LayerEdit::Visible(visible))).expect("a pair of toggles costs nothing");
@@ -1093,10 +1095,10 @@ mod tests {
         let frame = 64 + size_of::<crate::model::Frame>() + 2 * cel;
         for (content, excess) in [(NewFrame::Copy, 0), (NewFrame::Copy, 1), (NewFrame::FlippedCopy, 0), (NewFrame::FlippedCopy, 1)] {
             let mut e = blank_editor(3, 1);
-            e.apply(0, Edit::Layer(0, LayerEdit::AddAbove(None))).expect("two layers");
+            e.apply(0, Edit::Layer(0, LayerEdit::AddAbove { id: None, name: None })).expect("two layers");
             e.history = History::new(3 * frame - excess);
-            e.apply(0, Edit::Frame(0, FrameEdit::AddAfter { id: None, content: NewFrame::Empty })).expect("an empty frame");
-            e.apply(0, Edit::Frame(0, FrameEdit::AddAfter { id: None, content })).expect("a copy");
+            e.apply(0, Edit::Frame(0, FrameEdit::AddAfter { id: None, duration_ms: None, content: NewFrame::Empty })).expect("an empty frame");
+            e.apply(0, Edit::Frame(0, FrameEdit::AddAfter { id: None, duration_ms: None, content })).expect("a copy");
             e.apply(0, Edit::Frame(1, FrameEdit::Delete)).expect("delete");
             e.step(Direction::Undo).expect("restore the copy");
             e.step(Direction::Undo).expect("remove the copy");
@@ -1107,10 +1109,10 @@ mod tests {
     #[test]
     fn req_017_a_move_in_the_history_also_costs_the_range_ends_it_changed() {
         let mut e = blank_editor(1, 1);
-        e.apply(0, Edit::Frame(0, FrameEdit::AddAfter { id: None, content: NewFrame::Empty })).expect("a second frame");
+        e.apply(0, Edit::Frame(0, FrameEdit::AddAfter { id: None, duration_ms: None, content: NewFrame::Empty })).expect("a second frame");
         let ids: Vec<_> = e.project().images()[0].frame_ids().collect();
         e.apply(0, Edit::Range(0, RangeEdit::Set { name: "walk", from: ids[0], to: ids[1] })).expect("a range of both frames");
-        let project = e.into_project();
+        let project = e.project;
         let fixed = 64 + size_of::<crate::model::Frame>();
         let ends = size_of::<crate::model::RangeEnds>();
         for excess in [0, 1] {
@@ -1159,7 +1161,7 @@ mod tests {
         let mut e = blank_editor(1, 1);
         e.begin(0, CelPosition::FIRST, Tool::Pencil, (0, 0), 1).expect("preview");
         for edit in [
-            FrameEdit::AddAfter { id: None, content: NewFrame::Copy },
+            FrameEdit::AddAfter { id: None, duration_ms: None, content: NewFrame::Copy },
             FrameEdit::Delete,
             FrameEdit::Reorder(0),
             FrameEdit::Duration { through: 0, duration_ms: 1 },

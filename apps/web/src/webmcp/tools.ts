@@ -1,4 +1,4 @@
-import { readToolDefinitions, type WasmEditor } from '../editor/core';
+import { readToolDefinitions, readWithoutProject, type WasmEditor } from '../editor/core';
 
 const NO_PROJECT = JSON.stringify({
   error: 'NoProject',
@@ -13,10 +13,8 @@ export function editorTools(current: () => WasmEditor | null): readonly WebMCP.M
   return readToolDefinitions().map((definition) => ({
     ...definition,
     execute: (input) => {
-      const [isError, text, png] = current()?.read(definition.name, JSON.stringify(input, exactNumber)) ?? [
-        true,
-        NO_PROJECT,
-      ];
+      const call = [definition.name, JSON.stringify(input, exactNumber)] as const;
+      const [isError, text, png] = current()?.read(...call) ?? readWithoutProject(...call) ?? [true, NO_PROJECT];
       const image = png ? [{ type: 'image', mimeType: 'image/png', data: png.toBase64() }] : [];
       return { content: [...image, { type: 'text', text }], isError };
     },

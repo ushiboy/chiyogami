@@ -2,11 +2,14 @@
 
 #[path = "common/ids.rs"]
 mod ids;
+#[path = "common/patch.rs"]
+mod patching;
 #[path = "common/project.rs"]
 mod project;
 
 use editor_core::{ChangeSet, Direction, Editor, EditorError, Operation, Read, Reading, Rejection};
 use ids::{known_ids, known_project};
+use patching::apply_patch;
 use serde_json::{Value, json};
 
 const COLORS: [[u8; 4]; 2] = [[0; 4], [255, 0, 0, 255]];
@@ -81,10 +84,10 @@ fn req_012_an_added_image_answers_with_the_ids_to_draw_with_and_a_patch_can_go_o
         r#"{"op":"rename_image","image":"image-2","name":"Oak"}"#,
         r#"{"op":"delete_image","image":"image-1"}"#
     ));
-    let patched = one_image().project().clone().apply_patch(patch).expect("a valid patch");
-    let [oak] = patched.images() else { panic!("one image is left") };
+    let patched = apply_patch(one_image().project().clone(), patch).expect("a valid patch");
+    let [oak] = patched.project().images() else { panic!("one image is left") };
     assert_eq!((oak.id(), oak.pixels(editor_core::CelPosition::FIRST)), (editor.project().images()[1].id(), Some(&[1, 1, 1][..])), "drawn in the new image");
-    assert!(patched.to_json().expect("save").contains(r#""name":"Oak""#), "renamed");
+    assert!(patched.project().to_json().expect("save").contains(r#""name":"Oak""#), "renamed");
 }
 
 #[test]

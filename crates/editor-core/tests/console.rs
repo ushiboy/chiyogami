@@ -9,7 +9,7 @@ mod random;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use editor_core::{Command, Direction, Edit, Editor, EditorError, FrameEdit, LayerEdit, NewFrame, Rejection};
+use editor_core::{Command, Direction, Edit, Editor, EditorError, FrameEdit, LayerEdit, NewFrame, Read, Rejection, parse_call};
 use ids::{known_ids, known_project};
 use random::random;
 use serde_json::{Value, json};
@@ -86,7 +86,7 @@ fn req_022_what_is_left_at_the_right_and_bottom_is_a_tile_too() {
 #[test]
 fn req_022_only_the_visible_layers_as_they_are_put_together_count() {
     let mut editor = editor(8, 1, &grays(8), &[1, 2, 3, 4, 5, 6, 7, 8]);
-    editor.apply(0, Edit::Layer(0, LayerEdit::AddAbove(None))).expect("a layer");
+    editor.apply(0, Edit::Layer(0, LayerEdit::AddAbove { id: None, name: None })).expect("a layer");
     paint(&mut editor, (0, 1), &[0, 0, 0, 0, 1, 1, 1, 1]);
     assert_eq!(tiles(&answer(&editor, "nes")), Vec::<[u64; 3]>::new(), "the covered pixels do not count");
     editor.apply(0, Edit::Layer(1, LayerEdit::Visible(false))).expect("hide");
@@ -97,7 +97,7 @@ fn req_022_only_the_visible_layers_as_they_are_put_together_count() {
 fn req_022_a_translucent_color_is_on_no_console_but_what_it_makes_of_the_color_below_may_be() {
     let shadow = [0, 0, 0, 0x50];
     let mut editor = editor(3, 1, &[CLEAR, shadow, [200, 100, 50, 255], [0, 0, 0, 1]], &[2, 0, 3]);
-    editor.apply(0, Edit::Layer(0, LayerEdit::AddAbove(None))).expect("a layer");
+    editor.apply(0, Edit::Layer(0, LayerEdit::AddAbove { id: None, name: None })).expect("a layer");
     paint(&mut editor, (0, 1), &[1, 1, 0]);
     for (console, _) in CONSOLES {
         let mut expected = ["#00000050", "#00000001"].map(|color| json!({"color": color, "nearest": "#000000FF"})).to_vec();
@@ -131,9 +131,42 @@ fn req_022_the_nes_has_the_colors_of_the_published_palette() {
 }
 
 #[test]
+fn req_022_the_limits_and_colors_of_a_console_are_those_of_the_check_and_need_no_project() {
+    let editor = editor(1, 1, &[CLEAR], &[0]);
+    let read = |console: &str| parse_call::<Read>("get_console", json!({"console": console}).as_object().expect("an object").clone()).expect("a console");
+    let limits = |console: &str| {
+        let alone = serde_json::to_value(read(console).without_project()).expect("JSON");
+        assert_eq!(serde_json::to_value(editor.read(read(console)).expect("a result")).expect("JSON"), alone, "{console}: the same with a project open");
+        alone
+    };
+    assert_eq!(limits("game_boy"), json!({"tile_limit": 4, "image_limit": 4}));
+    assert_eq!(limits("game_boy_color"), json!({"tile_limit": 4}));
+    assert_eq!(limits("snes"), json!({"tile_limit": 16}));
+
+    let nes = limits("nes");
+    let colors: Vec<_> = nes["colors"].as_array().expect("colors").iter().map(|color| color.as_str().expect("a color")).collect();
+    assert_eq!(nes, json!({"tile_limit": 4, "colors": colors}));
+    assert_eq!((colors.len(), colors[0], colors[53]), (54, "#575757FF", "#B3B3B3FF"));
+    let rgba: Vec<_> = colors.iter().map(|color| u32::from_str_radix(&color[1..], 16).expect("hexadecimal").to_be_bytes()).collect();
+    let drawn: Vec<_> = (1..=54).collect();
+    let painted = self::editor(54, 1, &[vec![CLEAR], rgba].concat(), &drawn);
+    assert_eq!(answer(&painted, "nes")["wrong_colors"], json!([]), "the check accepts every color it lists");
+}
+
+#[test]
+fn req_016_only_the_question_about_a_console_is_answered_without_a_project() {
+    for (tool, arguments) in [("get_project", json!({})), ("preview_image", json!({})), ("check_console", json!({"console": "nes"}))] {
+        let read: Read = parse_call(tool, arguments.as_object().expect("an object").clone()).expect("arguments of the tool");
+        assert!(read.without_project().is_none(), "{tool}");
+    }
+}
+
+#[test]
 fn req_022_the_game_boy_shows_4_colors_in_all_the_frames_asked_for() {
     let mut editor = editor(16, 1, &grays(5), &[1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 0, 0]);
-    editor.apply(0, Edit::Frame(0, FrameEdit::AddAfter { id: Some(known_ids("frame-2").parse().expect("an ID")), content: NewFrame::Empty })).expect("a frame");
+    editor
+        .apply(0, Edit::Frame(0, FrameEdit::AddAfter { id: Some(known_ids("frame-2").parse().expect("an ID")), duration_ms: None, content: NewFrame::Empty }))
+        .expect("a frame");
     paint(&mut editor, (1, 0), &[3, 4, 0, 0]);
     assert_eq!(answer(&editor, "game_boy").get("image_colors"), None, "4 colors and transparency");
     paint(&mut editor, (1, 0), &[3, 4, 0, 0, 0, 0, 0, 0, 5]);
@@ -151,7 +184,7 @@ fn req_022_the_answer_groups_the_tiles_by_frame_and_one_frame_can_be_asked_for()
     let mut editor = editor(8, 1, &grays(6), &[1, 2, 3, 4, 5]);
     for (after, id) in [(0, "frame-2"), (1, "frame-3")] {
         editor
-            .apply(0, Edit::Frame(after, FrameEdit::AddAfter { id: Some(known_ids(id).parse().expect("an ID")), content: NewFrame::Empty }))
+            .apply(0, Edit::Frame(after, FrameEdit::AddAfter { id: Some(known_ids(id).parse().expect("an ID")), duration_ms: None, content: NewFrame::Empty }))
             .expect("a frame");
     }
     paint(&mut editor, (2, 0), &[1, 2, 3, 4, 5, 6]);
@@ -237,9 +270,9 @@ fn req_022_random_pictures_give_the_notices_counted_pixel_by_pixel() {
         let mut editor = editor(width, height, &colors, &[]);
         let shown: Vec<bool> = (0..3).map(|_| random(4) > 0).collect();
         for layer in 1..3 {
-            editor.apply(0, Edit::Layer(layer - 1, LayerEdit::AddAbove(None))).expect("a layer");
+            editor.apply(0, Edit::Layer(layer - 1, LayerEdit::AddAbove { id: None, name: None })).expect("a layer");
         }
-        editor.apply(0, Edit::Frame(0, FrameEdit::AddAfter { id: None, content: NewFrame::Empty })).expect("a frame");
+        editor.apply(0, Edit::Frame(0, FrameEdit::AddAfter { id: None, duration_ms: None, content: NewFrame::Empty })).expect("a frame");
         let spread = 2 + random(18);
         let mut pictures = Vec::new();
         for frame in 0..2 {

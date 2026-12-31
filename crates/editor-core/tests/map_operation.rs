@@ -2,6 +2,8 @@
 
 #[path = "common/ids.rs"]
 mod ids;
+#[path = "common/patch.rs"]
+mod patching;
 #[path = "common/png.rs"]
 mod picture;
 #[path = "common/project.rs"]
@@ -11,6 +13,7 @@ mod room;
 
 use editor_core::{ChangeSet, Direction, Editor, EditorError, LayerEdit, MapEdit, Operation, Read, Reading, Rejection};
 use ids::{known_ids, known_project};
+use patching::apply_patch;
 use picture::decode;
 use room::editor_with_json_room;
 use serde_json::{Value, json};
@@ -198,9 +201,10 @@ fn req_028_set_tiles_and_get_tiles_take_up_to_10_000_tiles() {
     apply(&mut editor, &place("[[1]]", r#""x":37,"y":0,"width":100,"height":100"#));
     let read_area = |editor: &Editor, area: &str| read(editor, &format!(r#"{{"op":"get_tiles","layer":"layer-3","x":0,"y":0,{area}}}"#));
     read_area(&editor, r#""width":100,"height":100"#).expect("exactly 10,000 tiles");
+    let limit = ["10000 tiles", "smaller", "split it into several calls"];
     for area in [r#""width":137,"height":73"#, r#""width":1025,"height":1"#] {
-        assert_refused(&mut editor, &place("[[1]]", &format!(r#""x":0,"y":0,{area}"#)), EditorError::ResourceLimit, &["10000 tiles", "smaller"]);
-        assert_says(area, read_area(&editor, area).expect_err("too many"), EditorError::ResourceLimit, &["10000 tiles", "smaller"]);
+        assert_refused(&mut editor, &place("[[1]]", &format!(r#""x":0,"y":0,{area}"#)), EditorError::ResourceLimit, &limit);
+        assert_says(area, read_area(&editor, area).expect_err("too many"), EditorError::ResourceLimit, &limit);
     }
     let outside = read(&editor, r#"{"op":"get_tiles","layer":"layer-3","x":137,"y":0,"width":1,"height":1}"#).expect_err("outside");
     assert_says("get_tiles", outside, EditorError::OutsideImage, &["outside the map", "137 × 100 tiles"]);
@@ -227,6 +231,11 @@ fn req_020_the_tools_for_layers_work_on_a_map_by_the_id_of_the_layer() {
     }
     apply(&mut editor, r#"{"op":"delete_layer","layer":"layer-4"}"#);
     assert_eq!(names(&editor), [("Layer 1".into(), true)]);
+    apply(&mut editor, r#"{"op":"add_layer","above":"layer-3","name":"Sky"}"#);
+    assert_eq!(names(&editor), [("Layer 1".into(), true), ("Sky".into(), true)], "named as it is added");
+    assert_refused(&mut editor, r#"{"op":"add_layer","above":"layer-3","name":" "}"#, EditorError::InvalidLayerName, &["name"]);
+    editor.step(Direction::Undo).expect("one undo");
+    assert_eq!(names(&editor), [("Layer 1".into(), true)], "one undo takes the layer and its name back");
     assert_refused(&mut editor, r#"{"op":"delete_layer","layer":"layer-3"}"#, EditorError::LastLayer, &["last layer"]);
     assert_eq!(editor.project().images(), images, "the images stay");
     for _ in 1..16 {
@@ -312,8 +321,8 @@ fn req_016_a_preview_of_a_map_is_refused_with_the_tiles_that_fit() {
     for both in [r#""map":"map-1","image":"image-1""#, r#""map":"map-1","frame":"frame-1""#, r#""map":"map-1","frame":"all""#] {
         refused(both, EditorError::InvalidInput, &["map", "image", "frame", "not both"]);
     }
-    refused(r#""map":"map-2""#, EditorError::ResourceLimit, &["1024 pixels", "64 × 128 tiles"]);
-    refused(r#""map":"map-2","width":64,"height":129"#, EditorError::ResourceLimit, &["1024 pixels", "64 × 128 tiles"]);
+    refused(r#""map":"map-2","scale":1"#, EditorError::ResourceLimit, &["1024 pixels", "64 × 128 tiles", "omit scale"]);
+    refused(r#""map":"map-2","width":64,"height":129,"scale":1"#, EditorError::ResourceLimit, &["1024 pixels", "64 × 128 tiles", "omit scale"]);
     refused(r#""map":"map-2","width":32,"height":1,"scale":3"#, EditorError::ResourceLimit, &["scale up to 2", "at scale 1 at most 64 × 128 tiles"]);
     let message = refused(r#""map":"map-1","x":4"#, EditorError::OutsideImage, &["outside the map", "4 × 3 tiles"]);
     assert!(!message.contains("image"), "{message}");
@@ -323,16 +332,78 @@ fn req_016_a_preview_of_a_map_is_refused_with_the_tiles_that_fit() {
 }
 
 #[test]
+fn req_016_a_map_too_large_for_a_preview_is_shrunk_by_the_smallest_whole_number_that_fits() {
+    let mut editor = town();
+    apply(&mut editor, r#"{"op":"add_map","name":"World","width":256,"height":512,"tile_size":[16,8],"id":"map-2","layer_id":"layer-4"}"#);
+    for (area, scale, size) in [
+        (r#""width":64,"height":1"#, json!(1), (1024, 8)),
+        (r#""width":65,"height":1"#, json!(0.5), (520, 4)),
+        (r#""x":128,"width":128,"height":1"#, json!(0.5), (1024, 4)),
+        (r#""width":129,"height":1"#, json!(0.33), (688, 3)),
+        (r#""width":192,"height":1"#, json!(0.33), (1024, 3)),
+        (r#""width":193,"height":1"#, json!(0.25), (772, 2)),
+        (r#""width":1,"height":129"#, json!(0.5), (8, 516)),
+        (r#""scale":null"#, json!(0.25), (1024, 1024)),
+    ] {
+        let (answer, width, pixels) = preview(&editor, &format!(r#""map":"map-2",{area}"#));
+        assert_eq!((&answer["scale"], (width, pixels.len() as u32 / width)), (&scale, size), "{area}");
+    }
+    let (answer, ..) = preview(&editor, r#""map":"map-2","x":100,"y":2,"width":130,"height":3"#);
+    let revision = editor.revision_token();
+    assert_eq!(answer, json!({"revision": revision, "x": 100, "y": 2, "width": 130, "height": 3, "scale": 0.33}), "the area stays in tiles");
+}
+
+#[test]
+fn req_016_a_shrunk_map_averages_its_pixels_by_opacity_before_the_checkerboard() {
+    let mut editor = one_image();
+    for operation in [
+        r##"{"op":"add_color","image":"image-1","rgba":"#00FF0055"}"##,
+        r#"{"op":"set_pixels","layer":"layer-1","x":0,"y":0,"rows":["0101020200","0101020200","0100020302"]}"#,
+        TOWN[1],
+        r#"{"op":"add_map","name":"World","width":1024,"height":3,"tile_size":[2,1],"id":"map-1","layer_id":"layer-3"}"#,
+        &place("[[1,5,0,0,6],[2,0,0,0,0],[1,5,0,0,0]]", r#""x":0,"y":0"#),
+    ] {
+        apply(&mut editor, operation);
+    }
+    let (_, width, pixels) = preview(&editor, r#""map":"map-1""#);
+    assert_eq!((width, pixels.len()), (1024, 2048), "the last row is made of the one row of pixels left");
+    assert_eq!(
+        pixels[..5],
+        [[128, 0, 128, 255], [217, 153, 153, 255], DARK, LIGHT, [102, 123, 166, 255]],
+        "red and blue, a quarter of red, nothing twice, and blue three times as strong as green"
+    );
+    assert_eq!(pixels[1024..1028], [RED, [204, 76, 76, 255], LIGHT, DARK], "red, half of red and nothing twice");
+    let (_, _, part) = preview(&editor, r#""map":"map-1","x":1,"width":600"#);
+    assert_eq!(part[..2], [[179, 115, 115, 255], LIGHT], "an area starts at its own corner");
+}
+
+#[test]
+fn req_016_the_last_column_of_a_shrunk_map_averages_only_the_pixels_there_are() {
+    let mut editor = one_image();
+    for operation in [
+        r##"{"op":"add_image","name":"Wall","width":3,"height":1,"palette":["#00000000","#FF0000FF","#0000FFFF"],"id":"image-2","layer_id":"layer-2"}"##,
+        r#"{"op":"set_pixels","layer":"layer-2","x":0,"y":0,"rows":["010102"]}"#,
+        r#"{"op":"set_tile_size","image":"image-2","tile_size":[3,1]}"#,
+        r#"{"op":"add_map","name":"World","width":401,"height":1,"tile_size":[3,1],"id":"map-1","layer_id":"layer-3"}"#,
+        &place("[[1]]", r#""x":400,"y":0"#),
+    ] {
+        apply(&mut editor, operation);
+    }
+    let (_, width, pixels) = preview(&editor, r#""map":"map-1""#);
+    assert_eq!((width, &pixels[600..]), (602, &[RED, BLUE][..]), "1,203 pixels in pairs");
+}
+
+#[test]
 fn req_028_placed_tiles_and_added_maps_count_toward_a_patch() {
-    let start = one_image().project().clone().apply_patch(patch(&[TOWN[1], TOWN[3]])).expect("a map");
+    let start = apply_patch(one_image().project().clone(), patch(&[TOWN[1], TOWN[3]])).expect("a map");
     let add = r#"{"op":"add_map","name":"World","width":1024,"height":1024,"tile_size":[2,1],"id":"map-2"}"#;
     let delete = r#"{"op":"delete_map","map":"map-2"}"#;
     let kept = place("[[null]]", r#""x":0,"y":0,"width":4,"height":3"#);
-    let start_over = |operations: &[&str]| start.clone().apply_patch(patch(operations));
+    let start_over = |operations: &[&str]| apply_patch(start.project().clone(), patch(operations));
     let mut operations = [add, delete].repeat(8);
     start_over(&operations).expect("exactly 8,388,608 visits");
     operations.push(&kept);
-    let refusal = start_over(&operations).expect_err("twelve visits more, though nothing changes");
+    let refusal = start_over(&operations).err().expect("twelve visits more, though nothing changes");
     assert_eq!((refusal.operation, refusal.error), (Some(16), EditorError::ResourceLimit));
 }
 

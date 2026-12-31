@@ -157,8 +157,8 @@ fn req_020_a_batch_draws_on_one_layer_in_one_undo() {
 #[test]
 fn req_020_drawing_that_does_not_fit_the_map_is_refused_and_changes_nothing() {
     let mut editor = town();
-    editor.apply_to_map(0, MapEdit::Layer(0, LayerEdit::AddAbove(None))).expect("a second layer");
-    editor.apply_to_map(0, MapEdit::Layer(1, LayerEdit::AddAbove(None))).expect("a third layer");
+    editor.apply_to_map(0, MapEdit::Layer(0, LayerEdit::AddAbove { id: None, name: None })).expect("a second layer");
+    editor.apply_to_map(0, MapEdit::Layer(1, LayerEdit::AddAbove { id: None, name: None })).expect("a third layer");
     editor.apply_to_map(0, MapEdit::Layer(1, LayerEdit::Locked(true))).expect("lock");
     editor.apply_to_map(0, MapEdit::Layer(2, LayerEdit::Visible(false))).expect("hide");
     place(&mut editor, 0, (0, 0), 1);
@@ -206,7 +206,7 @@ fn req_020_the_layers_of_a_map_are_edited_like_those_of_an_image() {
     let mut editor = town();
     place(&mut editor, 0, (0, 0), 1);
     let id: LayerId = serde_json::from_value(json!("00000000-0000-4000-8000-000000000007")).expect("an ID");
-    let added = editor.apply_to_map(0, MapEdit::Layer(0, LayerEdit::AddAbove(Some(id)))).expect("add").added;
+    let added = editor.apply_to_map(0, MapEdit::Layer(0, LayerEdit::AddAbove { id: Some(id), name: None })).expect("add").added;
     assert_eq!(added, Some(editor_core::Added::LayerId(id)));
     place(&mut editor, 1, (1, 0), 5);
     let mut states = vec![editor.project().clone()];
@@ -214,7 +214,7 @@ fn req_020_the_layers_of_a_map_are_edited_like_those_of_an_image() {
         (1, LayerEdit::Rename("Roofs")),
         (1, LayerEdit::Reorder(0)),
         (0, LayerEdit::Visible(false)),
-        (0, LayerEdit::AddAbove(None)),
+        (0, LayerEdit::AddAbove { id: None, name: None }),
         (0, LayerEdit::Delete),
         (1, LayerEdit::Locked(true)),
     ] {
@@ -230,7 +230,7 @@ fn req_020_the_layers_of_a_map_are_edited_like_those_of_an_image() {
         (0, LayerEdit::Rename(" "), EditorError::InvalidLayerName),
         (0, LayerEdit::Reorder(2), EditorError::InvalidReference),
         (2, LayerEdit::Delete, EditorError::InvalidReference),
-        (0, LayerEdit::AddAbove(Some(editor.project().images()[0].layers()[0].id)), EditorError::InvalidReference),
+        (0, LayerEdit::AddAbove { id: Some(editor.project().images()[0].layers()[0].id), name: None }, EditorError::InvalidReference),
     ] {
         assert_eq!(editor.apply_to_map(0, MapEdit::Layer(index, edit)), Err(error));
         assert_eq!(Some(editor.project()), states.last());
@@ -252,9 +252,9 @@ fn req_020_the_layers_of_a_map_are_edited_like_those_of_an_image() {
     editor.step(Direction::Undo).expect("undo");
     assert_eq!(editor.project(), &states[states.len() - 2], "hiding and showing again leaves nothing to undo");
     for _ in 2..16 {
-        editor.apply_to_map(0, MapEdit::Layer(0, LayerEdit::AddAbove(None))).expect("up to 16 layers");
+        editor.apply_to_map(0, MapEdit::Layer(0, LayerEdit::AddAbove { id: None, name: None })).expect("up to 16 layers");
     }
-    assert_eq!(editor.apply_to_map(0, MapEdit::Layer(0, LayerEdit::AddAbove(None))), Err(EditorError::ResourceLimit));
+    assert_eq!(editor.apply_to_map(0, MapEdit::Layer(0, LayerEdit::AddAbove { id: None, name: None })), Err(EditorError::ResourceLimit));
     let mut single = town();
     assert_eq!(single.apply_to_map(0, MapEdit::Layer(0, LayerEdit::Delete)), Err(EditorError::LastLayer));
 }
@@ -327,11 +327,11 @@ fn req_020_the_picture_of_a_map_is_the_one_its_file_describes() {
     let mut random = random(0x9e37_79b9);
     let mut editor = town();
     for image in 0..2 {
-        editor.apply(image, Edit::Layer(0, LayerEdit::AddAbove(None))).expect("a second layer");
-        editor.apply(image, Edit::Frame(0, FrameEdit::AddAfter { id: None, content: NewFrame::Empty })).expect("a second frame");
+        editor.apply(image, Edit::Layer(0, LayerEdit::AddAbove { id: None, name: None })).expect("a second layer");
+        editor.apply(image, Edit::Frame(0, FrameEdit::AddAfter { id: None, duration_ms: None, content: NewFrame::Empty })).expect("a second frame");
     }
     for _ in 1..4 {
-        editor.apply_to_map(0, MapEdit::Layer(0, LayerEdit::AddAbove(None))).expect("a layer");
+        editor.apply_to_map(0, MapEdit::Layer(0, LayerEdit::AddAbove { id: None, name: None })).expect("a layer");
     }
     for round in 0..60 {
         for _ in 0..8 {
@@ -376,9 +376,9 @@ fn req_019_redrawing_an_image_shows_in_every_place_its_tile_was_put() {
 fn req_020_the_picture_shows_a_stroke_in_progress_and_only_cells_of_the_map() {
     let mut editor = town();
     editor.apply(0, Edit::Draw(CelPosition::FIRST, &[Command::fill((0, 0), 2)])).expect("a translucent image");
-    editor.apply_to_map(0, MapEdit::Layer(0, LayerEdit::AddAbove(None))).expect("a second layer");
+    editor.apply_to_map(0, MapEdit::Layer(0, LayerEdit::AddAbove { id: None, name: None })).expect("a second layer");
     editor.add_map(NewMap { name: "Cave", width: 5, height: 4, tile_size: (2, 2), id: None, layer: None }).expect("a second map");
-    editor.apply_to_map(1, MapEdit::Layer(0, LayerEdit::AddAbove(None))).expect("its second layer");
+    editor.apply_to_map(1, MapEdit::Layer(0, LayerEdit::AddAbove { id: None, name: None })).expect("its second layer");
     let cell = |x, y| Rect { x, y, width: 1, height: 1 };
     let blank = Ok(vec![0; 16]);
     editor.begin_on_map(0, 1, Tool::Pencil, (3, 3), one(1)).expect("a stroke");

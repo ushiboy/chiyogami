@@ -19,17 +19,18 @@ P3で、CLI、MCPの独立編集、ページの読み取り、接続中の拒否
 | `get_tiles` | layer, x, y, width, height | true | – |
 | `preview_image` | image?, frame?, map?, x?, y?, width?, height?, scale? | true | – |
 | `check_console` | console, image?, frame? | true | – |
+| `get_console` | console | true | – |
 | `set_pixels` | frame?, layer, x, y, rows | false | false |
 | `draw_line` | frame?, layer, from, to, color | false | false |
 | `draw_rectangle` | frame?, layer, from, to, color, filled? | false | false |
 | `flood_fill` | frame?, layer, at, color | false | false |
 | `copy_region` | frame?, layer, x, y, width, height, to, transform?, erase_source? | false | false |
-| `add_frame` | after, duplicate?, id? | false | false |
+| `add_frame` | after, duplicate?, duration_ms?, id? | false | false |
 | `delete_frame` | frame | false | false |
 | `update_frame` | frame, change | false | false |
 | `set_range` | name, from, to, previous_name? | false | false |
 | `delete_range` | image?, name | false | false |
-| `add_layer` | above, id? | false | false |
+| `add_layer` | above, name?, id? | false | false |
 | `delete_layer` | layer | false | false |
 | `update_layer` | layer, change | false | false |
 | `set_color` | image?, index, rgba | false | false |
@@ -44,7 +45,8 @@ P3で、CLI、MCPの独立編集、ページの読み取り、接続中の拒否
 | `rename_map` | map, name | false | false |
 | `delete_map` | map, discard_changes? | false | true |
 | `set_tiles` | layer, x, y, rows, width?, height? | false | false |
-| `undo`、`redo` | なし | false | false |
+| `apply_operations` | operations | false | false |
+| `undo`、`redo` | steps? | false | false |
 | `create_project` | name, discard_changes? | false | true |
 | `open_project` | path, discard_changes? | false | true |
 | `save_project` | path?, overwrite? | false | true |
@@ -54,7 +56,7 @@ P3で、CLI、MCPの独立編集、ページの読み取り、接続中の拒否
 
 - `set_pixels` から `redo` までの行と、`save_project`、`export_sheet`、`export_map` は、ほかに `expected_revision` を必須とする。
 - openWorldHintはすべてfalse。編集のdestructiveがfalseなのは、[履歴の上限](requirements.md#非機能要件)まではUndoで戻せるため。`rename_project` や `rename_image` は元の名前への改名で、`add_image` は `delete_image` で戻せる。タイルの大きさとマップも同じように戻せる。`delete_image` と `delete_map` は戻せないのでtrueにする。
-- 知らない引数は無視せず拒否する。引数の誤りは、プロジェクトを開いていなくても先に `InvalidInput` を返す。ただし、ページの接続中の拒否（`PageConnected`）は引数より先に決める。ページは、プロジェクトを開いていない間（空の画面や切替中）は引数の誤りより先に `NoProject` を返す。
+- 知らない引数は無視せず拒否する。引数の誤りは、プロジェクトを開いていなくても先に `InvalidInput` を返す。`apply_operations` の各操作の中の誤りだけは、その操作の番が来た時に返す。ただし、ページの接続中の拒否（`PageConnected`）は引数より先に決める。ページは、プロジェクトを開いていない間（空の画面や切替中）は引数の誤りより先に `NoProject` を返す。プロジェクトが要らない `get_console` だけは、開いていなくても答え、引数の誤りは `InvalidInput` で断る。
 
 ### 引数の形
 
@@ -62,13 +64,14 @@ P3で、CLI、MCPの独立編集、ページの読み取り、接続中の拒否
 - `frame` は `get_project` の `frames` にあるコマのUUID。対象の画像が1コマなら省略できる。複数あるときの省略は `InvalidInput`、存在しないIDは `InvalidReference` とし、正しいIDの調べ方を返す。画面の選択には依存しない。層と色の編集は、その画像の全コマに効く。`preview_image` だけは、`"all"`（小文字だけ）で[全コマ](#全コマの一覧)を指定できる。
 - 層はID（`7c9e6679-7425-40de-944b-e07fc1f90ae7` のようなUUID）で指定する。順序が変わっても対象がずれない。
 - 点は `[x, y]` で、左上の画素を `[0, 0]` とし、xは右、yは下へ増える。色は[ファイル](file-format.md)と同じ `#RRGGBBAA`、描画色はパレット番号とする。
-- `rows` は1行を1つの文字列とし、1画素を16進2桁の番号で表す。`00` は消去、`..` はその画素を変えない。行の長さはすべて同じにする。`get_pixels` も同じ形で返す（`..` は使わない）。
+- `rows` は1行を1つの文字列とし、1画素を16進2桁の番号で表す。`00` は消去、`..` はその画素を変えない。行の長さはすべて同じにし、1画素以上を書く。`get_pixels` も同じ形で返す（`..` は使わない）。
 - `rows` の誤りは、行と画素を0から数えた位置（`rows[2]` など）と、行の長さの違いなら実際の長さと `rows[0]` の長さを `message` に書く。
+- `set_pixels`・`get_pixels`・`set_tiles`・`get_tiles` が1回の[上限](requirements.md#p3の受入条件と上限)を超えたら、`message` に上限と、範囲を狭めるか何回かに分けることを書く。範囲が外に出たら、画像やマップの大きさを書く。
 - `draw_rectangle` は外周だけを描き、`filled: true` で中も塗る。0番なら消去になる。
 - `copy_region` は同じコマの同じ層の中で複製し、0番だけが配置先を残す（0番以外は完全透明の色でも複製する）。`transform` は `flip_x`、`flip_y`、`rotate_right` のどれか。`erase_source: true` で移動になり、`to` を元の左上にするとその場で反転・回転する。
 - `change` は `{"name":…}`、`{"visible":…}`、`{"locked":…}`、`{"position":…}` のどれか1つ。`position` は最下層を0とする移動後の位置。
-- `add_layer` は、指定した層のすぐ上に空の層を足す。`add_layer`・`delete_layer`・`update_layer` は、層のIDがマップのものならマップの層に働く。
-- `add_frame` は、`after` のコマの直後に空のコマを足し、`duplicate: true` ならそのコマを複製する。`id` を省くと自動で付く。`delete_frame` は `frame` を必ず指定する。拒否する場合は[コマの追加と削除](editor-core.md#コマの追加と削除req-017)にある。
+- `add_layer` は、指定した層のすぐ上に空の層を足す。`name` を省くと[番号の名前](data-model.md#p2の設計複数層層操作パレット編集を実装済み)になる。空白だけの名前は `InvalidLayerName`、300バイトを超える名前は `NameTooLong` で断る。`add_layer`・`delete_layer`・`update_layer` は、層のIDがマップのものならマップの層に働く。
+- `add_frame` は、`after` のコマの直後に空のコマを足し、`duplicate: true` ならそのコマを複製する。`duration_ms` は表示時間（1〜60,000ミリ秒）で、省くと空のコマは100、複製は元のコマと同じになる。複製と一緒に渡せば、絵だけを複製して渡した時間にする。範囲の外は `InvalidInput` で断る。`id` を省くと自動で付く。`delete_frame` は `frame` を必ず指定する。拒否する場合は[コマの追加と削除](editor-core.md#コマの追加と削除req-017)にある。
 - `update_frame` は `frame` を必ず指定し、`change` に `position`（先頭を0とする移動後の位置）か `duration_ms` のちょうど一方を渡す。名前付き範囲の扱いと拒否する場合は[コマの並べ替えと表示時間](editor-core.md#コマの並べ替えと表示時間req-017)にある。
 - `create_project` は名前だけを受け取り、画像のないプロジェクトを作る。画像は `add_image` で足す。`rename_project` はプロジェクトの名前を変える。画像やマップの改名と同じくUndoできず、成功すると履歴が消える。今と同じ名前への改名は変更ではなく、履歴もrevisionも変わらない。
 - `add_image` は画像を末尾に足す。透明な層とコマを1つずつと、専用のパレットを持つ。`rename_image` と `delete_image` は `image` を必ず指定する。3つともUndoできず、成功すると[履歴が消える](editor-core.md#複数の画像と履歴)。今と同じ名前への改名は変更ではなく、履歴もrevisionも変わらない。
@@ -77,7 +80,7 @@ P3で、CLI、MCPの独立編集、ページの読み取り、接続中の拒否
 - 置ける番号は、画像の `tiles` の `first` から `count` 個。左から `c` 列、上から `r` 行（どちらも0から）のタイルは `first + c + r × columns`。マスと違う大きさのタイルや、ない番号が混じれば、最初に合わないマスの位置と番号を示して全体を断る。
 - `set_range` は、両端のコマのID `from`、`to` を含む範囲に `name` を付ける。既存の範囲を直すときは `previous_name` に変更前の名前を渡し、名前と両端を一度に変える。`previous_name` を省くと追加になり、同じ名前があれば拒否する。拒否する場合は[名前付き範囲の編集](editor-core.md#名前付き範囲の編集req-017)にある。
 - `delete_color` は、どのコマ・層でも使っていない色だけを消す。使っていれば、その層の名前と最初のコマを示して断る。消した後は後ろの番号が1つずつ小さくなるので、続く呼び出しと、同じパッチの後の操作は新しい番号で指定する。絵の見た目は変わらない。
-- `check_console` の `console` は `game_boy`、`game_boy_color`、`nes`、`snes` のどれか。毎回指定し、プロジェクトには保存しない。`frame` を省くと全コマを調べる。
+- `check_console` と `get_console` の `console` は `game_boy`、`game_boy_color`、`nes`、`snes` のどれか。毎回指定し、プロジェクトには保存しない。`check_console` で `frame` を省くと全コマを調べる。
 
 ### 対象の画像
 
@@ -94,17 +97,32 @@ P3で、CLI、MCPの独立編集、ページの読み取り、接続中の拒否
 
 ### 操作の定義は1つ
 
-`set_pixels` から `set_tiles` までの25種類は、coreの1つの型 [`Operation`](editor-core.md#jsonの操作req-012015)（実装済み）で定義する。MCPのツールの名前・説明・引数の定義は、この型と型に付けた英語の説明から起動時に生成し、共通の `expected_revision` と、1回の呼び出しが最大で1回のUndoになることの説明（プロジェクトの改名、画像とマップの追加・改名・削除とタイルの大きさを除く）を足す。`delete_image` と `delete_map` には、パッチにない `discard_changes` も足す。`tools/list` のツール配列は空白なしのJSONで、37個・43,124バイト。最も大きい定義は `copy_region` の2,173バイトで（`preview_image` は2,067、`set_tiles` は1,849、`update_layer` は1,824、`add_image` は1,664）、Codex CLIが削る5,000バイトに届かない（2026-12-29）。CLIのパッチも同じ型を読む。
+`set_pixels` から `set_tiles` までの25種類は、coreの1つの型 [`Operation`](editor-core.md#jsonの操作req-012015)（実装済み）で定義する。MCPのツールの名前・説明・引数の定義は、この型と型に付けた英語の説明から起動時に生成し、共通の `expected_revision` と、そのツールの1回の呼び出しが最大で1回のUndoになることの説明（プロジェクトの改名、画像とマップの追加・改名・削除とタイルの大きさを除く）を足す。`delete_image` と `delete_map` には、パッチにない `discard_changes` も足す。`tools/list` のツール配列は空白なしのJSONで、40個・47,572バイト。最も大きい定義は `preview_image` の2,399バイトで（`copy_region` は2,173、`apply_operations` は1,962、`set_tiles` は1,849、`update_layer` は1,824、`add_image` は1,664）、Codex CLIが削る5,000バイトに届かない（2026-12-31）。CLIのパッチと[`apply_operations`](#複数の操作をまとめた呼び出しreq-005012028)も同じ型を読む。
 
 [読み取りツール](#ツール)の名前・説明・引数の定義は、coreの1つのJSON（`crates/editor-core/src/read_tools.json`、実装済み）とする。MCPはそのまま使い、ページはWasmの `readTools()` から受け取るため、TypeScriptに同じ定義を書かない。引数を解釈する型 [`Read`](editor-core.md#プロジェクトの読み取りreq-016) とJSONが一致することはcoreのテストで確かめる。
 
 ### 1回の呼び出しとUndo
 
-画像またはマップの中の編集は、呼び出し1回が1回のUndoになる。点の多い絵は `set_pixels` でまとめて渡す。結果が変わらない呼び出しは成功するが、履歴もrevisionも増えない。同じ層の表示またはロックを続けて切り替えた場合だけは、画面と同じく[1回にまとまる](editor-core.md#確定と履歴)。切り替えて元に戻すと履歴は残らず、次のUndoはその前の編集を戻す。
+画像またはマップの中を変える個別の編集ツールは、呼び出し1回が1回のUndoになる。[`apply_operations`](#複数の操作をまとめた呼び出しreq-005012028)の履歴は、中の操作を個別に呼び出したときと同じになる。点の多い絵は `set_pixels` でまとめて渡す。結果が変わらない呼び出しは成功するが、履歴もrevisionも増えない。同じ層の表示またはロックを続けて切り替えた場合だけは、画面と同じく[1回にまとまる](editor-core.md#確定と履歴)。切り替えて元に戻すと履歴は残らず、次のUndoはその前の編集を戻す。
 
 `undo` と `redo` は、最後に編集した1つの画像かマップだけに行う。別の画像やマップの編集と、プロジェクトの改名、画像・マップの追加・改名・削除、タイルの大きさの変更は[履歴を消す](editor-core.md#複数の画像と履歴)。`undo` の説明にこれを書き、結果の `image_id` か `map_id` で、変わったものを返す。履歴はプロジェクトに1組なので、Undo・Redoの可否もプロジェクトに1組とする。
 
-複数の操作を1回で渡すツールと、Undoの回数の指定は[設けない](decisions.md#p3の決定事項)。
+`steps` は戻す（やり直す）回数で、1〜4,294,967,295の整数。省くと1回で、範囲の外は `InvalidInput` で断る。残りの履歴が指定より少なければ、残りをすべて戻して成功し、結果の `steps` で実際の回数を返す。1回もできなければ `HistoryEmpty` で断る。revisionは戻した回数だけ進む。数えるのは履歴の件数なので、何も変えなかった操作と、1回にまとまった表示・ロックの切替の分だけ、操作の数より少なくなる。操作の数をそのまま渡すと、その前の編集まで戻ることがある。
+
+### 複数の操作をまとめた呼び出し（REQ-005・012・028）
+
+`apply_operations` は、CLIの[パッチ](#clireq-015)と同じ `operations` を受け取り、[core](editor-core.md#パッチreq-015)で順に適用する。すべて成功するか、何も変えないかのどちらかになる。`op` に編集ツールの名前を、残りにそのツールの引数を書く。`expected_revision` は呼び出しに1つだけ渡す。
+
+```json
+{"expected_revision":"7f3a91c2-4","operations":[{"op":"add_frame","after":"8ae226ed-b6a8-4695-adfa-cba293d36485","id":"b1f7c0de-52a4-4f0e-9a3c-6d2e8f417a90"},{"op":"flood_fill","frame":"b1f7c0de-52a4-4f0e-9a3c-6d2e8f417a90","layer":"e3a8447a-d4c1-4dbb-bd57-2d0acce10ac4","at":[0,0],"color":1}]}
+```
+
+- 履歴とrevisionは、1件ずつ呼び出したときと同じになる。`undo` は最後の操作から戻し、`steps` で何回分かをまとめて戻せる。画像の追加など[履歴を消す](editor-core.md#複数の画像と履歴)操作があれば、それより前へは戻れない。revisionは内容を変えた操作の数だけ進む。
+- 足した層、コマ、画像、マップを同じ呼び出しで使うときは、パッチと同じくUUIDを決めて渡す。
+- 失敗したら、[共通のエラー](#結果とエラー)に0から数えた番号 `operation` を加えて返す。前の操作が履歴を消していても、呼び出す前のUndoとRedoが残る。
+- `delete_image` と `delete_map` は、ほかの操作を適用する前に、番号と個別のツールの名前を示して `InvalidInput` で断る。まとめると、前の操作で未保存になるため、ほぼいつも `discard_changes` が要る。クライアントが削除だけに許可を求めることもできなくなる。
+- 引数の定義に入れるのは `op` の名前の一覧だけにする。25種類の引数の定義を並べると約21 KBになり、Codex CLIが削る大きさを超えるため。一覧は操作の型から作る。
+- 上限は[要件](requirements.md#p3の受入条件と上限)にある。rmcpが1行を16 MiBまでしか読まないので、MCPでは封筒を含む呼び出し全体がこの大きさに収まる必要がある。
 
 ### revision
 
@@ -116,9 +134,11 @@ revisionは `7f3a91c2-12` のような1つの文字列とし、プロジェク�
 |---|---|
 | `get_project`、`create_project`、`open_project` | revision、保存先 `path`（`--dir` からの相対パス。まだなければnull）、未保存の有無 `unsaved_changes`、プロジェクトの名前、画像の一覧 `images`、Undo・Redoの可否。`images` は1件でも配列で、画像ごとに `id`、名前、寸法、パレット、下から順の層、コマ順の `frames`（各コマの `id` と `duration_ms`）、[名前付き範囲](data-model.md#コマと範囲req-017)の `ranges`（`name` と両端のコマのID `from`・`to`）を持つ。タイルに切った画像だけが `tiles`（`first`、`columns`、`count`、`tile_size`）を持つ。マップのあるプロジェクトだけが `maps` を持ち、マップごとに `id`、名前、マスの数 `width`・`height`、`tile_size`、下から順の層を並べる。マスは含めない |
 | `get_pixels`、`get_tiles` | revisionと `rows` |
-| `preview_image` | PNG画像と、revision・範囲（マップではマス単位）・倍率。`"all"` なら[全コマの位置](#全コマの一覧)の `frames` も返す |
+| `preview_image` | PNG画像と、revision・範囲（マップではマス単位）・倍率（[縮小したマップ](#プレビュー)では1未満の小数）。`"all"` なら[全コマの位置](#全コマの一覧)の `frames` も返す |
 | `check_console` | revisionと、[機種のチェック](#機種のチェックreq-022)の結果 |
-| 編集、`undo`、`redo` | revisionとUndo・Redoの可否。[coreの適用結果](editor-core.md#p1の編集単位req-001003005027)に追加があれば、`add_layer` は新しい層のID `layer_id`、`add_frame` は新しいコマのID `frame_id`、`add_color` は新しい番号 `color_index`、`add_image` は `image_id`・`layer_id`・`frame_id`、`add_map` は `map_id`・`layer_id` も返す。`undo` と `redo` は、変わった画像の `image_id` かマップの `map_id` も返す |
+| `get_console` | [機種の上限と色](#機種の上限と色req-012022)。プロジェクトの内容ではないので、revisionは付かない |
+| 編集、`undo`、`redo` | revisionとUndo・Redoの可否。[coreの適用結果](editor-core.md#p1の編集単位req-001003005027)に追加があれば、`add_layer` は新しい層のID `layer_id`、`add_frame` は新しいコマのID `frame_id`、`add_color` は新しい番号 `color_index`、`add_image` は `image_id`・`layer_id`・`frame_id`、`add_map` は `map_id`・`layer_id` も返す。`undo` と `redo` は、変わった画像の `image_id` かマップの `map_id` と、実際に戻した（やり直した）回数 `steps` も返す |
+| `apply_operations` | 最後の操作の後のrevisionとUndo・Redoの可否。`added` に、追加した操作ごとの番号 `operation` と、上の行と同じIDか番号を並べる（例：`[{"operation":0,"frame_id":"…"}]`）。追加がなければ空の配列。どれもその操作が成功した時点の値で、後の `delete_color` などによる番号のずれや削除は反映しない |
 | `save_project` | revision（保存では変わらない）と保存先 `path` |
 | `export_sheet` | revision（変わらない）、PNGとJSONのパス `path`・`json_path`、寸法 `width`・`height`、`columns`、`rows`、コマ数 `frame_count` |
 | `export_map` | revision（変わらない）、`.tmj` のパス `path` と、PNGのパス `image_paths`（全体、タイルの順） |
@@ -137,7 +157,7 @@ revisionは `7f3a91c2-12` のような1つの文字列とし、プロジェク�
 
 | 種別 | 返す条件 |
 |---|---|
-| `NoProject` | プロジェクトを開いていない |
+| `NoProject` | プロジェクトを開いていないのに、`get_console`・`connect_browser`・`create_project`・`open_project` 以外を求めた |
 | `UnsavedChanges` | 未保存のプロジェクトがあるのに、作成・開く・画像かマップの削除を求めた |
 | `PageConnected` | ページの接続中に、読み取りと `connect_browser` 以外を求めた |
 | `FileAccess` | 許可されていない場所・名前、ディレクトリなど通常のファイルでない保存先、書き出しで置き換えられないプロジェクトやリンク、または読み書きの失敗 |
@@ -170,19 +190,21 @@ MCPは `isError: true` で返し、知らないツール名だけをJSON-RPCの�
 
 ### プレビュー
 
-`preview_image` は確定済みの可視層を合成し、範囲を整数倍に拡大する。ドラッグ中の線や浮いた内容は含めない。範囲を省くと画像全体、倍率を省くと[上限](requirements.md#p3の受入条件と上限)に収まる最大の整数倍とする。一部だけ省いたときは、`x`・`y` は0、`width`・`height` は画像の端までとする。上限を超える倍率の指定は `ResourceLimit` で拒否する。
+`preview_image` は確定済みの可視層を合成し、範囲を整数倍に拡大するか、大きいマップなら整数分の1に縮小する。ドラッグ中の線や浮いた内容は含めない。範囲を省くと画像全体、倍率を省くと[上限](requirements.md#p3の受入条件と上限)に収まる最大の整数倍とする。一部だけ省いたときは、`x`・`y` は0、`width`・`height` は画像の端までとする。上限を超える倍率の指定は `ResourceLimit` で拒否する。
 
-`map` を渡すと、マップの見えている層を、[各タイルの先頭のコマ](editor-core.md#マップへの描画req-020)で合成して見せる。`x`・`y`・`width`・`height` の単位はマスになる。縮小はしないので、等倍で上限に入らない範囲は、入るマスの数を示して断る。大きいマップは区切って見る。
+`map` を渡すと、マップの見えている層を、[各タイルの先頭のコマ](editor-core.md#マップへの描画req-020)で合成して見せる。`x`・`y`・`width`・`height` の単位はマスになる。
 
-透明な所には、いつも灰色2色の市松模様を敷く。半透明の画素はその上に合成する。マスは絵の1画素の半分とし、絵の画素が必ず2色のマスを含むようにする。
+等倍で上限に入らないマップの範囲は、倍率を省けば、収まる最小の整数で割った大きさ（1/2、1/3、1/4）に[縮小する](editor-core.md#マップの縮小req-016020)。結果の `scale` は、小数第3位を切り捨てた `0.5`、`0.33`、`0.25` になり、1未満なら縮小した絵だと分かる。範囲はマス単位のまま返す。平均で縮めるため、細部が失われ、色が混ざる。全体の配置を確かめるのに使い、細部は範囲を絞って見るよう、ツールの説明に書く。倍率を指定して上限を超えれば `ResourceLimit` で断り、等倍で入るマスの数と、`scale` を省けることを示す。画像と[全コマの一覧](#全コマの一覧)は縮小しない。
+
+透明な所には、いつも灰色2色の市松模様を敷く。半透明の画素はその上に合成する。2倍以上では、マスを絵の1画素の半分とし、絵の画素が必ず2色のマスを含むようにする。
 
 | 倍率 | 市松模様 |
 |---|---|
 | 2倍以上の偶数 | 絵の1画素を縦横に2等分する |
 | 3倍以上の奇数 | 縦横とも前半を端数切り捨て、残りを後半とする（3倍なら1と2）。隣の画素とも途切れない |
-| 1倍 | 半分にできないため、画素ごとに2色を交互に置く |
+| 1倍、1倍未満 | 半分にできないため、返す絵の画素ごとに2色を交互に置く |
 
-左上のマスは濃い方の灰色とし、画像の座標を基準にするため、範囲を変えても模様はずれない。2倍以上では、絵に市松と同じ灰色を使っていても、1画素の中が1色かどうかで透明と区別できる。1倍では区別できず、低い倍率では見誤りうる。ツールの説明に、範囲を絞って拡大するか、`get_pixels` で番号（透明は `00`）を確かめるよう書く。
+左上のマスは濃い方の灰色とし、画像の座標を基準にするため、範囲を変えても模様はずれない（縮小した絵だけは、返す絵の左上を基準にする）。2倍以上では、絵に市松と同じ灰色を使っていても、1画素の中が1色かどうかで透明と区別できる。1倍以下では区別できず、低い倍率では見誤りうる。ツールの説明に、範囲を絞って拡大するか、`get_pixels` で番号（透明は `00`）を確かめるよう書く。
 
 #### 全コマの一覧
 
@@ -206,6 +228,22 @@ MCPは `isError: true` で返し、知らないツール名だけをJSON-RPCの�
 - 並べる件数には[上限](requirements.md#p4の受入条件と上限)があり、残りは `more_colors` と `more_tiles` に件数で出す。
 - 答えの大きさは、[試用のプロジェクト](testing.md#ゲーム機のチェックの検証2026-12-28)の128×64の画像で約1 KB、32×32・32コマの歩行素材で約3 KB。
 
+### 機種の上限と色（REQ-012・022）
+
+`get_console` は、描く前にパレットを決められるよう、機種の上限と色を返す。[検査](editor-core.md#ゲーム機のチェックreq-022)と同じ表の値なので、ここにある色と色数を守った絵は `check_console` で注意されない。
+
+| 機種 | 答え |
+|---|---|
+| `nes` | `{"tile_limit":4,"colors":["#575757FF","#000C8EFF",…]}`（54色、675バイト） |
+| `game_boy` | `{"tile_limit":4,"image_limit":4}` |
+| `game_boy_color` | `{"tile_limit":4}` |
+| `snes` | `{"tile_limit":16}` |
+
+- `tile_limit` は8×8ピクセルの区切りの色数で、透明も1色に数える。`image_limit` は絵の全コマの色数で、透明は数えない。
+- `colors` の各色は、`add_color`・`set_color` の `rgba` にそのまま渡せる。`add_image` の `palette` は0番が透明と決まっているので、先頭に `#00000000` を置き、その後に使う色を並べる。`colors` の配列をそのまま渡すと `InvalidPalette` になる。`colors` のない機種では、不透明ならどの色でもよい。半透明はどの機種にもない。
+- プロジェクトを開いていなくても、ページが空の画面や切替中でも答える。接続中は、ほかの読み取りツールと同じくページへ転送する。
+- CLIには同じコマンドを設けない。
+
 ## ページとの接続
 
 ### ブリッジ（実装済み）
@@ -218,7 +256,7 @@ MCPは `isError: true` で返し、知らないツール名だけをJSON-RPCの�
 
 ### WebMCP（実装済み）
 
-`document.modelContext.registerTool` で、[読み取りツール](#ツール)だけを登録する。ツールは呼び出し時に開いているプロジェクトを読む。プロジェクトを開いていない空の画面や、Replaceを押してから新しいプロジェクトが表示されるまでの切替中は `NoProject` を返す。ファイルの読み込み中や、置き換えの確認中は、まだ開いている元のプロジェクトを読む。仕様の草案は `window.toolManager` へ移りつつあるが、Chrome 159にはまだない（2026-12-25に確認）。安定版に入ってから対応する。Chrome 159の `document.modelContext` も既定では無効で、機能フラグが要る（[実機確認](testing.md#webmcpの実機確認2026-12-26)）。ブラウザのエージェントが返した画像を画像として扱うかは未確認。
+`document.modelContext.registerTool` で、[読み取りツール](#ツール)だけを登録する。ツールは呼び出し時に開いているプロジェクトを読む。プロジェクトを開いていない空の画面や、Replaceを押してから新しいプロジェクトが表示されるまでの切替中は、[`get_console`](#機種の上限と色req-012022) のほかは `NoProject` を返す。ファイルの読み込み中や、置き換えの確認中は、まだ開いている元のプロジェクトを読む。仕様の草案は `window.toolManager` へ移りつつあるが、Chrome 159にはまだない（2026-12-25に確認）。安定版に入ってから対応する。Chrome 159の `document.modelContext` も既定では無効で、機能フラグが要る（[実機確認](testing.md#webmcpの実機確認2026-12-26)）。ブラウザのエージェントが返した画像を画像として扱うかは未確認。
 
 WebMCPが使えなくても、画面の編集と独立編集は動く。
 

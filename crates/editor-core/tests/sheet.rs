@@ -17,7 +17,7 @@ const RED_OVER_BLUE: [u8; 4] = [170, 0, 85, 192];
 fn frames(width: u32, height: u32, count: usize) -> Editor {
     let mut editor = Editor::new(project::project_with_image("Walk", width, height, &[CLEAR, BLUE, RED]));
     for frame in 1..count {
-        editor.apply(0, Edit::Frame(frame - 1, FrameEdit::AddAfter { id: None, content: NewFrame::Empty })).expect("another frame");
+        editor.apply(0, Edit::Frame(frame - 1, FrameEdit::AddAfter { id: None, duration_ms: None, content: NewFrame::Empty })).expect("another frame");
     }
     editor
 }
@@ -47,8 +47,8 @@ fn size(project: &Project, columns: Option<u32>) -> Result<[usize; 2], EditorErr
 #[test]
 fn req_018_frames_fill_rows_from_the_top_left_without_gaps_and_the_unused_cell_is_transparent() {
     let mut editor = frames(2, 1, 3);
-    editor.apply(0, Edit::Layer(0, LayerEdit::AddAbove(None))).expect("a second layer");
-    editor.apply(0, Edit::Layer(1, LayerEdit::AddAbove(None))).expect("a third layer");
+    editor.apply(0, Edit::Layer(0, LayerEdit::AddAbove { id: None, name: None })).expect("a second layer");
+    editor.apply(0, Edit::Layer(1, LayerEdit::AddAbove { id: None, name: None })).expect("a third layer");
     paint(&mut editor, 0, 0, &[(0, 0, 1)]);
     paint(&mut editor, 1, 0, &[(1, 0, 1)]);
     paint(&mut editor, 1, 1, &[(1, 0, 2)]);
@@ -83,7 +83,7 @@ fn req_018_the_coordinates_follow_the_array_form_of_aseprite() {
 #[test]
 fn req_018_cutting_the_png_by_the_coordinates_gives_every_frame_back() {
     let mut editor = frames(3, 2, 7);
-    editor.apply(0, Edit::Layer(0, LayerEdit::AddAbove(None))).expect("a second layer");
+    editor.apply(0, Edit::Layer(0, LayerEdit::AddAbove { id: None, name: None })).expect("a second layer");
     for frame in 0..7 {
         let bits = frame as u32 + 1;
         let pixels =

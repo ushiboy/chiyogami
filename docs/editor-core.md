@@ -81,7 +81,7 @@ UndoとRedoは1つの履歴を共有し、カーソルの前をUndo、後をRedo
 
 ### 確定と履歴
 
-`Image` は名前、寸法、色、層、コマと範囲を持つ。`Project::new(名前)` は画像のないプロジェクトを作り、`Project::images()` は追加した順の一覧を返す。画素の取得、合成、スポイト、コピー、PNGとシートの出力は、どれも `Image` の処理である。コマは列で持ち、層と対応するcelを全コマの同じ位置で出し入れする。画像の追加とPNGの読み込みではコマは1件。足す画像は `Image::new` が作る。初期層と追加層はどちらも `Layer` が名前を決め、`Image` がその層のIDを持つ透明なcelをコマごとに作る。合成とスポイトは同じ可視層のcelを逆の順にたどる。
+`Image` は名前、寸法、色、層、コマと範囲を持つ。`Project::new(名前)` は画像のないプロジェクトを作り、`Project::images()` は追加した順の一覧を返す。画素の取得、合成、スポイト、コピー、PNGとシートの出力は、どれも `Image` の処理である。コマは列で持ち、層と対応するcelを全コマの同じ位置で出し入れする。画像の追加とPNGの読み込みではコマは1件。足す画像は `Image::new` が作る。初期層と追加層の名前は、どちらも `Layer::new` が決める。渡された名前は改名と同じ検査をして使い、なければ[番号の名前](data-model.md#p2の設計複数層層操作パレット編集を実装済み)を付ける。初期層には名前を渡さない。名前が決まってから、`Image` がその層のIDを持つ透明なcelをコマごとに作る。合成とスポイトは同じ可視層のcelを逆の順にたどる。
 
 `Image::layers()` は下から上の順で層を返し、`pixels(CelPosition)` はその層の番号列を返す。位置は最下層を0とし、並べ替え先は移動後の位置で指定する。`Editor::apply` は編集する画像の位置と、一層の描画バッチ、`Edit::Region(CelPosition, Region)`、`Edit::Layer(層位置, LayerEdit)`、パレット編集のどれかを受け取る。[保存容量を検査する編集](file-format.md#保存容量の検査)は確定前に検査し、超過時には同じ履歴操作で元に戻す。保存される実変更はすべてUndoの対象で、確定ごとにrevisionを1増やす。選択、コピー、ズーム、仮表示は含めない。失敗・取消・差分なしは確定状態と両方向の履歴を保つ。
 
@@ -164,7 +164,7 @@ Meadow is used on map Town: 312 cells of layer Ground (first at 0, 0) and 67 cel
 
 ## JSONの操作（REQ-012、015）
 
-`Operation` は、JSONから読む編集1件の型で、[ツールの引数の形](ai-integration.md#引数の形)に従う。`op` で25種類を区別し、知らないキー、長さの違う行、マスが1つもない `rows`、2桁の16進数でも `..` でもない画素、`#RRGGBBAA` でない色、ちょうど1つでない `change` は、読み込みの時点でserdeのエラーになる。16進数の読み取りはプロジェクトのJSONと共用する。
+`Operation` は、JSONから読む編集1件の型で、[ツールの引数の形](ai-integration.md#引数の形)に従う。`op` で25種類を区別し、知らないキー、長さの違う行、画素やマスが1つもない `rows`、2桁の16進数でも `..` でもない画素、`#RRGGBBAA` でない色、ちょうど1つでない `change` は、読み込みの時点でserdeのエラーになる。16進数の読み取りはプロジェクトのJSONと共用する。
 
 `Operation::apply(&mut Editor)` は、IDを[対象の画像](#対象の画像)とその中の位置に直し、`Edit` 1件に変換して `Editor::apply` を1回だけ呼ぶ。プロジェクトの改名、画像とマップの追加・改名・削除とタイルの大きさは `Edit` にせず、`Editor` の同名の処理を呼ぶ。マップの中の編集は `MapEdit` 1件にして `Editor::apply_to_map` を呼ぶ。編集の規則、検査、履歴は `Editor` だけが持つ。失敗は `Rejection` で返す。`error` は[種別](#エラー)、`message` は理由、`operation` はパッチの中の番号で、パッチでなければ `None`。serdeで[共通のエラーのJSON](ai-integration.md#結果とエラー)になり、`None` のキーは書かない。該当するIDの層がなければ `InvalidReference` とし、`message` に渡されたIDと、層の一覧のIDを使うことを書く。`position` や表示時間が範囲外なら使える範囲を、足す層のIDが使われていればそのIDと直し方を、ロック中・非表示の層なら `update_layer` での直し方を、`message` に書く。文は拒否したときだけ作る。
 
@@ -172,7 +172,7 @@ Meadow is used on map Town: 312 cells of layer Ground (first at 0, 0) and 67 cel
 
 | 操作 | 変換先 |
 |---|---|
-| `set_pixels` | 画素ごとの点を並べた `Edit::Draw`。`..` は今の番号の点にするため、変えない画素にも画像の範囲とコマンド数の検査が働く。行が空なら何も変えない |
+| `set_pixels` | 画素ごとの点を並べた `Edit::Draw`。点を作る前に、`..` も含む範囲と件数を `check_block` で調べる。`..` は今の番号の点にする |
 | `draw_line`、`draw_rectangle`（外周）、`flood_fill` | コマンド1件の `Edit::Draw` |
 | `draw_rectangle`（`filled`） | `Region::Fill`。画像より大きい矩形は、画像外の理由だけでなく寸法の上限で拒否されることもある |
 | `copy_region` | `Image::copy` と `Block::transform` の結果の `Region::Paste`。`erase_source` なら `Region::Move` |
@@ -198,11 +198,11 @@ Meadow is used on map Town: 312 cells of layer Ground (first at 0, 0) and 67 cel
 | `cel_position` | 層のIDと、コマのID（省略可） | 画像の位置と `CelPosition`。マップの層なら断る |
 | `map_layer` | 層のID | マップと層の位置（`MapLayer`）。画像の層なら断る |
 
-コマが別の画像にあるときに拒否するのは `frame_position` だけで、`cel_position` は層のある画像を渡してこれを呼ぶ。`frame_span` は先頭のコマの画像を渡して末尾のコマを引き、`set_range` と Wasm の `setDuration` が共用する。`set_range` は名前より先に両端を調べる。`check_block` は `set_tiles`・`get_tiles`・`get_pixels` の範囲と件数の上限を調べ、文の「画像とピクセル」「マップとタイル」を対象に合わせる。
+コマが別の画像にあるときに拒否するのは `frame_position` だけで、`cel_position` は層のある画像を渡してこれを呼ぶ。`frame_span` は先頭のコマの画像を渡して末尾のコマを引き、`set_range` と Wasm の `setDuration` が共用する。`set_range` は名前より先に両端を調べる。`check_block` は `set_pixels`・`get_pixels`・`set_tiles`・`get_tiles` の範囲と件数の上限を調べ、文の「画像とピクセル」「マップとタイル」を対象に合わせる。範囲外なら画像やマップの大きさを、上限を超えたら上限と、範囲を狭めるか分けて送ることを書く。両方なら範囲外とする（一辺が1,024を超える範囲だけは、先に上限で断る）。
 
 ### パッチ（REQ-015）
 
-`Project::apply_patch(JSONのバイト列)` は、[パッチ](ai-integration.md#clireq-015)の操作を使い捨ての `Editor` に順に適用し、すべて成功したときだけ新しい `Project` を返す。失敗したら `Editor` を履歴ごと捨て、`Rejection` だけを返す。検査の順は次のとおり。
+`Patch::from_json(JSONのバイト列)` は[パッチ](ai-integration.md#clireq-015)を読み、`Editor::apply_patch(Patch)` は `Editor` を受け取って操作を順に適用する。すべて成功したときだけ、適用後の `Editor` と、操作が足したもの（`Addition`：操作の番号と `added`）の一覧を返す。失敗したら `Editor` を履歴ごと捨て、`Rejection` だけを返す。履歴とrevisionの扱いは、操作を1件ずつ適用したときと変わらない。検査の順は次のとおりで、3までを `from_json` が行う。
 
 1. バイト数が[上限](requirements.md#p3の受入条件と上限)を超えれば、読まずに `ResourceLimit`。
 2. 全体の形とJSONの構文。違えば `InvalidInput`。操作の中の構文の誤りやUTF-8でないバイトもここで見つかるため、番号は付かない。
@@ -213,7 +213,7 @@ Meadow is used on map Town: 312 cells of layer Ground (first at 0, 0) and 67 cel
 
 core内では編集の適用結果として `ChangeSet` とその操作の推定訪問数を組にして返す。画素の差分がなくても検査で求めた分を数える。`add_frame` は空でも複製でも、作った全層の画素数を数える。`delete_color` は番号を直す全コマ・全層の画素数を、`add_image` は画像の画素数を、`add_map` と `set_tiles` はマスの数を数える。コマの削除・移動・表示時間、範囲、層の操作、色の変更・追加、プロジェクトの改名、画像とマップの改名・削除、タイルの大きさは訪問数を消費しない。1コマの画素数は保存できるプロジェクトなら上限に届かないため、1件だけでは拒否しない。`apply_patch` は操作が成功するたびにその分を残りから引き、足りなければその操作の番号で拒否する。`Editor` に累計は持たせず、仮表示や単独の編集では今回の訪問数を捨てる。
 
-CLIの `apply` が使う。MCPは操作を1件ずつ `Operation::apply` に渡す。
+CLIの `apply` は、開いたプロジェクトの使い捨ての `Editor` を渡す。MCPの[`apply_operations`](ai-integration.md#複数の操作をまとめた呼び出しreq-005012028)は `Editor` の複製を渡し、成功したら差し替えるので、失敗しても元のプロジェクト、履歴、revisionが残る。複製は履歴も含むので、適用中のメモリはおよそ2倍になる（[計測](testing.md#複数の操作をまとめた呼び出しの計測2026-12-30)）。MCPのほかの編集は、1件を `Operation::apply` に渡す。
 
 ### プロジェクトの要約（REQ-015）
 
@@ -228,16 +228,28 @@ CLIの `apply` が使う。MCPは操作を1件ずつ `Operation::apply` に渡�
 | `get_project` | [プロジェクトの要約](#プロジェクトの要約req-015)に、revisionの文字列とUndo・Redoの可否（`Editor::state()` の `EditorState`。MCPの編集の結果も同じ）を足す |
 | `get_pixels` | 1行を1つの16進文字列にする。上限は1バッチのコマンド数と同じ値を使い、読んだ範囲を `set_pixels` でそのまま書き戻せる。ロック中・非表示の層も読める |
 | `get_tiles` | マップの1つの層の番号を、行ごとの配列にする。上限と、書き戻せることは `get_pixels` と同じ |
-| `preview_image` | 画像またはマップの可視層の合成結果を拡大し、[市松模様](ai-integration.md#プレビュー)に重ねる。PNGは不透明な8ビットRGBA。`frame` の型は `FrameChoice` で、ここだけが `"all"` を受け付け、[一覧](ai-integration.md#全コマの一覧)の余りは透明になる |
+| `preview_image` | 画像またはマップの可視層の合成結果を拡大し（大きいマップは[縮小](#マップの縮小req-016020)し）、[市松模様](ai-integration.md#プレビュー)に重ねる。PNGは不透明な8ビットRGBA。`frame` の型は `FrameChoice` で、ここだけが `"all"` を受け付け、[一覧](ai-integration.md#全コマの一覧)の余りは透明になる |
 | `check_console` | [ゲーム機のチェック](#ゲーム機のチェックreq-022)の結果。[上限](requirements.md#p4の受入条件と上限)までを並べ、残りは件数にする |
+| `get_console` | 機種の表（`Profile`）をそのままJSONにする。ない値は省く |
 
-どれも確定済みの画素だけを読み、仮表示は含めない。幅・高さ・倍率の0は引数の読み取りで拒否する。画像やマップの外にかかる範囲は `OutsideImage`、上限を超える大きさは `ResourceLimit` で、`message` に上限と、読める大きさにする方法を書く。
+`Read::without_project()` は、プロジェクトの内容を問わない `get_console` にだけ答えを返す。独立MCPと、Wasmの `readWithoutProject` が、プロジェクトを開いていないときに使う。
+
+ほかはどれも確定済みの画素だけを読み、仮表示は含めない。幅・高さ・倍率の0は引数の読み取りで拒否する。画像やマップの外にかかる範囲は `OutsideImage`、上限を超える大きさは `ResourceLimit` で、`message` に上限と、読める大きさにする方法を書く。
 
 `READ_TOOLS` は[読み取りツール](ai-integration.md#ツール)の名前、説明、引数の定義、注釈のJSON。引数の定義が `Read` と一致することは、`schemars` で型から作った定義と比べるテストで確かめる。
 
 ツールの呼び出しは、MCPもページも `parse_call(ツール名, 引数のオブジェクト)` で型にする。ツール名を `op` に入れて読み、引数に `op` があれば知らない引数として拒否する。拒否は、理由と今のrevisionをまとめる `Refusal` で[共通のJSON](ai-integration.md#結果とエラー)にする。
 
 最大の画像のプレビューは、ノイズの7層でネイティブ約210 ms、Wasm約263 ms、何も描いていない1層でそれぞれ約30 ms、約47 ms（2026-12-26、1,024×1,024の1倍、9回の中央値、WasmはNode）。
+
+### マップの縮小（REQ-016・020）
+
+倍率は `Zoom` で表す。`In(n)` はn倍、`Out(n)` は1/nで、返す絵の大きさとJSONの `scale` はここから決まる。`Out` を選ぶのは、倍率を省いたマップの範囲が等倍で入らないときだけにする。マップは一辺4,096ピクセルまでなので、nは2〜4になる。
+
+- 可視層を等倍で合成してから、n×n画素を1画素に平均する。色は不透明度で重みを付け、透明な画素の色が混ざらないようにする。不透明度は画素の数で平均する。右端と下端の半端な画素は、ある分だけで平均する。
+- 市松模様は縮小した後に、等倍と同じ処理で敷く。先に敷くと2色が平均されて灰色1色になる。元の大きさのまま2色分の下地を作るメモリ（最大128 MiB）も要らない。
+
+最大のマップの時間とメモリは[計測](testing.md#縮小したマップのプレビューの計測2026-12-31)にある。
 
 ### ゲーム機のチェック（REQ-022）
 
@@ -269,7 +281,7 @@ CLIの `apply` が使う。MCPは操作を1件ずつ `Operation::apply` に渡�
 `Edit::Frame(コマ位置, FrameEdit)` で、指定したコマの直後への追加と、削除を行う。MCPとパッチは `Operation` の `add_frame` と `delete_frame` を通し、画面は `Edit` を直接渡す。どちらも `apply_with_reason` に行き着くので、規則と拒否の文は共通になる。
 
 - `FrameEdit::AddAfter` は、足すコマの中身を `NewFrame` の `Empty`（空）、`Copy`（複製）、`FlippedCopy`（左右反転した複製）から選ぶ。`add_frame` の `duplicate` は前の2つだけを選び、左右反転は画面だけが使う。
-- 空のコマは全画素を透明にし、表示時間は常に[初期値](data-model.md#コマと範囲req-017)にする。今あるコマの時間は引き継がない。複製は表示時間と、非表示・ロック中を含む全層の画素をコピーする。画素は共有しない。左右反転した複製は、コピーした全層の画素を画像の横幅の中心で左右に入れ替え、ほかは複製と同じにする。どれも新しいIDを付け、範囲は変えない。範囲の両端の間に足したコマは、その範囲に入る。
+- 空のコマは全画素を透明にし、表示時間は[初期値](data-model.md#コマと範囲req-017)にする。今あるコマの時間は引き継がない。複製は表示時間と、非表示・ロック中を含む全層の画素をコピーする。画素は共有しない。左右反転した複製は、コピーした全層の画素を画像の横幅の中心で左右に入れ替え、ほかは複製と同じにする。`duration_ms` を渡せば、どの中身でもその時間を優先する。画面は渡さない。範囲外の時間は、[表示時間の変更](#コマの並べ替えと表示時間req-017)と同じ検査で `InvalidInput` にする。どれも新しいIDを付け、範囲は変えない。範囲の両端の間に足したコマは、その範囲に入る。
 - IDの重複は `InvalidReference`、件数か保存容量の超過は `ResourceLimit` で拒否する。
 - 削除は、1コマしかなければ `LastFrame`、ロックした層があれば `LayerLocked`、[範囲](data-model.md#コマと範囲req-017)の端なら `InvalidReference` で、この順に調べて拒否する。`message` には、ロックを外す層か、直す範囲の名前をすべて書く。非表示の層があっても削除できる。
 

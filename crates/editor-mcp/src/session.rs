@@ -1,9 +1,12 @@
 use std::{
     hash::{BuildHasher, BuildHasherDefault, DefaultHasher},
+    num::NonZeroU32,
     path::{Path, PathBuf},
 };
 
-use editor_core::{Added, Direction, Editor, EditorError, EditorState, ImageId, Project, Read, Reading, Refusal, Rejection, SheetLayout, TargetId, TilemapId};
+use editor_core::{
+    Added, Addition, Direction, Editor, EditorError, EditorState, ImageId, Project, Read, Reading, Refusal, Rejection, SheetLayout, TargetId, TilemapId,
+};
 use editor_files::{Existing, Failure, FileErrorKind, Place, parse_project, read_file, write, write_map, write_sheet};
 use serde::Serialize;
 
@@ -23,7 +26,10 @@ impl Session {
     }
 
     pub fn read(&mut self, read: Read) -> Result<Answer, Reason> {
-        opened(&mut self.opened)?.read(read)
+        match read.without_project() {
+            Some(reading) => Ok(Answer::Reading(reading)),
+            None => opened(&mut self.opened)?.read(read),
+        }
     }
 
     pub fn change(&mut self, revision: &str, change: Change) -> Result<Answer, Reason> {
@@ -40,13 +46,19 @@ impl Session {
                 let added = operation.apply(editor)?.added;
                 Ok(Answer::Changed { state: editor.state(), added })
             }
+            Change::Batch(patch) => {
+                let (edited, added) = editor.clone().apply_patch(patch)?;
+                *editor = edited;
+                Ok(Answer::ChangedTogether { state: editor.state(), added })
+            }
             Change::History(tool) => {
-                let direction = match tool {
-                    HistoryTool::Undo {} => Direction::Undo,
-                    HistoryTool::Redo {} => Direction::Redo,
+                let (direction, asked) = match tool {
+                    HistoryTool::Undo { steps } => (Direction::Undo, steps),
+                    HistoryTool::Redo { steps } => (Direction::Redo, steps),
                 };
                 let (_, target, _) = editor.step(direction)?;
-                Ok(Answer::Stepped { state: editor.state(), target })
+                let more = (1..asked.map_or(1, NonZeroU32::get)).take_while(|_| editor.step(direction).is_ok()).count();
+                Ok(Answer::Stepped { state: editor.state(), target, steps: 1 + more })
             }
             Change::Save(SaveTool::SaveProject { path, overwrite }) => opened.save(allowed(self.folder.as_ref())?, path, overwrite),
             Change::Save(SaveTool::ExportSheet { image, path, columns, overwrite }) => {
@@ -178,11 +190,17 @@ pub enum Answer {
         #[serde(flatten)]
         added: Option<Added>,
     },
+    ChangedTogether {
+        #[serde(flatten)]
+        state: EditorState,
+        added: Vec<Addition>,
+    },
     Stepped {
         #[serde(flatten)]
         state: EditorState,
         #[serde(flatten)]
         target: TargetId,
+        steps: usize,
     },
     Saved {
         revision: String,

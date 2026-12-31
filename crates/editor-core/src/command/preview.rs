@@ -5,6 +5,7 @@ use crate::{EditorError, Project, history::Change, model::LIMITS};
 
 const FIRST_BLOCK: Point = (0, 0);
 
+#[derive(Clone)]
 pub(crate) enum Preview {
     Pixels(Overlay<ImageCel>),
     Cells(Overlay<MapLayer>),
@@ -33,6 +34,7 @@ impl Preview {
     }
 }
 
+#[derive(Clone)]
 pub(crate) struct Overlay<S: Surface> {
     pub(crate) surface: S,
     pub(crate) values: HashMap<u32, S::Value>,
@@ -92,6 +94,7 @@ impl<S: Surface> Overlay<S> {
     }
 }
 
+#[derive(Clone)]
 struct Stroke<V> {
     tool: Tool,
     origin: Point,

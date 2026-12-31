@@ -5,7 +5,7 @@ use std::{
 };
 
 use clap::{Args, Parser};
-use editor_core::{Console, Editor, FrameId, ImageId, MapExport, ProjectSummary, Read, Reading, Sheet, TilemapId};
+use editor_core::{Console, Editor, FrameId, ImageId, MapExport, Patch, ProjectSummary, Read, Reading, Sheet, TilemapId};
 use editor_files::{Existing, Failure, FileErrorKind, Place, read, read_file, read_project, write, write_map, write_sheet};
 use serde::Serialize;
 
@@ -84,7 +84,8 @@ impl Command {
             Self::Apply { project, patch, destination } => {
                 let project = read_project(&project)?;
                 let patch = if patch == Path::new(STANDARD_INPUT) { read(io::stdin().lock(), "standard input") } else { read_file(&patch, patch.display()) }?;
-                destination.write(project.apply_patch(patch)?.to_json()?.as_bytes())
+                let (editor, _) = Editor::new(project).apply_patch(Patch::from_json(patch)?)?;
+                destination.write(editor.project().to_json()?.as_bytes())
             }
             Self::Export { project, image, frame, destination } => {
                 let project = read_project(&project)?;

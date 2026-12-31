@@ -2,11 +2,15 @@
 
 #[path = "common/ids.rs"]
 mod ids;
+#[path = "common/patch.rs"]
+mod patching;
 #[path = "common/project.rs"]
 mod project;
 
 use editor_core::{CelPosition, ChangeSet, Direction, Editor, EditorError, Operation, Project, Rejection};
 use ids::{known_ids, known_project};
+use patching::apply_patch;
+use serde_json::json;
 
 const COLORS: [[u8; 4]; 4] = [[0; 4], [255; 4], [128; 4], [64; 4]];
 
@@ -63,6 +67,27 @@ fn req_028_set_pixels_counts_kept_pixels_toward_the_batch_limit() {
 }
 
 #[test]
+fn req_027_a_block_of_pixels_that_is_refused_says_what_fits() {
+    let mut editor = editor(137, 101);
+    let limit = "at most 10000 pixels fit in one call, and at most 1024 on each side; use a smaller area, or split it into several calls";
+    let outside = "a part of the area is outside the image, which is 137 × 101 pixels; x and y count from 0";
+    for (x, y, width, height, error, message) in [
+        (0, 0, 137, 73, EditorError::ResourceLimit, limit),
+        (0, 0, 1025, 1, EditorError::ResourceLimit, limit),
+        (0, 0, 1, 1025, EditorError::ResourceLimit, limit),
+        (136, 0, 2, 1, EditorError::OutsideImage, outside),
+        (0, 101, 1, 1, EditorError::OutsideImage, outside),
+        (u32::MAX, u32::MAX, 2, 2, EditorError::OutsideImage, outside),
+        (1, 0, 137, 73, EditorError::OutsideImage, outside),
+    ] {
+        let rows = vec!["01".repeat(width); height];
+        let refusal = answer(&mut editor, &format!(r#"{{"op":"set_pixels","layer":"layer-1","x":{x},"y":{y},"rows":{rows:?}}}"#)).expect_err("too much");
+        assert_eq!((refusal.error, refusal.message.as_str()), (error, message), "{width}×{height} pixels at [{x}, {y}]");
+    }
+    assert_eq!(editor.revision(), 0, "nothing is written");
+}
+
+#[test]
 fn req_027_set_pixels_refuses_a_block_reaching_outside_even_with_kept_pixels() {
     let mut editor = editor(2, 2);
     for (x, y, rows) in [(1, 0, r#"["01.."]"#), (0, 1, r#"["01",".."]"#), (u32::MAX, 0, r#"["0101"]"#), (0, u32::MAX, r#"["01","01"]"#)] {
@@ -75,6 +100,9 @@ fn req_027_set_pixels_refuses_a_block_reaching_outside_even_with_kept_pixels() {
 #[test]
 fn req_012_a_mistake_in_rows_names_the_row_and_what_is_wrong_with_it() {
     for (rows, reason) in [
+        ("[]", "rows needs at least one pixel"),
+        (r#"[""]"#, "rows needs at least one pixel"),
+        (r#"["",""]"#, "rows needs at least one pixel"),
         (r#"["010101","010101","0101"]"#, "rows[2] is 4 characters long but rows[0] is 6; every row needs the same number of pixels, two characters each"),
         (r#"["01","010"]"#, "rows[1] is 3 characters long but rows[0] is 2; every row needs the same number of pixels, two characters each"),
         (r#"["0101","01é1"]"#, r#"rows[1] has "é" as pixel 1, counting from 0; write two hex digits, or .. to keep the pixel"#),
@@ -83,7 +111,7 @@ fn req_012_a_mistake_in_rows_names_the_row_and_what_is_wrong_with_it() {
     ] {
         let operation = format!(r#"{{"op":"set_pixels","layer":"layer-1","x":0,"y":0,"rows":{rows}}}"#);
         let project = project::project_with_image("Star", 3, 3, &[[0; 4], [9, 9, 9, 255]]);
-        let refusal = project.apply_patch(known_ids(&format!(r#"{{"operations":[{operation}]}}"#))).expect_err("a mistake");
+        let refusal = apply_patch(project, known_ids(&format!(r#"{{"operations":[{operation}]}}"#))).err().expect("a mistake");
         assert_eq!((refusal.error, refusal.operation), (EditorError::InvalidInput, Some(0)), "{rows}");
         assert!(refusal.message.starts_with(reason), "{rows}: {}", refusal.message);
     }
@@ -274,7 +302,11 @@ fn req_028_a_refused_operation_leaves_the_project_history_and_revision_as_they_w
     editor.step(Direction::Undo).expect("a redo is available");
     let before = editor.project().clone();
     let state = editor.change_set();
+    let too_long = format!(r#""op":"add_layer","above":"layer-1","name":"{}""#, "a".repeat(301));
     for (operation, error) in [
+        (too_long.as_str(), EditorError::NameTooLong),
+        (r#""op":"add_layer","above":"layer-1","name":"""#, EditorError::InvalidLayerName),
+        (r#""op":"add_layer","above":"layer-1","name":" ""#, EditorError::InvalidLayerName),
         (r#""op":"set_pixels","layer":"layer-2","x":0,"y":0,"rows":["01"]"#, EditorError::LayerLocked),
         (r#""op":"set_pixels","layer":"layer-1","x":0,"y":0,"rows":["0104"]"#, EditorError::IndexOutsidePalette),
         (r#""op":"draw_line","layer":"layer-1","from":[0,0],"to":[2,0],"color":1"#, EditorError::OutsideImage),
@@ -339,6 +371,24 @@ fn req_012_an_added_layer_takes_the_id_it_is_given_or_a_new_uuid() {
     for id in &ids[2..] {
         let id = id.as_str().expect("a string");
         assert_eq!((id.len(), id.as_bytes()[14], ids.iter().filter(|other| *other == id).count()), (36, b'4', 1), "{id} is a new random UUID");
+    }
+}
+
+#[test]
+fn req_010_an_added_layer_takes_the_name_it_is_given_or_the_next_number() {
+    let longest = "あ".repeat(100);
+    for (name, expected) in
+        [(json!(null), "Layer 2"), (json!("Sky"), "Sky"), (json!(" Sky "), " Sky "), (json!("Layer 1"), "Layer 1"), (json!(longest), longest.as_str())]
+    {
+        let mut editor = editor(1, 1);
+        let change = apply(&mut editor, &json!({"op": "add_layer", "above": known_ids("layer-1"), "name": name}).to_string()).expect("a named layer");
+        assert_eq!(change.revision, 1, "{name}: one change");
+        let named = ["Layer 1 true false".to_owned(), format!("{expected} true false")];
+        assert_eq!(layers(&editor), named);
+        editor.step(Direction::Undo).expect("one undo");
+        assert_eq!(layers(&editor), named[..1], "{name}: one undo takes the layer and its name back");
+        editor.step(Direction::Redo).expect("one redo");
+        assert_eq!(layers(&editor), named, "{name}: with its name");
     }
 }
 

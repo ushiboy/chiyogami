@@ -17,7 +17,7 @@ import { closeTabs, failWrites, openTab } from './editor/tabsForTests';
 import { HERO, projectWithImage, TOWN, TOWN_PROJECT, TOWN_WITH_MAP, TREE } from './editor/townForTests';
 import { DEFAULTS, exportStem } from './Files';
 
-const READING_TOOLS = ['get_project', 'get_pixels', 'get_tiles', 'preview_image', 'check_console'];
+const READING_TOOLS = ['get_project', 'get_pixels', 'get_tiles', 'preview_image', 'check_console', 'get_console'];
 const PROJECT_WITH_NUMBERED_IDS = JSON.stringify({
   schema_version: 5,
   id: 'project-1',
@@ -360,6 +360,7 @@ it('REQ-001 opens an empty screen when nothing is saved, lets the user create, r
   expect(menuItem('Rename…')).toHaveProperty('disabled', true);
   expect(menuItem('Download')).toHaveProperty('disabled', true);
   expect(call('get_project')).toMatchObject({ isError: true, answer: { error: 'NoProject' } });
+  expect(call('get_console', { console: 'snes' })).toEqual({ isError: false, answer: { tile_limit: 16 } });
 
   fireEvent.click(button('New…'));
   const dialog = within(screen.getByRole('dialog', { name: 'New project' }));
@@ -2306,7 +2307,7 @@ it('REQ-008 frees an editor if the page closes before its first canvas mounts', 
   });
   Object.defineProperty(document, 'modelContext', { configurable: true, value: { registerTool } });
   try {
-    await vi.waitFor(() => expect(registerTool).toHaveBeenCalledTimes(5));
+    await vi.waitFor(() => expect(registerTool).toHaveBeenCalledTimes(READING_TOOLS.length));
     expect(free).toHaveBeenCalledOnce();
     for (const [, { signal }] of registerTool.mock.calls) expect(signal.aborted).toBe(true);
   } finally {

@@ -50,7 +50,7 @@
   },
   {
     "name": "preview_image",
-    "description": "Look at the visible layers of an image or a map as an enlarged PNG. A gray checkerboard marks transparency and is not part of the image: each transparent pixel shows two grays, while a painted pixel is one plain color. At scale 1 gray paint and transparency cannot be told apart, and low scales are easy to misread; preview a smaller area at a larger scale, or check the indices with get_pixels. With frame \"all\" the same area of every frame is laid out from left to right and then down, without gaps, and the answer lists each frame with its id, position in playing order, top-left corner `at` in the PNG and duration; the rest of the last row is fully transparent. A map shows the first frame of its tiles; look at a large one area by area.",
+    "description": "Look at the visible layers of an image or a map as a PNG, enlarged or shrunk to fit. A gray checkerboard marks transparency and is not part of the image: at scale 2 or more each transparent pixel shows two grays, while a painted pixel is one plain color. At scale 1 or below gray paint and transparency cannot be told apart, and low scales are easy to misread; preview a smaller area at a larger scale, or check the indices with get_pixels. With frame \"all\" the same area of every frame is laid out from left to right and then down, without gaps, and the answer lists each frame with its id, position in playing order, top-left corner `at` in the PNG and duration; the rest of the last row is fully transparent. A map shows the first frame of its tiles. An area of a map that does not fit at scale 1 is shrunk if scale is omitted, and the answer has a scale below 1, such as 0.5, 0.33 or 0.25: the pixels are averaged, so details are lost and colors are mixed. Use it to check the overall layout, and look at details area by area.",
     "annotations": { "readOnlyHint": true, "openWorldHint": false, "untrustedContentHint": true },
     "inputSchema": {
       "type": "object",
@@ -92,7 +92,7 @@
         "scale": {
           "type": ["integer", "null"],
           "minimum": 1,
-          "description": "Whole-number enlargement; the PNG may be at most 1024 pixels on each side. The largest that fits if omitted"
+          "description": "Whole-number enlargement; the PNG may be at most 1024 pixels on each side. The largest that fits if omitted; a map too large for scale 1 is then shrunk"
         }
       },
       "additionalProperties": false
@@ -119,6 +119,23 @@
           "type": ["string", "null"],
           "format": "uuid",
           "description": "Frame ID from get_project; every frame if omitted"
+        }
+      },
+      "required": ["console"],
+      "additionalProperties": false
+    }
+  },
+  {
+    "name": "get_console",
+    "description": "Read what an old console can show, before you choose a palette. No project needs to be open. `tile_limit` is the most colors in an 8x8 pixel tile, where transparency counts as one. `image_limit`, only for the Game Boy, is the most in all frames of an image, without transparency. `colors` lists the only colors of the NES as #RRGGBBAA. add_color and set_color take each as it is; the palette of add_image must begin with a transparent color, so put #00000000 before those you choose. A console without `colors` takes any opaque color. No console has translucent colors. check_console finds what breaks these limits. They are simple limits of colors, not a promise that the image works on real hardware.",
+    "annotations": { "readOnlyHint": true, "openWorldHint": false, "untrustedContentHint": true },
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "console": {
+          "type": "string",
+          "enum": ["game_boy", "game_boy_color", "nes", "snes"],
+          "description": "nes is the Famicom and snes the Super Famicom"
         }
       },
       "required": ["console"],

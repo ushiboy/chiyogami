@@ -14,7 +14,7 @@ const TWO_LAYERS: &str = r#"{"op":"add_layer","above":"layer-1","id":"layer-2"}"
 const SECOND: &str = r#"{"op":"add_frame","after":"frame-1","id":"frame-2"}"#;
 const COPY: &str = r#"{"op":"add_frame","after":"frame-1","duplicate":true,"id":"frame-2"}"#;
 const DELETE_FIRST: &str = r#"{"op":"delete_frame","frame":"frame-1"}"#;
-const FLIPPED_COPY_OF_FIRST: Edit = Edit::Frame(0, FrameEdit::AddAfter { id: None, content: NewFrame::FlippedCopy });
+const FLIPPED_COPY_OF_FIRST: Edit = Edit::Frame(0, FrameEdit::AddAfter { id: None, duration_ms: None, content: NewFrame::FlippedCopy });
 const LARGEST_JSON: usize = 16 * 1024 * 1024;
 
 fn update(name: &str, property: &str, value: usize) -> String {
@@ -163,6 +163,46 @@ fn req_017_a_duplicate_copies_every_layer_and_stays_independent_after_undo_and_r
     editor.step(Direction::Undo).expect("the copy as it was made");
     apply(&mut editor, &point("frame-1"));
     assert_eq!(frames(&editor), [frame("frame-1", 80, &["0101", "0302"]), copied[1].clone()], "only the original changes");
+}
+
+#[test]
+fn req_017_an_added_frame_is_shown_for_the_time_it_is_given_in_place_of_the_usual_or_copied_one() {
+    let mut start = editor(2, 1);
+    apply(&mut start, r#"{"op":"flood_fill","layer":"layer-1","at":[0,0],"color":1}"#);
+    let start = changed(&start, |image| image["frames"][0]["duration_ms"] = 80.into());
+    for (rest, duration_ms, pixels) in [
+        (r#""duration_ms":null"#, 100, "0000"),
+        (r#""duration_ms":1"#, 1, "0000"),
+        (r#""duration_ms":60000"#, 60_000, "0000"),
+        (r#""duplicate":true,"duration_ms":null"#, 80, "0101"),
+        (r#""duplicate":true,"duration_ms":250"#, 250, "0101"),
+        (r#""duplicate":true,"duration_ms":80"#, 80, "0101"),
+    ] {
+        let mut editor = Editor::new(start.project().clone());
+        let change = apply(&mut editor, &format!(r#"{{"op":"add_frame","after":"frame-1","id":"frame-2",{rest}}}"#));
+        assert_eq!(change.revision, 1, "{rest}: one change");
+        let added = [frame("frame-1", 80, &["0101"]), frame("frame-2", duration_ms, &[pixels])];
+        assert_eq!(frames(&editor), added, "{rest}");
+        editor.step(Direction::Undo).expect("one undo");
+        assert_eq!(frames(&editor), added[..1], "{rest}: one undo takes the frame and its time back");
+        editor.step(Direction::Redo).expect("one redo");
+        assert_eq!(frames(&editor), added, "{rest}: with its time");
+    }
+}
+
+#[test]
+fn req_017_a_frame_with_a_time_out_of_range_is_not_added() {
+    let mut editor = editor(1, 1);
+    apply(&mut editor, SECOND);
+    leave_an_undo_and_a_redo(&mut editor);
+    for (duplicate, duration_ms) in [(false, 0), (false, 60_001), (true, 0), (true, 60_001)] {
+        let operation = json!({"op": "add_frame", "after": known_ids("frame-1"), "duplicate": duplicate, "duration_ms": duration_ms}).to_string();
+        assert_refused(&mut editor, &operation, EditorError::InvalidInput, &["duration", "1 to 60000"]);
+    }
+    for duration_ms in [json!(-1), json!(1.5), json!("80")] {
+        let operation = json!({"op": "add_frame", "after": known_ids("frame-1"), "duration_ms": duration_ms}).to_string();
+        assert!(serde_json::from_str::<Operation>(&operation).is_err(), "{duration_ms}");
+    }
 }
 
 #[test]

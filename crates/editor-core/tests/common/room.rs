@@ -8,7 +8,7 @@ pub fn editor_with_json_room(room: usize) -> Editor {
         .add_image(NewImage { name: "Image 1", width: 1004, height: 928, colors: &[[0; 4], [255, 0, 0, 255]], id: None, layer: None, frame: None })
         .expect("a large image");
     for _ in 1..9 {
-        editor.apply(0, Edit::Layer(0, LayerEdit::AddAbove(None))).expect("nine layers of 931,712 pixels");
+        editor.apply(0, Edit::Layer(0, LayerEdit::AddAbove { id: None, name: None })).expect("nine layers of 931,712 pixels");
     }
     let mut filler = LARGEST_JSON - room - editor.project().to_json().expect("measure").len();
     for layer in 0..9 {

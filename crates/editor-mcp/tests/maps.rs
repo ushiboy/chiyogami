@@ -4,12 +4,14 @@
 mod calls;
 mod common;
 
-use calls::{bottom, call, create_with_image, edit, first_image, folder_and_client, project, refused_for, success, text};
+use calls::{bottom, call, create_with_image, edit, failure, first_image, folder_and_client, project, refused_for, success, text};
 use editor_files::{Existing, Place, read_project, write_map};
 use serde_json::json;
 use std::{collections::BTreeMap, fs, path::Path};
 
 const TOWN: &str = "town.chiyogami.json";
+const LONG_MAP_IN_THE_PAGE: &str =
+    "iVBORw0KGgoAAAANSUhEUgAAAlgAAAABCAYAAAACeNDKAAAALElEQVR4nO3FIQEAMAhEUcQaXZbZSeQsKS8ThMB+9U7+6nw3bIckRERERFw6QV2ElTv2tDYAAAAASUVORK5CYII=";
 
 #[tokio::test]
 async fn req_020_an_added_image_is_cut_into_tiles_placed_on_a_map_previewed_undone_saved_and_opened_again() {
@@ -47,6 +49,25 @@ async fn req_020_an_added_image_is_cut_into_tiles_placed_on_a_map_previewed_undo
     assert_eq!(rows().await, drawn);
     edit(&client, "set_tiles", json!({"layer": layer, "x": 0, "y": 0, "rows": rows().await})).await;
     assert_eq!(project(&client).await["unsaved_changes"], false, "what get_tiles answers is what is there");
+}
+
+#[tokio::test]
+async fn req_016_a_large_map_is_previewed_whole_unless_a_scale_is_given() {
+    let (_folder, client) = folder_and_client().await;
+    create_with_image(&client, false).await;
+    let post = edit(&client, "add_image", json!({"name": "Post", "width": 2, "height": 1, "palette": ["#00000000", "#334455FF"]})).await;
+    edit(&client, "set_pixels", json!({"layer": post["layer_id"], "x": 0, "y": 0, "rows": ["0001"]})).await;
+    edit(&client, "set_tile_size", json!({"image": post["image_id"], "tile_size": [2, 1]})).await;
+    let road = edit(&client, "add_map", json!({"name": "Road", "width": 600, "height": 1, "tile_size": [2, 1]})).await;
+    edit(&client, "set_tiles", json!({"layer": road["layer_id"], "x": 0, "y": 0, "rows": [[1]]})).await;
+    let map = &road["map_id"];
+    let preview = call(&client, "preview_image", &json!({"map": map})).await;
+    assert_eq!(preview.content[0].as_image().map(|image| image.data.as_str()), Some(LONG_MAP_IN_THE_PAGE), "apps/web/src/webmcp/tools.test.ts expects it too");
+    let described = text(&preview);
+    assert_eq!(json!([described["width"], described["height"], described["scale"]]), json!([600, 1, 0.5]), "half the size");
+    let refusal = failure(&client, "preview_image", &json!({"map": map, "scale": 1})).await;
+    assert_eq!(refusal["error"], "ResourceLimit", "{refusal}");
+    assert!(refusal["message"].as_str().is_some_and(|message| message.contains("omit scale")), "{refusal}");
 }
 
 #[tokio::test]

@@ -209,7 +209,7 @@ impl Image {
         let pixels = pixel_count(width, height)?;
         Layer::validate_name(name)?;
         validate_palette(colors)?;
-        let layers = vec![Layer::new(layer, &[])];
+        let layers = vec![Layer::new(layer, None, &[])?];
         let frames = vec![Frame::blank(frame.unwrap_or_else(FrameId::random), &layers, pixels)];
         let id = id.unwrap_or_else(|| ImageId(Uuid::new_v4()));
         Ok(Self { id, name: name.to_owned(), width, height, palette: colors.to_vec(), layers, frames, ranges: Vec::new(), tiles: None })
@@ -333,10 +333,10 @@ impl LayerStack for Image {
         &mut self.layers[index]
     }
 
-    fn blank_layer(&self, id: Option<LayerId>) -> (Layer, Vec<Cel>) {
-        let layer = Layer::new(id, &self.layers);
+    fn blank_layer(&self, id: Option<LayerId>, name: Option<&str>) -> Result<(Layer, Vec<Cel>), EditorError> {
+        let layer = Layer::new(id, name, &self.layers)?;
         let cel = Cel { layer_id: layer.id, pixels: vec![0; self.pixel_count()] };
-        (layer, vec![cel; self.frames.len()])
+        Ok((layer, vec![cel; self.frames.len()]))
     }
 
     fn layer_payload(&self, layer: &Layer) -> usize {
@@ -360,7 +360,7 @@ pub(crate) trait LayerStack {
 
     fn layers(&self) -> &[Layer];
     fn layer_mut(&mut self, index: usize) -> &mut Layer;
-    fn blank_layer(&self, id: Option<LayerId>) -> (Layer, Self::Contents);
+    fn blank_layer(&self, id: Option<LayerId>, name: Option<&str>) -> Result<(Layer, Self::Contents), EditorError>;
     fn layer_payload(&self, layer: &Layer) -> usize;
     fn insert(&mut self, index: usize, layer: (Layer, Self::Contents));
     fn remove(&mut self, index: usize) -> (Layer, Self::Contents);
@@ -391,14 +391,21 @@ impl Layer {
         Ok(())
     }
 
-    fn new(id: Option<LayerId>, others: &[Self]) -> Self {
-        let id = id.unwrap_or_else(|| LayerId(Uuid::new_v4()));
-        let mut number = others.len() + 1;
-        while others.iter().any(|other| other.name == format!("Layer {number}")) {
-            number += 1;
-        }
-        let name = format!("Layer {number}");
-        Self { id, name, visible: true, locked: false }
+    fn new(id: Option<LayerId>, name: Option<&str>, others: &[Self]) -> Result<Self, EditorError> {
+        let name = match name {
+            Some(name) => {
+                Self::validate_name(name)?;
+                name.to_owned()
+            }
+            None => {
+                let mut number = others.len() + 1;
+                while others.iter().any(|other| other.name == format!("Layer {number}")) {
+                    number += 1;
+                }
+                format!("Layer {number}")
+            }
+        };
+        Ok(Self { id: id.unwrap_or_else(|| LayerId(Uuid::new_v4())), name, visible: true, locked: false })
     }
 }
 
@@ -415,6 +422,13 @@ impl Frame {
     pub(crate) fn blank(id: FrameId, layers: &[Layer], pixel_count: usize) -> Self {
         let cels = layers.iter().map(|layer| Cel { layer_id: layer.id, pixels: vec![0; pixel_count] }).collect();
         Self { id, duration_ms: DEFAULT_DURATION_MS, cels }
+    }
+
+    pub(crate) fn validate_duration(duration_ms: u32) -> Result<(), EditorError> {
+        if !LIMITS.duration_ms.contains(&duration_ms) {
+            return Err(EditorError::InvalidInput);
+        }
+        Ok(())
     }
 
     pub(crate) fn payload(&self) -> usize {
@@ -808,7 +822,7 @@ mod tests {
         project.images.push(new_image(side, side, &COLORS).expect("image"));
         let image = &mut project.images[0];
         for i in 1..layers {
-            image.insert(i, image.blank_layer(None));
+            image.insert(i, image.blank_layer(None, None).expect("a layer"));
         }
         let mut second = image.frames[0].clone();
         second.id = FrameId(Uuid::new_v4());
@@ -824,7 +838,7 @@ mod tests {
     #[test]
     fn req_017_layer_edits_and_history_keep_cels_with_their_layers_in_every_frame() {
         for (edit, expected) in [
-            (LayerEdit::AddAbove(None), [&[1, 0, 2][..], &[2, 0, 1][..]]),
+            (LayerEdit::AddAbove { id: None, name: None }, [&[1, 0, 2][..], &[2, 0, 1][..]]),
             (LayerEdit::Delete, [&[2][..], &[1][..]]),
             (LayerEdit::Reorder(1), [&[2, 1][..], &[1, 2][..]]),
         ] {
@@ -851,7 +865,7 @@ mod tests {
         let before = two_frames(LIMITS.side_px, 3);
         let mut editor = Editor::new(before.clone());
         let state = editor.change_set();
-        assert_eq!(editor.apply(0, Edit::Layer(0, LayerEdit::AddAbove(None))), Err(EditorError::ResourceLimit));
+        assert_eq!(editor.apply(0, Edit::Layer(0, LayerEdit::AddAbove { id: None, name: None })), Err(EditorError::ResourceLimit));
         assert_eq!(editor.project(), &before);
         assert_eq!(editor.change_set(), state);
     }

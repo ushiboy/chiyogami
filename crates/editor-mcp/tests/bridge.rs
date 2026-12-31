@@ -68,6 +68,24 @@ async fn req_016_a_call_while_a_page_is_connected_returns_the_result_of_the_page
 }
 
 #[tokio::test]
+async fn req_022_the_limits_of_a_console_come_from_the_page_while_one_is_connected() {
+    let client = connect(&[]).await;
+    let mut page = open_page_from_dev_server(&client).await;
+    let page_side = async {
+        let request = next_call(&mut page).await;
+        let content = json!([{ "type": "text", "text": "from the page" }]);
+        send(&mut page, json!({ "type": "done", "id": request["id"], "value": { "content": content, "isError": false } })).await;
+        request
+    };
+
+    let request = CallToolRequestParams::new("get_console").with_arguments(rmcp::object!({ "console": "snes" }));
+    let (result, asked) = within(async { tokio::join!(client.call_tool(request), page_side) }).await;
+
+    assert_eq!((&asked["name"], &asked["input"]), (&json!("get_console"), &json!({ "console": "snes" })));
+    assert_eq!(result.expect("an answer").content[0].as_text().map(|text| text.text.as_str()), Some("from the page"));
+}
+
+#[tokio::test]
 async fn a_page_that_cannot_run_a_tool_or_answers_in_another_form_gives_a_tool_error() {
     let client = connect(&[]).await;
     let mut page = open_page_from_dev_server(&client).await;

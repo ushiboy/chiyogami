@@ -20,7 +20,8 @@ const CODEX_DEFINITION_BYTES: usize = 5_000;
 const PNG_IN_THE_PAGE: &str =
     "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAECAYAAACzzX7wAAAANklEQVR4nIXMOw0AMBACUNKcI0TVQi1UAqLQ1M/QpMMl9xYWICQtHCRvoI+JX0Mh3tJ2WigfNgNHB9hM0gMeAAAAAElFTkSuQmCC";
 const EVERY_FRAME_IN_THE_PAGE: &str = "iVBORw0KGgoAAAANSUhEUgAAABAAAAAECAYAAACHtL/sAAAARElEQVR4nKWOywkAIAxDg3SjruAKrqAruIIjdKjO5Ocg1IKnvksIgSQkIhMbZj6C1gcstWTYXFUfnxCEfLPnt3x9+MEC7BEScDEy6X4AAAAASUVORK5CYII=";
-const WITHOUT_UNDO_STEP: [&str; 13] = [
+const WITHOUT_UNDO_STEP: [&str; 14] = [
+    "apply_operations",
     "undo",
     "redo",
     "save_project",
@@ -35,7 +36,7 @@ const WITHOUT_UNDO_STEP: [&str; 13] = [
     "rename_map",
     "delete_map",
 ];
-const WITHOUT_PROJECT: [&str; 3] = ["connect_browser", "create_project", "open_project"];
+const WITHOUT_PROJECT: [&str; 4] = ["get_console", "connect_browser", "create_project", "open_project"];
 
 fn example(tool: &str, project: &Value) -> Value {
     let (image, frame, layer) = (&first_image(project)["id"], &first_image(project)["frames"][0]["id"], bottom(project));
@@ -45,6 +46,7 @@ fn example(tool: &str, project: &Value) -> Value {
         "get_pixels" => json!({"frame": frame, "layer": layer, "x": 0, "y": 0, "width": 3, "height": 2}),
         "get_tiles" => json!({"layer": map_layer, "x": 0, "y": 0, "width": 2, "height": 1}),
         "preview_image" => json!({"image": image, "frame": frame, "scale": 2}),
+        "get_console" => json!({"console": "nes"}),
         "check_console" => json!({"console": "nes", "image": image, "frame": frame}),
         "create_project" => new_project(),
         "open_project" | "save_project" => json!({"path": "star.chiyogami.json"}),
@@ -75,6 +77,7 @@ fn example(tool: &str, project: &Value) -> Value {
         "rename_map" => json!({"map": map, "name": "Harbor"}),
         "delete_map" => json!({"map": map, "discard_changes": true}),
         "set_tiles" => json!({"layer": map_layer, "x": 0, "y": 0, "rows": [[1]], "width": 2}),
+        "apply_operations" => json!({"operations": [{"op": "rename_project", "name": "Galaxy"}]}),
         _ => panic!("give an example of the arguments of {tool}, so that it is checked too"),
     }
 }
@@ -183,7 +186,7 @@ async fn req_012_additions_end_the_answer_with_the_new_id_or_index_and_history_s
     let created = create_with_image(&client, false).await;
     let layer = bottom(&created);
     let id = "5b0f7a52-3c1e-4f0a-9a57-0c5d1f0e6b11";
-    let changed = format!(r#","image_id":{}"#, first_image(&created)["id"]);
+    let changed = format!(r#","image_id":{},"steps":1"#, first_image(&created)["id"]);
     let mut revision = created["revision"].clone();
     for (tool, args, added, redo) in [
         ("add_layer", json!({"above":layer,"id":id}), format!(r#","layer_id":"{id}""#), false),
@@ -210,7 +213,7 @@ async fn req_012_additions_end_the_answer_with_the_new_id_or_index_and_history_s
 async fn req_028_every_changing_tool_refuses_revisions_that_are_not_the_current_one() {
     let (folder, client) = folder_and_client().await;
     let changes: Vec<_> = tools(&client).await.into_iter().filter(is_change).collect();
-    assert_eq!(changes.len(), 30, "twenty-five edits, undo, redo, save and two exports");
+    assert_eq!(changes.len(), 31, "twenty-five edits, several at once, undo, redo, save and two exports");
     for tool in changes {
         let name = tool.name.as_ref();
         let other_session = project_with_undo_and_redo(&client).await.0["revision"].clone();
@@ -257,7 +260,7 @@ async fn req_028_editing_while_a_page_is_connected_is_refused_and_continues_afte
 
     let tools = tools(&client).await;
     let refused: Vec<_> = tools.iter().filter(|tool| !is_read_only(tool) && tool.name != "connect_browser").collect();
-    assert_eq!(refused.len(), 32, "twenty-five edits, undo, redo, save, two exports, create and open");
+    assert_eq!(refused.len(), 33, "twenty-five edits, several at once, undo, redo, save, two exports, create and open");
     for tool in refused {
         let mut possible = example(&tool.name, &before.0);
         possible[if is_change(tool) { "expected_revision" } else { "discard_changes" }] =
@@ -347,7 +350,7 @@ async fn req_028_of_two_edits_sent_with_one_revision_only_one_is_made() {
 async fn req_012_every_project_tool_says_when_no_project_is_open() {
     let client = connect(&[]).await;
     let tools: Vec<_> = tools(&client).await.into_iter().filter(|tool| !WITHOUT_PROJECT.contains(&tool.name.as_ref())).collect();
-    assert_eq!(tools.len(), 35, "five reads, twenty-five edits, undo, redo, save and two exports");
+    assert_eq!(tools.len(), 36, "five reads, twenty-five edits, several at once, undo, redo, save and two exports");
     for tool in &tools {
         let id = json!("5b0f7a52-3c1e-4f0a-9a57-0c5d1f0e6b11");
         let mut arguments =
@@ -358,6 +361,30 @@ async fn req_012_every_project_tool_says_when_no_project_is_open() {
         let error = failure(&client, &tool.name, &arguments).await;
         assert_eq!((&error["error"], error.get("revision")), (&json!("NoProject"), None), "{}", tool.name);
     }
+}
+
+#[tokio::test]
+async fn req_012_and_022_the_limits_and_colors_of_a_console_can_be_read_before_and_after_a_project_is_open() {
+    let client = connect(&[]).await;
+    for is_open in [false, true] {
+        if is_open {
+            success(&client, "create_project", &new_project()).await;
+        }
+        let nes = success(&client, "get_console", &json!({"console": "nes"})).await;
+        assert_eq!((&nes["tile_limit"], nes["colors"].as_array().map(Vec::len), nes.get("revision")), (&json!(4), Some(54), None), "open: {is_open}");
+        for (console, limits) in
+            [("game_boy", json!({"tile_limit": 4, "image_limit": 4})), ("game_boy_color", json!({"tile_limit": 4})), ("snes", json!({"tile_limit": 16}))]
+        {
+            assert_eq!(success(&client, "get_console", &json!({"console": console})).await, limits, "{console}, open: {is_open}");
+        }
+        for arguments in [json!({}), json!({"console": "mega_drive"}), json!({"console": "nes", "image": null})] {
+            assert_eq!(failure(&client, "get_console", &arguments).await["error"], "InvalidInput", "{arguments}, open: {is_open}");
+        }
+    }
+    let nes = success(&client, "get_console", &json!({"console": "nes"})).await;
+    let palette: Vec<_> = std::iter::once(json!("#00000000")).chain(nes["colors"].as_array().expect("colors").iter().cloned()).collect();
+    let image = edit(&client, "add_image", json!({"name": "Hero", "width": 8, "height": 8, "palette": palette})).await;
+    assert!(image["image_id"].is_string(), "add_image takes the colors as they are");
 }
 
 #[tokio::test]
@@ -513,8 +540,9 @@ async fn req_012_the_tool_list_states_what_each_tool_changes_and_stays_small() {
         let hints = tool.annotations.clone().unwrap_or_default();
         (tool.name.to_string(), hints.read_only_hint, hints.destructive_hint, hints.open_world_hint)
     };
-    let mut expected: Vec<_> =
-        ["get_project", "get_pixels", "get_tiles", "preview_image", "check_console"].map(|name| (name.to_owned(), Some(true), None, Some(false))).to_vec();
+    let mut expected: Vec<_> = ["get_project", "get_pixels", "get_tiles", "preview_image", "check_console", "get_console"]
+        .map(|name| (name.to_owned(), Some(true), None, Some(false)))
+        .to_vec();
     let edits = [
         "set_pixels",
         "draw_line",
@@ -539,6 +567,7 @@ async fn req_012_the_tool_list_states_what_each_tool_changes_and_stays_small() {
         "add_map",
         "rename_map",
         "set_tiles",
+        "apply_operations",
         "undo",
         "redo",
         "connect_browser",
@@ -619,7 +648,9 @@ async fn req_027_the_limits_in_the_descriptions_are_the_ones_that_are_kept() {
         arguments
     };
     let duration = |duration_ms: u32| json!({"frame": first_image(&created)["frames"][0]["id"], "change": {"duration_ms": duration_ms}});
+    let operations = |count: usize| json!({"operations": vec![json!({"op": "rename_project", "name": "Star"}); count]});
     for (tool, limit, within_limit, over_limit) in [
+        ("apply_operations", "up to 10000", operations(10_000), operations(10_001)),
         ("preview_image", "at most 1024 pixels on each side", json!({"width": 1, "height": 1, "scale": 1024}), json!({"width": 1, "height": 1, "scale": 1025})),
         ("get_pixels", "at most 10000 pixels", area(100, 100), area(137, 73)),
         ("set_pixels", "up to 10000 pixels", block(100, 100), block(137, 73)),

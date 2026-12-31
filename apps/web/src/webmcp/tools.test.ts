@@ -7,11 +7,13 @@ import { WasmEditor } from '../editor/core';
 import { projectWithImage } from '../editor/townForTests';
 import { editorTools, registerEditorTools } from './tools';
 
-const NAMES = ['get_project', 'get_pixels', 'get_tiles', 'preview_image', 'check_console'];
+const NAMES = ['get_project', 'get_pixels', 'get_tiles', 'preview_image', 'check_console', 'get_console'];
 const PNG_FROM_THE_SERVER =
   'iVBORw0KGgoAAAANSUhEUgAAAAgAAAAECAYAAACzzX7wAAAANklEQVR4nIXMOw0AMBACUNKcI0TVQi1UAqLQ1M/QpMMl9xYWICQtHCRvoI+JX0Mh3tJ2WigfNgNHB9hM0gMeAAAAAElFTkSuQmCC';
 const EVERY_FRAME_FROM_THE_SERVER =
   'iVBORw0KGgoAAAANSUhEUgAAABAAAAAECAYAAACHtL/sAAAARElEQVR4nKWOywkAIAxDg3SjruAKrqAruIIjdKjO5Ocg1IKnvksIgSQkIhMbZj6C1gcstWTYXFUfnxCEfLPnt3x9+MEC7BEScDEy6X4AAAAASUVORK5CYII=';
+const LONG_MAP_FROM_THE_SERVER =
+  'iVBORw0KGgoAAAANSUhEUgAAAlgAAAABCAYAAAACeNDKAAAALElEQVR4nO3FIQEAMAhEUcQaXZbZSeQsKS8ThMB+9U7+6nw3bIckRERERFw6QV2ElTv2tDYAAAAASUVORK5CYII=';
 const PALETTE = new Uint8Array([0, 0, 0, 0, 0x33, 0x44, 0x55, 0xff]);
 
 const ABSENT_LAYER = '45ec890c-788e-4a34-bfa7-7bd9ac8cd36b';
@@ -41,6 +43,11 @@ async function call(name: string, input: object = {}) {
 async function answer(name: string, input: object) {
   const { content, isError } = await call(name, input);
   return { isError, image: content.at(-2)?.data, ...JSON.parse(content.at(-1).text) };
+}
+
+async function consoleRefusal(input: object) {
+  const { isError, error, message } = await answer('get_console', input);
+  return { isError, error, message };
 }
 
 function install() {
@@ -187,6 +194,39 @@ describe('editorTools', () => {
     expect((await answer('get_tiles', { layer, x: 2, y: 0, width: 1, height: 1 })).message).toMatch(/outside the map/);
   });
 
+  it('REQ-016 shows a map too large for a preview whole, as the server does', async () => {
+    const file = JSON.parse(new TextDecoder().decode(open?.json()));
+    const [map, layer] = [crypto.randomUUID(), crypto.randomUUID()];
+    file.images[0].tiles = { first: 1, width: 2, height: 1 };
+    file.maps = [
+      {
+        id: map,
+        name: 'Road',
+        width: 600,
+        height: 1,
+        tile_width: 2,
+        tile_height: 1,
+        layers: [{ id: layer, name: 'Ground', visible: true, locked: false }],
+        cells: [{ layer_id: layer, rows: [[1, ...Array(599).fill(0)]] }],
+      },
+    ];
+    const editor = WasmEditor.openJson(new TextEncoder().encode(JSON.stringify(file)));
+    onTestFinished(() => editor.free());
+    open = editor;
+
+    expect(await answer('preview_image', { map })).toMatchObject({
+      isError: false,
+      image: LONG_MAP_FROM_THE_SERVER,
+      width: 600,
+      height: 1,
+      scale: 0.5,
+    });
+    expect(await answer('preview_image', { map, scale: 1 })).toMatchObject({
+      error: 'ResourceLimit',
+      message: expect.stringContaining('omit scale'),
+    });
+  });
+
   it('REQ-013 answers calls through WebMCP and through the bridge alike', async () => {
     const tools = editorTools(() => open);
     for (const [name, input] of [
@@ -196,6 +236,8 @@ describe('editorTools', () => {
       ['preview_image', { scale: 3 }],
       ['preview_image', { frame: 'all' }],
       ['check_console', { console: 'nes' }],
+      ['get_console', { console: 'nes' }],
+      ['get_console', { console: 'mega_drive' }],
     ] as const) {
       const bridged = tools
         .find((tool) => tool.name === name)
@@ -247,11 +289,33 @@ describe('editorTools', () => {
 
   it('REQ-013 says that no project is open instead of throwing', async () => {
     open = null;
-    for (const name of NAMES) {
+    for (const name of NAMES.filter((candidate) => candidate !== 'get_console')) {
       const refusal = await call(name);
       expect(refusal.isError).toBe(true);
       expect(JSON.parse(refusal.content[0].text)).toEqual({ error: 'NoProject', message: expect.any(String) });
     }
+  });
+
+  it('REQ-022 tells the limits and colors of each console whether or not a project is open', async () => {
+    const consoles = ['game_boy', 'game_boy_color', 'nes', 'snes'];
+    const read = async () => [
+      ...(await Promise.all(consoles.map((name) => answer('get_console', { console: name })))),
+      ...(await Promise.all([{}, { console: 'mega_drive' }, { console: 'nes', image: null }].map(consoleRefusal))),
+    ];
+    const refused = { isError: true, error: 'InvalidInput', message: expect.any(String) };
+    const withProject = await read();
+    open = null;
+    const without = await read();
+
+    expect(without).toEqual(withProject);
+    const [gameBoy, gameBoyColor, nes, snes, ...refusals] = without;
+    expect(gameBoy).toEqual({ isError: false, tile_limit: 4, image_limit: 4 });
+    expect(gameBoyColor).toEqual({ isError: false, tile_limit: 4 });
+    expect(nes).toEqual({ isError: false, tile_limit: 4, colors: expect.any(Array) });
+    expect(nes.colors).toHaveLength(54);
+    expect(nes.colors[0]).toBe('#575757FF');
+    expect(snes).toEqual({ isError: false, tile_limit: 16 });
+    expect(refusals).toEqual([refused, refused, refused]);
   });
 });
 

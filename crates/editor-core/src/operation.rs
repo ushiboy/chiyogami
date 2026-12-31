@@ -7,8 +7,8 @@ use serde::{
 use serde_json::{Map, Value, value::RawValue};
 
 use crate::{
-    ChangeSet, Command, Edit, Editor, EditorError, FrameEdit, FrameId, Image, ImageId, Layer, LayerEdit, LayerId, MapEdit, NewFrame, NewImage, NewMap, Project,
-    RangeEdit, Rect, Region, TilemapId, Transform,
+    Added, ChangeSet, Command, Edit, Editor, EditorError, FrameEdit, FrameId, Image, ImageId, Layer, LayerEdit, LayerId, MapEdit, NewFrame, NewImage, NewMap,
+    Project, RangeEdit, Rect, Region, TilemapId, Transform,
     command::{MapLayer, Target, remaining_visits},
     model::{
         FrameRange, LIMITS,
@@ -91,13 +91,15 @@ pub enum Operation {
         #[serde(default)]
         erase_source: bool,
     },
-    /// Add a frame directly after another one: an empty one shown for 100 ms, or with duplicate a copy to change on its own.
+    /// Add a frame directly after another one: an empty one, or with duplicate a copy to change on its own.
     AddFrame {
         /// ID of the frame before the new one, and the one to copy
         after: FrameId,
-        /// true copies the pixels of every layer and the duration; the new frame is empty if omitted
+        /// true copies the pixels of every layer, and the duration unless duration_ms is given; the new frame is empty if omitted
         #[serde(default)]
         duplicate: bool,
+        /// How long the new frame is shown, 1 to 60000 milliseconds; if omitted, 100, or as long as the copied frame
+        duration_ms: Option<u32>,
         /// UUID for the new frame, not used by any other frame; a random one if omitted. The answer gives it as frame_id
         id: Option<FrameId>,
     },
@@ -150,6 +152,8 @@ pub enum Operation {
     AddLayer {
         /// ID of the layer below the new one
         above: LayerId,
+        /// Name of the new layer, up to 300 bytes; Layer and the next free number if omitted
+        name: Option<String>,
         /// UUID for the new layer, not used by any other layer; a random one if omitted. The answer gives it as layer_id
         id: Option<LayerId>,
     },
@@ -269,11 +273,11 @@ impl Operation {
         let (image_index, edit) = match self {
             Self::SetPixels { frame, layer, x, y, rows } => {
                 let (image_index, cel) = project.cel_position(frame, layer)?;
+                project.check_block(Target::Image(image_index), block_at(x, y, &rows))?;
                 let image = &project.images[image_index];
-                commands = (0..)
+                commands = (y..)
                     .zip(rows)
-                    .flat_map(|(dy, row)| (0..).zip(row).map(move |(dx, color)| ((x.saturating_add(dx), y.saturating_add(dy)), color)))
-                    .take(LIMITS.batch_commands + 1)
+                    .flat_map(|(y, row)| (x..).zip(row).map(move |(x, color)| ((x, y), color)))
                     .map(|(point, color)| Command::point(point, color.or_else(|| image.pixel(cel, point)).unwrap_or(0)))
                     .collect();
                 (image_index, Edit::Draw(cel, &commands))
@@ -303,9 +307,9 @@ impl Operation {
                 let region = if erase_source { Region::Move(source, to.into(), &block) } else { Region::Paste(to.into(), &block) };
                 (image_index, Edit::Region(cel, region))
             }
-            Self::AddFrame { after, duplicate, id } => {
+            Self::AddFrame { after, duplicate, duration_ms, id } => {
                 let content = if duplicate { NewFrame::Copy } else { NewFrame::Empty };
-                in_image(project.frame_position(None, Some(after))?, |index| Edit::Frame(index, FrameEdit::AddAfter { id, content }))
+                in_image(project.frame_position(None, Some(after))?, |index| Edit::Frame(index, FrameEdit::AddAfter { id, duration_ms, content }))
             }
             Self::DeleteFrame { frame } => in_image(project.frame_position(None, Some(frame))?, |index| Edit::Frame(index, FrameEdit::Delete)),
             Self::UpdateFrame { frame, change } => in_image(project.frame_position(None, Some(frame))?, |index| {
@@ -327,11 +331,11 @@ impl Operation {
                 (image_index, Edit::Range(project.images[image_index].range_position(&name)?, RangeEdit::Delete))
             }
             Self::SetTiles { layer, x, y, rows, width, height } => {
-                let side = |given: Option<NonZeroU32>, length: usize| given.map_or(length as u32, NonZeroU32::get);
-                let area = Rect { x, y, width: side(width, rows.first().map_or(0, Vec::len)), height: side(height, rows.len()) };
+                let block = block_at(x, y, &rows);
+                let area = Rect { width: width.map_or(block.width, NonZeroU32::get), height: height.map_or(block.height, NonZeroU32::get), ..block };
                 return set_tiles(editor, layer, &rows, area);
             }
-            Self::AddLayer { above, id } => return edit_layer(editor, above, LayerEdit::AddAbove(id)),
+            Self::AddLayer { above, name, id } => return edit_layer(editor, above, LayerEdit::AddAbove { id, name: name.as_deref() }),
             Self::DeleteLayer { layer } => return edit_layer(editor, layer, LayerEdit::Delete),
             Self::UpdateLayer { layer, change } => return edit_layer(editor, layer, change.edit()),
             Self::SetColor { image, index, rgba } => (project.image_position(image)?, Edit::SetColor(index, rgba)),
@@ -363,22 +367,17 @@ impl Editor {
     pub fn apply_with_reason(&mut self, image_index: usize, edit: Edit<'_>) -> Result<(ChangeSet, usize), Rejection> {
         self.apply_with_visits(image_index, edit).map_err(|error| Rejection::new(error, reason(edit, error, &self.project().images()[image_index])))
     }
-}
 
-impl Project {
-    /// Applies `{"operations": [...]}` in order, all or nothing.
-    pub fn apply_patch(self, json: impl AsRef<[u8]>) -> Result<Self, Rejection> {
-        Self::check_json_size_bytes(json.as_ref().len())?;
-        let Object(Patch { operations }) = serde_json::from_slice(json.as_ref())?;
-        if operations.len() > LIMITS.batch_commands {
-            return Err(EditorError::ResourceLimit.into());
-        }
-        let mut editor = Editor::new(self);
+    /// Applies the operations in order, each as an edit of its own. A refusal drops the editor with those already applied, so pass a clone to go on from here.
+    pub fn apply_patch(mut self, patch: Patch) -> Result<(Self, Vec<Addition>), Rejection> {
         let mut remaining = LIMITS.batch_pixel_visits;
-        for (number, operation) in operations.into_iter().enumerate() {
-            remaining = apply_json(operation, &mut editor, remaining).map_err(|rejection| Rejection { operation: Some(number), ..rejection })?;
+        let mut additions = Vec::new();
+        for (operation, json) in patch.operations.into_iter().enumerate() {
+            let (added, visits) = apply_json(&json, &mut self, remaining).map_err(|rejection| Rejection { operation: Some(operation), ..rejection })?;
+            remaining = visits;
+            additions.extend(added.map(|added| Addition { operation, added }));
         }
-        Ok(editor.into_project())
+        Ok((self, additions))
     }
 }
 
@@ -444,11 +443,32 @@ pub struct Refusal<R> {
     pub revision: Option<String>,
 }
 
+/// Operations to apply together. The arguments of each are read when its turn comes.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Patch<'a> {
-    #[serde(borrow, deserialize_with = "operations")]
-    operations: Vec<&'a RawValue>,
+pub struct Patch {
+    #[serde(deserialize_with = "operations")]
+    operations: Vec<Box<RawValue>>,
+}
+
+impl Patch {
+    /// Reads `{"operations": [...]}`.
+    pub fn from_json(json: impl AsRef<[u8]>) -> Result<Self, Rejection> {
+        Project::check_json_size_bytes(json.as_ref().len())?;
+        let Object(patch) = serde_json::from_slice::<Object<Self>>(json.as_ref())?;
+        if patch.operations.len() > LIMITS.batch_commands {
+            return Err(EditorError::ResourceLimit.into());
+        }
+        Ok(patch)
+    }
+}
+
+/// What the operation of a patch with this number, counted from zero, added.
+#[derive(Serialize)]
+pub struct Addition {
+    operation: usize,
+    #[serde(flatten)]
+    added: Added,
 }
 
 #[derive(Debug, Deserialize)]
@@ -494,13 +514,13 @@ pub fn parse_call<T: DeserializeOwned>(tool: &str, mut arguments: Map<String, Va
     Ok(serde_json::from_value(arguments.into())?)
 }
 
-fn apply_json(operation: &RawValue, editor: &mut Editor, remaining: usize) -> Result<usize, Rejection> {
+fn apply_json(operation: &RawValue, editor: &mut Editor, remaining: usize) -> Result<(Option<Added>, usize), Rejection> {
     let Object(operation) = serde_json::from_str::<Object<Operation>>(operation.get())?;
-    let (_, visits) = operation.apply_with_visits(editor)?;
-    Ok(remaining_visits(remaining, visits)?)
+    let (change, visits) = operation.apply_with_visits(editor)?;
+    Ok((change.added, remaining_visits(remaining, visits)?))
 }
 
-fn operations<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<&'de RawValue>, D::Error> {
+fn operations<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<Box<RawValue>>, D::Error> {
     deserializer.deserialize_seq(Entries(LIMITS.batch_commands, PhantomData))
 }
 
@@ -513,14 +533,18 @@ fn edit_layer(editor: &mut Editor, layer: LayerId, edit: LayerEdit<'_>) -> Resul
 fn layer_reason(edit: LayerEdit<'_>, error: EditorError, layer_count: usize) -> String {
     match (edit, error) {
         (LayerEdit::Reorder(to), EditorError::InvalidReference) => format!("position {to} is out of range; use 0 (bottom) to {} (top)", layer_count - 1),
-        (LayerEdit::AddAbove(Some(LayerId(id))), EditorError::InvalidReference) => taken_id("a layer", "id", &id),
-        (LayerEdit::AddAbove(_), EditorError::ResourceLimit) if layer_count == LIMITS.layers => {
+        (LayerEdit::AddAbove { id: Some(LayerId(id)), .. }, EditorError::InvalidReference) => taken_id("a layer", "id", &id),
+        (LayerEdit::AddAbove { .. }, EditorError::ResourceLimit) if layer_count == LIMITS.layers => {
             format!("at most {layer_count} layers can be stacked; delete one first")
         }
-        (LayerEdit::AddAbove(_), EditorError::ResourceLimit) => over_file_size("another layer"),
+        (LayerEdit::AddAbove { .. }, EditorError::ResourceLimit) => over_file_size("another layer"),
         (LayerEdit::Rename(_), EditorError::ResourceLimit) => over_file_size("a longer name"),
         _ => plain_reason(error),
     }
+}
+
+fn block_at<T>(x: u32, y: u32, rows: &[Vec<T>]) -> Rect {
+    Rect { x, y, width: rows.first().map_or(0, Vec::len) as u32, height: rows.len() as u32 }
 }
 
 fn set_tiles(editor: &mut Editor, layer: LayerId, rows: &[Vec<Option<u32>>], area: Rect) -> Result<(ChangeSet, usize), Rejection> {
@@ -572,7 +596,7 @@ fn reason(edit: Edit<'_>, error: EditorError, image: &Image) -> String {
             format!("position {to} is out of range; use 0 (first) to {} (last)", image.frames.len() - 1)
         }
         (Edit::Frame(index, FrameEdit::Reorder(to)), EditorError::InvalidReference) => held_by(image.ranges_broken_by_move(index, to)),
-        (Edit::Frame(_, FrameEdit::Duration { .. }), EditorError::InvalidInput) => {
+        (Edit::Frame(_, FrameEdit::AddAfter { .. } | FrameEdit::Duration { .. }), EditorError::InvalidInput) => {
             format!("the duration must be a whole number of milliseconds from {} to {}", LIMITS.duration_ms.start(), LIMITS.duration_ms.end())
         }
         (Edit::Frame(_, FrameEdit::Duration { .. }), EditorError::ResourceLimit) => over_file_size("a longer number"),
@@ -636,6 +660,9 @@ fn spanning(a: [u32; 2], b: [u32; 2]) -> Rect {
 fn rows<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<Vec<Option<u8>>>, D::Error> {
     let texts = Vec::<String>::deserialize(deserializer)?;
     let first = texts.first().map_or(0, |text| text.chars().count());
+    if first == 0 {
+        return Err(D::Error::custom("rows needs at least one pixel"));
+    }
     let pixel = |row: usize, column: usize, pair: &[u8]| match pair {
         b".." => Ok(None),
         _ => index(pair).map(Some).ok_or_else(|| {

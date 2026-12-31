@@ -1,6 +1,6 @@
-import init, { readTools, WasmEditor } from '../wasm/editor_wasm';
+import init, { readTools, readWithoutProject, WasmEditor } from '../wasm/editor_wasm';
 
-export { init as loadCore, WasmEditor };
+export { init as loadCore, readWithoutProject, WasmEditor };
 
 type ToolDefinition = Omit<WebMCP.ModelContextTool, 'execute'>;
 

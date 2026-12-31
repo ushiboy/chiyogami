@@ -138,9 +138,7 @@ impl Image {
 
     fn check_contents_and_order_cels(&mut self) -> Result<(), EditorError> {
         super::validate_palette(&self.palette)?;
-        if self.frames.iter().any(|frame| !LIMITS.duration_ms.contains(&frame.duration_ms)) {
-            return Err(EditorError::InvalidInput);
-        }
+        self.frames.iter().try_for_each(|frame| super::Frame::validate_duration(frame.duration_ms))?;
         check_names(&self.name, &self.layers)?;
         for (index, range) in self.ranges.iter().enumerate() {
             self.check_range_at(index, range).map_err(in_json)?;
@@ -311,7 +309,7 @@ impl<'de, T: Deserialize<'de>> Visitor<'de> for Entries<T> {
     type Value = Vec<T>;
 
     fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-        write!(formatter, "at most {} entries", self.0)
+        write!(formatter, "an array of at most {} entries", self.0)
     }
 
     fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
@@ -367,6 +365,10 @@ pub(crate) mod colors {
         serializer.collect_seq(colors.iter().map(hex))
     }
 
+    pub(crate) fn serialize_packed<S: Serializer>(colors: &[u32], serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_seq(colors.iter().map(|color| hex(&color.to_be_bytes())))
+    }
+
     pub(crate) fn serialize_one<S: Serializer>(color: &[u8; 4], serializer: S) -> Result<S::Ok, S::Error> {
         serializer.serialize_str(&hex(color))
     }
@@ -417,7 +419,7 @@ mod tests {
         {
             let mut project = Project::with_image(&names.concat(), 5, 3, &[[0; 4], [255; 4]]);
             for number in 2..=layers {
-                let (mut layer, cels) = project.images[0].blank_layer(None);
+                let (mut layer, cels) = project.images[0].blank_layer(None, None).expect("a layer");
                 layer.name = names[number % names.len()].into();
                 layer.locked = number % 3 == 0;
                 project.images[0].insert(number - 1, (layer, cels));
