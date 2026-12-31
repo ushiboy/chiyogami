@@ -6,27 +6,29 @@ use serde_json::{Map, Value};
 use crate::{Added, Addition, ChangeSet, ColorChange, Direction, Editor, EditorError, EditorState, Operation, Patch, Project, Rejection, TargetId, parse_call};
 
 pub const EXPECTED_REVISION: &str = "expected_revision";
+pub const DISCARD_CHANGES: &str = "discard_changes";
 pub const APPLY_OPERATIONS: &str = "apply_operations";
 pub const DELETIONS: [&str; 2] = ["delete_image", "delete_map"];
 
-/// A call of a tool that edits the open project, made by an AI agent rather than on the screen.
+/// A call of a tool that edits the open project, made by an AI agent rather than on the screen. Whether a deletion needs `discard_changes` is for the caller
+/// to decide, since only it knows what is saved.
 pub enum EditCall {
     Edit(Operation),
-    Deletion(Operation),
+    Deletion { operation: Operation, discard_changes: bool },
     Batch(Patch),
     History(HistoryTool),
 }
 
 impl EditCall {
     /// `arguments` are those of the tool without `expected_revision`, which [`take_revision`] takes out.
-    pub fn parse(tool: &str, arguments: Map<String, Value>) -> Result<Self, Rejection> {
+    pub fn parse(tool: &str, mut arguments: Map<String, Value>) -> Result<Self, Rejection> {
         Ok(match tool {
             APPLY_OPERATIONS => {
                 refuse_deletions(&arguments)?;
                 Self::Batch(Patch::from_json(serde_json::to_vec(&arguments)?)?)
             }
             "undo" | "redo" => Self::History(parse_call(tool, arguments)?),
-            _ if DELETIONS.contains(&tool) => Self::Deletion(parse_call(tool, arguments)?),
+            _ if DELETIONS.contains(&tool) => Self::Deletion { discard_changes: take_discard(&mut arguments)?, operation: parse_call(tool, arguments)? },
             _ => Self::Edit(parse_call(tool, arguments)?),
         })
     }
@@ -60,12 +62,22 @@ pub enum EditScope {
 
 impl EditScope {
     pub(crate) fn check(self, operation: &Operation, project: &Project) -> Result<(), Rejection> {
+        if self == Self::Project {
+            return Ok(());
+        }
+        if matches!(operation, Operation::DeleteImage { .. } | Operation::DeleteMap { .. }) {
+            let message = "an image or a map cannot be deleted while a page is connected, since that cannot be undone; ask the user to delete it there";
+            return Err(Rejection::new(EditorError::NotOpenInPage, message));
+        }
+        self.check_edited(operation.target(project)?.map(|target| target.id(project)))
+    }
+
+    fn check_edited(self, edited: Option<TargetId>) -> Result<(), Rejection> {
         let shown = match self {
             Self::Project => return Ok(()),
             Self::List => None,
             Self::Item(shown) => Some(shown),
         };
-        let edited = operation.target(project)?.map(|target| target.id(project));
         if edited == shown {
             return Ok(());
         }
@@ -110,18 +122,13 @@ pub enum EditAnswer {
 }
 
 impl Editor {
-    /// Applies all of the call or, when it is refused, nothing. Unlike [`Editor::step`], an undo during a preview is refused too. The history needs no scope:
-    /// it only ever holds steps of one image or map, and a page forgets them when it leaves that one.
+    /// Applies all of the call or, when it is refused, nothing. Unlike [`Editor::step`], an undo during a preview is refused too.
     pub fn apply_call(&mut self, call: EditCall, scope: EditScope) -> Result<Edited, Rejection> {
         self.require_idle().map_err(|error| {
             Rejection::new(error, "the user is drawing or moving something in the page; wait a little, then call get_project and start again from there")
         })?;
         match call {
-            EditCall::Deletion(_) if scope != EditScope::Project => {
-                let message = "an image or a map cannot be deleted while a page is connected, since that cannot be undone; ask the user to delete it there";
-                Err(Rejection::new(EditorError::NotOpenInPage, message))
-            }
-            EditCall::Edit(operation) | EditCall::Deletion(operation) => {
+            EditCall::Edit(operation) | EditCall::Deletion { operation, .. } => {
                 let (ChangeSet { added, color_change, .. }, _) = operation.apply_within(self, scope)?;
                 Ok(Edited { answer: EditAnswer::Changed { state: self.state(), added }, color_changes: Vec::from_iter(color_change) })
             }
@@ -130,8 +137,15 @@ impl Editor {
                 *self = edited;
                 Ok(Edited { answer: EditAnswer::ChangedTogether { state: self.state(), added }, color_changes })
             }
-            EditCall::History(HistoryTool::Undo { steps }) => self.step_together(Direction::Undo, steps),
-            EditCall::History(HistoryTool::Redo { steps }) => self.step_together(Direction::Redo, steps),
+            EditCall::History(tool) => {
+                if let Some(edited) = self.history_target() {
+                    scope.check_edited(Some(edited))?;
+                }
+                match tool {
+                    HistoryTool::Undo { steps } => self.step_together(Direction::Undo, steps),
+                    HistoryTool::Redo { steps } => self.step_together(Direction::Redo, steps),
+                }
+            }
         }
     }
 
@@ -154,6 +168,15 @@ pub fn take_revision(arguments: &mut Map<String, Value>) -> Result<String, Rejec
     match arguments.remove(EXPECTED_REVISION) {
         Some(Value::String(revision)) => Ok(revision),
         _ => Err(Rejection::new(EditorError::InvalidInput, format!("{EXPECTED_REVISION} must be a string, the revision in the latest answer"))),
+    }
+}
+
+/// Takes out whether the user agreed to lose unsaved changes, which is `false` when it is left out.
+pub fn take_discard(arguments: &mut Map<String, Value>) -> Result<bool, Rejection> {
+    match arguments.remove(DISCARD_CHANGES) {
+        None => Ok(false),
+        Some(Value::Bool(discard)) => Ok(discard),
+        Some(_) => Err(Rejection::new(EditorError::InvalidInput, format!("{DISCARD_CHANGES} must be true or false"))),
     }
 }
 

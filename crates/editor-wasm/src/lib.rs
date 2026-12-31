@@ -1,9 +1,9 @@
 use std::str::FromStr;
 
 use editor_core::{
-    Block, CelPosition, ColorChange, Direction, Edit, EditCall, EditScope, Edited, Editor, EditorError, FrameEdit, Image, ImageId, LayerEdit, MapExport,
-    NewFrame, NewImage, NewMap, Operation, PngPalette, Project, READ_TOOLS, Read, Reading, Rect, Refusal, Region, Rejection, Sheet, SheetLayout, Target,
-    TargetId, Tilemap, Tool, Transform, parse_call, take_revision,
+    Block, CelPosition, ColorChange, Direction, Edit, EditAnswer, EditCall, EditScope, Edited, Editor, EditorError, FrameEdit, Image, ImageId, LayerEdit,
+    MapExport, NewFrame, NewImage, NewMap, Operation, PngPalette, Project, READ_TOOLS, Read, Reading, Rect, Refusal, Region, Rejection, Sheet, SheetLayout,
+    Target, TargetId, Tilemap, Tool, Transform, parse_call, take_revision,
 };
 use js_sys::Error;
 use serde::Serialize;
@@ -78,14 +78,9 @@ impl WasmEditor {
     /// [`WasmEditor::read`]; pass `input` as it was received, since `JSON.parse` makes 2 of 2.0, which is refused. What was drawn is found with
     /// [`WasmEditor::take_dirty`], and where the colors went with [`WasmEditor::follow_color`].
     #[wasm_bindgen(unchecked_return_type = "[isError: boolean, text: string]")]
-    pub fn edit(&mut self, tool: &str, input: &str, item: Option<String>) -> Result<js_sys::Array, JsValue> {
-        let shown = item.map(|item| self.target(&item)).transpose()?.map(|target| target.id(self.editor.project()));
-        let edited = self.edit_within(tool, input, shown.map_or(EditScope::List, EditScope::Item));
-        let edited = edited.map(|Edited { answer, color_changes }| {
-            self.follow_colors(shown, color_changes);
-            answer
-        });
-        Ok(answer(&edited, Some(self.editor.revision_token()))?)
+    pub fn edit(&mut self, tool: &str, input: &str, item: Option<String>) -> Result<js_sys::Array, JsError> {
+        let edited = self.edit_shown(tool, input, item.as_deref());
+        answer(&edited, Some(self.editor.revision_token()))
     }
 
     pub fn name(&self) -> String {
@@ -561,12 +556,16 @@ impl WasmEditor {
         self.clipboard.as_ref().filter(|(source, _)| *source == image).map(|(_, block)| block)
     }
 
-    fn edit_within(&mut self, tool: &str, input: &str, scope: EditScope) -> Result<Edited, Rejection> {
+    fn edit_shown(&mut self, tool: &str, input: &str, item: Option<&str>) -> Result<EditAnswer, Rejection> {
         let mut arguments = serde_json::from_str(input)?;
         let revision = take_revision(&mut arguments)?;
         let call = EditCall::parse(tool, arguments)?;
         self.editor.expect_revision(&revision)?;
-        self.editor.apply_call(call, scope)
+        let project = self.editor.project();
+        let shown = item.map(|item| project.target(item)).transpose()?.map(|target| target.id(project));
+        let Edited { answer, color_changes } = self.editor.apply_call(call, shown.map_or(EditScope::List, EditScope::Item))?;
+        self.follow_colors(shown, color_changes);
+        Ok(answer)
     }
 
     fn step(&mut self, direction: Direction) -> Result<Option<usize>, Error> {

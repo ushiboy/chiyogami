@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use editor_core::{
-    APPLY_OPERATIONS, DELETIONS, EXPECTED_REVISION, EditCall, EditorError, HistoryTool, ImageId, Operation, READ_TOOLS, Read, Rejection, TilemapId, parse_call,
-    take_revision,
+    APPLY_OPERATIONS, DELETIONS, DISCARD_CHANGES, EXPECTED_REVISION, EditCall, HistoryTool, ImageId, Operation, READ_TOOLS, Read, Rejection, TilemapId,
+    parse_call, take_discard, take_revision,
 };
 use rmcp::{
     model::{JsonObject, Tool, ToolAnnotations},
@@ -14,7 +14,6 @@ use serde_json::{Value, json};
 const TAG: &str = "op";
 const REVISION_NOTE: &str = "The revision in the latest answer. If the project has changed since then, the call is refused, nothing changes and the refusal gives the current revision; look at the project again before you retry";
 const UNDO_NOTE: &str = "One call is at most one undo step, and none if nothing changes.";
-const DISCARD: &str = "discard_changes";
 const OPERATIONS: &str = "operations";
 const BATCH_DESCRIPTION: &str = r#"Make several edits in one call, in order and all or nothing: if one is refused, nothing changes and the refusal gives its number as `operation`, counting from 0. Write each as {"op": "flood_fill", "layer": "...", "at": [0, 0], "color": 1}, with the arguments in the definition of that tool. An operation sees the results of those before it; to use a new image, map, layer or frame in the same call, choose its UUID yourself and pass it as id, layer_id or frame_id. For undo, each operation counts as a call of its own; pass steps to undo to take back several. delete_image and delete_map are refused here; call them on their own. The answer lists as `added` the new IDs and color indices with the number of their operation, as they were when it was applied; a later operation such as delete_color may have moved or removed them."#;
 
@@ -139,7 +138,7 @@ pub enum Request {
 }
 
 pub enum Change {
-    Edit { call: EditCall, discard_changes: bool },
+    Edit(EditCall),
     Save(SaveTool),
 }
 
@@ -148,22 +147,12 @@ impl Request {
         Ok(match kind {
             Kind::Read => Self::Read(parse_call(tool, arguments)?),
             Kind::Edit | Kind::EditWithoutUndo | Kind::Deletion | Kind::Batch | Kind::History => {
-                let discard_changes = kind == Kind::Deletion && take_discard(&mut arguments)?;
-                let expected_revision = take_revision(&mut arguments)?;
-                Self::Change { expected_revision, change: Change::Edit { call: EditCall::parse(tool, arguments)?, discard_changes } }
+                Self::Change { expected_revision: take_revision(&mut arguments)?, change: Change::Edit(EditCall::parse(tool, arguments)?) }
             }
             Kind::Save => Self::Change { expected_revision: take_revision(&mut arguments)?, change: Change::Save(parse_call(tool, arguments)?) },
             Kind::Open => Self::Open { discard_changes: take_discard(&mut arguments)?, tool: parse_call(tool, arguments)? },
             Kind::Page => Self::Page(parse_call(tool, arguments)?),
         })
-    }
-}
-
-fn take_discard(arguments: &mut JsonObject) -> Result<bool, Rejection> {
-    match arguments.remove(DISCARD) {
-        None => Ok(false),
-        Some(Value::Bool(discard)) => Ok(discard),
-        Some(_) => Err(Rejection::new(EditorError::InvalidInput, format!("{DISCARD} must be true or false"))),
     }
 }
 
@@ -207,7 +196,7 @@ fn tool(kind: fn(&str) -> Kind, variant: Value) -> Option<(Kind, Tool)> {
         properties.insert(EXPECTED_REVISION.into(), json!({"type": "string", "description": REVISION_NOTE}));
     }
     if let Some(note) = kind.discard_note() {
-        properties.insert(DISCARD.into(), json!({"type": "boolean", "default": false, "description": note}));
+        properties.insert(DISCARD_CHANGES.into(), json!({"type": "boolean", "default": false, "description": note}));
     }
     let mut description = schema.remove("description")?.as_str()?.to_owned();
     if kind == Kind::Edit {

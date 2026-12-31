@@ -7,7 +7,7 @@ mod patching;
 #[path = "common/project.rs"]
 mod project;
 
-use editor_core::{CelPosition, ColorChange, Direction, EditCall, EditScope, Edited, Editor, EditorError, Rect, Rejection, Target, Tool};
+use editor_core::{CelPosition, ColorChange, Direction, EditCall, EditScope, Edited, Editor, EditorError, Operation, Patch, Rect, Rejection, Target, Tool};
 use ids::{known_ids, known_project};
 use patching::apply_patch;
 use serde_json::{Value, json};
@@ -148,6 +148,61 @@ fn req_028_an_image_or_a_map_is_deleted_only_without_a_page() {
             assert_not_open(&refused(&mut editor, scope, tool, arguments), "ask the user to delete it there");
         }
         call(&mut editor, EditScope::Project, tool, arguments).unwrap_or_else(|rejection| panic!("{tool}: {rejection:?}"));
+    }
+}
+
+#[test]
+fn req_028_a_page_refuses_a_deletion_whatever_it_says_about_unsaved_changes() {
+    let mut editor = town();
+    for (tool, arguments) in DELETIONS {
+        for scope in [EditScope::List, showing(&editor, HERO)] {
+            let with = |discard: Value| {
+                let mut arguments: Value = serde_json::from_str(arguments).expect("a JSON object");
+                arguments["discard_changes"] = discard;
+                arguments.to_string()
+            };
+            for discard in [false, true] {
+                assert_not_open(&refused(&mut editor, scope, tool, &with(json!(discard))), "ask the user to delete it there");
+            }
+            assert_eq!(refused(&mut editor, scope, tool, &with(json!("yes"))).error, EditorError::InvalidInput, "{tool} takes true or false");
+        }
+    }
+}
+
+#[test]
+fn req_028_no_other_way_into_the_core_deletes_what_a_page_keeps() {
+    let mut editor = town();
+    for (tool, arguments) in DELETIONS {
+        let batch = known_ids(&together(&[("rename_project", LIST[0].1), (tool, arguments)]));
+        let patch = Patch::from_json(batch).expect("a patch");
+        let rejection = editor.clone().apply_patch(patch, EditScope::List).err().expect("a refused patch");
+        assert_eq!(rejection.operation, Some(1), "{tool}");
+        assert_not_open(&rejection, "ask the user to delete it there");
+        let mut operation: Value = serde_json::from_str(&known_ids(arguments)).expect("a JSON object");
+        operation["op"] = json!(tool);
+        let operation: Operation = serde_json::from_value(operation).expect("an operation");
+        let before = (editor.project().clone(), editor.change_set());
+        let rejection = editor.apply_call(EditCall::Edit(operation), EditScope::List).err().expect("a refused call");
+        assert_not_open(&rejection, "ask the user to delete it there");
+        assert_eq!((editor.project(), editor.change_set()), (&before.0, before.1), "{tool} changes nothing");
+    }
+}
+
+#[test]
+fn req_014_a_page_undoes_and_redoes_only_the_edits_of_what_it_shows() {
+    let mut editor = town();
+    for (tool, arguments, target, open) in [("set_pixels", POINT, STAR, "open the image image-1"), ("set_tiles", CONTENTS[13].1, VILLAGE, "open the map map-1")]
+    {
+        let own = showing(&editor, target);
+        call(&mut editor, own, tool, arguments).expect("a step to undo");
+        call(&mut editor, own, "add_layer", if target == STAR { r#"{"above":"layer-1"}"# } else { r#"{"above":"layer-3"}"# }).expect("a step to redo");
+        call(&mut editor, own, "undo", "{}").expect("one step back");
+        for step in ["undo", "redo"] {
+            for scope in [STAR, HERO, VILLAGE].map(|shown| showing(&editor, shown)).into_iter().chain([EditScope::List]).filter(|&scope| scope != own) {
+                assert_not_open(&refused(&mut editor, scope, step, r#"{"steps":2}"#), open);
+            }
+            call(&mut editor, own, step, "{}").expect("the page that shows it");
+        }
     }
 }
 

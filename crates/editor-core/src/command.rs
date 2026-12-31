@@ -329,6 +329,10 @@ impl Editor {
         self.dirty = Some((id, before.map_or(area, |(_, before)| union(before, area))));
     }
 
+    pub(crate) fn history_target(&self) -> Option<TargetId> {
+        self.history.target().map(|target| target.id(&self.project))
+    }
+
     pub(crate) fn require_idle(&self) -> Result<(), EditorError> {
         if self.preview.is_some() {
             return Err(EditorError::PreviewActive);

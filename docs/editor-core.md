@@ -220,7 +220,7 @@ CLIの `apply` は、開いたプロジェクトの使い捨ての `Editor` を�
 
 AIからの編集は、独立MCPもページのWasmも `EditCall` で解釈し、`Editor::apply_call(EditCall, EditScope)` で適用する。画面からの編集はここを通らない。
 
-`EditCall::parse(ツールの名前, 引数)` は、1件の編集、削除、`apply_operations`、`undo`・`redo`（`HistoryTool`）を見分ける。`apply_operations` の中の削除はここで拒否する。`expected_revision` は、先に `take_revision` で引数から取り出す。
+`EditCall::parse(ツールの名前, 引数)` は、1件の編集、削除、`apply_operations`、`undo`・`redo`（`HistoryTool`）を見分ける。`apply_operations` の中の削除はここで拒否する。`expected_revision` は、先に `take_revision` で引数から取り出す。削除の `discard_changes` も `parse` が読む（真偽値でなければ `InvalidInput`）。未保存かどうかを知っているのは呼び出し側なので、使うのは独立MCPだけで、ページではどの値でも削除を拒否する。
 
 `apply_call` は次の順に調べ、どれかで拒否したらプロジェクト、履歴、仮表示、revisionを変えない。revisionは、呼び出し側が[先に照合する](#revisionの照合req-028)。
 
@@ -234,7 +234,7 @@ AIからの編集は、独立MCPもページのWasmも `EditCall` で解釈し�
 | `List` | プロジェクトの改名、画像とマップの追加・改名、タイルの大きさ |
 | `Item(TargetId)` | その画像かマップの中身。[複数タブの保存](file-format.md#複数のタブ)で差し替える範囲と同じ |
 
-操作がどの中身を変えるかは、`Operation::target` が層・コマ・画像のIDから決める。画像とマップの削除は `Project` でだけ通す。Undo・Redoは範囲を調べない。履歴は1つの画像かマップの分しかなく、編集ページを離れるときに消えるため。
+操作がどの中身を変えるかは、`Operation::target` が層・コマ・画像のIDから決める。画像とマップの削除は `Project` でだけ通す。この判断は `EditScope::check` だけが持ち、`EditCall` からもパッチからも必ず通る。Undo・Redoは、履歴を持つ画像かマップが範囲と違えば、進める前に拒否する。履歴が空なら、どの範囲でも `HistoryEmpty` を返す。
 
 結果の `Edited` は、答えのJSONになる `EditAnswer` と、色の番号のずれを起きた順に並べた `color_changes` を持つ。
 

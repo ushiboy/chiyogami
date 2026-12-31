@@ -18,7 +18,9 @@ pub use command::{
     Block, ChangeSet, Command, Edit, Editor, FrameEdit, LayerEdit, MapEdit, NewFrame, RangeEdit, Rect, Region, Target, TargetId, Tool, Transform,
 };
 pub use console::Console;
-pub use edit_call::{APPLY_OPERATIONS, DELETIONS, EXPECTED_REVISION, EditAnswer, EditCall, EditScope, Edited, HistoryTool, take_revision};
+pub use edit_call::{
+    APPLY_OPERATIONS, DELETIONS, DISCARD_CHANGES, EXPECTED_REVISION, EditAnswer, EditCall, EditScope, Edited, HistoryTool, take_discard, take_revision,
+};
 pub use history::Direction;
 pub use map_export::MapExport;
 pub use model::{

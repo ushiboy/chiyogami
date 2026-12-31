@@ -10,6 +10,7 @@ import {
   TREE,
   TREE_FRAME,
   TREE_LAST_FRAME,
+  VILLAGE,
 } from './townForTests';
 
 const PALETTE = new Uint8Array([0, 0, 0, 0, 0x33, 0x44, 0x55, 0xff]);
@@ -441,7 +442,23 @@ describe('REQ-014 and REQ-028 edits called from outside', () => {
       ['set_pixels', dot('1', 'ffffffff-0'), HERO, 'RevisionConflict'],
       ['set_pixels', dot('1', revision), TREE, 'NotOpenInPage'],
       ['set_pixels', dot('1', revision), undefined, 'NotOpenInPage'],
-      ['delete_image', JSON.stringify({ image: TREE, expected_revision: revision }), undefined, 'NotOpenInPage'],
+      ['undo', JSON.stringify({ expected_revision: revision }), TREE, 'NotOpenInPage'],
+      ['undo', JSON.stringify({ expected_revision: revision }), undefined, 'NotOpenInPage'],
+      ['set_pixels', dot('1', revision), VILLAGE, 'InvalidReference'],
+      ['set_pixels', dot('1', revision), 'not an ID', 'InvalidReference'],
+      ...[HERO, undefined].flatMap((shown) =>
+        Object.entries({ delete_image: { image: TREE }, delete_map: { map: VILLAGE } }).flatMap(([deletion, target]) =>
+          [undefined, false, true, 'yes'].map(
+            (discard) =>
+              [
+                deletion,
+                JSON.stringify({ ...target, discard_changes: discard, expected_revision: revision }),
+                shown,
+                discard === 'yes' ? 'InvalidInput' : 'NotOpenInPage',
+              ] as const,
+          ),
+        ),
+      ),
       ['set_pixels', dot('1.0', revision), HERO, 'InvalidInput'],
       ['set_pixels', JSON.stringify(DOT), HERO, 'InvalidInput'],
       ['set_pixels', '[', HERO, 'InvalidInput'],
@@ -455,6 +472,46 @@ describe('REQ-014 and REQ-028 edits called from outside', () => {
       expect([editor.json(), editor.revision(), editor.canUndo(), editor.canRedo()]).toEqual(before);
     }
     expect(editor.takeDirty(HERO)).toHaveLength(0);
+  });
+
+  it.each([
+    { left: 'an area to repaint', repaint: [0, 0, 2, 1] },
+    { left: 'nothing to repaint', repaint: [] },
+  ])('leaves everything as it was when a batch is refused halfway, with $left', ({ repaint }) => {
+    const colors = Uint8Array.of(0, 0, 0, 0, 10, 0, 0, 255, 20, 0, 0, 255, 30, 0, 0, 255);
+    const editor = releasing(projectWithImage('Test', 2, 1, colors));
+    const [image] = editor.images();
+    editor.begin(image, 0, 0, 'pencil', [0, 0], 1);
+    editor.commit();
+    editor.selection(image, 0, 0, 'copy', [0, 0, 1, 1]);
+    editor.begin(image, 0, 0, 'eraser', [0, 0], 0);
+    editor.commit();
+    editor.deleteColor(image, 2);
+    editor.undo();
+    if (repaint.length === 0) editor.takeDirty(image);
+    const state = () => [
+      editor.json(),
+      editor.revision(),
+      editor.canUndo(),
+      editor.canRedo(),
+      [0, 1, 2, 3].map((color) => editor.followColor(color)),
+    ];
+    const before = state();
+    expect(before.slice(2)).toEqual([true, true, [0, 1, 3, 4]]);
+    const { layers } = JSON.parse(editor.read('get_project', '{}')[1]).images[0];
+    const operations = [
+      { op: 'delete_color', index: 1 },
+      { op: 'set_pixels', layer: layers[0].id, x: 1, y: 0, rows: ['01'] },
+      { op: 'rename_project', name: 'City' },
+    ];
+    expect(callEdit(editor, 'apply_operations', { operations }, image)).toEqual({
+      isError: true,
+      answer: expect.objectContaining({ error: 'NotOpenInPage', operation: 2, revision: revisionOf(editor) }),
+    });
+    expect(state()).toEqual(before);
+    expect([...editor.takeDirty(image)]).toEqual(repaint);
+    editor.paste(image, 0, 0, 1, 0);
+    expect(editor.rgba(image, 0, 1, 0, 1, 1)).toEqual(new Uint8Array([10, 0, 0, 255]));
   });
 
   it('keeps floating pixels when it refuses an undo, and they can still be placed', () => {

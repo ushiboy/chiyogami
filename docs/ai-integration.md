@@ -326,7 +326,7 @@ chiyogami export-map <PROJECT> [--map UUID] --output <FILE.tmj> [--force]
 
 ### 編集の入口（実装済み）
 
-Wasmの `edit(ツールの名前, 引数のJSON, 開いている画像かマップのID)` が、編集、`apply_operations`、`undo`、`redo` を受ける。管理ページではIDを省く。解釈、検査、適用、成功の結果は、独立編集と同じ[coreの処理](editor-core.md#外からの編集req-014028)を使う。結果は読み取りの `read` と同じ `[isError, JSON]` の形で、失敗には今のrevisionを添える。
+Wasmの `edit(ツールの名前, 引数のJSON, 開いている画像かマップのID)` が、編集、`apply_operations`、`undo`、`redo` を受ける。管理ページではIDを省く。解釈、検査、適用、成功の結果は、独立編集と同じ[coreの処理](editor-core.md#外からの編集req-014028)を使う。結果は読み取りの `read` と同じ `[isError, JSON]` の形で、失敗には今のrevisionを添える。開いている画像かマップのIDが今のプロジェクトにないときも、例外を投げず、`InvalidReference` を同じ形で返す。
 
 - 引数は受け取ったJSONの文字のまま渡す。整数を `2.0` と書いた引数を、独立編集と同じく拒否するため。
 - 描き直す範囲は `takeDirty`、選択中の色の新しい番号は `followColor` で、画面からの編集と同じように取り出す。`takeDirty` は、まとめた操作や複数回のUndoで変わった範囲をすべて含む。

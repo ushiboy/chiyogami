@@ -33,10 +33,10 @@ impl Session {
         let opened = opened(&mut self.opened)?;
         opened.editor.expect_revision(revision)?;
         match change {
-            Change::Edit { call: EditCall::Deletion(_), discard_changes: false } if opened.has_unsaved_changes() => Err(Reason::unsaved_changes(
+            Change::Edit(EditCall::Deletion { discard_changes: false, .. }) if opened.has_unsaved_changes() => Err(Reason::unsaved_changes(
                 "the project has unsaved changes, and only a saved file brings a deleted image or map back; save them with save_project first, or pass discard_changes: true only if the user agrees to lose what is not saved of it",
             )),
-            Change::Edit { call, .. } => Ok(Answer::Edited(opened.editor.apply_call(call, EditScope::Project)?.answer)),
+            Change::Edit(call) => Ok(Answer::Edited(opened.editor.apply_call(call, EditScope::Project)?.answer)),
             Change::Save(SaveTool::SaveProject { path, overwrite }) => opened.save(allowed(self.folder.as_ref())?, path, overwrite),
             Change::Save(SaveTool::ExportSheet { image, path, columns, overwrite }) => {
                 opened.export_sheet(allowed(self.folder.as_ref())?, image, &path, columns, overwrite)
