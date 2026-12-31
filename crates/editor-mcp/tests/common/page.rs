@@ -3,8 +3,8 @@ use rmcp::model::CallToolRequestParams;
 use serde_json::Value;
 use tokio::net::TcpStream;
 use tokio_tungstenite::{
-    MaybeTlsStream, WebSocketStream, connect_async,
-    tungstenite::{Message, client::IntoClientRequest},
+    MaybeTlsStream, WebSocketStream, connect_async_with_config,
+    tungstenite::{Message, client::IntoClientRequest, protocol::WebSocketConfig},
 };
 
 use crate::common::{Client, within};
@@ -18,10 +18,18 @@ pub async fn connection_code(client: &Client) -> String {
 }
 
 pub async fn open_page(code: &str, origin: &str) -> Result<Page, tokio_tungstenite::tungstenite::Error> {
+    open_page_of_version(code, origin, Some("chiyogami.bridge.2")).await
+}
+
+pub async fn open_page_of_version(code: &str, origin: &str, protocol: Option<&str>) -> Result<Page, tokio_tungstenite::tungstenite::Error> {
     let (port, token) = code.split_once('-').expect("a code of the form port-token");
     let mut request = format!("ws://127.0.0.1:{port}/{token}").into_client_request()?;
     request.headers_mut().insert("Origin", origin.parse().expect("an origin header"));
-    within(connect_async(request)).await.map(|(page, _)| page)
+    if let Some(protocol) = protocol {
+        request.headers_mut().insert("Sec-WebSocket-Protocol", protocol.parse().expect("a protocol header"));
+    }
+    let like_a_browser = WebSocketConfig::default().max_frame_size(None).max_message_size(None);
+    within(connect_async_with_config(request, Some(like_a_browser), false)).await.map(|(page, _)| page)
 }
 
 pub async fn open_page_from_dev_server(client: &Client) -> Page {

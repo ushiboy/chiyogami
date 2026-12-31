@@ -10,6 +10,10 @@ export function projectWithImage(name: string, width: number, height: number, pa
   }
 }
 
+export function revisionOf(editor: WasmEditor): string {
+  return JSON.parse(editor.read('get_project', '{}')[1]).revision;
+}
+
 export const TOWN = [
   {
     id: '00000000-0000-4000-8000-000000000001',

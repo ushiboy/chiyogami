@@ -31,8 +31,12 @@ impl History {
         self.cursor < self.entries.len()
     }
 
+    pub(crate) fn target(&self) -> Option<Target> {
+        self.entries.back().map(Record::target)
+    }
+
     pub(crate) fn record(&mut self, changes: Record) {
-        if self.entries.back().is_some_and(|last| last.target() != changes.target()) {
+        if self.target().is_some_and(|target| target != changes.target()) {
             self.clear();
         }
         if self.cursor == self.entries.len() && changes.is_toggle() && self.entries.back() == Some(&changes) {

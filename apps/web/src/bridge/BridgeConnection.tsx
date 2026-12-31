@@ -5,22 +5,22 @@ import { deploymentKey } from '../deploymentKey';
 import { Dialog } from '../DialogButton';
 import { Menu } from '../Menu';
 import { messageOf } from '../messageOf';
-import { connectBridge } from './connectBridge';
+import { connectBridge, type RunTool } from './connectBridge';
 
 const NOT_CONNECTED = () => {};
-const READ_ONLY_NOTE = 'AI agents can read this project, not edit it.';
-const CONNECTED_NOTE = `Connected to chiyogami-mcp. ${READ_ONLY_NOTE}`;
+const PERMISSION_NOTE = 'AI agents can read and edit this project while connected.';
+const CONNECTED_NOTE = `Connected to chiyogami-mcp. ${PERMISSION_NOTE}`;
 const NOT_OPENED =
-  'Could not connect. Check that the connection code is the latest one, that chiyogami-mcp is running, and that the browser allows this page to connect to apps on this device.';
+  'Could not connect. Check that the connection code is the latest one, that chiyogami-mcp is running and of the same version as this page, and that the browser allows this page to connect to apps on this device.';
 
 type Connection = { kind: 'disconnected'; problem?: string } | { kind: 'connecting' } | { kind: 'connected' };
 
 interface Props {
-  tools: readonly WebMCP.ModelContextTool[];
+  run: RunTool;
   onError?: (message: string) => void;
 }
 
-export function BridgeConnection({ tools, onError }: Props) {
+export function BridgeConnection({ run, onError }: Props) {
   const storedCodeKey = deploymentKey('chiyogami.bridgeCode');
   const [storedCode] = useState(() => sessionStorage.getItem(storedCodeKey));
   const [connection, setConnection] = useState<Connection>(
@@ -50,7 +50,7 @@ export function BridgeConnection({ tools, onError }: Props) {
 
   const open = useCallback(
     (codeToUse: string) => {
-      const disconnect = connectBridge(codeToUse, tools, {
+      const disconnect = connectBridge(codeToUse, run, {
         onOpen: () => {
           if (disconnectCurrent.current !== disconnect) return;
           connectionKindRef.current = 'connected';
@@ -78,7 +78,7 @@ export function BridgeConnection({ tools, onError }: Props) {
       disconnectCurrent.current = disconnect;
       sessionStorage.setItem(storedCodeKey, codeToUse);
     },
-    [storedCodeKey, tools],
+    [storedCodeKey, run],
   );
 
   useEffect(() => {
@@ -155,7 +155,7 @@ export function BridgeConnection({ tools, onError }: Props) {
         <Dialog title="Connect to MCP" close={closeDialog}>
           <form onSubmit={onSubmit}>
             <h2>Connect to MCP</h2>
-            <p>{READ_ONLY_NOTE}</p>
+            <p>{PERMISSION_NOTE}</p>
             <label>
               Connection code
               <input autoFocus value={code} onChange={(event) => setCode(event.target.value)} />

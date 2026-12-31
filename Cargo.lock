@@ -221,6 +221,7 @@ version = "0.0.1"
 dependencies = [
  "editor-core",
  "js-sys",
+ "serde",
  "serde_json",
  "uuid",
  "wasm-bindgen",

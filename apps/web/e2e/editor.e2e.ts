@@ -1,6 +1,9 @@
-import { readFile } from 'node:fs/promises';
+import { mkdir, readdir, readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 
 import { expect, test, type Page } from '@playwright/test';
+
+import { startMcp } from './mcp';
 
 async function pixel(page: Page, column: number, row: number) {
   return page.getByLabel('Canvas').evaluate(
@@ -38,6 +41,14 @@ async function openImage(page: Page) {
   await page.getByRole('button', { name: 'Add Image…' }).click();
   await page.getByRole('dialog').getByRole('button', { name: 'Add image' }).click();
   await expect(page.getByLabel('Canvas')).toBeVisible();
+}
+
+async function connect(page: Page, mcp: Awaited<ReturnType<typeof startMcp>>) {
+  await page.getByRole('button', { name: 'MCP' }).click();
+  await page.getByRole('menuitem', { name: 'Connect…' }).click();
+  await page.getByLabel('Connection code').fill((await mcp.call('connect_browser')).text);
+  await page.getByRole('button', { name: 'Connect', exact: true }).click();
+  await expect(page.getByText('MCP Connected')).toBeVisible();
 }
 
 async function savedPixels(page: Page) {
@@ -98,7 +109,7 @@ test('REQ-001 starts on an empty screen, creates and renames a project via the P
   await expect(page.getByRole('menuitem', { name: 'Disconnect' })).toBeDisabled();
   await page.getByRole('menuitem', { name: 'Connect…' }).click();
   await expect(page.getByRole('dialog', { name: 'Connect to MCP' })).toBeVisible();
-  await expect(page.getByText(/read this project, not edit it/)).toBeVisible();
+  await expect(page.getByText(/read and edit this project while connected/)).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(page.getByRole('button', { name: 'MCP' })).toBeFocused();
 
@@ -798,4 +809,101 @@ test('REQ-028 shows reload reconnect failure near the top of main on both pages 
   await expect(indicator).toBeVisible();
   const box = await indicator.boundingBox();
   expect(box && box.x >= 0 && box.x + box.width <= 420).toBe(true);
+});
+
+test('REQ-014 shows an edit of an AI client at once, saves it, keeps it after a reload, and undoes it for the person', async ({
+  page,
+}) => {
+  await openImage(page);
+  const mcp = await startMcp();
+  try {
+    await connect(page, mcp);
+
+    const paint = async (x: number, rows: string[]) => {
+      const { revision, images } = JSON.parse((await mcp.call('get_project')).text);
+      const { isError } = await mcp.call('set_pixels', {
+        layer: images[0].layers[0].id,
+        x,
+        y: 0,
+        rows,
+        expected_revision: revision,
+      });
+      expect(isError).toBe(false);
+    };
+    await paint(1, ['01']);
+    expect(await pixel(page, 1, 0)).toEqual([24, 24, 24, 255]);
+    await expect.poll(async () => (await savedPixels(page)).slice(0, 6)).toBe('000100');
+
+    await page.reload();
+    await expect(page.getByText('MCP Connected')).toBeVisible();
+    await expect.poll(() => pixel(page, 1, 0)).toEqual([24, 24, 24, 255]);
+    await expect(page.getByRole('button', { name: 'Undo' })).toBeDisabled();
+
+    await paint(2, ['01']);
+    expect(await pixel(page, 2, 0)).toEqual([24, 24, 24, 255]);
+    await page.getByRole('button', { name: 'Undo' }).click();
+    await expect.poll(() => pixel(page, 2, 0)).toEqual([0, 0, 0, 0]);
+    expect(await pixel(page, 1, 0)).toEqual([24, 24, 24, 255]);
+    expect(JSON.parse((await mcp.call('get_project')).text).can_redo).toBe(true);
+  } finally {
+    mcp.stop();
+  }
+});
+
+test('REQ-012 and REQ-028 saves, exports, opens and creates files of the project on the page for an AI client', async ({
+  page,
+}, testInfo) => {
+  const folder = testInfo.outputPath('projects');
+  await mkdir(folder, { recursive: true });
+  const mcp = await startMcp('--dir', folder);
+  const call = async (name: string, input: object = {}) => {
+    const { isError, text } = await mcp.call(name, input);
+    const answer = JSON.parse(text);
+    return isError ? answer.error : answer;
+  };
+  const change = async (name: string, input: object = {}) =>
+    call(name, { ...input, expected_revision: (await call('get_project')).revision });
+  const title = (name: string) => page.getByRole('heading', { name, level: 2, exact: true });
+  try {
+    await page.goto('./');
+    await connect(page, mcp);
+    await call('create_project', { name: 'Town' });
+    await expect(title('Town')).toBeVisible();
+    const { image_id: image } = await change('add_image', {
+      name: 'Tree',
+      width: 8,
+      height: 8,
+      palette: ['#00000000', '#334455FF'],
+    });
+    await change('set_tile_size', { image, tile_size: [8, 8] });
+    await change('add_map', { name: 'Village', width: 2, height: 1, tile_size: [8, 8] });
+    expect(await call('create_project', { name: 'Next' })).toBe('UnsavedChanges');
+    expect((await change('save_project', { path: 'town.chiyogami.json' })).path).toBe('town.chiyogami.json');
+
+    await page.getByRole('link', { name: 'Tree' }).click();
+    await expect(page.locator('canvas').first()).toBeVisible();
+    const layer = (await call('get_project')).images[0].layers[0].id;
+    await change('flood_fill', { layer, at: [0, 0], color: 1 });
+    expect(await call('create_project', { name: 'Next', discard_changes: true })).toBe('NotOpenInPage');
+    expect((await change('save_project')).path).toBe('town.chiyogami.json');
+    expect((await change('export_sheet', { path: 'tree.png' })).json_path).toBe('tree.json');
+    expect((await change('export_map', { path: 'town.tmj' })).path).toBe('town.tmj');
+    expect(await readdir(folder)).toEqual(
+      expect.arrayContaining(['town.chiyogami.json', 'tree.png', 'tree.json', 'town.tmj', 'town.png']),
+    );
+    const saved = JSON.parse(await readFile(join(folder, 'town.chiyogami.json'), 'utf8'));
+    expect(saved.images[0].frames[0].cels[0].pixels).toBe('01'.repeat(64));
+
+    await page.getByRole('link', { name: 'Town', exact: true }).click();
+    await expect(title('Town')).toBeVisible();
+    expect(await call('create_project', { name: 'Next' })).toMatchObject({ name: 'Next' });
+    await expect(title('Next')).toBeVisible();
+    await call('open_project', { path: 'town.chiyogami.json' });
+    await expect(title('Town')).toBeVisible();
+    await page.reload();
+    await expect(title('Town')).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Tree' })).toBeVisible();
+  } finally {
+    mcp.stop();
+  }
 });

@@ -2,6 +2,11 @@ import init, { readTools, readWithoutProject, WasmEditor } from '../wasm/editor_
 
 export { init as loadCore, readWithoutProject, WasmEditor };
 
+export const NO_PROJECT = JSON.stringify({
+  error: 'NoProject',
+  message: 'the page has no project open; create or open one in the page first',
+});
+
 type ToolDefinition = Omit<WebMCP.ModelContextTool, 'execute'>;
 
 export interface Layer {

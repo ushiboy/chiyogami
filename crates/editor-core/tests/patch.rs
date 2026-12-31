@@ -7,7 +7,7 @@ mod patching;
 #[path = "common/project.rs"]
 mod project;
 
-use editor_core::{CelPosition, Command, Direction, Edit, Editor, EditorError, Patch, Project, Rejection};
+use editor_core::{CelPosition, Command, Direction, Edit, EditScope, Editor, EditorError, Patch, Project, Rejection};
 use ids::{known_ids, known_project};
 use patching::apply_patch;
 
@@ -59,7 +59,7 @@ fn req_005_each_operation_of_a_patch_is_an_undo_step_of_its_own_and_names_what_i
         r#"{"op":"add_frame","after":"frame-1","id":"frame-2"}"#,
         r#"{"op":"draw_line","frame":"frame-2","layer":"layer-1","from":[1,0],"to":[1,0],"color":2}"#,
     ]);
-    let (mut editor, added) = editor.apply_patch(Patch::from_json(operations).expect("a patch")).expect("a valid patch");
+    let (mut editor, added, _) = editor.apply_patch(Patch::from_json(operations).expect("a patch"), EditScope::Project).expect("a valid patch");
     let ids = known_ids(r#"[{"operation":2,"color_index":2},{"operation":3,"frame_id":"frame-2"}]"#);
     assert_eq!(serde_json::to_string(&added).expect("JSON"), ids, "numbers count from 0, and other operations are left out");
     assert_eq!(editor.revision_token(), "00000007-5", "the session goes on, and the second point changed nothing");

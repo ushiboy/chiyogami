@@ -33,7 +33,7 @@ async function savedTown(project = TOWN_PROJECT) {
 }
 
 async function record() {
-  const reader = new Autosave({ onState: () => {}, onProject: () => {} });
+  const reader = new Autosave({ onState: () => {}, onProject: () => {}, onEdit: () => {} });
   const saved = await reader.restore();
   reader.dispose();
   if (!saved) return undefined;

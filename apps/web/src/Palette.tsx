@@ -21,6 +21,8 @@ type Channels = [r: number, g: number, b: number, a: number];
 interface Props extends Pick<DialogProps, 'onOpen'> {
   colors: string[];
   color: number;
+  /** How often the chosen color was deleted by an edit from outside. Its open dialog closes then, instead of editing the next color. */
+  lostColors: number;
   note: ReactNode;
   disabled: boolean;
   onSelect: (index: number) => void;
@@ -29,7 +31,8 @@ interface Props extends Pick<DialogProps, 'onOpen'> {
   onDelete: () => void;
   onError: (message: string) => void;
 }
-export function Palette({ colors, color, note, disabled, onOpen, onSelect, onAdd, onEdit, onDelete, onError }: Props) {
+export function Palette(props: Props) {
+  const { colors, color, lostColors, note, disabled, onOpen, onSelect, onAdd, onEdit, onDelete, onError } = props;
   const list = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => reveal(list.current, list.current?.children[color]), [color]);
   const focusAfterDeletion = useFocusAfterDeletion(() => list.current?.querySelector('button'));
@@ -47,7 +50,7 @@ export function Palette({ colors, color, note, disabled, onOpen, onSelect, onAdd
         <strong>{color}</strong>
         <span className="mr-auto">{isTransparent ? 'Transparent · fixed' : `#${value.toUpperCase()}`}</span>
         <ColorDialog
-          key={String(isTransparent)}
+          key={`${isTransparent} ${lostColors}`}
           {...dialog}
           title="Edit color"
           icon={LuPencil}

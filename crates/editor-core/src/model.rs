@@ -113,6 +113,7 @@ pub enum EditorError {
     PreviewActive,
     HistoryEmpty,
     RevisionConflict,
+    NotOpenInPage,
     InvalidInput,
     ResourceLimit,
     InvalidPng,
@@ -145,6 +146,7 @@ impl std::fmt::Display for EditorError {
             Self::PreviewActive => "commit or cancel the current preview first",
             Self::HistoryEmpty => "there is no edit to undo or redo in that direction",
             Self::RevisionConflict => "the project is not at that revision; read it again before editing",
+            Self::NotOpenInPage => "the connected page does not show what the edit would change",
             Self::InvalidInput => "the input does not have the expected form",
             Self::ResourceLimit => "the input exceeds a resource limit",
             Self::InvalidPng => "the PNG is corrupt or incomplete",
@@ -573,7 +575,7 @@ impl ColorChange {
     /// The new number of a color. The removed one gives the number of the color that took its place, which is outside the palette after the last one.
     pub const fn follow(self, color: u8) -> u8 {
         match self {
-            Self::Added(index) if color >= index => color + 1,
+            Self::Added(index) if color >= index => color.saturating_add(1),
             Self::Removed(index) if color > index => color - 1,
             Self::Added(_) | Self::Removed(_) => color,
         }

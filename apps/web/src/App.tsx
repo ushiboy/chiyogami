@@ -1,9 +1,11 @@
 import { useRef, useLayoutEffect, useState } from 'react';
+import { flushSync } from 'react-dom';
 import { LuX } from 'react-icons/lu';
 import { Link, useLocation, useMatch, useNavigate } from 'react-router';
 import { tv } from 'tailwind-variants/lite';
 
 import { BridgeConnection } from './bridge/BridgeConnection';
+import type { RunTool } from './bridge/connectBridge';
 import { Autosave, type SaveState } from './editor/autosave';
 import { type Asset, listAssets, loadCore, type WasmEditor } from './editor/core';
 import { downloadBlob, downloadProject, Files, type FilesHandle, projectName } from './Files';
@@ -16,7 +18,7 @@ import { MapWorkspace } from './MapWorkspace';
 import { Menu } from './Menu';
 import { messageOf } from './messageOf';
 import { usePanels } from './Panels';
-import { editorTools, registerEditorTools } from './webmcp/tools';
+import { bridgeTools, editorTools, registerEditorTools } from './webmcp/tools';
 import { Workspace } from './Workspace';
 
 const NOTICES = { image: noticesOf('image'), map: noticesOf('map') };
@@ -66,11 +68,12 @@ export function App() {
       editor?.free();
     };
   }, [editor]);
-  const [tools, setTools] = useState<ReturnType<typeof editorTools>>();
+  const [bridgeRun, setBridgeRun] = useState<RunTool>();
   useLayoutEffect(() => {
     const save = new Autosave({
       onState: setSaveState,
       onProject: show,
+      onEdit: (next) => flushSync(() => show(next)),
     });
     function show(next: WasmEditor) {
       if (next !== open.current && next !== pending.current) {
@@ -79,6 +82,7 @@ export function App() {
       }
       setSession({ editor: next, save, items: listAssets(next) });
     }
+    const current = () => (pending.current ? null : open.current);
     let disposed = false;
     let unregister: (() => void) | undefined;
     loadCore()
@@ -95,9 +99,8 @@ export function App() {
         } else {
           setSession({ save, items: [] });
         }
-        const pageTools = editorTools(() => (pending.current ? null : open.current));
-        setTools(pageTools);
-        if (document.modelContext) unregister = registerEditorTools(document.modelContext, pageTools);
+        setBridgeRun(() => bridgeTools(current, save));
+        if (document.modelContext) unregister = registerEditorTools(document.modelContext, editorTools(current));
         if (disposed) unregister?.();
       })
       .catch((error: unknown) => {
@@ -136,8 +139,10 @@ export function App() {
     };
   }, [openSave, kind, itemId, navigate]);
   const [assetDialog, setAssetDialog] = useState<
-    | { kind: 'image'; opener: HTMLButtonElement | null }
-    | { kind: 'map'; opener: HTMLButtonElement | null; tiles: TileSizeOption[] }
+    { projectId: string; opener: HTMLButtonElement | null } & (
+      | { kind: 'image' }
+      | { kind: 'map'; tiles: TileSizeOption[] }
+    )
   >();
   const isReady = session !== undefined;
   useLayoutEffect(() => {
@@ -149,6 +154,7 @@ export function App() {
       arrivalNotice.current = '';
     };
   }, [isReady, itemId, location, navigate]);
+  if (assetDialog && assetDialog.projectId !== editor?.projectId()) setAssetDialog(undefined);
   const title =
     session && (editor ? [item?.name, projectName(editor), 'chiyogami'].filter(Boolean).join(' – ') : 'chiyogami');
   useLayoutEffect(() => {
@@ -166,13 +172,13 @@ export function App() {
   function openAddImage(opener: HTMLButtonElement | null) {
     if (!editor) return;
     setProblem('');
-    setAssetDialog({ kind: 'image', opener });
+    setAssetDialog({ kind: 'image', projectId: editor.projectId(), opener });
   }
   function openAddMap(opener: HTMLButtonElement | null) {
     if (!editor) return;
     const tiles = tileSizesOf(editor);
     setProblem(tiles.length ? '' : 'No image is used as tiles yet. Choose Tiles… on an image first');
-    if (tiles.length) setAssetDialog({ kind: 'map', opener, tiles });
+    if (tiles.length) setAssetDialog({ kind: 'map', projectId: editor.projectId(), opener, tiles });
   }
   function closeAssetDialog() {
     const opener = assetDialog?.opener;
@@ -280,7 +286,7 @@ export function App() {
             </>
           )}
         </div>
-        {tools && <BridgeConnection tools={tools} onError={setBridgeProblem} />}
+        {bridgeRun && <BridgeConnection run={bridgeRun} onError={setBridgeProblem} />}
       </header>
       <main inert={isListing}>
         {((session && saveProblem) || bridgeProblem) && (
@@ -353,9 +359,9 @@ export function App() {
                 </div>
               </div>
             )
-          ) : !editor || page?.item !== itemId || page.kind === 'waiting' ? (
+          ) : !editor || !item || page?.item !== itemId || page.kind === 'waiting' ? (
             <p role="status">{page?.item === itemId ? NOTICES[kind].waiting : 'Loading…'}</p>
-          ) : item?.kind === 'map' ? (
+          ) : item.kind === 'map' ? (
             <MapWorkspace
               onRevision={session.save.changed}
               key={itemId}
@@ -370,7 +376,7 @@ export function App() {
               onRevision={session.save.changed}
               key={itemId}
               editor={editor}
-              image={itemId}
+              item={item}
               chosenConsole={chosenConsole}
               onChooseConsole={setChosenConsole}
               panels={panels}

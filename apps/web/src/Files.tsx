@@ -43,10 +43,11 @@ const FORMATS = {
 const TITLES = { new: 'New project', import: 'Import PNG', rename: 'Rename project', replace: 'Replace project' };
 const IMPORT_PICTURE = { width: 446, height: 192 };
 type Format = keyof typeof FORMATS;
-type Imported = { kind: 'import'; png: WasmEditor; change: string; removed: string | undefined };
+type OfProject = { projectId: string | undefined };
+type Imported = OfProject & { kind: 'import'; png: WasmEditor; change: string; removed: string | undefined };
 type Creation = { kind: 'new' };
-type Renaming = { kind: 'rename'; projectId: string };
-type Replacement = { kind: 'replace'; name: string };
+type Renaming = OfProject & { kind: 'rename' };
+type Replacement = OfProject & { kind: 'replace'; name: string };
 export interface FilesHandle {
   newProject: (opener: HTMLButtonElement | null) => void;
   openJson: (opener: HTMLButtonElement | null) => void;
@@ -110,6 +111,17 @@ export function Files({ ref, editor, save, fallbackFocus, onError, replace }: Pr
     candidate.current = null;
   }, []);
   useLayoutEffect(() => drop, [drop]);
+  useLayoutEffect(() => {
+    if (!isBusy.current && isOutdated()) close();
+  });
+  function isOutdated() {
+    return typeof mode === 'object' && 'projectId' in mode && mode.projectId !== save.projectId;
+  }
+  function report(message: string) {
+    if (!message || !isOutdated()) return setIssue(message);
+    close();
+    onError(message);
+  }
   function close() {
     drop();
     dialog.current?.close();
@@ -122,6 +134,7 @@ export function Files({ ref, editor, save, fallbackFocus, onError, replace }: Pr
   }
   async function open(file: File, format: Format) {
     const id = ++request.current;
+    const { projectId } = save;
     try {
       FORMATS[format].check(file.size);
       setMode(`Reading ${format}`);
@@ -135,7 +148,7 @@ export function Files({ ref, editor, save, fallbackFocus, onError, replace }: Pr
           removed = result.removed();
         const png = result.intoEditor();
         candidate.current = png;
-        setMode({ kind: 'import', png, change, removed });
+        setMode({ kind: 'import', projectId, png, change, removed });
       } else {
         const next = WasmEditor.openJson(data);
         if (editor) confirmReplacing(next);
@@ -172,21 +185,16 @@ export function Files({ ref, editor, save, fallbackFocus, onError, replace }: Pr
   }
   function rename(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (typeof mode !== 'object' || mode.kind !== 'rename') return;
-    const expectedId = mode.projectId;
     const name = String(new FormData(event.currentTarget).get('name'));
     void attempt(async () => {
-      await save.change((project) => {
-        if (project.projectId() !== expectedId) throw new Error('another project was saved in the place of this one');
-        project.renameProject(name);
-      });
+      await save.change((project) => project.renameProject(name));
       close();
-    }, setIssue);
+    }, report);
   }
   function confirmReplacing(next: WasmEditor) {
     candidate.current = next;
     setIssue('');
-    setMode({ kind: 'replace', name: projectName(next) });
+    setMode({ kind: 'replace', projectId: save.projectId, name: projectName(next) });
   }
   async function add(png: WasmEditor) {
     await save.change((project) => project.addFirstImageOf(png));
@@ -206,7 +214,7 @@ export function Files({ ref, editor, save, fallbackFocus, onError, replace }: Pr
       throw error;
     }
     if (done === false) {
-      if (id === request.current && save.hasProject) confirmReplacing(next);
+      if (id === request.current && save.projectId !== undefined) confirmReplacing(next);
       else {
         next.free();
         if (id === request.current) close();
@@ -278,7 +286,7 @@ export function Files({ ref, editor, save, fallbackFocus, onError, replace }: Pr
             <div className="dialog-actions">
               <button onClick={() => confirmReplacing(mode.png)}>Open as new project…</button>
               <button onClick={cancelUnlessBusy}>Cancel</button>
-              <button autoFocus onClick={() => void attempt(() => handOver(add), setIssue)}>
+              <button autoFocus onClick={() => void attempt(() => handOver(add), report)}>
                 Add to this project
               </button>
             </div>
@@ -289,7 +297,7 @@ export function Files({ ref, editor, save, fallbackFocus, onError, replace }: Pr
             question="Replace current project?"
             action="Replace"
             editor={editor}
-            onConfirm={() => void attempt(() => handOver(replace), setIssue)}
+            onConfirm={() => void attempt(() => handOver(replace), report)}
             onCancel={cancelUnlessBusy}
           >
             <dl>

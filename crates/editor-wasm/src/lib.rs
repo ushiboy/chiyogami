@@ -1,11 +1,12 @@
 use std::str::FromStr;
 
 use editor_core::{
-    Block, CelPosition, ChangeSet, ColorChange, Direction, Edit, Editor, EditorError, FrameEdit, Image, ImageId, LayerEdit, MapExport, NewFrame, NewImage,
-    NewMap, Operation, PngPalette, Project, READ_TOOLS, Read, Reading, Rect, Refusal, Region, Rejection, Sheet, SheetLayout, Target, TargetId, Tilemap, Tool,
-    Transform, parse_call,
+    Block, CelPosition, ColorChange, Direction, Edit, EditAnswer, EditCall, EditScope, Edited, Editor, EditorError, FrameEdit, Image, ImageId, LayerEdit,
+    MapExport, NewFrame, NewImage, NewMap, Operation, PngPalette, Project, READ_TOOLS, Read, Reading, Rect, Refusal, Region, Rejection, Sheet, SheetLayout,
+    Target, TargetId, Tilemap, Tool, Transform, parse_call, take_revision,
 };
 use js_sys::Error;
+use serde::Serialize;
 use wasm_bindgen::prelude::*;
 
 /// A JSON array of the tools [`WasmEditor::read`] answers, as MCP lists them.
@@ -21,7 +22,7 @@ pub fn read_without_project(tool: &str, input: &str) -> Result<Option<js_sys::Ar
         Ok(read) => read.without_project().map(Ok),
         Err(reason) => (tool == "get_console").then_some(Err(reason)),
     };
-    reading.map(|reading| answer(reading, None)).transpose()
+    reading.map(|reading| read_answer(reading, None)).transpose()
 }
 
 #[wasm_bindgen]
@@ -54,7 +55,7 @@ impl PngImport {
 pub struct WasmEditor {
     editor: Editor,
     clipboard: Option<(ImageId, Block)>,
-    color_change: Option<ColorChange>,
+    color_changes: Vec<ColorChange>,
     floating: Option<Floating>,
 }
 
@@ -69,7 +70,24 @@ impl WasmEditor {
     /// `input` is the JSON object of its arguments. `text` is the JSON answer, or the JSON refusal when `isError`.
     #[wasm_bindgen(unchecked_return_type = "[isError: boolean, text: string, png?: Uint8Array]")]
     pub fn read(&self, tool: &str, input: &str) -> Result<js_sys::Array, JsError> {
-        answer(parse_read(tool, input).and_then(|read| self.editor.read(read)), Some(self.editor.revision_token()))
+        read_answer(parse_read(tool, input).and_then(|read| self.editor.read(read)), Some(self.editor.revision_token()))
+    }
+
+    /// Applies a call to a tool of the MCP server that edits, undoes or redoes, or refuses it and changes nothing. `item` is the image or the map the page
+    /// shows, whose contents alone may change, or nothing where the page shows the list, which alone may change then. `input` and `text` are as for
+    /// [`WasmEditor::read`]; pass `input` as it was received, since `JSON.parse` makes 2 of 2.0, which is refused. What was drawn is found with
+    /// [`WasmEditor::take_dirty`], and where the colors went with [`WasmEditor::follow_color`].
+    #[wasm_bindgen(unchecked_return_type = "[isError: boolean, text: string]")]
+    pub fn edit(&mut self, tool: &str, input: &str, item: Option<String>) -> Result<js_sys::Array, JsError> {
+        let edited = self.edit_shown(tool, input, item.as_deref());
+        answer(&edited, Some(self.editor.revision_token()))
+    }
+
+    /// The JSON refusal of a call that expects `revision`, or nothing if that is the current one.
+    #[wasm_bindgen(js_name=refusalAt)]
+    pub fn refusal_at(&self, revision: &str) -> Result<Option<String>, JsError> {
+        let refusal = |reason: EditorError| serde_json::to_string(&Refusal { reason: Rejection::from(reason), revision: Some(self.editor.revision_token()) });
+        Ok(self.editor.expect_revision(revision).err().map(refusal).transpose()?)
     }
 
     pub fn name(&self) -> String {
@@ -365,15 +383,22 @@ impl WasmEditor {
     pub fn delete_color(&mut self, image: &str, index: f64) -> Result<(), Error> {
         let id = parse_id(image)?;
         let change = Operation::DeleteColor { image: Some(id), index: integer(index)? }.apply(&mut self.editor).map_err(error)?;
-        self.follow_colors(TargetId::Image(id), change);
+        self.follow_colors(Some(TargetId::Image(id)), change.color_change);
         Ok(())
     }
 
-    /// The number that the last edit of the palette, [`WasmEditor::undo`] or [`WasmEditor::redo`] gave to a color. Call it right after that one, since the next
-    /// replaces the answer. A color that is gone gives the number of the one after it, which is outside the palette when it was the last.
+    /// The number that the last edit of the palette, [`WasmEditor::edit`], [`WasmEditor::undo`] or [`WasmEditor::redo`] gave to a color, however many times that
+    /// one call moved it. Call it right after that one, since the next replaces the answer. A color that is gone gives the number of the one after it, which is
+    /// outside the palette when it was the last.
     #[wasm_bindgen(js_name=followColor)]
     pub fn follow_color(&self, color: u8) -> u8 {
-        self.color_change.map_or(color, |change| change.follow(color))
+        self.color_changes.iter().fold(color, |color, change| change.follow(color))
+    }
+
+    /// Whether the color whose new number [`WasmEditor::follow_color`] gives is still that color, and not the one after a color that is gone.
+    #[wasm_bindgen(js_name=keepsColor)]
+    pub fn keeps_color(&self, color: u8) -> bool {
+        self.color_changes.iter().try_fold(color, |color, &change| (change != ColorChange::Removed(color)).then(|| change.follow(color))).is_some()
     }
 
     pub fn frames(&self, image: &str) -> Result<Vec<String>, Error> {
@@ -544,23 +569,35 @@ impl WasmEditor {
         self.clipboard.as_ref().filter(|(source, _)| *source == image).map(|(_, block)| block)
     }
 
+    fn edit_shown(&mut self, tool: &str, input: &str, item: Option<&str>) -> Result<EditAnswer, Rejection> {
+        let mut arguments = serde_json::from_str(input)?;
+        let revision = take_revision(&mut arguments)?;
+        let call = EditCall::parse(tool, arguments)?;
+        self.editor.expect_revision(&revision)?;
+        let project = self.editor.project();
+        let shown = item.map(|item| project.target(item)).transpose()?.map(|target| target.id(project));
+        let Edited { answer, color_changes } = self.editor.apply_call(call, shown.map_or(EditScope::List, EditScope::Item))?;
+        self.follow_colors(shown, color_changes);
+        Ok(answer)
+    }
+
     fn step(&mut self, direction: Direction) -> Result<Option<usize>, Error> {
         let (change, target, frame) = self.editor.step(direction).map_err(error)?;
-        self.follow_colors(target, change);
+        self.follow_colors(Some(target), change.color_change);
         Ok(frame)
     }
 
     fn apply(&mut self, image: &str, edit: Edit<'_>) -> Result<(), Error> {
         let image_index = self.image_index(image)?;
         let change = self.editor.apply(image_index, edit).map_err(error)?;
-        self.follow_colors(Target::Image(image_index).id(self.editor.project()), change);
+        self.follow_colors(Some(Target::Image(image_index).id(self.editor.project())), change.color_change);
         Ok(())
     }
 
-    fn follow_colors(&mut self, target: TargetId, ChangeSet { color_change, .. }: ChangeSet) {
-        self.color_change = color_change;
-        if let Some(change) = color_change {
-            self.clipboard.take_if(|(source, block)| target == TargetId::Image(*source) && block.values().iter().any(|&color| color >= change.index()));
+    fn follow_colors(&mut self, target: Option<TargetId>, changes: impl IntoIterator<Item = ColorChange>) {
+        self.color_changes = Vec::from_iter(changes);
+        if let Some(first_moved) = self.color_changes.iter().map(|change| change.index()).min() {
+            self.clipboard.take_if(|(source, block)| target == Some(TargetId::Image(*source)) && block.values().iter().any(|&color| color >= first_moved));
         }
     }
 
@@ -601,7 +638,7 @@ impl WasmEditor {
 impl From<Project> for WasmEditor {
     fn from(project: Project) -> Self {
         let session = (js_sys::Math::random() * 2f64.powi(32)) as u32;
-        Self { editor: Editor::with_session(project, session), clipboard: None, color_change: None, floating: None }
+        Self { editor: Editor::with_session(project, session), clipboard: None, color_changes: Vec::new(), floating: None }
     }
 }
 
@@ -634,16 +671,20 @@ fn parse_read(tool: &str, input: &str) -> Result<Read, Rejection> {
     parse_call(tool, serde_json::from_str(input)?)
 }
 
-fn answer(reading: Result<Reading, Rejection>, revision: Option<String>) -> Result<js_sys::Array, JsError> {
-    let text = match &reading {
-        Ok(reading) => serde_json::to_string(reading),
-        Err(reason) => serde_json::to_string(&Refusal { reason, revision }),
-    }?;
-    let answer = js_sys::Array::of2(&reading.is_err().into(), &text.into());
+fn read_answer(reading: Result<Reading, Rejection>, revision: Option<String>) -> Result<js_sys::Array, JsError> {
+    let answer = answer(&reading, revision)?;
     if let Ok(Reading::Image { png, .. }) = reading {
         answer.push(&js_sys::Uint8Array::from(png.as_slice()));
     }
     Ok(answer)
+}
+
+fn answer(result: &Result<impl Serialize, Rejection>, revision: Option<String>) -> Result<js_sys::Array, JsError> {
+    let text = match result {
+        Ok(answer) => serde_json::to_string(answer),
+        Err(reason) => serde_json::to_string(&Refusal { reason, revision }),
+    }?;
+    Ok(js_sys::Array::of2(&result.is_err().into(), &text.into()))
 }
 
 fn drawing_tool(name: &str) -> Result<Tool, Error> {

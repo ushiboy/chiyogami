@@ -14,7 +14,16 @@ import * as bridge from './bridge/connectBridge';
 import { Autosave } from './editor/autosave';
 import * as core from './editor/core';
 import { closeTabs, failWrites, openTab } from './editor/tabsForTests';
-import { HERO, projectWithImage, TOWN, TOWN_PROJECT, TOWN_WITH_MAP, TREE } from './editor/townForTests';
+import {
+  HERO,
+  projectWithImage,
+  TOWN,
+  TOWN_PROJECT,
+  TOWN_WITH_MAP,
+  TREE,
+  TREE_FRAME,
+  TREE_LAST_FRAME,
+} from './editor/townForTests';
 import { DEFAULTS, exportStem } from './Files';
 
 const READING_TOOLS = ['get_project', 'get_pixels', 'get_tiles', 'preview_image', 'check_console', 'get_console'];
@@ -845,15 +854,108 @@ it('REQ-013 answers NoProject while one project takes the place of another and a
   expect(call('get_project')).toEqual(refused);
 });
 
-it('REQ-016 lends the page tools to chiyogami-mcp as they are registered with WebMCP', async () => {
+it('REQ-013 and REQ-014 lets chiyogami-mcp read and edit through the bridge, and offers only reading through WebMCP', async () => {
   const connect = vi.spyOn(bridge, 'connectBridge').mockReturnValue(() => {});
-  const { tools } = agent();
+  const { tools, call } = agent();
   await workspace();
   chooseMenuItem('Connect…');
   fireEvent.change(screen.getByLabelText('Connection code'), { target: { value: '1-f00d' } });
   fireEvent.click(button('Connect'));
-  expect(connect.mock.calls[0]?.[1]).toEqual([...tools.values()]);
+  const run = async (name: string, input: string) => {
+    const answering = connect.mock.calls[0]?.[1](name, input, new AbortController().signal);
+    const { content = [], isError } = (await act(async () => answering)) ?? {};
+    return { isError, image: content.at(-2)?.data, answer: JSON.parse(content.at(-1)?.text ?? '') };
+  };
+  expect(await run('preview_image', '{}')).toEqual(call('preview_image'));
+  const { answer } = call('get_project');
+  const fill = (seed: string) =>
+    run(
+      'flood_fill',
+      `{"layer":"${answer.images?.[0]?.layers[0]?.id}","at":${seed},"color":1,"expected_revision":"${answer.revision}"}`,
+    );
+  expect(await fill('[2.0,0]')).toMatchObject({ isError: true, answer: { error: 'InvalidInput' } });
+  expect(await run('preview_image', '{"scale":2.0}')).toMatchObject({
+    isError: true,
+    answer: { error: 'InvalidInput' },
+  });
+  expect(call('preview_image', { scale: 2.0 }).isError).toBe(false);
+  expect(await fill('[2,0]')).toMatchObject({ isError: false, answer: { can_undo: true } });
+  expect(button('Undo')).toHaveProperty('disabled', false);
   expect([...tools.keys()]).toEqual(READING_TOOLS);
+});
+
+async function connectedTown() {
+  const connect = vi.spyOn(bridge, 'connectBridge').mockReturnValue(() => {});
+  await openTown(TOWN_WITH_MAP);
+  chooseMenuItem('Connect…');
+  fireEvent.change(screen.getByLabelText('Connection code'), { target: { value: '1-f00d' } });
+  fireEvent.click(button('Connect'));
+  act(() => connect.mock.calls[0]?.[2].onOpen());
+  return async (name: string, input: object) => {
+    const answer = await connect.mock.calls[0]?.[1](name, JSON.stringify(input), new AbortController().signal);
+    return JSON.parse(answer?.content.at(-1)?.text ?? '');
+  };
+}
+
+it('REQ-012 and REQ-028 shows a project from chiyogami-mcp before it answers, and closes the dialog of what it replaced', async () => {
+  const run = await connectedTown();
+  chooseMenuItem('Rename…', cardNode('Tree'));
+  const [replaced, read] = await act(async () => [
+    await run('replace_project', { project: PROJECT_WITH_UUIDS.replace('Image 1', 'Sword') }),
+    await run('get_project', {}),
+  ]);
+  expect([replaced.name, read]).toEqual(['Star', replaced]);
+  expect([shownProject(), cardNames(), screen.queryByRole('dialog'), screen.queryByRole('alert')]).toEqual([
+    'Star',
+    ['Sword'],
+    null,
+    null,
+  ]);
+  await saved();
+});
+
+it.each([
+  ['Add image', () => chooseMenuItem('Add Image…')],
+  ['Add map', () => chooseMenuItem('Add Map…')],
+  ['Rename project', () => chooseMenuItem('Rename…')],
+  ['Import PNG', () => importPng('sprite.png')],
+  ['Replace project', () => chooseJson(PROJECT_WITH_UUIDS)],
+])('REQ-028 closes %s, which belongs to the project that chiyogami-mcp replaced', async (title, open) => {
+  const run = await connectedTown();
+  open();
+  await screen.findByRole('dialog', { name: title });
+  await act(() => run('replace_project', { project: projectNamed('Moon') }));
+  expect([shownProject(), screen.queryByRole('dialog'), screen.queryByRole('alert')]).toEqual(['Moon', null, null]);
+  await saved();
+});
+
+it('REQ-028 keeps the name of a new project being typed while chiyogami-mcp replaces the open one', async () => {
+  const run = await connectedTown();
+  chooseMenuItem('New…');
+  fillField('Name', 'Mine');
+  await act(() => run('replace_project', { project: projectNamed('Moon') }));
+  fireEvent.click(openDialog().getByRole('button', { name: 'Create' }));
+  expect(openDialogText()).toMatch(/MoonNew projectMine/);
+  await confirm('Replace');
+  expect(shownProject()).toBe('Mine');
+});
+
+it.each([
+  ['Add image', () => chooseMenuItem('Add Image…')],
+  ['Add to this project', () => importPng('sprite.png')],
+  ['Replace', () => chooseJson(PROJECT_WITH_UUIDS)],
+])('REQ-028 refuses %s that waits while chiyogami-mcp replaces its project, and says so', async (action, open) => {
+  const run = await connectedTown();
+  open();
+  await screen.findByRole('button', { name: action });
+  await act(async () => {
+    const replacing = run('replace_project', { project: projectNamed('Moon') });
+    fireEvent.click(openDialog().getByRole('button', { name: action }));
+    await replacing;
+  });
+  expect((await screen.findByRole('alert')).textContent).toBe('another project was saved in the place of this one');
+  expect([shownProject(), screen.queryByRole('dialog'), cardNames()]).toEqual(['Moon', null, ['Image ']]);
+  await saved();
 });
 
 it('REQ-028 keeps drawing and its history while a connection opens, fails and is tried again', async () => {
@@ -2039,6 +2141,10 @@ function togglePopover(popover: HTMLElement, isShown: boolean) {
   popover.style.display = isShown ? 'flex' : '';
   announce('toggle');
 }
+function chooseJson(json: string) {
+  fireEvent.change(screen.getByLabelText('Project JSON'), { target: { files: [new File([json], 'chosen.json')] } });
+}
+
 async function openProject(json: string) {
   chooseMenuItem('Open…');
   fireEvent.change(screen.getByLabelText('Project JSON'), { target: { files: [new File([json], 'opened.json')] } });
@@ -5886,12 +5992,7 @@ function released() {
 }
 
 function mapChoices() {
-  return [
-    toolStates(),
-    chosen().slice(1),
-    screen.getByLabelText('Zoom').textContent,
-    layerButtons().find(({ ariaPressed }) => ariaPressed === 'true')?.textContent,
-  ];
+  return [toolStates(), chosen().slice(1), screen.getByLabelText('Zoom').textContent, chosenLayer()];
 }
 
 async function townInTwoTabs(json = TOWN_PROJECT) {
@@ -6066,16 +6167,20 @@ describe('REQ-011 another tab', () => {
     expect(hero.frames[0].cels[0].pixels).toBe('0101');
   });
 
-  it('refuses a stale Rename project dialog if another tab replaced the project', async () => {
+  it('closes Rename project when another tab replaced the project, and refuses it before the page is told', async () => {
     const other = await townInTwoTabs();
     chooseMenuItem('Rename…');
-    const rename = within(screen.getByRole('dialog', { name: 'Rename project' }));
     await other.save.replace(new core.WasmEditor('Replacement'));
-    await vi.waitFor(() => expect(shownProject()).toBe('Replacement'));
-    fireEvent.change(rename.getByLabelText('Name'), { target: { value: 'StaleName' } });
-    fireEvent.click(rename.getByRole('button', { name: 'Rename' }));
-    expect((await rename.findByRole('alert')).textContent).toBe('another project was saved in the place of this one');
+    await vi.waitFor(() => expect([shownProject(), screen.queryByRole('dialog')]).toEqual(['Replacement', null]));
+    vi.stubGlobal('BroadcastChannel', undefined);
+    const untold = await openTab();
+    chooseMenuItem('Rename…');
+    fillField('Name', 'StaleName');
+    await untold.save.replace(new core.WasmEditor('Another'));
     expect(shownProject()).toBe('Replacement');
+    fireEvent.click(openDialog().getByRole('button', { name: 'Rename' }));
+    expect((await screen.findByRole('alert')).textContent).toBe('another project was saved in the place of this one');
+    expect([shownProject(), screen.queryByRole('dialog')]).toEqual(['Another', null]);
   });
 
   it.each(['Rename', 'Delete'])(
@@ -6403,5 +6508,313 @@ describe('REQ-022 Console check', () => {
     await shownCanvas(20);
     fireEvent.click(tab('Console check'));
     expect([consoleChoice().value, notices(), marks()]).toEqual(['', [], undefined]);
+  });
+});
+
+function outsideEdits() {
+  const { call } = agent();
+  const starts = vi.spyOn(Autosave.prototype, 'start');
+  const project = () => call('get_project').answer;
+  async function edit(tool: string, args: object, next = () => {}) {
+    const { revision } = project();
+    const answering = act(() => {
+      const [save] = starts.mock.contexts.slice(-1);
+      if (!(save instanceof Autosave)) throw new Error('The page saves its project');
+      const answer = save.edit(tool, JSON.stringify({ ...args, expected_revision: revision }));
+      next();
+      return answer;
+    });
+    const [isError, text] = await answering;
+    return isError ? JSON.parse(text).error : 'done';
+  }
+  const batch = (operations: object[], next?: () => void) => edit('apply_operations', { operations }, next);
+  return { edit, batch, project };
+}
+
+function chosenLayer() {
+  return layerButtons().find(({ ariaPressed }) => ariaPressed === 'true')?.textContent;
+}
+
+async function downloadedTree() {
+  const { create } = downloads();
+  manage();
+  return (await savedImages(create))[1];
+}
+
+function deleteColor(index: number) {
+  return { op: 'delete_color', image: TREE, index };
+}
+
+function addRange(name: string) {
+  return { op: 'set_range', name, from: TREE_FRAME, to: TREE_FRAME };
+}
+
+describe('REQ-014 and REQ-028 an edit from outside', () => {
+  const [TRUNK, LEAVES] = TOWN[1].layers.map(({ id }) => id);
+  const [GROUND] = VILLAGE.layers.map(({ id }: { id: string }) => id);
+  const SKY = GROUND.replace(/31$/, '32');
+  const CORNER = { frame: TREE_FRAME, layer: TRUNK, x: 2, y: 1, rows: ['02'] };
+
+  it('is painted and saved at once, and undone here like an edit made here', async () => {
+    const { edit } = outsideEdits();
+    const { canvas, painted } = await openTree();
+    await saved();
+    expect(await edit('set_pixels', CORNER)).toBe('done');
+    expect([painted(canvas), painted(frameThumbnail(1)), warnsOnClose()]).toEqual([[1, 5], [1, 5], true]);
+    fireEvent.click(button('Undo'));
+    expect(painted(canvas)).toEqual([1]);
+    expect(await edit('redo', {})).toBe('done');
+    expect(painted(canvas)).toEqual([1, 5]);
+    await saved();
+    cleanup();
+    render(<Page />);
+    expect(painted(await shownCanvas(3))).toEqual([1, 5]);
+  });
+
+  it('keeps the chosen layer when layers move, for a press that follows at once', async () => {
+    const { edit } = outsideEdits();
+    const { canvas } = await openTree();
+    fireEvent.click(button('Leaves'));
+    await edit('update_layer', { layer: LEAVES, change: { position: 0 } }, () => click(canvas, 0, 0));
+    expect([layerOrder(), chosenLayer()]).toEqual([['Trunk', 'Leaves'], 'Leaves']);
+    const [{ cels }] = (await downloadedTree()).frames;
+    expect(cels.map(({ pixels }: { pixels: string }) => pixels)).toEqual(['010000000000', '000200000000']);
+  });
+
+  it('chooses the layer left below when one call deletes the chosen layer and others', async () => {
+    const { batch } = outsideEdits();
+    await openTree();
+    fireEvent.click(button('Leaves'));
+    const added = ['51', '52', '53'].map((end) => TRUNK.replace(/..$/, end));
+    expect(await batch(added.map((id) => ({ op: 'add_layer', above: TRUNK, id })))).toBe('done');
+    expect(chosenLayer()).toBe('Leaves');
+    expect(await batch([LEAVES, ...added].map((layer) => ({ op: 'delete_layer', layer })))).toBe('done');
+    expect([layerOrder(), chosenLayer()]).toEqual([['Trunk'], 'Trunk']);
+  });
+
+  it('keeps the chosen frame when frames move, and goes to the one before when it is deleted', async () => {
+    const { edit, batch } = outsideEdits();
+    const { canvas, painted } = await openTree();
+    fireEvent.click(button('Frame 2'));
+    expect(await edit('update_frame', { frame: TREE_LAST_FRAME, change: { position: 0 } })).toBe('done');
+    expect([selectedFrame(), painted(canvas)]).toEqual(['1', [5]]);
+    expect(await edit('update_frame', { frame: TREE_LAST_FRAME, change: { position: 1 } })).toBe('done');
+    expect([selectedFrame(), painted(canvas)]).toEqual(['2', [5]]);
+    expect(
+      await batch([
+        { op: 'delete_range', image: TREE, name: 'same' },
+        { op: 'delete_frame', frame: TREE_LAST_FRAME },
+      ]),
+    ).toBe('done');
+    expect([selectedFrame(), painted(canvas), listedTimes()]).toEqual(['1', [1], [50]]);
+  });
+
+  it('keeps the chosen color when the colors before it are deleted, and one of the palette when it is gone', async () => {
+    const { edit, batch } = outsideEdits();
+    await openTree();
+    for (let count = 0; count < 2; count++) await saveColor('Add color', { RGB: '#010203' });
+    expect(currentColor()).toBe('4#010203FF');
+    expect(await batch([deleteColor(3), deleteColor(1)])).toBe('done');
+    expect(currentColor()).toBe('2#010203FF');
+    expect(await edit('undo', { steps: 2 })).toBe('done');
+    expect(currentColor()).toBe('4#010203FF');
+    expect(await batch([deleteColor(4), deleteColor(3)])).toBe('done');
+    expect(currentColor()).toBe('2#778899FF');
+  });
+
+  it('keeps the chosen range by its name', async () => {
+    const { batch } = outsideEdits();
+    await openTree();
+    fireEvent.change(rangeSelect(), { target: { value: 'same' } });
+    expect(await batch([addRange('walk'), addRange('run')])).toBe('done');
+    expect(chosenBands()).toEqual(['same · 2']);
+    expect(await batch([{ op: 'delete_range', image: TREE, name: 'same' }])).toBe('done');
+    expect([chosenBands(), rangeSelect().value]).toEqual([[], '']);
+  });
+
+  it('closes the open dialog of the chosen color when that color is deleted, though others follow it', async () => {
+    const { edit, batch } = outsideEdits();
+    await openTree();
+    for (const RGB of ['#010203', '#040506', '#070809']) await saveColor('Add color', { RGB });
+    fireEvent.click(button('Color 3'));
+    openColor('Edit color');
+    expect(await batch([deleteColor(3), deleteColor(1)])).toBe('done');
+    expect([screen.queryByRole('dialog'), currentColor()]).toEqual([null, '2#040506FF']);
+    fireEvent.click(button('Color 3'));
+    openColor('Edit color');
+    expect(await edit('undo', { steps: 3 })).toBe('done');
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('keeps the open dialog on its color when colors around it are deleted', async () => {
+    const { batch } = outsideEdits();
+    await openTree();
+    for (const RGB of ['#010203', '#040506', '#070809']) await saveColor('Add color', { RGB });
+    fireEvent.click(button('Color 4'));
+    const dialog = openColor('Edit color', { RGB: '#0A0B0C' });
+    expect(await batch([deleteColor(5), deleteColor(3), deleteColor(1)])).toBe('done');
+    expect(dialog.values()[0]).toBe('#0a0b0c');
+    dialog.save();
+    await dialogClosed();
+    expect(currentColor()).toBe('2#0A0B0CFF');
+  });
+
+  it('chooses no range and closes its open dialog when it is deleted and another is added at once', async () => {
+    const { batch } = outsideEdits();
+    await openTree();
+    fireEvent.change(rangeSelect(), { target: { value: 'same' } });
+    chooseMenuItem('Edit range…');
+    expect(await batch([addRange('walk')])).toBe('done');
+    expect(rangeFields()[0]).toBe('same');
+    const deletion = { op: 'delete_range', image: TREE, name: 'same' };
+    expect(await batch([deletion, addRange('run')])).toBe('done');
+    expect([screen.queryByRole('dialog'), bandTitles().toSorted(), chosenBands(), rangeSelect().value]).toEqual([
+      null,
+      ['run · 1', 'walk · 1'],
+      [],
+      '',
+    ]);
+  });
+
+  it('leaves the chosen range to follow its name when it is renamed, undone and redone here', async () => {
+    const { batch } = outsideEdits();
+    await openTree();
+    expect(await batch([addRange('walk')])).toBe('done');
+    fireEvent.change(rangeSelect(), { target: { value: 'same' } });
+    chooseMenuItem('Edit range…');
+    fillField('Name', 'run');
+    fireEvent.click(button('Save changes'));
+    await dialogClosed();
+    const chosenAfter = (step: string) => {
+      fireEvent.click(button(step));
+      return rangeSelect().value;
+    };
+    expect([rangeSelect().value, chosenAfter('Undo'), chosenAfter('Redo')]).toEqual(['run', 'same', 'run']);
+  });
+
+  it('goes on playing when it succeeds without a change, which leaves the history and what is saved', async () => {
+    const { edit, project } = outsideEdits();
+    const { canvas } = await openTree();
+    click(canvas, 0, 0);
+    click(canvas, 0, 1);
+    fireEvent.click(button('Undo'));
+    await saved();
+    const { pass, waiting } = animationFrames();
+    fireEvent.click(button('Play'));
+    pass(0);
+    pass(50);
+    const before = project();
+    expect(await edit('set_pixels', { ...CORNER, x: 1, y: 0 })).toBe('done');
+    expect([played(), waiting.size, project(), warnsOnClose()]).toEqual(['Playing 2 / 2', 1, before, false]);
+    fireEvent.click(button('Stop'));
+    expect(['Undo', 'Redo'].map((step) => button(step).matches(':disabled'))).toEqual([false, false]);
+  });
+
+  it('stops playback, and then shows the frame being edited', async () => {
+    const { edit } = outsideEdits();
+    const { canvas, painted } = await openTree();
+    const { pass, waiting } = animationFrames();
+    fireEvent.click(button('Play'));
+    pass(0);
+    pass(50);
+    expect([played(), painted(canvas)]).toEqual(['Playing 2 / 2', [5]]);
+    expect(await edit('set_pixels', { ...CORNER, x: 0 })).toBe('done');
+    expect([played(), waiting.size, painted(canvas)]).toEqual([undefined, 0, [1, 3]]);
+  });
+
+  it('is refused during playback without stopping it when it changes nothing', async () => {
+    const { edit } = outsideEdits();
+    await openTree();
+    const { pass } = animationFrames();
+    fireEvent.click(button('Play'));
+    pass(0);
+    expect(await edit('undo', {})).toBe('HistoryEmpty');
+    expect(played()).toBe('Playing 1 / 2');
+  });
+
+  it('is refused during a stroke and while pixels float, which stay as they are', async () => {
+    const { edit, project } = outsideEdits();
+    const { canvas, painted } = await openTree();
+    const { revision } = project();
+    fireEvent.pointerDown(canvas, at(0, 0));
+    expect([await edit('set_pixels', CORNER), await edit('undo', {})]).toEqual(['PreviewActive', 'PreviewActive']);
+    expect([painted(canvas), project().revision]).toEqual([[0, 1], revision]);
+    fireEvent.pointerUp(canvas, at(0, 0));
+    pressKey('a', { ctrlKey: true });
+    fireEvent.click(button('Flip vertical'));
+    const floating = () => [painted(canvas), selectionPosition(), chosenLayer(), project().revision];
+    const before = floating();
+    expect([await edit('set_pixels', CORNER), await edit('undo', {})]).toEqual(['PreviewActive', 'PreviewActive']);
+    expect(floating()).toEqual(before);
+    pressKey('Escape');
+    expect(painted(canvas)).toEqual([0, 1]);
+    expect(await edit('undo', {})).toBe('done');
+    expect(painted(canvas)).toEqual([1]);
+  });
+
+  it('REQ-022 checks the frame again against the chosen console', async () => {
+    const { edit } = outsideEdits();
+    await openTree();
+    fireEvent.click(tab('Console check'));
+    chooseConsole('NES / Famicom');
+    const before = notices();
+    expect(await edit('add_color', { image: TREE, rgba: '#FF0000FF' })).toBe('done');
+    expect(await edit('set_pixels', { ...CORNER, rows: ['03'] })).toBe('done');
+    expect(notices()).not.toEqual(before);
+  });
+
+  it('never gives the duration in an open dialog to another frame', async () => {
+    const { edit } = outsideEdits();
+    await openTree();
+    fireEvent.click(button('Frame 2'));
+    openDurationEdit();
+    expect(await edit('update_frame', { frame: TREE_LAST_FRAME, change: { position: 0 } })).toBe('done');
+    expect(durationTargets().shown().at(-1)).toBe('1 · 70 ms');
+    screen.getByLabelText<HTMLInputElement>('Duration (ms)').valueAsNumber = 90;
+    fireEvent.click(button('Save changes'));
+    await dialogClosed();
+    expect(listedTimes()).toEqual([90, 50]);
+  });
+
+  it('REQ-020 is painted on the open map, whose chosen layer it keeps', async () => {
+    const { edit, batch } = outsideEdits();
+    const { canvas, painted } = await openVillage();
+    const { create } = downloads();
+    const before = painted(canvas);
+    expect(await edit('add_layer', { above: GROUND, name: 'Sky', id: SKY })).toBe('done');
+    expect([layerOrder(), chosenLayer()]).toEqual([['Sky', 'Ground'], 'Ground']);
+    fireEvent.click(button('Sky'));
+    chooseImage('Tree');
+    chooseTiles([1, 0]);
+    await edit('update_layer', { layer: SKY, change: { position: 0 } }, () => click(canvas, 2, 0));
+    expect([layerOrder(), chosenLayer()]).toEqual([['Ground', 'Sky'], 'Sky']);
+    expect(painted(canvas)).toEqual([...new Set([...[before].flat(), 2])].toSorted());
+    expect(await batch([{ op: 'delete_layer', layer: SKY }])).toBe('done');
+    expect([layerOrder(), chosenLayer(), painted(canvas)]).toEqual([['Ground'], 'Ground', before]);
+    fireEvent.click(button('Undo'));
+    expect(await placedRows(create)).toEqual([
+      [
+        [0, 0, 2],
+        [0, 0, 0],
+      ],
+      [
+        [8, 1, 0],
+        [0, 6, 7],
+      ],
+    ]);
+  });
+
+  it('REQ-033 changes the list on the page of images, under an open dialog', async () => {
+    const { edit } = outsideEdits();
+    await openTown();
+    chooseMenuItem('Rename…', cardNode('Tree'));
+    expect(await edit('rename_image', { image: HERO, name: 'Knight' })).toBe('done');
+    expect(await edit('rename_project', { name: 'City' })).toBe('done');
+    expect(await edit('set_pixels', CORNER)).toBe('NotOpenInPage');
+    expect([shownProject(), cardNames()]).toEqual(['City', ['Knight', 'Tree']]);
+    fillField('Name', 'Oak');
+    await confirm('Rename');
+    expect(cardNames()).toEqual(['Knight', 'Oak']);
+    await saved();
   });
 });
