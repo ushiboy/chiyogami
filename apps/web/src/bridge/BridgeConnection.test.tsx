@@ -4,18 +4,18 @@ import { StrictMode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { BridgeConnection } from './BridgeConnection';
-import { type BridgeEvents, connectBridge } from './connectBridge';
+import { type BridgeEvents, connectBridge, type RunTool } from './connectBridge';
 
 vi.mock('./connectBridge', { spy: true });
 
-const TOOLS: readonly WebMCP.ModelContextTool[] = [{ name: 'echo', description: 'Echo', execute: (input) => input }];
+const runTool: RunTool = async (_name, text) => ({ content: [{ type: 'text', text }], isError: false });
 const CODE = '50123-f00d';
 const STORED_CODE_KEY = 'chiyogami.bridgeCode:';
 
 function connectedWith(code: string) {
   const disconnect = vi.fn();
   let events: BridgeEvents | undefined;
-  vi.mocked(connectBridge).mockImplementationOnce((given, _tools, givenEvents) => {
+  vi.mocked(connectBridge).mockImplementationOnce((given, _run, givenEvents) => {
     expect(given).toBe(code);
     events = givenEvents;
     return disconnect;
@@ -70,7 +70,7 @@ afterEach(() => {
 describe('BridgeConnection', () => {
   it('shows MCP menu with Connect… and Disconnect separated, disabled states, and connects via dialog', () => {
     const bridge = connectedWith(CODE);
-    render(<BridgeConnection tools={TOOLS} />);
+    render(<BridgeConnection run={runTool} />);
 
     const trigger = screen.getByRole('button', { name: 'MCP' });
     expect(trigger.getAttribute('aria-haspopup')).toBe('menu');
@@ -84,25 +84,25 @@ describe('BridgeConnection', () => {
     expect(screen.queryByText('MCP Connected')).toBeNull();
 
     const dialog = openConnectDialog();
-    expect(dialog.getByText(/read this project, not edit it/)).toBeDefined();
+    expect(dialog.getByText(/read and edit this project while connected/)).toBeDefined();
     pasteAndConnect(CODE);
     expect(dialog.getByText('Connecting…')).toBeDefined();
     bridge.open();
 
-    expect(connectBridge).toHaveBeenCalledWith(CODE, TOOLS, expect.anything());
+    expect(connectBridge).toHaveBeenCalledWith(CODE, runTool, expect.anything());
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(document.activeElement).toBe(trigger);
     expect(menuItem('Connect…').disabled).toBe(true);
     expect(menuItem('Disconnect').disabled).toBe(false);
     const indicator = screen.getByText('MCP Connected');
-    expect(indicator.title).toMatch(/read this project, not edit it/);
+    expect(indicator.title).toMatch(/read and edit this project while connected/);
   });
 
   it('connects again with the same code after the page reloads', () => {
     const bridge = connectedWith(CODE);
     sessionStorage.setItem(STORED_CODE_KEY, CODE);
 
-    render(<BridgeConnection tools={TOOLS} />);
+    render(<BridgeConnection run={runTool} />);
     bridge.open();
 
     expect(screen.getByText('MCP Connected')).toBeDefined();
@@ -110,7 +110,7 @@ describe('BridgeConnection', () => {
 
   it('disconnects on request and forgets the code, even if the page reloads before the connection has closed', () => {
     const bridge = connectedWith(CODE);
-    const { unmount } = render(<BridgeConnection tools={TOOLS} />);
+    const { unmount } = render(<BridgeConnection run={runTool} />);
     pasteAndConnect(CODE);
     bridge.open();
 
@@ -118,7 +118,7 @@ describe('BridgeConnection', () => {
     expect(bridge.disconnect).toHaveBeenCalled();
     unmount();
     bridge.close();
-    render(<BridgeConnection tools={TOOLS} />);
+    render(<BridgeConnection run={runTool} />);
 
     expect(menuItem('Connect…').disabled).toBe(false);
     expect(menuItem('Disconnect').disabled).toBe(true);
@@ -127,7 +127,7 @@ describe('BridgeConnection', () => {
 
   it('shows that chiyogami-mcp went away and forgets its code', () => {
     const bridge = connectedWith(CODE);
-    render(<BridgeConnection tools={TOOLS} />);
+    render(<BridgeConnection run={runTool} />);
     pasteAndConnect(CODE);
     bridge.open();
 
@@ -141,7 +141,7 @@ describe('BridgeConnection', () => {
 
   it('keeps the code when the page itself goes away, so a reload connects again', () => {
     const bridge = connectedWith(CODE);
-    const { unmount } = render(<BridgeConnection tools={TOOLS} />);
+    const { unmount } = render(<BridgeConnection run={runTool} />);
     pasteAndConnect(CODE);
     bridge.open();
 
@@ -155,19 +155,19 @@ describe('BridgeConnection', () => {
   it('REQ-026 and REQ-028 connects again only in the deployment the code was pasted into', () => {
     vi.stubEnv('BASE_URL', '/one/');
     connectedWith(CODE);
-    const one = render(<BridgeConnection tools={TOOLS} />);
+    const one = render(<BridgeConnection run={runTool} />);
     pasteAndConnect(CODE);
     one.unmount();
 
     vi.stubEnv('BASE_URL', '/two/');
-    const two = render(<BridgeConnection tools={TOOLS} />);
+    const two = render(<BridgeConnection run={runTool} />);
     expect(menuItem('Connect…').disabled).toBe(false);
     expect(connectBridge).toHaveBeenCalledOnce();
     two.unmount();
 
     vi.stubEnv('BASE_URL', '/one/');
     connectedWith(CODE);
-    render(<BridgeConnection tools={TOOLS} />);
+    render(<BridgeConnection run={runTool} />);
     expect(connectBridge).toHaveBeenCalledTimes(2);
   });
 
@@ -178,7 +178,7 @@ describe('BridgeConnection', () => {
 
     render(
       <StrictMode>
-        <BridgeConnection tools={TOOLS} />
+        <BridgeConnection run={runTool} />
       </StrictMode>,
     );
     current.open();
@@ -189,21 +189,21 @@ describe('BridgeConnection', () => {
     expect(sessionStorage.getItem(STORED_CODE_KEY)).toBe(CODE);
   });
 
-  it('REQ-013 explains read-only access in both the Connect dialog and the connected indicator tooltip', () => {
+  it('REQ-014 explains that agents can edit in both the Connect dialog and the connected indicator tooltip', () => {
     const bridge = connectedWith(CODE);
-    render(<BridgeConnection tools={TOOLS} />);
+    render(<BridgeConnection run={runTool} />);
     pasteAndConnect(CODE);
     expect(screen.queryByText('MCP Connected')).toBeNull();
     bridge.open();
 
-    expect(screen.getByText('MCP Connected').title).toMatch(/read this project, not edit it/);
+    expect(screen.getByText('MCP Connected').title).toMatch(/read and edit this project while connected/);
     fireEvent.click(menuItem('Disconnect'));
     expect(screen.queryByText('MCP Connected')).toBeNull();
   });
 
   it('REQ-028 shows failure in the dialog and keeps the pasted code for retry', () => {
     const bridge = connectedWith(CODE);
-    render(<BridgeConnection tools={TOOLS} />);
+    render(<BridgeConnection run={runTool} />);
     pasteAndConnect(CODE);
     expect(screen.queryByRole('alert')).toBeNull();
 
@@ -221,7 +221,7 @@ describe('BridgeConnection', () => {
     const bridge = connectedWith(CODE);
     const onError = vi.fn();
     sessionStorage.setItem(STORED_CODE_KEY, CODE);
-    render(<BridgeConnection tools={TOOLS} onError={onError} />);
+    render(<BridgeConnection run={runTool} onError={onError} />);
 
     bridge.close();
 
@@ -232,7 +232,7 @@ describe('BridgeConnection', () => {
 
   it('REQ-028 clears the reason when the code is tried again and connects', () => {
     const refused = connectedWith(CODE);
-    render(<BridgeConnection tools={TOOLS} />);
+    render(<BridgeConnection run={runTool} />);
     pasteAndConnect(CODE);
     refused.close();
     const allowed = connectedWith(CODE);
@@ -248,7 +248,7 @@ describe('BridgeConnection', () => {
   it.each(['Cancel', 'Escape'])('REQ-028 aborts a pending connection when closing the dialog via %s', (way) => {
     const bridge = connectedWith(CODE);
     const onError = vi.fn();
-    render(<BridgeConnection tools={TOOLS} onError={onError} />);
+    render(<BridgeConnection run={runTool} onError={onError} />);
     pasteAndConnect(CODE);
 
     if (way === 'Cancel') fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
@@ -266,7 +266,7 @@ describe('BridgeConnection', () => {
   it('REQ-028 shows no reason after the user stops a connected connection', () => {
     const bridge = connectedWith(CODE);
     const onError = vi.fn();
-    render(<BridgeConnection tools={TOOLS} onError={onError} />);
+    render(<BridgeConnection run={runTool} onError={onError} />);
     pasteAndConnect(CODE);
     bridge.open();
 
@@ -282,7 +282,7 @@ describe('BridgeConnection', () => {
     vi.mocked(connectBridge).mockImplementationOnce(() => {
       throw new RangeError('a connection code is a port, a hyphen and a token');
     });
-    render(<BridgeConnection tools={TOOLS} />);
+    render(<BridgeConnection run={runTool} />);
 
     pasteAndConnect('hello');
 

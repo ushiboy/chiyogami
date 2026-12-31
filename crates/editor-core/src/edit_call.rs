@@ -39,7 +39,7 @@ impl EditCall {
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum HistoryTool {
-    /// Take back the latest step of the history, or several. A step is one edit call, or one operation of apply_operations, with everything it changed, or a run of update_layer calls on visible or locked of one layer; an edit that changed nothing is none. Only the image or map edited last has steps: editing another one, renaming the project, adding, renaming or deleting an image or map, or set_tile_size clears them. The answer gives what changed as image_id or map_id, and as steps how many were taken back.
+    /// Take back the latest step of the history, or several. A step is one edit call, or one operation of apply_operations, with everything it changed, or a run of update_layer calls on visible or locked of one layer; an edit that changed nothing is none. Only the image or map edited last has steps: editing another one, renaming the project, adding, renaming or deleting an image or map, or set_tile_size clears them. The answer gives what changed as image_id or map_id, and as steps how many were taken back. While a page is connected, the history is shared with the user, so this also takes back what the user made there.
     Undo {
         /// How many steps to take back, 1 to 4294967295; 1 if omitted. If there are fewer, all of them
         steps: Option<NonZeroU32>,

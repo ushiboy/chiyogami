@@ -5,6 +5,7 @@ import { Link, useLocation, useMatch, useNavigate } from 'react-router';
 import { tv } from 'tailwind-variants/lite';
 
 import { BridgeConnection } from './bridge/BridgeConnection';
+import type { RunTool } from './bridge/connectBridge';
 import { Autosave, type SaveState } from './editor/autosave';
 import { type Asset, listAssets, loadCore, type WasmEditor } from './editor/core';
 import { downloadBlob, downloadProject, Files, type FilesHandle, projectName } from './Files';
@@ -17,7 +18,7 @@ import { MapWorkspace } from './MapWorkspace';
 import { Menu } from './Menu';
 import { messageOf } from './messageOf';
 import { usePanels } from './Panels';
-import { editorTools, registerEditorTools } from './webmcp/tools';
+import { bridgeTools, editorTools, registerEditorTools } from './webmcp/tools';
 import { Workspace } from './Workspace';
 
 const NOTICES = { image: noticesOf('image'), map: noticesOf('map') };
@@ -67,7 +68,7 @@ export function App() {
       editor?.free();
     };
   }, [editor]);
-  const [tools, setTools] = useState<ReturnType<typeof editorTools>>();
+  const [bridgeRun, setBridgeRun] = useState<RunTool>();
   useLayoutEffect(() => {
     const save = new Autosave({
       onState: setSaveState,
@@ -81,6 +82,7 @@ export function App() {
       }
       setSession({ editor: next, save, items: listAssets(next) });
     }
+    const current = () => (pending.current ? null : open.current);
     let disposed = false;
     let unregister: (() => void) | undefined;
     loadCore()
@@ -97,9 +99,8 @@ export function App() {
         } else {
           setSession({ save, items: [] });
         }
-        const pageTools = editorTools(() => (pending.current ? null : open.current));
-        setTools(pageTools);
-        if (document.modelContext) unregister = registerEditorTools(document.modelContext, pageTools);
+        setBridgeRun(() => bridgeTools(current, save));
+        if (document.modelContext) unregister = registerEditorTools(document.modelContext, editorTools(current));
         if (disposed) unregister?.();
       })
       .catch((error: unknown) => {
@@ -282,7 +283,7 @@ export function App() {
             </>
           )}
         </div>
-        {tools && <BridgeConnection tools={tools} onError={setBridgeProblem} />}
+        {bridgeRun && <BridgeConnection run={bridgeRun} onError={setBridgeProblem} />}
       </header>
       <main inert={isListing}>
         {((session && saveProblem) || bridgeProblem) && (

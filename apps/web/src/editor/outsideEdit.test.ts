@@ -174,6 +174,19 @@ describe('REQ-014 and REQ-028 an edit from outside', () => {
     expect(tab.names).toEqual(['Knight', 'Tree']);
   });
 
+  it('changes nothing when its caller has gone before its turn comes', async () => {
+    const tab = await town();
+    const caller = new AbortController();
+    const changing = tab.save.change((editor) => editor.renameItem(HERO, 'Knight'));
+    const input = JSON.stringify({ ...OAK, expected_revision: revisionOf(tab.editor) });
+    const answering = tab.save.edit('rename_image', input, caller.signal);
+    caller.abort(new Error('Disconnected'));
+    await expect(answering).rejects.toThrow('Disconnected');
+    await changing;
+    expect(tab.names).toEqual(['Knight', 'Tree']);
+    expect((await tab.edit('rename_image', OAK)).isError).toBe(false);
+  });
+
   it('is refused without a project, and while another takes its place', async () => {
     const empty = await openTab();
     const call = ['rename_project', '{"name":"City","expected_revision":"0"}'] as const;

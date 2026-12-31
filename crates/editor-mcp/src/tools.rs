@@ -43,6 +43,10 @@ impl Kind {
         matches!(self, Self::Edit | Self::EditWithoutUndo | Self::Deletion | Self::Batch | Self::History | Self::Save)
     }
 
+    pub const fn uses_files(self) -> bool {
+        matches!(self, Self::Save | Self::Open)
+    }
+
     const fn can_lose_work(self) -> bool {
         matches!(self, Self::Deletion | Self::Save | Self::Open)
     }
@@ -112,7 +116,7 @@ pub enum OpenTool {
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum PageTool {
-    /// Get the connection code for a chiyogami page open in the user's browser. Give it to the user to paste into the page. While it is connected, the reading tools answer from the project in that page, and every other tool is refused until the user presses Disconnect there
+    /// Get the connection code for a chiyogami page open in the user's browser. Give it to the user to paste into the page. While it is connected, the reading and editing tools work on the project in that page, which the user edits too, and the user sees each edit at once. A page that shows an image or a map edits only that one, and the page with the list of them edits the list and the name of the project. An answer of NotOpenInPage says what to ask the user to open. Deleting an image or a map, opening, creating, saving and exporting are refused until the user presses Disconnect there
     ConnectBrowser {},
 }
 

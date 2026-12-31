@@ -114,6 +114,10 @@ fn is_read_only(tool: &Tool) -> bool {
     tool.annotations.as_ref().and_then(|hints| hints.read_only_hint) == Some(true)
 }
 
+fn works_on_files(tool: &Tool) -> bool {
+    ["create_project", "open_project", "save_project", "export_sheet", "export_map"].contains(&tool.name.as_ref())
+}
+
 fn is_change(tool: &Tool) -> bool {
     !WITHOUT_PROJECT.contains(&tool.name.as_ref()) && !is_read_only(tool)
 }
@@ -247,7 +251,7 @@ async fn req_028_every_changing_tool_refuses_revisions_that_are_not_the_current_
 }
 
 #[tokio::test]
-async fn req_028_editing_while_a_page_is_connected_is_refused_and_continues_after_it_closes() {
+async fn req_028_files_are_refused_while_a_page_is_connected_and_the_other_tools_work_on_its_project_until_it_closes() {
     const PAGE_REVISION: &str = "11111111-4";
     let (folder, client) = folder_and_client().await;
     project_with_undo_and_redo(&client).await;
@@ -259,8 +263,8 @@ async fn req_028_editing_while_a_page_is_connected_is_refused_and_continues_afte
     let mut page = open_page_from_dev_server(&client).await;
 
     let tools = tools(&client).await;
-    let refused: Vec<_> = tools.iter().filter(|tool| !is_read_only(tool) && tool.name != "connect_browser").collect();
-    assert_eq!(refused.len(), 33, "twenty-five edits, several at once, undo, redo, save, two exports, create and open");
+    let (forwarded, refused): (Vec<_>, Vec<_>) = tools.iter().filter(|tool| tool.name != "connect_browser").partition(|tool| !works_on_files(tool));
+    assert_eq!((forwarded.len(), refused.len()), (34, 5), "every reading and editing tool, and save, two exports, create and open");
     for tool in refused {
         let mut possible = example(&tool.name, &before.0);
         possible[if is_change(tool) { "expected_revision" } else { "discard_changes" }] =
@@ -275,16 +279,16 @@ async fn req_028_editing_while_a_page_is_connected_is_refused_and_continues_afte
     assert!(matches!(unknown, Err(ServiceError::McpError(_))), "still a protocol error: {unknown:?}");
 
     let answer = json!({"revision": PAGE_REVISION}).to_string();
-    for (id, tool) in (1..).zip(tools.iter().filter(|tool| is_read_only(tool))) {
+    for (id, tool) in (1..).zip(forwarded) {
         let page_side = async {
             let request = next_call(&mut page).await;
             send(&mut page, json!({"type": "done", "id": request["id"], "value": {"content": [{"type": "text", "text": answer}], "isError": false}})).await;
             request
         };
         let arguments = example(&tool.name, &before.0);
-        let (read, request) = within(async { tokio::join!(success(&client, &tool.name, &arguments), page_side) }).await;
-        assert_eq!((request["name"].as_str(), &request["id"]), (Some(tool.name.as_ref()), &json!(id)), "the page gets the reads and nothing else");
-        assert_eq!(read["revision"], PAGE_REVISION, "the project of the page");
+        let (answered, request) = within(async { tokio::join!(success(&client, &tool.name, &arguments), page_side) }).await;
+        assert_eq!((request["name"].as_str(), &request["id"]), (Some(tool.name.as_ref()), &json!(id)), "the page gets the reads and edits, and nothing else");
+        assert_eq!(answered["revision"], PAGE_REVISION, "the project of the page");
     }
 
     page.close(None).await.expect("the page closes");
@@ -305,13 +309,16 @@ async fn req_028_a_read_the_page_leaves_unanswered_fails_when_the_page_closes() 
     let mut page = open_page_from_dev_server(&client).await;
     let page_side = async {
         next_call(&mut page).await;
-        assert_eq!(failure(&client, "undo", &json!({})).await["error"], "PageConnected", "refused at once while the page is still busy");
+        assert_eq!(failure(&client, "save_project", &json!({})).await["error"], "PageConnected", "refused at once while the page is still busy");
         page.close(None).await.expect("the page closes");
     };
     let arguments = example("get_pixels", &before.0);
     let (unanswered, ()) = tokio::join!(call(&client, "get_pixels", &arguments), page_side);
-    let reason = unanswered.content[0].as_text().map(|text| text.text.as_str());
-    assert_eq!((unanswered.is_error, reason), (Some(true), Some("the page did not answer")), "the server does not answer for the page with its own project");
+    assert_eq!(
+        (unanswered.is_error, &text(&unanswered)["error"]),
+        (Some(true), &json!("PageFailed")),
+        "the server does not answer for the page with its own project"
+    );
     assert_eq!(state(&client).await, before, "the next reads come from the server's own project");
 }
 
@@ -328,7 +335,7 @@ async fn req_028_edits_sent_as_a_page_connects_and_leaves_are_made_once_or_refus
         until_the_server_answers_itself(&client).await;
 
         let (made, refused): (Vec<_>, Vec<_>) = [&first, &second, &third].into_iter().map(text).partition(|answer| answer.get("error").is_none());
-        assert!(refused.iter().all(|answer| answer["error"] == "PageConnected" || answer["error"] == "RevisionConflict"), "{refused:?}");
+        assert!(refused.iter().all(|answer| answer["error"] == "PageFailed" || answer["error"] == "RevisionConflict"), "{refused:?}");
         let after = project(&client).await["revision"].clone();
         assert!(made.len() <= 1, "one revision allows one edit");
         assert_eq!(&after, made.first().map_or(&before, |answer| &answer["revision"]), "only what was reported as made is there");

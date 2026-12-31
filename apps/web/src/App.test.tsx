@@ -854,14 +854,33 @@ it('REQ-013 answers NoProject while one project takes the place of another and a
   expect(call('get_project')).toEqual(refused);
 });
 
-it('REQ-016 lends the page tools to chiyogami-mcp as they are registered with WebMCP', async () => {
+it('REQ-013 and REQ-014 lets chiyogami-mcp read and edit through the bridge, and offers only reading through WebMCP', async () => {
   const connect = vi.spyOn(bridge, 'connectBridge').mockReturnValue(() => {});
-  const { tools } = agent();
+  const { tools, call } = agent();
   await workspace();
   chooseMenuItem('Connect…');
   fireEvent.change(screen.getByLabelText('Connection code'), { target: { value: '1-f00d' } });
   fireEvent.click(button('Connect'));
-  expect(connect.mock.calls[0]?.[1]).toEqual([...tools.values()]);
+  const run = async (name: string, input: string) => {
+    const answering = connect.mock.calls[0]?.[1](name, input, new AbortController().signal);
+    const { content = [], isError } = (await act(async () => answering)) ?? {};
+    return { isError, image: content.at(-2)?.data, answer: JSON.parse(content.at(-1)?.text ?? '') };
+  };
+  expect(await run('preview_image', '{}')).toEqual(call('preview_image'));
+  const { answer } = call('get_project');
+  const fill = (seed: string) =>
+    run(
+      'flood_fill',
+      `{"layer":"${answer.images?.[0]?.layers[0]?.id}","at":${seed},"color":1,"expected_revision":"${answer.revision}"}`,
+    );
+  expect(await fill('[2.0,0]')).toMatchObject({ isError: true, answer: { error: 'InvalidInput' } });
+  expect(await run('preview_image', '{"scale":2.0}')).toMatchObject({
+    isError: true,
+    answer: { error: 'InvalidInput' },
+  });
+  expect(call('preview_image', { scale: 2.0 }).isError).toBe(false);
+  expect(await fill('[2,0]')).toMatchObject({ isError: false, answer: { can_undo: true } });
+  expect(button('Undo')).toHaveProperty('disabled', false);
   expect([...tools.keys()]).toEqual(READING_TOOLS);
 });
 

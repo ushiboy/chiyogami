@@ -7,6 +7,7 @@ use std::{error::Error, ffi::OsString, path::Path};
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use bridge::Bridge;
+use editor_core::Refusal;
 use folder::Folder;
 use rmcp::{
     ErrorData, RoleServer, ServerHandler, ServiceExt,
@@ -27,7 +28,10 @@ const INSTRUCTIONS: &str = "Draws retro game art in palette colors. Start with c
     Pixels are palette indices, and index 0 is transparent. For the look of an old console, read its limits and colors with get_console before you choose a palette. Coordinates start at [0, 0] in the top-left corner; x grows to the right and y downwards. \
     Answers about the open project have its revision; pass the latest one as expected_revision to edit, undo, redo, save or export. A call of one editing tool is at most one undo step, and undo reaches only the image or map edited last. \
     Send edits that follow each other in one call with apply_operations; its operations make the same undo steps as calls of their own, and undo and redo take several at once with steps. \
-    Look at the result with preview_image. The project is only in memory until save_project writes it to a file; export_sheet writes the frames of an image as a PNG for a game, and export_map a map with its tiles.";
+    Look at the result with preview_image. The project is only in memory until save_project writes it to a file; export_sheet writes the frames of an image as a PNG for a game, and export_map a map with its tiles. \
+    To work together with the user in a chiyogami page in the browser, call connect_browser; while the page is connected, the reading and editing tools work on its project.";
+const TRY_AGAIN: &str = "try again, and if it fails again, ask the user to look at the page and connect it again with the code of connect_browser";
+const LOOK_BEFORE_RETRY: &str = "it is unknown whether the edit was made in the page, so look with get_project before you retry. If its answer is not the project of the page, the page has gone; ask the user to connect it again with the code of connect_browser first";
 const USAGE: &str = "usage: chiyogami-mcp [--dir DIRECTORY] [--allow-origin ORIGIN]...";
 
 struct EditorServer {
@@ -43,19 +47,28 @@ impl EditorServer {
         Ok(Self { tools: definitions()?, allowed_origins, bridge: OnceCell::new(), session })
     }
 
-    async fn connect_browser(&self) -> CallToolResult {
+    async fn connect_browser(&self) -> Result<CallToolResult, ErrorData> {
         match self.bridge.get_or_try_init(|| Bridge::open(self.allowed_origins.clone())).await {
-            Ok(bridge) => CallToolResult::success(vec![ContentBlock::text(bridge.code())]),
-            Err(error) => CallToolResult::error(vec![ContentBlock::text(format!("cannot wait for the page: {error}"))]),
+            Ok(bridge) => Ok(CallToolResult::success(vec![ContentBlock::text(bridge.code())])),
+            Err(error) => refused(Reason::page_failed(format!("cannot wait for the page: {error}; try again"))),
         }
     }
 
     async fn run(&self, kind: Kind, tool: &Tool, arguments: JsonObject) -> Result<CallToolResult, ErrorData> {
         let mut session = self.session.lock().await;
-        let is_refused = !matches!(kind, Kind::Read | Kind::Page) && self.bridge.get().is_some_and(Bridge::has_page);
+        if let Some(bridge) = self.bridge.get().filter(|_| kind != Kind::Page) {
+            if kind.uses_files() {
+                if bridge.has_page() {
+                    return refused(Reason::PAGE_CONNECTED);
+                }
+            } else if let Some(answer) = bridge.call(&tool.name, &arguments) {
+                drop(session);
+                let advice = if kind == Kind::Read { TRY_AGAIN } else { LOOK_BEFORE_RETRY };
+                return answer.await.or_else(|reason| refused(Reason::page_failed(format!("{reason}; {advice}"))));
+            }
+        }
         let answer = match Request::parse(kind, &tool.name, arguments) {
-            _ if is_refused => Err(Reason::PAGE_CONNECTED),
-            Ok(Request::Page(PageTool::ConnectBrowser {})) => return Ok(self.connect_browser().await),
+            Ok(Request::Page(PageTool::ConnectBrowser {})) => return self.connect_browser().await,
             Ok(Request::Read(read)) => session.read(read),
             Ok(Request::Change { expected_revision, change }) => session.change(&expected_revision, change),
             Ok(Request::Open { tool, discard_changes }) => {
@@ -86,15 +99,12 @@ impl ServerHandler for EditorServer {
 
     async fn call_tool(&self, request: CallToolRequestParams, _context: RequestContext<RoleServer>) -> Result<CallToolResponse, ErrorData> {
         let (kind, tool) = self.tools.iter().find(|(_, tool)| tool.name == request.name).ok_or(ErrorData::invalid_params("tool not found", None))?;
-        let arguments = request.arguments.unwrap_or_default();
-        if *kind == Kind::Read
-            && let Some(bridge) = self.bridge.get()
-            && let Some(result) = bridge.call(&tool.name, &arguments).await
-        {
-            return Ok(result.into());
-        }
-        Ok(self.run(*kind, tool, arguments).await?.into())
+        Ok(self.run(*kind, tool, request.arguments.unwrap_or_default()).await?.into())
     }
+}
+
+fn refused(reason: Reason) -> Result<CallToolResult, ErrorData> {
+    Ok(CallToolResult::error(vec![ContentBlock::json(Refusal { reason, revision: None })?]))
 }
 
 #[tokio::main(flavor = "current_thread")]

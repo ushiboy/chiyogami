@@ -221,7 +221,7 @@ pub enum Operation {
         /// New name, up to 300 bytes
         name: String,
     },
-    /// Delete an image with its layers, frames, ranges and palette. An image with a locked layer, or one whose tiles are on a map, cannot be deleted. This cannot be undone and clears the undo steps. Until the project is saved again, the saved file still has the image.
+    /// Delete an image with its layers, frames, ranges and palette. An image with a locked layer, or one whose tiles are on a map, cannot be deleted. This cannot be undone and clears the undo steps. Until the project is saved again, the saved file still has the image. Refused while a page is connected; the user can delete it in the page.
     DeleteImage {
         /// ID of the image
         image: ImageId,
@@ -255,7 +255,7 @@ pub enum Operation {
         /// New name, up to 300 bytes
         name: String,
     },
-    /// Delete a map with its layers. The images with its tiles stay. A map with a locked layer cannot be deleted. This cannot be undone and clears the undo steps. Until the project is saved again, the saved file still has the map.
+    /// Delete a map with its layers. The images with its tiles stay. A map with a locked layer cannot be deleted. This cannot be undone and clears the undo steps. Until the project is saved again, the saved file still has the map. Refused while a page is connected; the user can delete it in the page.
     DeleteMap {
         /// ID of the map
         map: TilemapId,

@@ -4,7 +4,7 @@ A 2D graphics editor for retro-style game assets (sprites, tilesets, animations,
 
 The [Rust core (P1)](docs/roadmap.md#p1-コア基盤), the [web editor (P2)](docs/roadmap.md#p2-基本webエディタ), the [AI integration (P3)](docs/roadmap.md#p3-ai連携) and the [game asset features (P4)](docs/roadmap.md#p4-ゲーム素材機能) are complete. The browser app has a page to manage the project, its images, their tiles and its maps, and a page to edit one image or one map. A project holds several images, each with a palette of its own. You can draw, edit layers and selections, add and play animation frames, undo and redo, check a frame against the colors of an old console, import and export PNGs, export sprite sheets and maps as ZIPs, and save projects as JSON. The latest project is autosaved in the browser, and tabs can edit different images and maps of it at once. The [UI design](docs/ui-design.md) (Japanese) describes the pages, shortcuts and file actions.
 
-The MCP server (stdio) creates, opens, edits, previews and saves projects, and exports sprite sheets and maps. The page lets agents read, preview and check the open project through WebMCP or the server. The command-line tool validates projects, checks an image against the colors of an old console, applies patches, and exports PNGs, sprite sheets and maps.
+The MCP server (stdio) creates, opens, edits, previews and saves projects, and exports sprite sheets and maps. The page lets agents read, preview and check the open project through WebMCP or the server, and edit it together with you through the server. The command-line tool validates projects, checks an image against the colors of an old console, applies patches, and exports PNGs, sprite sheets and maps.
 
 The requirements and the design are in [docs/](docs/README.md) (Japanese). [AGENTS.md](AGENTS.md) is how to work on the code, for people and agents alike.
 
@@ -37,7 +37,7 @@ pnpm install
 | `pnpm dev`      | Build the wasm and start the web app's dev server                                      |
 | `pnpm build`    | Build the wasm and the web app into `apps/web/dist` (`--base` sets the path to serve)  |
 | `pnpm test`     | Run the Rust tests and the web app's tests (`test:rust`, `test:web`)                   |
-| `pnpm test:e2e` | Run the five Chromium tests against the existing static build                          |
+| `pnpm test:e2e` | Build the MCP server and run the Chromium tests against the existing static build      |
 | `pnpm fmt`      | Format with rustfmt and oxfmt (`fmt:check` only checks)                                |
 | `pnpm lint`     | clippy (also for `wasm32-unknown-unknown`), oxlint and `tsc` (`lint:rust`, `lint:web`) |
 
@@ -50,7 +50,7 @@ claude mcp add chiyogami -- /path/to/chiyogami-mcp --dir /path/to/projects
 codex mcp add chiyogami -- /path/to/chiyogami-mcp --dir /path/to/projects
 ```
 
-To let the agent read the project open in the page, ask it to call `connect_browser`, paste the code it returns into the page's Connection code field and press Connect. The agent can then read and preview that project but not edit it, and the server refuses every edit and export until you press Disconnect. A page that is not served from localhost needs `--allow-origin <origin>` in the server's command. See [AI integration](docs/ai-integration.md) for the tools and the details.
+To work with the agent on the project open in the page, ask it to call `connect_browser`, paste the code it returns into the page's Connection code field and press Connect. The agent can then read and edit what you can edit on that page, you see each edit at once, and undo takes back its edits like your own. Until you press Disconnect, the server refuses to create, open, save or export projects, and to delete images and maps. A page that is not served from localhost needs `--allow-origin <origin>` in the server's command. See [AI integration](docs/ai-integration.md) for the tools and the details.
 
 `cargo build -p editor-cli` builds the command-line tool as `target/debug/chiyogami`. It prints one line of JSON and refuses to replace a file without `--force`. See [the CLI contract](docs/ai-integration.md#clireq-015) for the patch format and exit codes.
 

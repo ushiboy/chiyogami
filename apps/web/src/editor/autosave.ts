@@ -154,14 +154,16 @@ export class Autosave {
 
   /**
    * Applies an edit called from outside as {@link WasmEditor.edit} does: to the item that {@link open} opened, at once, or without one to the list, as
-   * {@link change} does. Rejects, having changed nothing, when the latest saved state of the list cannot be brought.
+   * {@link change} does. Rejects, having changed nothing, when the latest saved state of the list cannot be brought,
+   * or when `signal` is aborted before its turn comes.
    */
-  async edit(tool: string, input: string): Promise<ReturnType<WasmEditor['edit']>> {
+  async edit(tool: string, input: string, signal?: AbortSignal): Promise<ReturnType<WasmEditor['edit']>> {
     const { page, editor } = this;
     let answer: ReturnType<WasmEditor['edit']> = [true, NO_PROJECT];
     if (!editor) return answer;
     if (!page) {
       await this.change((current) => {
+        signal?.throwIfAborted();
         if (current !== editor) return;
         if (this.unreachable) throw new Error(this.unreachable.reason);
         answer = this.page ? [true, OPENING] : current.edit(tool, input);

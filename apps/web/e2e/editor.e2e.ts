@@ -2,6 +2,8 @@ import { readFile } from 'node:fs/promises';
 
 import { expect, test, type Page } from '@playwright/test';
 
+import { startMcp } from './mcp';
+
 async function pixel(page: Page, column: number, row: number) {
   return page.getByLabel('Canvas').evaluate(
     (canvas: HTMLCanvasElement, [x, y]) => {
@@ -98,7 +100,7 @@ test('REQ-001 starts on an empty screen, creates and renames a project via the P
   await expect(page.getByRole('menuitem', { name: 'Disconnect' })).toBeDisabled();
   await page.getByRole('menuitem', { name: 'Connect…' }).click();
   await expect(page.getByRole('dialog', { name: 'Connect to MCP' })).toBeVisible();
-  await expect(page.getByText(/read this project, not edit it/)).toBeVisible();
+  await expect(page.getByText(/read and edit this project while connected/)).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(page.getByRole('button', { name: 'MCP' })).toBeFocused();
 
@@ -798,4 +800,47 @@ test('REQ-028 shows reload reconnect failure near the top of main on both pages 
   await expect(indicator).toBeVisible();
   const box = await indicator.boundingBox();
   expect(box && box.x >= 0 && box.x + box.width <= 420).toBe(true);
+});
+
+test('REQ-014 shows an edit of an AI client at once, saves it, keeps it after a reload, and undoes it for the person', async ({
+  page,
+}) => {
+  await openImage(page);
+  const mcp = await startMcp();
+  try {
+    await page.getByRole('button', { name: 'MCP' }).click();
+    await page.getByRole('menuitem', { name: 'Connect…' }).click();
+    await page.getByLabel('Connection code').fill((await mcp.call('connect_browser')).text);
+    await page.getByRole('button', { name: 'Connect', exact: true }).click();
+    await expect(page.getByText('MCP Connected')).toBeVisible();
+
+    const paint = async (x: number, rows: string[]) => {
+      const { revision, images } = JSON.parse((await mcp.call('get_project')).text);
+      const { isError } = await mcp.call('set_pixels', {
+        layer: images[0].layers[0].id,
+        x,
+        y: 0,
+        rows,
+        expected_revision: revision,
+      });
+      expect(isError).toBe(false);
+    };
+    await paint(1, ['01']);
+    expect(await pixel(page, 1, 0)).toEqual([24, 24, 24, 255]);
+    await expect.poll(async () => (await savedPixels(page)).slice(0, 6)).toBe('000100');
+
+    await page.reload();
+    await expect(page.getByText('MCP Connected')).toBeVisible();
+    await expect.poll(() => pixel(page, 1, 0)).toEqual([24, 24, 24, 255]);
+    await expect(page.getByRole('button', { name: 'Undo' })).toBeDisabled();
+
+    await paint(2, ['01']);
+    expect(await pixel(page, 2, 0)).toEqual([24, 24, 24, 255]);
+    await page.getByRole('button', { name: 'Undo' }).click();
+    await expect.poll(() => pixel(page, 2, 0)).toEqual([0, 0, 0, 0]);
+    expect(await pixel(page, 1, 0)).toEqual([24, 24, 24, 255]);
+    expect(JSON.parse((await mcp.call('get_project')).text).can_redo).toBe(true);
+  } finally {
+    mcp.stop();
+  }
 });

@@ -5,7 +5,7 @@ use std::{
 };
 
 use futures_util::{SinkExt, StreamExt};
-use rmcp::model::{CallToolResult, ContentBlock, JsonObject};
+use rmcp::model::{CallToolResult, JsonObject};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::{
@@ -53,7 +53,7 @@ enum FromPage {
 #[derive(Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 enum ToPage<'a> {
-    Call { id: u64, name: &'a str, input: &'a JsonObject },
+    Call { id: u64, name: &'a str, input: String },
 }
 
 impl Bridge {
@@ -85,23 +85,24 @@ impl Bridge {
         self.page.lock().is_ok_and(|page| page.is_some())
     }
 
-    /// Runs the tool `name` in the connected page. Returns `None` when no page is connected.
-    pub async fn call(&self, name: &str, input: &JsonObject) -> Option<CallToolResult> {
-        let answer = {
-            let mut page = self.page.lock().ok()?;
-            let page = page.as_mut()?;
-            page.next_call_id += 1;
-            let id = page.next_call_id;
-            let (answer, answered) = oneshot::channel();
-            page.answers.insert(id, answer);
-            let request = serde_json::to_string(&ToPage::Call { id, name, input }).ok()?;
-            let _ = page.calls.send(request);
-            answered
-        };
-        Some(match timeout(PAGE_ANSWER_TIMEOUT, answer).await {
-            Ok(Ok(Ok(value))) => result_of(value),
-            Ok(Ok(Err(reason))) => CallToolResult::error(vec![ContentBlock::text(reason)]),
-            Ok(Err(_)) | Err(_) => CallToolResult::error(vec![ContentBlock::text("the page did not answer")]),
+    /// Sends the tool `name` to the connected page at once, and gives its answer or why there is none.
+    /// Returns `None` when no page is connected.
+    pub fn call(&self, name: &str, input: &JsonObject) -> Option<impl Future<Output = Result<CallToolResult, String>> + use<>> {
+        let input = serde_json::to_string(input).ok()?;
+        let mut page = self.page.lock().ok()?;
+        let page = page.as_mut()?;
+        page.next_call_id += 1;
+        let id = page.next_call_id;
+        let request = serde_json::to_string(&ToPage::Call { id, name, input }).ok()?;
+        let (answer, answered) = oneshot::channel();
+        page.answers.insert(id, answer);
+        let _ = page.calls.send(request);
+        Some(async {
+            match timeout(PAGE_ANSWER_TIMEOUT, answered).await {
+                Ok(Ok(answer)) => serde_json::from_value(answer?).map_err(|error| format!("the page answered in another form: {error}")),
+                Ok(Err(_)) => Err("the page went away before it answered".into()),
+                Err(_) => Err(format!("the page did not answer in {} seconds", PAGE_ANSWER_TIMEOUT.as_secs())),
+            }
         })
     }
 }
@@ -172,10 +173,6 @@ impl Doorway {
     }
 }
 
-fn result_of(value: Value) -> CallToolResult {
-    serde_json::from_value(value).unwrap_or_else(|error| CallToolResult::error(vec![ContentBlock::text(format!("the page answered in another form: {error}"))]))
-}
-
 fn random_u64() -> std::io::Result<u64> {
     getrandom::u64().map_err(std::io::Error::other)
 }
@@ -197,11 +194,11 @@ mod tests {
 
         tokio::time::pause();
         let asked = tokio::time::Instant::now();
-        let unanswered = bridge.call("get_project", &input).await.expect("a page is connected");
+        let unanswered = bridge.call("get_project", &input).expect("a page is connected").await;
         let waited_ms = asked.elapsed().as_millis();
         assert!((30_000..30_100).contains(&waited_ms), "after 30 seconds, before the client gives up on the server: {waited_ms}");
         tokio::time::resume();
-        assert_eq!(unanswered.is_error, Some(true), "it gives up");
+        assert_eq!(unanswered.err().as_deref(), Some("the page did not answer in 30 seconds"), "it gives up");
         assert!(bridge.has_page(), "the page may still answer the next call");
 
         let page_side = async {
@@ -212,7 +209,7 @@ mod tests {
                 page.send(Message::text(json!({"type": "done", "id": id, "value": value}).to_string())).await.expect("answer");
             }
         };
-        let (answered, ()) = tokio::join!(bridge.call("preview_image", &input), page_side);
-        assert_eq!(answered.expect("a page is connected").content[0].as_text().map(|text| text.text.as_str()), Some("preview_image"), "its own answer");
+        let (answered, ()) = tokio::join!(bridge.call("preview_image", &input).expect("a page is connected"), page_side);
+        assert_eq!(answered.expect("an answer").content[0].as_text().map(|text| text.text.as_str()), Some("preview_image"), "its own answer");
     }
 }

@@ -1,4 +1,5 @@
 use std::{
+    borrow::Cow,
     hash::{BuildHasher, BuildHasherDefault, DefaultHasher},
     path::{Path, PathBuf},
 };
@@ -68,11 +69,7 @@ impl Session {
     }
 
     pub fn refusal(&self, reason: Reason) -> Refusal<Reason> {
-        let revision = match reason {
-            Reason::Session { error: SessionError::PageConnected, .. } => None,
-            _ => self.opened.as_ref().map(|opened| opened.editor.revision_token()),
-        };
-        Refusal { reason, revision }
+        Refusal { reason, revision: self.opened.as_ref().map(|opened| opened.editor.revision_token()) }
     }
 }
 
@@ -193,17 +190,23 @@ impl Answer {
 #[serde(untagged)]
 pub enum Reason {
     Shared(Failure),
-    Session { error: SessionError, message: &'static str },
+    Session { error: SessionError, message: Cow<'static, str> },
 }
 
 impl Reason {
     pub const PAGE_CONNECTED: Self = Self::Session {
         error: SessionError::PageConnected,
-        message: "a chiyogami page is connected, so only the project in that page can be read and nothing can be changed, saved or exported; to go on here, ask the user to press Disconnect in the page, then call get_project",
+        message: Cow::Borrowed(
+            "a chiyogami page is connected, so the tools read and edit the project in that page, and creating, opening, saving and exporting are refused; the page saves its project in the browser by itself, and the user can download it there. To use files here, ask the user to press Disconnect in the page, then call get_project, which shows the server's own project again",
+        ),
     };
 
+    pub const fn page_failed(message: String) -> Self {
+        Self::Session { error: SessionError::PageFailed, message: Cow::Owned(message) }
+    }
+
     const fn unsaved_changes(message: &'static str) -> Self {
-        Self::Session { error: SessionError::UnsavedChanges, message }
+        Self::Session { error: SessionError::UnsavedChanges, message: Cow::Borrowed(message) }
     }
 }
 
@@ -229,13 +232,15 @@ impl From<EditorError> for Reason {
 pub enum SessionError {
     NoProject,
     PageConnected,
+    PageFailed,
     UnsavedChanges,
 }
 
 fn opened(opened: &mut Option<Opened>) -> Result<&mut Opened, Reason> {
-    opened
-        .as_mut()
-        .ok_or(Reason::Session { error: SessionError::NoProject, message: "no project is open; create one with create_project or open one with open_project" })
+    opened.as_mut().ok_or(Reason::Session {
+        error: SessionError::NoProject,
+        message: Cow::Borrowed("no project is open; create one with create_project or open one with open_project"),
+    })
 }
 
 fn allowed(folder: Option<&Folder>) -> Result<&Folder, Failure> {
