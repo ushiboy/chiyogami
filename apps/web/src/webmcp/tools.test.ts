@@ -12,6 +12,8 @@ const PNG_FROM_THE_SERVER =
   'iVBORw0KGgoAAAANSUhEUgAAAAgAAAAECAYAAACzzX7wAAAANklEQVR4nIXMOw0AMBACUNKcI0TVQi1UAqLQ1M/QpMMl9xYWICQtHCRvoI+JX0Mh3tJ2WigfNgNHB9hM0gMeAAAAAElFTkSuQmCC';
 const EVERY_FRAME_FROM_THE_SERVER =
   'iVBORw0KGgoAAAANSUhEUgAAABAAAAAECAYAAACHtL/sAAAARElEQVR4nKWOywkAIAxDg3SjruAKrqAruIIjdKjO5Ocg1IKnvksIgSQkIhMbZj6C1gcstWTYXFUfnxCEfLPnt3x9+MEC7BEScDEy6X4AAAAASUVORK5CYII=';
+const LONG_MAP_FROM_THE_SERVER =
+  'iVBORw0KGgoAAAANSUhEUgAAAlgAAAABCAYAAAACeNDKAAAALElEQVR4nO3FIQEAMAhEUcQaXZbZSeQsKS8ThMB+9U7+6nw3bIckRERERFw6QV2ElTv2tDYAAAAASUVORK5CYII=';
 const PALETTE = new Uint8Array([0, 0, 0, 0, 0x33, 0x44, 0x55, 0xff]);
 
 const ABSENT_LAYER = '45ec890c-788e-4a34-bfa7-7bd9ac8cd36b';
@@ -190,6 +192,39 @@ describe('editorTools', () => {
     const preview = await answer('preview_image', { map, scale: 4 });
     expect(preview).toMatchObject({ isError: false, image: PNG_FROM_THE_SERVER, width: 2, height: 1, scale: 4 });
     expect((await answer('get_tiles', { layer, x: 2, y: 0, width: 1, height: 1 })).message).toMatch(/outside the map/);
+  });
+
+  it('REQ-016 shows a map too large for a preview whole, as the server does', async () => {
+    const file = JSON.parse(new TextDecoder().decode(open?.json()));
+    const [map, layer] = [crypto.randomUUID(), crypto.randomUUID()];
+    file.images[0].tiles = { first: 1, width: 2, height: 1 };
+    file.maps = [
+      {
+        id: map,
+        name: 'Road',
+        width: 600,
+        height: 1,
+        tile_width: 2,
+        tile_height: 1,
+        layers: [{ id: layer, name: 'Ground', visible: true, locked: false }],
+        cells: [{ layer_id: layer, rows: [[1, ...Array(599).fill(0)]] }],
+      },
+    ];
+    const editor = WasmEditor.openJson(new TextEncoder().encode(JSON.stringify(file)));
+    onTestFinished(() => editor.free());
+    open = editor;
+
+    expect(await answer('preview_image', { map })).toMatchObject({
+      isError: false,
+      image: LONG_MAP_FROM_THE_SERVER,
+      width: 600,
+      height: 1,
+      scale: 0.5,
+    });
+    expect(await answer('preview_image', { map, scale: 1 })).toMatchObject({
+      error: 'ResourceLimit',
+      message: expect.stringContaining('omit scale'),
+    });
   });
 
   it('REQ-013 answers calls through WebMCP and through the bridge alike', async () => {

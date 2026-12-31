@@ -8,13 +8,14 @@ use crate::{
     console::{CrowdedTile, ImageColors, Notices, Profile, WrongColor, cut},
     grid::{Grid, Size},
     model::{LIMITS, json::pixels::hex},
+    render::Zoom,
 };
 
 /// A JSON array of tools as MCP lists them. `inputSchema` describes the fields of [`Read`] without `op`, which holds the name of the tool.
 pub const READ_TOOLS: &str = include_str!("read_tools.json");
 
 /// One question about the committed project, received as JSON.
-/// The range of `PreviewImage` counts pixels of an image or tiles of a map and reaches to the edges if omitted. An omitted `scale` is the largest one allowed.
+/// The range of `PreviewImage` counts pixels of an image or tiles of a map and reaches to the edges if omitted. An omitted `scale` is the largest one allowed, and shrinks an area of a map that does not fit at scale 1.
 #[derive(Debug, Deserialize)]
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
@@ -110,7 +111,7 @@ pub enum Reading {
         y: u32,
         width: u32,
         height: u32,
-        scale: u32,
+        scale: Zoom,
         /// Present when every frame was asked for.
         #[serde(skip_serializing_if = "Option::is_none")]
         frames: Option<Vec<ShownFrame>>,
@@ -186,7 +187,7 @@ impl Editor {
                 let (count, ways_out) = match (target, one) {
                     (Target::Map(map_index), _) => {
                         let (tile_width, tile_height) = project.maps()[map_index].tile_size();
-                        (1, format!("preview a smaller area, at scale 1 at most {} × {} tiles", side / tile_width, side / tile_height))
+                        (1, format!("omit scale, or preview a smaller area, at scale 1 at most {} × {} tiles", side / tile_width, side / tile_height))
                     }
                     (Target::Image(_), Some(_)) => (1, "preview a smaller area".into()),
                     (Target::Image(image_index), None) => {
@@ -201,22 +202,28 @@ impl Editor {
                     Target::Map(map_index) => project.maps()[map_index].area_px(rect),
                     Target::Image(_) => rect,
                 };
-                let grid = |scale: u32| Grid::widest(count, Size { w: shown.width * scale, h: shown.height * scale }, side);
-                let largest = (1..=side / shown.width.max(shown.height)).rev().find(|&scale| grid(scale).fits(side)).ok_or_else(|| {
-                    let subject = if count == 1 { "this area does".into() } else { format!("{count} frames of this area do") };
-                    let message = format!("{subject} not fit in a preview, which is at most {side} pixels on each side; {ways_out}");
-                    Rejection::new(EditorError::ResourceLimit, message)
-                })?;
-                let scale = scale.map_or(largest, NonZeroU32::get);
-                if scale > largest {
-                    let message =
-                        format!("a preview is at most {side} pixels on each side, so this area allows a scale up to {largest}; lower the scale or {ways_out}");
-                    return Err(Rejection::new(EditorError::ResourceLimit, message));
-                }
-                let grid = grid(scale);
+                let longest = shown.width.max(shown.height);
+                let grid = |zoom: Zoom| Grid::widest(count, Size { w: zoom.side(shown.width), h: zoom.side(shown.height) }, side);
+                let largest = (1..=side / longest).rev().find(|&scale| grid(Zoom::In(scale)).fits(side));
+                let zoom = match (target, scale.map(NonZeroU32::get), largest) {
+                    (Target::Map(_), None, None) => Zoom::Out(longest.div_ceil(side)),
+                    (_, _, None) => {
+                        let subject = if count == 1 { "this area does".into() } else { format!("{count} frames of this area do") };
+                        let message = format!("{subject} not fit in a preview, which is at most {side} pixels on each side; {ways_out}");
+                        return Err(Rejection::new(EditorError::ResourceLimit, message));
+                    }
+                    (_, Some(scale), Some(largest)) if scale > largest => {
+                        let message = format!(
+                            "a preview is at most {side} pixels on each side, so this area allows a scale up to {largest}; lower the scale or {ways_out}"
+                        );
+                        return Err(Rejection::new(EditorError::ResourceLimit, message));
+                    }
+                    (_, scale, Some(largest)) => Zoom::In(scale.unwrap_or(largest)),
+                };
+                let grid = grid(zoom);
                 let png = grid.to_png(|index| match target {
-                    Target::Map(map_index) => project.enlarge_map_over_checkerboard(map_index, rect, scale),
-                    Target::Image(image_index) => project.images()[image_index].enlarge_over_checkerboard(one.unwrap_or(index), rect, scale),
+                    Target::Map(map_index) => project.zoom_map_over_checkerboard(map_index, rect, zoom),
+                    Target::Image(image_index) => project.images()[image_index].zoom_over_checkerboard(one.unwrap_or(index), rect, zoom),
                 })?;
                 let frames = match (target, one) {
                     (Target::Image(image_index), None) => {
@@ -226,7 +233,7 @@ impl Editor {
                     }
                     _ => None,
                 };
-                Ok(Reading::Image { png, revision, x, y, width, height, scale, frames })
+                Ok(Reading::Image { png, revision, x, y, width, height, scale: zoom, frames })
             }
             Read::CheckConsole { console, image, frame } => {
                 let (image_index, frames) = if frame.is_some() {

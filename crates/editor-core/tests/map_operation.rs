@@ -320,14 +320,76 @@ fn req_016_a_preview_of_a_map_is_refused_with_the_tiles_that_fit() {
     for both in [r#""map":"map-1","image":"image-1""#, r#""map":"map-1","frame":"frame-1""#, r#""map":"map-1","frame":"all""#] {
         refused(both, EditorError::InvalidInput, &["map", "image", "frame", "not both"]);
     }
-    refused(r#""map":"map-2""#, EditorError::ResourceLimit, &["1024 pixels", "64 × 128 tiles"]);
-    refused(r#""map":"map-2","width":64,"height":129"#, EditorError::ResourceLimit, &["1024 pixels", "64 × 128 tiles"]);
+    refused(r#""map":"map-2","scale":1"#, EditorError::ResourceLimit, &["1024 pixels", "64 × 128 tiles", "omit scale"]);
+    refused(r#""map":"map-2","width":64,"height":129,"scale":1"#, EditorError::ResourceLimit, &["1024 pixels", "64 × 128 tiles", "omit scale"]);
     refused(r#""map":"map-2","width":32,"height":1,"scale":3"#, EditorError::ResourceLimit, &["scale up to 2", "at scale 1 at most 64 × 128 tiles"]);
     let message = refused(r#""map":"map-1","x":4"#, EditorError::OutsideImage, &["outside the map", "4 × 3 tiles"]);
     assert!(!message.contains("image"), "{message}");
     refused(r#""map":"image-1""#, EditorError::InvalidReference, &["no map has the ID \"image-1\""]);
     let (answer, width, _) = preview(&editor, r#""map":"map-2","width":64,"height":128"#);
     assert_eq!((&answer["scale"], width), (&json!(1), 1024), "exactly as much as fits");
+}
+
+#[test]
+fn req_016_a_map_too_large_for_a_preview_is_shrunk_by_the_smallest_whole_number_that_fits() {
+    let mut editor = town();
+    apply(&mut editor, r#"{"op":"add_map","name":"World","width":256,"height":512,"tile_size":[16,8],"id":"map-2","layer_id":"layer-4"}"#);
+    for (area, scale, size) in [
+        (r#""width":64,"height":1"#, json!(1), (1024, 8)),
+        (r#""width":65,"height":1"#, json!(0.5), (520, 4)),
+        (r#""x":128,"width":128,"height":1"#, json!(0.5), (1024, 4)),
+        (r#""width":129,"height":1"#, json!(0.33), (688, 3)),
+        (r#""width":192,"height":1"#, json!(0.33), (1024, 3)),
+        (r#""width":193,"height":1"#, json!(0.25), (772, 2)),
+        (r#""width":1,"height":129"#, json!(0.5), (8, 516)),
+        (r#""scale":null"#, json!(0.25), (1024, 1024)),
+    ] {
+        let (answer, width, pixels) = preview(&editor, &format!(r#""map":"map-2",{area}"#));
+        assert_eq!((&answer["scale"], (width, pixels.len() as u32 / width)), (&scale, size), "{area}");
+    }
+    let (answer, ..) = preview(&editor, r#""map":"map-2","x":100,"y":2,"width":130,"height":3"#);
+    let revision = editor.revision_token();
+    assert_eq!(answer, json!({"revision": revision, "x": 100, "y": 2, "width": 130, "height": 3, "scale": 0.33}), "the area stays in tiles");
+}
+
+#[test]
+fn req_016_a_shrunk_map_averages_its_pixels_by_opacity_before_the_checkerboard() {
+    let mut editor = one_image();
+    for operation in [
+        r##"{"op":"add_color","image":"image-1","rgba":"#00FF0055"}"##,
+        r#"{"op":"set_pixels","layer":"layer-1","x":0,"y":0,"rows":["0101020200","0101020200","0100020302"]}"#,
+        TOWN[1],
+        r#"{"op":"add_map","name":"World","width":1024,"height":3,"tile_size":[2,1],"id":"map-1","layer_id":"layer-3"}"#,
+        &place("[[1,5,0,0,6],[2,0,0,0,0],[1,5,0,0,0]]", r#""x":0,"y":0"#),
+    ] {
+        apply(&mut editor, operation);
+    }
+    let (_, width, pixels) = preview(&editor, r#""map":"map-1""#);
+    assert_eq!((width, pixels.len()), (1024, 2048), "the last row is made of the one row of pixels left");
+    assert_eq!(
+        pixels[..5],
+        [[128, 0, 128, 255], [217, 153, 153, 255], DARK, LIGHT, [102, 123, 166, 255]],
+        "red and blue, a quarter of red, nothing twice, and blue three times as strong as green"
+    );
+    assert_eq!(pixels[1024..1028], [RED, [204, 76, 76, 255], LIGHT, DARK], "red, half of red and nothing twice");
+    let (_, _, part) = preview(&editor, r#""map":"map-1","x":1,"width":600"#);
+    assert_eq!(part[..2], [[179, 115, 115, 255], LIGHT], "an area starts at its own corner");
+}
+
+#[test]
+fn req_016_the_last_column_of_a_shrunk_map_averages_only_the_pixels_there_are() {
+    let mut editor = one_image();
+    for operation in [
+        r##"{"op":"add_image","name":"Wall","width":3,"height":1,"palette":["#00000000","#FF0000FF","#0000FFFF"],"id":"image-2","layer_id":"layer-2"}"##,
+        r#"{"op":"set_pixels","layer":"layer-2","x":0,"y":0,"rows":["010102"]}"#,
+        r#"{"op":"set_tile_size","image":"image-2","tile_size":[3,1]}"#,
+        r#"{"op":"add_map","name":"World","width":401,"height":1,"tile_size":[3,1],"id":"map-1","layer_id":"layer-3"}"#,
+        &place("[[1]]", r#""x":400,"y":0"#),
+    ] {
+        apply(&mut editor, operation);
+    }
+    let (_, width, pixels) = preview(&editor, r#""map":"map-1""#);
+    assert_eq!((width, &pixels[600..]), (602, &[RED, BLUE][..]), "1,203 pixels in pairs");
 }
 
 #[test]

@@ -1,11 +1,38 @@
 use std::collections::{HashMap, hash_map::Entry};
 
+use serde::{Serialize, Serializer};
+
 use crate::{
     CelPosition, Editor, EditorError, Image, Project, Rect,
     command::{ImageCel, MapLayer, Overlay, Preview},
 };
 
 const CHECKERBOARD: [[u8; 4]; 2] = [[0x99, 0x99, 0x99, 255], [0xCC, 0xCC, 0xCC, 255]];
+
+/// Serializes to the size of one pixel in the picture: a whole number, or a fraction cut to two decimals.
+#[derive(Clone, Copy, Debug)]
+pub enum Zoom {
+    In(u32),
+    Out(u32),
+}
+
+impl Zoom {
+    pub(crate) const fn side(self, side_px: u32) -> u32 {
+        match self {
+            Self::In(times) => side_px * times,
+            Self::Out(divisor) => side_px.div_ceil(divisor),
+        }
+    }
+}
+
+impl Serialize for Zoom {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match *self {
+            Self::In(times) => serializer.serialize_u32(times),
+            Self::Out(divisor) => serializer.serialize_f64(f64::from(100 / divisor) / 100.0),
+        }
+    }
+}
 
 impl Editor {
     pub fn rgba(&self, image_index: usize, frame: usize, rect: Rect) -> Result<Vec<u8>, EditorError> {
@@ -27,8 +54,8 @@ impl Editor {
 }
 
 impl Project {
-    pub(crate) fn enlarge_map_over_checkerboard(&self, map_index: usize, rect: Rect, scale: u32) -> Result<Vec<u8>, EditorError> {
-        Ok(enlarge_over_checkerboard(&self.composite_map(map_index, rect, None)?, self.maps[map_index].area_px(rect), scale))
+    pub(crate) fn zoom_map_over_checkerboard(&self, map_index: usize, rect: Rect, zoom: Zoom) -> Result<Vec<u8>, EditorError> {
+        Ok(zoom_over_checkerboard(&self.composite_map(map_index, rect, None)?, self.maps[map_index].area_px(rect), zoom))
     }
 
     pub(crate) fn composite_map(&self, map_index: usize, rect: Rect, overlay: Option<&Overlay<MapLayer>>) -> Result<Vec<u8>, EditorError> {
@@ -95,9 +122,45 @@ impl Image {
         Ok(rgba.into_flattened())
     }
 
-    pub(crate) fn enlarge_over_checkerboard(&self, frame: usize, rect: Rect, scale: u32) -> Result<Vec<u8>, EditorError> {
-        Ok(enlarge_over_checkerboard(&self.composite_rect(frame, rect, None)?, rect, scale))
+    pub(crate) fn zoom_over_checkerboard(&self, frame: usize, rect: Rect, zoom: Zoom) -> Result<Vec<u8>, EditorError> {
+        Ok(zoom_over_checkerboard(&self.composite_rect(frame, rect, None)?, rect, zoom))
     }
+}
+
+fn zoom_over_checkerboard(rgba: &[u8], rect: Rect, zoom: Zoom) -> Vec<u8> {
+    match zoom {
+        Zoom::In(scale) => enlarge_over_checkerboard(rgba, rect, scale),
+        Zoom::Out(divisor) => {
+            let shrunk = Rect { x: 0, y: 0, width: zoom.side(rect.width), height: zoom.side(rect.height) };
+            enlarge_over_checkerboard(&shrink(rgba, rect.width as usize, divisor as usize), shrunk, 1)
+        }
+    }
+}
+
+fn shrink(rgba: &[u8], width: usize, divisor: usize) -> Vec<u8> {
+    let rows: Vec<_> = rgba.as_chunks().0.chunks(width).collect();
+    let mut shrunk = Vec::new();
+    for rows in rows.chunks(divisor) {
+        shrunk.extend((0..width).step_by(divisor).map(|x| average(rows.iter().flat_map(|row| &row[x..width.min(x + divisor)]))));
+    }
+    shrunk.into_flattened()
+}
+
+fn average<'a>(pixels: impl Iterator<Item = &'a [u8; 4]>) -> [u8; 4] {
+    let (mut sums, mut alphas, mut count) = ([0; 3], 0, 0);
+    for &[red, green, blue, alpha] in pixels {
+        let alpha = u32::from(alpha);
+        for (sum, channel) in sums.iter_mut().zip([red, green, blue]) {
+            *sum += u32::from(channel) * alpha;
+        }
+        alphas += alpha;
+        count += 1;
+    }
+    if alphas == 0 {
+        return [0; 4];
+    }
+    let [red, green, blue] = sums.map(|sum| rounded_channel(sum, alphas));
+    [red, green, blue, rounded_channel(alphas, count)]
 }
 
 fn enlarge_over_checkerboard(rgba: &[u8], rect: Rect, scale: u32) -> Vec<u8> {
