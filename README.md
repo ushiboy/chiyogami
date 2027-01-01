@@ -2,7 +2,7 @@
 
 A 2D graphics editor for retro-style game assets (sprites, tilesets, animations, backgrounds and tilemaps), designed for people and external AI agents.
 
-The [Rust core (P1)](docs/roadmap.md#p1-コア基盤), the [web editor (P2)](docs/roadmap.md#p2-基本webエディタ), the [AI integration (P3)](docs/roadmap.md#p3-ai連携) and the [game asset features (P4)](docs/roadmap.md#p4-ゲーム素材機能) are complete. The browser app has a page to manage the project, its images, their tiles and its maps, and a page to edit one image or one map. A project holds several images, each with a palette of its own. You can draw, edit layers and selections, add and play animation frames, undo and redo, check a frame against the colors of an old console, import and export PNGs, export sprite sheets and maps as ZIPs, and save projects as JSON. The latest project is autosaved in the browser, and tabs can edit different images and maps of it at once. The [UI design](docs/ui-design.md) (Japanese) describes the pages, shortcuts and file actions.
+The [Rust core (P1)](docs/roadmap.md#p1-コア基盤), the [web editor (P2)](docs/roadmap.md#p2-基本webエディタ), the [AI integration (P3)](docs/roadmap.md#p3-ai連携), the [game asset features (P4)](docs/roadmap.md#p4-ゲーム素材機能) and [editing together with agents (P5)](docs/roadmap.md#p5-共同編集高度機能) are complete. The browser app has a page to manage the project, its images, their tiles and its maps, and a page to edit one image or one map. A project holds several images, each with a palette of its own. You can draw, edit layers and selections, add and play animation frames, undo and redo, check a frame against the colors of an old console, import and export PNGs, export sprite sheets and maps as ZIPs, and save projects as JSON. The latest project is autosaved in the browser, and tabs can edit different images and maps of it at once. The [UI design](docs/ui-design.md) (Japanese) describes the pages, shortcuts and file actions.
 
 The MCP server (stdio) creates, opens, edits, previews and saves projects, and exports sprite sheets and maps. The page lets agents read, preview and check the open project through WebMCP or the server, and edit it together with you through the server. The command-line tool validates projects, checks an image against the colors of an old console, applies patches, and exports PNGs, sprite sheets and maps.
 
@@ -14,7 +14,7 @@ The requirements and the design are in [docs/](docs/README.md) (Japanese). [AGEN
 crates/editor-core   editing model and rules, independent of any environment
 crates/editor-wasm   WebAssembly bindings for the browser
 crates/editor-mcp    MCP server (the chiyogami-mcp command)
-crates/editor-files  reading and safe saving of project files, and saving of sprite sheets
+crates/editor-files  reading and safe saving of project files, and saving of sprite sheets and maps
 crates/editor-cli    command-line tool (the chiyogami command)
 apps/web             React web app
 docs/                requirements and design
@@ -50,7 +50,7 @@ claude mcp add chiyogami -- /path/to/chiyogami-mcp --dir /path/to/projects
 codex mcp add chiyogami -- /path/to/chiyogami-mcp --dir /path/to/projects
 ```
 
-To work with the agent on the project open in the page, ask it to call `connect_browser`, paste the code it returns into the page's Connection code field and press Connect. The agent can then read and edit what you can edit on that page, you see each edit at once, and undo takes back its edits like your own. It can also save the project on the page to a file in the `--dir` directory, export its sheets and maps, and, from the page with the list of images and maps, open or create another project in its place; it asks before losing changes that were not saved to a file. Only deleting images and maps is refused until you press Disconnect. A page that is not served from localhost needs `--allow-origin <origin>` in the server's command. See [AI integration](docs/ai-integration.md) for the tools and the details.
+To work with the agent on the project open in the page, ask it to call `connect_browser`, choose Connect… in the page's MCP menu, paste the code it returns, and press Connect. The agent can then read and edit what you can edit on that page, you see each edit at once, and undo takes back its edits like your own. It can also save the project on the page to a file in the `--dir` directory, export its sheets and maps, and, from the page with the list of images and maps, open or create another project in its place; it asks before losing changes that were not saved to a file. Only deleting images and maps is refused until you choose Disconnect. A page that is not served from localhost needs `--allow-origin <origin>` in the server's command. See [AI integration](docs/ai-integration.md) for the tools and the details.
 
 `cargo build -p editor-cli` builds the command-line tool as `target/debug/chiyogami`. It prints one line of JSON and refuses to replace a file without `--force`. See [the CLI contract](docs/ai-integration.md#clireq-015) for the patch format and exit codes.
 
@@ -66,9 +66,9 @@ chiyogami export-map game.chiyogami.json --output town.tmj
 
 `check` lists the colors of an image that a Game Boy, Game Boy Color, NES or SNES (`game_boy`, `game_boy_color`, `nes`, `snes`) does not have and the 8×8 pixel tiles with too many colors. It is a simple check, not a promise that the image works on real hardware.
 
-`export-sheet` puts all frames of an image in one PNG and writes their coordinates, durations and ranges beside it (`walk.json`), in the array form of Aseprite. `export-map` writes a map in the JSON form of Tiled, and beside it PNGs of the whole map and of its tiles (`town.png`, `town-tiles-1.png`); pass `--map UUID` when the project has several.
+`export-sheet` puts all frames of an image in one PNG and writes their coordinates, durations and ranges beside it (`walk.json`), in the array form of Aseprite. `export-map` writes a map in the JSON form of Tiled, and beside it PNGs of the whole map and of its tiles (`town.png`, `town-tiles-1.png`).
 
-`validate` lists the images, each with its layers, frames, named frame ranges and tiles, and the maps. Pass an image ID to `check`, `export` or `export-sheet` with `--image UUID`, or to `set_color`, `add_color`, `delete_color` and `delete_range` with `image`; it is optional while the project has one image. A layer or frame ID decides the image, or the map, by itself. Pass a frame ID to `export` with `--frame UUID` or to a pixel operation with `frame`; it is optional only while the image has one frame. `add_image` adds an image with a palette of its own, `rename_image` renames one, and `delete_image` deletes one. `add_frame` adds an empty frame or a copy after another one, `delete_frame` deletes one, and `update_frame` moves one or changes how long it is shown. `set_range` names a run of frames or changes a named range, and `delete_range` deletes one. `set_tile_size` cuts an image into numbered tiles, `add_map`, `rename_map` and `delete_map` manage the maps, and `set_tiles` places, erases or repeats tiles on a layer of a map. Project files use format version 5, and files from earlier versions cannot be opened.
+`validate` lists the images and the maps with the IDs that `--image`, `--frame` and `--map` take; each is optional while there is only one to choose. Project files use format version 5, and files from earlier versions cannot be opened.
 
 For end-to-end tests, install Chromium once with `pnpm --filter web exec playwright install --only-shell chromium`. Run `pnpm build --base /some/path/` after source changes, then `pnpm test:e2e`. Playwright serves the existing build under that path on port 4173.
 
