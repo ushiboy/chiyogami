@@ -8,6 +8,7 @@ const CONTENT_TYPES: Record<string, string> = {
   '.css': 'text/css',
   '.html': 'text/html',
   '.js': 'text/javascript',
+  '.txt': 'text/plain',
   '.wasm': 'application/wasm',
 };
 

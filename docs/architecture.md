@@ -63,3 +63,7 @@ Tailwind CSS で書き、部品の見た目の違い（variants）は tailwind-v
 3. サーバーが `index.html` を200で返す。先頭のスクリプトが、JSの起動より前にURLを元に戻す。
 
 `404.html` を返すのに配信先に `index.html` がない置き方では転送が終わらないので、`404.html` は配信先の中だけで返す。URLに元からある `~and~` は `&` に変わる。
+
+GitHub Pagesには `/chiyogami/` を配信先として、`v*` タグのpushか手動の実行で配信する。mainへのpushでは配信しない。ページとchiyogami-mcpは[ブリッジ](ai-integration.md#ブリッジ)の版が同じでないとつながらないので、配布したchiyogami-mcpと版をそろえるため。
+
+第三者のソフトウェアのライセンスは、Viteのビルドが `THIRD_PARTY_LICENSES.txt` として配信物に入れる。生成は `licenses/thirdParty.ts` が受け持ち、CLIとchiyogami-mcpの分も同じ仕組みで出せる。リンクするcrateとwebの `dependencies` から集めるので、CSSだけを配信物に入れるTailwind CSSも `dependencies` に置く。

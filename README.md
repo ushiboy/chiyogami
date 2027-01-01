@@ -18,6 +18,7 @@ crates/editor-files  reading and safe saving of project files, and saving of spr
 crates/editor-cli    command-line tool (the chiyogami command)
 apps/web             React web app
 docs/                requirements and design
+licenses/            licenses of the third-party software in the builds, and their generator
 ```
 
 ## Setup
@@ -72,7 +73,7 @@ chiyogami export-map game.chiyogami.json --output town.tmj
 
 For end-to-end tests, install Chromium once with `pnpm --filter web exec playwright install --only-shell chromium`. Run `pnpm build --base /some/path/` after source changes, then `pnpm test:e2e`. Playwright serves the existing build under that path on port 4173.
 
-CI (`.github/workflows/check.yml`) runs `fmt:check`, `lint`, `test:rust`, `test:web`, `build` and `test:e2e` on pushes to `main` and on pull requests. After changing a workflow, run `gh actions-lock` (the [gh-actions-lock](https://github.com/github/gh-actions-lock) extension) to update the pins in `.github/workflows/actions.lock`.
+CI (`.github/workflows/check.yml`) runs `fmt:check`, `lint`, `test:rust`, `test:web`, `build` and `test:e2e` on pushes to `main` and on pull requests. `.github/workflows/pages.yml` builds the web app with `--base /chiyogami/` and deploys it to GitHub Pages when a `v*` tag is pushed or the workflow is started by hand. After changing a workflow, run `gh actions-lock` (the [gh-actions-lock](https://github.com/github/gh-actions-lock) extension) to update the pins in `.github/workflows/actions.lock`.
 
 ## Hosting the web app
 
@@ -83,3 +84,5 @@ To open the URL of a page directly, the host must return `404.html` for missing 
 ## License
 
 [MIT](LICENSE)
+
+The build of the web app includes the licenses of its third-party software as `THIRD_PARTY_LICENSES.txt`. `node licenses/thirdParty.ts binaries` prints those of the command-line tool and the MCP server. Both are collected from the packages themselves and fail if one has no license file; the texts that no package carries are kept in `licenses/`.

@@ -11,6 +11,7 @@ chiyogami is a 2D graphics editor for retro-style game assets (sprites, tilesets
 | `crates/editor-cli/`   | The command-line tool                                                                                                                                                                                                                           |
 | `apps/web/`            | The React UI, Canvas drawing and WebMCP registration                                                                                                                                                                                            |
 | `docs/`                | Requirements and design, in Japanese. [docs/README.md](docs/README.md) is the index                                                                                                                                                             |
+| `licenses/`            | Licenses of the third-party software in the builds, and their generator                                                                                                                                                                         |
 
 [P1](docs/roadmap.md#p1-コア基盤), [P2](docs/roadmap.md#p2-基本webエディタ), [P3](docs/roadmap.md#p3-ai連携), [P4](docs/roadmap.md#p4-ゲーム素材機能) and [P5](docs/roadmap.md#p5-共同編集高度機能) are complete; automatic tiling (REQ-023) and color reduction (REQ-029) are [shelved until needed](docs/decisions.md#見送った要件2027-01-01). What comes next is in the [roadmap](docs/roadmap.md#次に取り組むこと).
 

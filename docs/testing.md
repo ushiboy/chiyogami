@@ -15,7 +15,7 @@
 
 ## CI
 
-[`.github/workflows/check.yml`](../.github/workflows/check.yml) が、mainへのpushとPRで整形の確認、lint、Rustとwebのテスト、webのビルド、E2Eを行う。使用するActionsは `gh actions-lock` でSHAを固定し、`verify-lockfile.yml` で検証する。依存の更新はdependabotが、公開から7日おいて提案する。
+[`.github/workflows/check.yml`](../.github/workflows/check.yml) が、mainへのpushとPRで整形の確認、lint、Rustとwebのテスト、webのビルド、E2Eを行う。使用するActionsは `gh actions-lock` でSHAを固定し、`verify-lockfile.yml` で検証する。依存の更新はdependabotが、公開から7日おいて提案する。GitHub Pagesへの配信は `pages.yml` が別に行い、テストは走らせない。
 
 E2Eは `pnpm test` と分け、`pnpm build --base /some/path/` の出力を同じパスに配信して行う。
 
