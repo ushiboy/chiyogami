@@ -17,8 +17,8 @@ Until version 1.0, a new version may bring incompatible changes, to the project 
 The [releases](https://github.com/ushiboy/chiyogami/releases) have static binaries for Linux on `x86_64` and `aarch64`. Download the `.tar.gz` for your machine and `SHA256SUMS` into an empty directory, then check and unpack it there:
 
 ```bash
-sha256sum --ignore-missing -c SHA256SUMS
-tar -xzf chiyogami-v*-linux-musl.tar.gz
+sha256sum --ignore-missing -c SHA256SUMS &&
+  tar -xzf chiyogami-v*-linux-musl.tar.gz
 ```
 
 The unpacked directory holds `chiyogami` (the command-line tool), `chiyogami-mcp` (the MCP server), `LICENSE`, `THIRD_PARTY_LICENSES.txt` and this `README.md`. Put the two commands where you like, for example in a directory on your `PATH`. For other systems, [build them from source](#commands).
@@ -33,7 +33,7 @@ codex mcp add chiyogami -- /path/to/chiyogami-mcp --dir /path/to/projects --allo
 ```
 
 - `--dir` is the one directory where the server opens and saves `.chiyogami.json` files and exports sprite sheets (`export_sheet`) and maps (`export_map`). Without it, projects stay in memory
-- `--allow-origin` lets a page that is not served from localhost connect to the server, here the demo site. It takes an origin, so leave out the path `/chiyogami/`. Without it, only pages served from localhost connect
+- `--allow-origin` lets pages of one more origin connect to the server, here the demo site. It takes an origin, so leave out the path `/chiyogami/`. Without it, only pages at `http://localhost:<port>` and `http://127.0.0.1:<port>` connect, over HTTP and not HTTPS
 
 To work with the agent on the project open in the page, ask it to call `connect_browser`, choose Connect… in the page's MCP menu, paste the code it returns, and press Connect. The agent can then read and edit what you can edit on that page, you see each edit at once, and undo takes back its edits like your own. It can also save the project on the page to a file in the `--dir` directory, export its sheets and maps, and, from the page with the list of images and maps, open or create another project in its place; it asks before losing changes that were not saved to a file. Only deleting images and maps is refused until you choose Disconnect. See [AI integration](docs/ai-integration.md) for the tools and the details.
 
