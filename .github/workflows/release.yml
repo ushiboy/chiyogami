@@ -97,7 +97,7 @@ jobs:
           directory="chiyogami-$TAG-$TARGET"
           mkdir "$directory"
           cp "target/$TARGET/release/chiyogami" "target/$TARGET/release/chiyogami-mcp" LICENSE README.md "$directory"
-          node licenses/thirdParty.ts binaries > "$directory/THIRD_PARTY_LICENSES.txt"
+          node licenses/thirdParty.ts binaries "$TARGET" > "$directory/THIRD_PARTY_LICENSES.txt"
           tar --create --gzip --owner=0 --group=0 --file "$directory.tar.gz" "$directory"
 
       - uses: actions/upload-artifact@v7.0.2

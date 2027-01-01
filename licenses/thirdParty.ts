@@ -7,16 +7,16 @@ const ATTRIBUTION_FILE = /^(copyright|notice)/i;
 const SEPARATOR = '='.repeat(80);
 
 const DISTRIBUTIONS = {
-  web: () => [
+  web: (target = 'wasm32-unknown-unknown') => [
     rustStandardLibrary(),
-    ...crates('wasm32-unknown-unknown', ['editor-wasm']),
+    ...crates(target, ['editor-wasm']),
     ...npmPackages(),
     copied('Lucide icons, from react-icons', 'ISC AND MIT', 'lucide.txt'),
     copied('Single Page Apps for GitHub Pages', 'MIT', 'spa-github-pages.txt'),
   ],
-  binaries: () => [
+  binaries: (target = 'x86_64-unknown-linux-musl') => [
     rustStandardLibrary(),
-    ...crates('x86_64-unknown-linux-musl', ['editor-cli', 'editor-mcp']),
+    ...crates(target, ['editor-cli', 'editor-mcp']),
     copied('musl libc', 'MIT', 'musl.txt'),
   ],
 };
@@ -26,9 +26,9 @@ type Software = { name: string; license: string; texts: string[] };
 type CargoPackage = { name: string; version: string; license: string; source: string | null; manifest_path: string };
 type NpmPackage = { name: string; versions: string[]; license: string; paths: string[] };
 
-export function thirdPartyLicenses(distribution: Distribution): string {
+export function thirdPartyLicenses(distribution: Distribution, target?: string): string {
   const namesOf = new Map<string, string[]>();
-  for (const { name, license, texts } of DISTRIBUTIONS[distribution]()) {
+  for (const { name, license, texts } of DISTRIBUTIONS[distribution](target)) {
     if (texts.length === 0) throw new Error(`${name} has no license text`);
     for (const text of texts) namesOf.set(text, [...(namesOf.get(text) ?? []), `${name} (${license})`]);
   }
@@ -115,4 +115,4 @@ function run(command: string, args: string[]): string {
   return execFileSync(command, args, { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
 }
 
-if (import.meta.main) process.stdout.write(thirdPartyLicenses(process.argv[2] as Distribution));
+if (import.meta.main) process.stdout.write(thirdPartyLicenses(process.argv[2] as Distribution, process.argv[3]));

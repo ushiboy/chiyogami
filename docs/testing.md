@@ -15,9 +15,11 @@
 
 ## CI
 
-[`.github/workflows/check.yml`](../.github/workflows/check.yml) が、mainへのpushとPRで整形の確認、lint、Rustとwebのテスト、webのビルド、E2Eを行う。使用するActionsは `gh actions-lock` でSHAを固定し、`verify-lockfile.yml` で検証する。依存の更新はdependabotが、公開から7日おいて提案する。GitHub Pagesへの配信は `pages.yml` が別に行い、テストは走らせない。
+[`.github/workflows/check.yml`](../.github/workflows/check.yml) が、mainへのpushとPRで整形の確認、lint、Rustとwebのテスト、webのビルド、E2Eを行う。使用するActionsは `gh actions-lock` でSHAを固定し、`verify-lockfile.yml` で検証する。依存の更新はdependabotが、公開から7日おいて提案する。GitHub Pagesへの配信は、リリースを公開したときに `pages.yml` が行い、テストは走らせない。
 
-リリースは `v*` タグのpushで `release.yml` が行う。タグと全パッケージの版が違えば止める。整形の確認、lint、Rustとwebのテストを通した後、x86_64とaarch64のLinux向けに静的リンクのCLIとMCPサーバーを作り、それぞれの環境で `--version` の表示を確かめる。E2Eは行わない。できるのは下書きで、人が中身を見て公開する。
+リリースは `v*` タグのpushで `release.yml` が行う。タグと全パッケージの版が違えば止める。整形の確認、lint、Rustとwebのテストを通した後、x86_64とaarch64のLinux向けに静的リンクのCLIとMCPサーバーを作り、それぞれの環境で `--version` の表示を確かめる。E2Eは行わない。できるのは下書きで、人が中身を見て公開すると、ページも配信される。
+
+下書きを作るジョブ（`release`）が途中で失敗したら、そのタグの下書きが残っていれば消してから、ジョブを再実行する。
 
 E2Eは `pnpm test` と分け、`pnpm build --base /some/path/` の出力を同じパスに配信して行う。
 
