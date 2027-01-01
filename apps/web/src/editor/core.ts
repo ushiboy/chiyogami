@@ -82,8 +82,10 @@ export function hexColors(editor: WasmEditor, image: string): string[] {
 }
 
 export function itemSnapshot(editor: WasmEditor, item: string) {
+  const [width, height] = editor.copySize(item);
   return {
     revision: editor.revision(),
+    copySize: width ? { width, height } : undefined,
     canUndo: editor.canUndo(),
     canRedo: editor.canRedo(),
     layers: parseList<Layer>('layer', editor.layers(item), {
@@ -96,10 +98,8 @@ export function itemSnapshot(editor: WasmEditor, item: string) {
 }
 
 export function snapshot(editor: WasmEditor, image: string) {
-  const [width, height] = editor.copySize(image);
   return {
     ...itemSnapshot(editor, image),
-    copySize: width ? { width, height } : undefined,
     colors: hexColors(editor, image),
     frames: editor.frames(image),
     durationsMs: editor.durations(image),

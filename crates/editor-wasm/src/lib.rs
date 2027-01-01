@@ -1,9 +1,9 @@
 use std::str::FromStr;
 
 use editor_core::{
-    Block, CelPosition, ColorChange, Direction, Edit, EditAnswer, EditCall, EditScope, Edited, Editor, EditorError, FrameEdit, Image, ImageId, LayerEdit,
+    Block, CelPosition, ColorChange, Direction, Edit, EditAnswer, EditCall, EditScope, Edited, Editor, EditorError, FrameEdit, Image, LayerEdit, MapEdit,
     MapExport, NewFrame, NewImage, NewMap, Operation, PngPalette, Project, READ_TOOLS, Read, Reading, Rect, Refusal, Region, Rejection, Sheet, SheetLayout,
-    Target, TargetId, Tilemap, Tool, Transform, parse_call, take_revision,
+    Target, TargetId, Tilemap, Tool, Transform, parse_call, refused_tiles, take_revision,
 };
 use js_sys::Error;
 use serde::Serialize;
@@ -50,13 +50,12 @@ impl PngImport {
     }
 }
 /// `image` is one of [`WasmEditor::images`] and says which image to read or edit, `map` is one of [`WasmEditor::maps`], and `item` either. A frame ID says it
-/// by itself, and what goes on with the stroke or the floating pixels, undoes or redoes stays with the image or the map it began in.
+/// by itself, and what goes on with the stroke or with what floats, undoes or redoes stays with the image or the map it began in.
 #[wasm_bindgen]
 pub struct WasmEditor {
     editor: Editor,
-    clipboard: Option<(ImageId, Block)>,
+    clipboard: Option<(TargetId, Clip)>,
     color_changes: Vec<ColorChange>,
-    floating: Option<Floating>,
 }
 
 #[wasm_bindgen]
@@ -274,72 +273,82 @@ impl WasmEditor {
         self.merged(saved, items).map(Self::from)
     }
 
-    /// Takes in that state here instead, and keeps the undos, the redos and the preview in progress of a map among `items`, unless a tile they may use changed
-    /// there. Nothing changes when it is refused.
+    /// Takes in that state here instead, and keeps the undos, the redos, what was copied and the preview in progress of a map among `items`, unless a tile they
+    /// may use changed there. Nothing changes when it is refused.
     #[wasm_bindgen(js_name=takeSaved)]
     pub fn take_saved(&mut self, saved: &js_sys::Uint8Array, items: Vec<String>) -> Result<(), Error> {
         let project = self.merged(saved, items)?;
-        self.editor.renew(project);
+        if !self.editor.renew(project) {
+            self.clipboard = None;
+        }
         Ok(())
     }
 
-    pub fn selection(&mut self, image: &str, frame: f64, layer: f64, action: &str, bounds: &[f64]) -> Result<(), Error> {
-        let image_index = self.image_index(image)?;
-        let image = &self.editor.project().images()[image_index];
-        let index = cel(frame, layer)?;
+    /// `bounds` is `[x, y, width, height]` in the pixels of an image or the cells of a map. `frame`, here and in [`WasmEditor::paste`], is required
+    /// for an image and ignored for a map.
+    pub fn selection(&mut self, item: &str, frame: Option<f64>, layer: f64, action: &str, bounds: &[f64]) -> Result<(), Error> {
+        let surface = self.surface(item, frame, layer)?;
         let &[x, y, width, height] = bounds else { return Err(error(EditorError::InvalidDimensions)) };
         let source = rect(x, y, width, height)?;
+        let copy = |editor: &Editor| surface.copy(editor.project(), source).map_err(error);
         match action {
+            "clear" => surface.clear(&mut self.editor, source).map_err(error)?,
             "float" => {
-                let block = image.copy(index, source).map_err(error)?;
-                self.floating = Some(Floating::start(&mut self.editor, (image_index, index), Some(source), block, (source.x as i32, source.y as i32))?);
+                let clip = copy(&self.editor)?;
+                surface.float(&mut self.editor, &clip, (source.x as i32, source.y as i32), Some(source)).map_err(error)?;
             }
-            "cut" => self.clipboard = Some((image.id(), self.editor.cut(image_index, index, source).map_err(error)?)),
-            "clear" => {
-                self.editor.apply(image_index, Edit::Region(index, Region::Fill(source, 0))).map_err(error)?;
+            "copy" | "cut" => {
+                let clip = copy(&self.editor)?;
+                if action == "cut" {
+                    surface.clear(&mut self.editor, source).map_err(error)?;
+                }
+                self.clipboard = Some((self.target(item)?.id(self.editor.project()), clip));
             }
-            "copy" => self.clipboard = Some((image.id(), image.copy(index, source).map_err(error)?)),
             _ => return Err(Error::new("unknown selection action")),
         }
         Ok(())
     }
 
-    /// `[width, height]` of what [`WasmEditor::paste`] would float in this image, or nothing.
+    /// `[width, height]` of what [`WasmEditor::paste`] would float in this image or map, or nothing.
     #[wasm_bindgen(js_name=copySize)]
-    pub fn copy_size(&self, image: &str) -> Result<Vec<u32>, Error> {
-        Ok(self.copied(self.image(image)?.id()).map_or_else(Vec::new, |block| vec![block.width(), block.height()]))
+    pub fn copy_size(&self, item: &str) -> Result<Vec<u32>, Error> {
+        Ok(match self.copied(item)? {
+            Some(Clip::Pixels(block)) => vec![block.width(), block.height()],
+            Some(Clip::Tiles(block)) => vec![block.width(), block.height()],
+            None => Vec::new(),
+        })
     }
 
-    /// Floats what was last copied or cut, which must have come from the same image.
-    pub fn paste(&mut self, image: &str, frame: f64, layer: f64, x: f64, y: f64) -> Result<(), Error> {
-        let image_index = self.image_index(image)?;
-        let index = cel(frame, layer)?;
-        let block = self.copied(self.image(image)?.id()).cloned().ok_or_else(|| error(EditorError::InvalidReference))?;
-        self.floating = Some(Floating::start(&mut self.editor, (image_index, index), None, block, (integer(x)?, integer(y)?))?);
-        Ok(())
+    /// Floats what was last copied or cut, which must have come from the same image or map.
+    pub fn paste(&mut self, item: &str, frame: Option<f64>, layer: f64, x: f64, y: f64) -> Result<(), Error> {
+        let surface = self.surface(item, frame, layer)?;
+        let clip = self.copied(item)?.cloned().ok_or_else(|| error(EditorError::InvalidReference))?;
+        surface.float(&mut self.editor, &clip, (integer(x)?, integer(y)?), None).map_err(error)
+    }
+
+    #[wasm_bindgen(js_name=isFloating)]
+    pub fn is_floating(&self) -> bool {
+        self.editor.floating().is_some()
     }
 
     #[wasm_bindgen(js_name=moveTo)]
     pub fn move_to(&mut self, x: f64, y: f64) -> Result<(), Error> {
-        self.floating.as_mut().ok_or_else(|| error(EditorError::InvalidReference))?.place(&mut self.editor, (integer(x)?, integer(y)?))
+        self.editor.move_to((integer(x)?, integer(y)?)).map_err(error)
     }
 
     pub fn bounds(&self) -> Result<Vec<i32>, Error> {
-        let f = self.floating.as_ref().ok_or_else(|| error(EditorError::InvalidReference))?;
-        Ok(vec![f.at.0, f.at.1, f.block.width() as i32, f.block.height() as i32])
+        let ((x, y), (width, height)) = self.editor.floating().ok_or_else(|| error(EditorError::InvalidReference))?;
+        Ok(vec![x, y, width as i32, height as i32])
     }
 
     pub fn transform(&mut self, op: &str) -> Result<(), Error> {
-        let f = self.floating.as_ref().ok_or_else(|| error(EditorError::InvalidReference))?;
-        let mut block = f.block.clone();
-        block.transform(match op {
+        let op = match op {
             "flipX" => Transform::FlipX,
             "flipY" => Transform::FlipY,
             "rotateRight" => Transform::RotateRight,
             _ => return Err(Error::new("unknown transform")),
-        });
-        self.floating = Some(Floating::start(&mut self.editor, f.cel, f.source, block, f.at)?);
-        Ok(())
+        };
+        self.editor.transform(op).map_err(error)
     }
 
     /// What the console, named as [`read_tools`] names it, could not show in a committed frame. Gives every crowded tile, unlike `check_console` of [`WasmEditor::read`].
@@ -500,14 +509,11 @@ impl WasmEditor {
     }
 
     pub fn cancel(&mut self) {
-        self.floating = None;
         self.editor.cancel()
     }
 
     pub fn undo(&mut self) -> Result<Option<usize>, Error> {
-        let frame = self.step(Direction::Undo)?;
-        self.floating = None;
-        Ok(frame)
+        self.step(Direction::Undo)
     }
 
     pub fn redo(&mut self) -> Result<Option<usize>, Error> {
@@ -538,20 +544,19 @@ impl WasmEditor {
     }
 
     pub fn commit(&mut self) -> Result<(), Error> {
-        self.floating = None;
-        self.editor.commit().map(|_| ()).map_err(error)
+        self.editor.commit().map(|_| ()).map_err(|reason| error(refused_tiles(reason)))
     }
 
-    /// Ends the work on an image or a map: applies what floats, drops an unfinished stroke, then forgets what was copied and every undo and redo.
+    /// Ends the work on an image or a map: applies what floats, drops an unfinished stroke, then forgets what was copied and every undo and redo. When what
+    /// floats cannot be applied it is dropped, the rest is done all the same, and the error tells why.
     pub fn leave(&mut self) -> Result<(), Error> {
-        if self.floating.is_some() {
-            self.commit()?;
-        } else {
+        if !self.is_floating() {
             self.cancel();
         }
+        let applied = self.commit();
         self.clipboard = None;
         self.editor.clear_history();
-        Ok(())
+        applied
     }
 
     pub fn rgba(&self, image: &str, frame: f64, x: f64, y: f64, width: f64, height: f64) -> Result<Vec<u8>, Error> {
@@ -565,8 +570,16 @@ impl WasmEditor {
 }
 
 impl WasmEditor {
-    fn copied(&self, image: ImageId) -> Option<&Block> {
-        self.clipboard.as_ref().filter(|(source, _)| *source == image).map(|(_, block)| block)
+    fn surface(&self, item: &str, frame: Option<f64>, layer: f64) -> Result<Surface, Error> {
+        Ok(match self.target(item)? {
+            Target::Image(image_index) => Surface::Cel(image_index, cel(frame.ok_or_else(|| error(EditorError::InvalidReference))?, layer)?),
+            Target::Map(map_index) => Surface::MapLayer(map_index, integer(layer)?),
+        })
+    }
+
+    fn copied(&self, item: &str) -> Result<Option<&Clip>, Error> {
+        let id = self.target(item)?.id(self.editor.project());
+        Ok(self.clipboard.as_ref().filter(|(source, _)| *source == id).map(|(_, clip)| clip))
     }
 
     fn edit_shown(&mut self, tool: &str, input: &str, item: Option<&str>) -> Result<EditAnswer, Rejection> {
@@ -597,7 +610,9 @@ impl WasmEditor {
     fn follow_colors(&mut self, target: Option<TargetId>, changes: impl IntoIterator<Item = ColorChange>) {
         self.color_changes = Vec::from_iter(changes);
         if let Some(first_moved) = self.color_changes.iter().map(|change| change.index()).min() {
-            self.clipboard.take_if(|(source, block)| target == Some(TargetId::Image(*source)) && block.values().iter().any(|&color| color >= first_moved));
+            self.clipboard.take_if(
+                |(source, clip)| matches!(clip, Clip::Pixels(block) if target == Some(*source) && block.values().iter().any(|&color| color >= first_moved)),
+            );
         }
     }
 
@@ -638,33 +653,45 @@ impl WasmEditor {
 impl From<Project> for WasmEditor {
     fn from(project: Project) -> Self {
         let session = (js_sys::Math::random() * 2f64.powi(32)) as u32;
-        Self { editor: Editor::with_session(project, session), clipboard: None, color_changes: Vec::new(), floating: None }
+        Self { editor: Editor::with_session(project, session), clipboard: None, color_changes: Vec::new() }
     }
 }
 
-struct Floating {
-    cel: (usize, CelPosition),
-    source: Option<Rect>,
-    block: Block,
-    at: (i32, i32),
+#[derive(Clone, Copy)]
+enum Surface {
+    Cel(usize, CelPosition),
+    MapLayer(usize, usize),
 }
 
-impl Floating {
-    fn start(editor: &mut Editor, cel: (usize, CelPosition), source: Option<Rect>, block: Block, at: (i32, i32)) -> Result<Self, Error> {
-        let mut next = Self { cel, source, block, at };
-        next.place(editor, at)?;
-        Ok(next)
+impl Surface {
+    fn copy(self, project: &Project, source: Rect) -> Result<Clip, EditorError> {
+        match self {
+            Self::Cel(image_index, cel) => project.copy(image_index, cel, source).map(Clip::Pixels),
+            Self::MapLayer(map_index, layer) => project.copy_tiles(map_index, layer, source).map(Clip::Tiles),
+        }
     }
-    fn place(&mut self, editor: &mut Editor, at: (i32, i32)) -> Result<(), Error> {
-        let region = match self.source {
-            Some(source) => Region::Move(source, at, &self.block),
-            None => Region::Paste(at, &self.block),
+
+    fn clear(self, editor: &mut Editor, area: Rect) -> Result<(), EditorError> {
+        let cleared = match self {
+            Self::Cel(image_index, cel) => editor.apply(image_index, Edit::Region(cel, Region::Fill(area, 0))),
+            Self::MapLayer(map_index, layer) => editor.apply_to_map(map_index, MapEdit::Region(layer, Region::Fill(area, 0))),
         };
-        let (image_index, index) = self.cel;
-        editor.preview(image_index, index, region).map_err(error)?;
-        self.at = at;
-        Ok(())
+        cleared.map(|_| ())
     }
+
+    fn float(self, editor: &mut Editor, clip: &Clip, at: (i32, i32), cleared: Option<Rect>) -> Result<(), EditorError> {
+        match (self, clip) {
+            (Self::Cel(image_index, cel), Clip::Pixels(block)) => editor.preview(image_index, cel, Region::placing(block, at, cleared)),
+            (Self::MapLayer(map_index, layer), Clip::Tiles(block)) => editor.preview_on_map(map_index, layer, Region::placing(block, at, cleared)),
+            (Self::Cel(..), Clip::Tiles(_)) | (Self::MapLayer(..), Clip::Pixels(_)) => Err(EditorError::InvalidReference),
+        }
+    }
+}
+
+#[derive(Clone)]
+enum Clip {
+    Pixels(Block),
+    Tiles(Block<u32>),
 }
 
 fn parse_read(tool: &str, input: &str) -> Result<Read, Rejection> {

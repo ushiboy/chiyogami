@@ -12,6 +12,8 @@ const PNG_FROM_THE_SERVER =
   'iVBORw0KGgoAAAANSUhEUgAAAAgAAAAECAYAAACzzX7wAAAANklEQVR4nIXMOw0AMBACUNKcI0TVQi1UAqLQ1M/QpMMl9xYWICQtHCRvoI+JX0Mh3tJ2WigfNgNHB9hM0gMeAAAAAElFTkSuQmCC';
 const EVERY_FRAME_FROM_THE_SERVER =
   'iVBORw0KGgoAAAANSUhEUgAAABAAAAAECAYAAACHtL/sAAAARElEQVR4nKWOywkAIAxDg3SjruAKrqAruIIjdKjO5Ocg1IKnvksIgSQkIhMbZj6C1gcstWTYXFUfnxCEfLPnt3x9+MEC7BEScDEy6X4AAAAASUVORK5CYII=';
+const TILE_NUMBERS_FROM_THE_SERVER =
+  'iVBORw0KGgoAAAANSUhEUgAAACAAAAAQCAYAAAB3AH1ZAAAAnUlEQVR4nM2VzRGFIAyEN288PEuwDjlytAX7oiiOUIcl6A11HDzgX4AZ5TsGlkl2klABcGAgpTyNa62RoyduAsaY07gQAhzarj/E6mlAFQad2/IhIsTgdR6u/oeP2R0IK4glrJjrZDkO+ExznYjtoXIceMJae3ueOj3lTsFb+6C8KUglVf+9A+svpZS6vPDU/at+/DdIhZYH8jZPJjPz2DRJ9astnwAAAABJRU5ErkJggg==';
 const LONG_MAP_FROM_THE_SERVER =
   'iVBORw0KGgoAAAANSUhEUgAAAlgAAAABCAYAAAACeNDKAAAALElEQVR4nO3FIQEAMAhEUcQaXZbZSeQsKS8ThMB+9U7+6nw3bIckRERERFw6QV2ElTv2tDYAAAAASUVORK5CYII=';
 const PALETTE = new Uint8Array([0, 0, 0, 0, 0x33, 0x44, 0x55, 0xff]);
@@ -127,6 +129,20 @@ describe('editorTools', () => {
     ).toBe(true);
   });
 
+  it('REQ-016 shows the numbers of the tiles as the server does', async () => {
+    open?.setTileSize(open.images()[0], 1, 1);
+    expect(await answer('preview_image', { scale: 16, tile_numbers: true })).toEqual({
+      isError: false,
+      image: TILE_NUMBERS_FROM_THE_SERVER,
+      revision: expect.any(String),
+      x: 0,
+      y: 0,
+      width: 2,
+      height: 1,
+      scale: 16,
+    });
+  });
+
   it('REQ-016 answers about each image of a project as the server does', async () => {
     const file = JSON.parse(new TextDecoder().decode(open?.json()));
     const star = file.images[0];
@@ -235,6 +251,7 @@ describe('editorTools', () => {
       ['get_pixels', { layer: ABSENT_LAYER, x: 1, y: 0, width: 1, height: 1 }],
       ['preview_image', { scale: 3 }],
       ['preview_image', { frame: 'all' }],
+      ['preview_image', { tile_numbers: true }],
       ['check_console', { console: 'nes' }],
       ['get_console', { console: 'nes' }],
       ['get_console', { console: 'mega_drive' }],
@@ -252,6 +269,8 @@ describe('editorTools', () => {
     ['get_project', { op: 'get_pixels' }, 'InvalidInput', /op/],
     ['preview_image', { frame: 'ALL' }, 'InvalidInput', /"all".*get_project/],
     ['preview_image', { zoom: 2 }, 'InvalidInput', /zoom/],
+    ['preview_image', { tile_numbers: true }, 'InvalidInput', /set_tile_size/],
+    ['preview_image', { tile_numbers: 1 }, 'InvalidInput', /boolean/],
     ['preview_image', { scale: '2' }, 'InvalidInput', /string/],
     ['preview_image', { scale: [2] }, 'InvalidInput', /sequence/],
     ['preview_image', { scale: 0 }, 'InvalidInput', /nonzero/],

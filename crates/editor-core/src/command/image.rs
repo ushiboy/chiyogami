@@ -43,16 +43,18 @@ impl Editor {
     }
 
     /// Goes on in `project`, another state of this one that has the contents of the image or the map edited last as they are here. The undos, the redos and
-    /// the preview in progress stay, unless a tile here does not have its number there or the maps are not at the same positions.
-    pub fn renew(&mut self, project: Project) {
+    /// the preview in progress stay, unless a tile here does not have its number there or the maps are not at the same positions. Tells whether they stayed.
+    pub fn renew(&mut self, project: Project) -> bool {
         let has_tiles = self.project.images.iter().all(|image| project.has_tiles_as_in(image));
         let maps = self.project.maps.iter().map(Tilemap::id);
-        if !has_tiles || !maps.eq(project.maps.iter().map(Tilemap::id).take(self.project.maps.len())) {
+        let stays = has_tiles && maps.eq(project.maps.iter().map(Tilemap::id).take(self.project.maps.len()));
+        if !stays {
             self.cancel();
             self.clear_history();
         }
         self.project = project;
         self.advance_revision();
+        stays
     }
 
     pub(super) fn rename(&mut self, kind: &str, name: &str, owner: impl Fn(&mut Project) -> &mut String) -> Result<ChangeSet, Rejection> {

@@ -1,7 +1,9 @@
+use std::sync::Arc;
+
 use serde::{Deserialize, Deserializer, Serialize, de::IntoDeserializer};
 
-use super::{Batch, Edit, Editor, Point};
-use crate::{CelPosition, EditorError, Image, model::pixel_count};
+use super::{Batch, ImageCel, MapLayer, Point, Surface, preview::Floating};
+use crate::{CelPosition, EditorError, Project, model::pixel_count};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Region<'a, V = u8> {
@@ -11,6 +13,10 @@ pub enum Region<'a, V = u8> {
 }
 
 impl<'a, V: Copy + Default> Region<'a, V> {
+    pub fn placing(block: &'a Block<V>, at: (i32, i32), cleared: Option<Rect>) -> Self {
+        cleared.map_or(Self::Paste(at, block), |source| Self::Move(source, at, block))
+    }
+
     pub(super) fn checked_visits(self, whole: Rect, check: impl Fn(V) -> Result<(), EditorError>) -> Result<usize, EditorError> {
         let mut visits = 0;
         if let Some((rect, value)) = self.fill() {
@@ -23,6 +29,11 @@ impl<'a, V: Copy + Default> Region<'a, V> {
             visits = source_and_destination;
         }
         Ok(visits)
+    }
+
+    pub(super) fn floating(self) -> Option<Floating<V>> {
+        let source = if let Self::Move(source, ..) = self { Some(source) } else { None };
+        self.placement().map(|(at, block)| Floating { source, at, block: Arc::new(block.clone()) })
     }
 
     fn fill(self) -> Option<(Rect, V)> {
@@ -64,10 +75,14 @@ impl Rect {
 
     pub(crate) fn area(self, whole: Self) -> Result<usize, EditorError> {
         let area = pixel_count(self.width, self.height)?;
-        if self.width > whole.width.saturating_sub(self.x) || self.height > whole.height.saturating_sub(self.y) {
+        if self.is_beyond(whole) {
             return Err(EditorError::OutsideImage);
         }
         Ok(area)
+    }
+
+    pub(crate) fn is_beyond(self, whole: Self) -> bool {
+        self.width > whole.width.saturating_sub(self.x) || self.height > whole.height.saturating_sub(self.y)
     }
 
     pub(crate) fn positions(self, whole: Self) -> impl Iterator<Item = u32> {
@@ -155,20 +170,13 @@ impl Block {
     }
 }
 
-impl Image {
-    pub fn copy(&self, index: CelPosition, rect: Rect) -> Result<Block, EditorError> {
-        let source = self.pixels(index).ok_or(EditorError::InvalidReference)?;
-        rect.area(self.rect())?;
-        let values = rect.positions(self.rect()).map(|p| source[p as usize]).collect();
-        Ok(Block { width: rect.width, values })
+impl Project {
+    pub fn copy(&self, image_index: usize, cel: CelPosition, rect: Rect) -> Result<Block, EditorError> {
+        ImageCel { image_index, cel }.copy(self, rect)
     }
-}
 
-impl Editor {
-    pub fn cut(&mut self, image_index: usize, index: CelPosition, rect: Rect) -> Result<Block, EditorError> {
-        let block = self.project.images[image_index].copy(index, rect)?;
-        self.apply(image_index, Edit::Region(index, Region::Fill(rect, 0)))?;
-        Ok(block)
+    pub fn copy_tiles(&self, map_index: usize, layer: usize, rect: Rect) -> Result<Block<u32>, EditorError> {
+        MapLayer { map_index, layer }.copy(self, rect)
     }
 }
 
@@ -191,9 +199,9 @@ impl<V: Copy + Default + Eq> Batch<'_, V> {
 mod tests {
     use super::*;
     use crate::{
-        Direction, Project,
+        Direction, Project, Tool,
         command::{
-            Command, LayerEdit,
+            Command, Edit, Editor, LayerEdit, Preview,
             tests::{assert_rejected, blank_editor},
         },
     };
@@ -216,15 +224,20 @@ mod tests {
             ),
         )
         .expect("pattern");
-        let block = e.project().images()[0].copy(CelPosition::FIRST, rect).expect("copy");
+        let block = e.project().copy(0, CelPosition::FIRST, rect).expect("copy");
         (e, rect, block)
+    }
+
+    fn held(e: &Editor) -> &[u8] {
+        let Some(Preview::Pixels(overlay)) = &e.preview else { panic!("pixels are shown") };
+        overlay.floating().expect("still floats").block.values()
     }
 
     #[test]
     fn req_004_leaves_destination_pixels_intact_under_pasted_index_zero() {
         let mut e = Editor::new(Project::with_image("Paste", 4, 1, &[[0; 4], [255; 4], [1, 2, 3, 0]]));
         e.apply(0, Edit::Draw(CelPosition::FIRST, &[Command::point((1, 0), 2), Command::line((2, 0), (3, 0), 1)])).expect("source and destination");
-        let block = e.project().images()[0].copy(CelPosition::FIRST, Rect { x: 0, y: 0, width: 2, height: 1 }).expect("two pixels");
+        let block = e.project().copy(0, CelPosition::FIRST, Rect { x: 0, y: 0, width: 2, height: 1 }).expect("two pixels");
         let change = e.apply(0, Edit::Region(CelPosition::FIRST, Region::Paste((2, 0), &block))).expect("paste");
         assert_eq!(e.project().images()[0].pixels(CelPosition::FIRST).expect("row"), [0, 2, 1, 2], "only zero skips a write");
         assert_eq!(change.revision, 2, "one paste");
@@ -238,7 +251,7 @@ mod tests {
         e.apply(0, Edit::Draw(CelPosition::FIRST, &[Command::point((0, 0), 1)])).expect("base");
         e.apply(0, Edit::AppendColor([3; 4])).expect("third color");
         e.apply(0, Edit::Draw(CelPosition::FIRST, &[Command::point((1, 0), 2)])).expect("new index");
-        let block = e.project().images()[0].copy(CelPosition::FIRST, Rect { x: 0, y: 0, width: 2, height: 1 }).expect("copy");
+        let block = e.project().copy(0, CelPosition::FIRST, Rect { x: 0, y: 0, width: 2, height: 1 }).expect("copy");
         e.step(Direction::Undo).expect("undo draw");
         e.step(Direction::Undo).expect("undo append");
         assert_rejected(&mut e, Edit::Region(CelPosition::FIRST, Region::Paste((1, 0), &block)), EditorError::IndexOutsidePalette);
@@ -249,7 +262,7 @@ mod tests {
         let mut e = blank_editor(4, 1);
         e.apply(0, Edit::Draw(CelPosition::FIRST, &[Command::point((0, 0), 1), Command::line((2, 0), (3, 0), 1)])).expect("pattern");
         let rect = Rect { x: 0, y: 0, width: 3, height: 1 };
-        let block = e.project().images()[0].copy(CelPosition::FIRST, rect).expect("original");
+        let block = e.project().copy(0, CelPosition::FIRST, rect).expect("original");
         let change = e.apply(0, Edit::Region(CelPosition::FIRST, Region::Move(rect, (0, 0), &block))).expect("stay");
         assert_eq!(change.revision, 1, "same location");
         e.apply(0, Edit::Region(CelPosition::FIRST, Region::Move(rect, (1, 0), &block))).expect("overlap");
@@ -259,26 +272,24 @@ mod tests {
     }
 
     #[test]
-    fn req_004_cut_returns_the_original_pixels_only_after_a_successful_clear() {
+    fn req_004_clears_only_the_selection_and_a_protected_layer_can_be_copied_but_not_changed() {
         let mut e = blank_editor(2, 1);
         let rect = Rect { x: 1, y: 0, width: 1, height: 1 };
         e.apply(0, Edit::Draw(CelPosition::FIRST, &[Command::fill((0, 0), 1)])).expect("fill");
-        let block = e.cut(0, CelPosition::FIRST, rect).expect("cut");
-        assert_eq!(block.values, [1], "copied before clear");
+        let block = e.project().copy(0, CelPosition::FIRST, rect).expect("copy");
+        assert_eq!(block.values, [1], "what was there");
+        e.apply(0, Edit::Region(CelPosition::FIRST, Region::Fill(rect, 0))).expect("clear");
         assert_eq!(e.project().images()[0].pixels(CelPosition::FIRST).expect("row"), [1, 0], "only selection cleared");
-        e.step(Direction::Undo).expect("undo cut");
-        assert_eq!(e.project().images()[0].pixels(CelPosition::FIRST).expect("row"), [1, 1], "cut restored");
+        e.step(Direction::Undo).expect("undo clear");
+        assert_eq!(e.project().images()[0].pixels(CelPosition::FIRST).expect("row"), [1, 1], "restored");
         for (op, error) in [(LayerEdit::Locked(true), EditorError::LayerLocked), (LayerEdit::Visible(false), EditorError::LayerHidden)] {
             e.apply(0, Edit::Layer(0, op)).expect("protect");
             e.apply(0, Edit::Layer(0, LayerEdit::Rename("temp"))).expect("create redo");
             e.step(Direction::Undo).expect("undo rename");
-            assert_eq!(e.project().images()[0].copy(CelPosition::FIRST, rect), Ok(block.clone()), "copy allowed");
+            assert_eq!(e.project().copy(0, CelPosition::FIRST, rect), Ok(block.clone()), "copy allowed");
             assert_rejected(&mut e, Edit::Region(CelPosition::FIRST, Region::Fill(rect, 0)), error);
             assert_rejected(&mut e, Edit::Region(CelPosition::FIRST, Region::Paste((0, 0), &block)), error);
             assert_rejected(&mut e, Edit::Region(CelPosition::FIRST, Region::Move(rect, (0, 0), &block)), error);
-            let before = (e.project.clone(), e.history.clone(), e.revision);
-            assert_eq!(e.cut(0, CelPosition::FIRST, rect), Err(error), "no replacement clipboard");
-            assert_eq!((&e.project, &e.history, e.revision), (&before.0, &before.1, before.2), "no changes");
             e.step(Direction::Undo).expect("unprotect");
         }
     }
@@ -369,11 +380,59 @@ mod tests {
     }
 
     #[test]
+    fn req_004_floating_pixels_move_and_turn_from_the_full_copy_and_stay_as_they_were_when_refused() {
+        let (mut e, rect, block) = pattern();
+        assert_eq!(e.move_to((1, 1)), Err(EditorError::InvalidReference), "nothing floats");
+        e.begin(0, CelPosition::FIRST, Tool::Pencil, (0, 0), 1).expect("stroke");
+        assert_eq!(e.floating(), None, "a stroke does not float");
+        assert_eq!(e.transform(Transform::FlipX), Err(EditorError::InvalidReference), "nor turn");
+        e.cancel();
+        e.preview(0, CelPosition::FIRST, Region::Move(rect, (0, 0), &block)).expect("float");
+        e.move_to((-2, 5)).expect("beyond the image");
+        e.transform(Transform::RotateRight).expect("turn what is out of sight");
+        assert_eq!(e.floating(), Some(((-2, 5), (2, 3))), "top left stays");
+        e.move_to((0, 0)).expect("back");
+        let missing = CelPosition { frame: 0, layer: 1 };
+        assert_eq!(e.preview(0, missing, Region::Paste((1, 1), &block)), Err(EditorError::InvalidReference), "no such layer");
+        assert_eq!(e.floating(), Some(((0, 0), (2, 3))), "still the one before");
+        assert_eq!(e.commit().expect("commit").revision, 2, "one change");
+        assert_eq!(e.project().images()[0].pixels(CelPosition::FIRST).expect("image"), [4, 1, 0, 0, 2, 0, 5, 3, 6], "source cleared, block turned");
+        assert_eq!(e.floating(), None, "placed");
+    }
+
+    #[test]
+    fn req_004_a_move_of_floating_pixels_does_not_copy_them() {
+        let (mut e, rect, block) = pattern();
+        e.preview(0, CelPosition::FIRST, Region::Move(rect, (0, 0), &block)).expect("float");
+        let before = e.clone();
+        e.move_to((1, 1)).expect("move");
+        assert_eq!(held(&e).as_ptr(), held(&before).as_ptr(), "both hold the same pixels");
+    }
+
+    #[test]
+    fn req_004_a_refused_move_or_turn_keeps_what_floats_and_what_is_shown() {
+        let (mut e, rect, block) = pattern();
+        let mut locked = e.clone();
+        locked.apply(0, Edit::Layer(0, LayerEdit::Locked(true))).expect("lock");
+        e.preview(0, CelPosition::FIRST, Region::Move(rect, (1, 1), &block)).expect("float");
+        let shown = e.rgba(0, 0, e.project().images()[0].rect());
+        let unlocked = std::mem::replace(&mut e.project, locked.project);
+        assert_eq!(e.move_to((0, 1)), Err(EditorError::LayerLocked), "move");
+        assert_eq!(e.transform(Transform::RotateRight), Err(EditorError::LayerLocked), "turn");
+        assert_eq!((e.floating(), held(&e)), (Some(((1, 1), (3, 2))), block.values()), "the same pixels at the same place");
+        assert_eq!(e.rgba(0, 0, e.project().images()[0].rect()), shown, "the same picture");
+        e.project = unlocked;
+        e.move_to((0, 1)).expect("goes on");
+        e.commit().expect("commit");
+        assert_eq!(e.project().images()[0].pixels(CelPosition::FIRST).expect("image"), [0, 0, 0, 1, 2, 3, 4, 6, 5], "placed once");
+    }
+
+    #[test]
     fn req_004_only_a_move_clears_the_source_when_every_pixel_lands_outside() {
         let mut e = blank_editor(1, 1);
         let rect = Rect { x: 0, y: 0, width: 1, height: 1 };
         e.apply(0, Edit::Draw(CelPosition::FIRST, &[Command::point((0, 0), 1)])).expect("point");
-        let block = e.project().images()[0].copy(CelPosition::FIRST, rect).expect("one pixel");
+        let block = e.project().copy(0, CelPosition::FIRST, rect).expect("one pixel");
         e.apply(0, Edit::Region(CelPosition::FIRST, Region::Fill(rect, 0))).expect("clear");
         e.step(Direction::Undo).expect("redo available");
         let history = e.history.clone();
@@ -403,7 +462,7 @@ mod tests {
             (Rect { y: u32::MAX, ..rect }, EditorError::OutsideImage),
             (Rect { x: 1, ..rect }, EditorError::OutsideImage),
         ] {
-            assert_eq!(e.project().images()[0].copy(CelPosition::FIRST, bad), Err(error), "copy {bad:?}");
+            assert_eq!(e.project().copy(0, CelPosition::FIRST, bad), Err(error), "copy {bad:?}");
             assert_rejected(&mut e, Edit::Region(CelPosition::FIRST, Region::Move(bad, (0, 0), &block)), error);
         }
     }
@@ -413,7 +472,7 @@ mod tests {
         e.apply(0, Edit::Draw(CelPosition::FIRST, &[Command::point((2, 0), 2), Command::line((0, 2), (2, 2), 1)])).expect("pattern");
         let rect = Rect { x: 0, y: 0, width: 3, height: 2 };
         for (op, at, expected) in [(Transform::RotateRight, (0, 0), [1, 2, 1]), (Transform::FlipX, (0, 2), [2, 1, 1]), (Transform::FlipY, (0, 1), [1, 1, 2])] {
-            let mut block = e.project().images()[0].copy(CelPosition::FIRST, rect).expect("copy");
+            let mut block = e.project().copy(0, CelPosition::FIRST, rect).expect("copy");
             block.transform(op);
             e.apply(0, Edit::Region(CelPosition::FIRST, Region::Move(rect, at, &block))).expect("transform");
             assert_eq!(&e.project().images()[0].pixels(CelPosition::FIRST).expect("image")[6..], expected, "{op:?} keeps zero only");
@@ -439,7 +498,7 @@ mod tests {
         e.apply(0, Edit::Layer(0, LayerEdit::AddAbove { id: None, name: None })).expect("top");
         e.apply(0, Edit::Draw(CelPosition { frame: 0, layer: 1 }, &[Command::point((0, 0), 2)])).expect("translucent top");
         let rect = Rect { x: 0, y: 0, width: 1, height: 1 };
-        let block = e.project().images()[0].copy(CelPosition { frame: 0, layer: 1 }, rect).expect("top pixel");
+        let block = e.project().copy(0, CelPosition { frame: 0, layer: 1 }, rect).expect("top pixel");
         e.preview(0, CelPosition { frame: 0, layer: 1 }, Region::Move(rect, (1, 0), &block)).expect("move on top");
         let image = e.rgba(0, 0, e.project().images()[0].rect()).expect("preview pixels");
         assert_eq!(image, [10, 20, 30, 255, 60, 70, 80, 255], "visible composite");

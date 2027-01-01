@@ -9,7 +9,7 @@ use serde_json::{Map, Value, value::RawValue};
 use crate::{
     Added, ChangeSet, ColorChange, Command, Edit, EditScope, Editor, EditorError, FrameEdit, FrameId, Image, ImageId, Layer, LayerEdit, LayerId, MapEdit,
     NewFrame, NewImage, NewMap, Project, RangeEdit, Rect, Region, TilemapId, Transform,
-    command::{MapLayer, Target, remaining_visits},
+    command::{ImageCel, MapLayer, Target, remaining_visits},
     model::{
         FrameRange, LIMITS,
         json::{Entries, Object, colors, pixels::index},
@@ -71,7 +71,7 @@ pub enum Operation {
         /// Palette index; 0 erases to transparent
         color: u8,
     },
-    /// Copy an area to another place on the same layer in the same frame, flipped or rotated if wanted. Source pixels of index 0 leave the destination as it is; every other index is copied, even one whose color is fully transparent. Parts outside the image are cut off. With erase_source it becomes a move, and with `to` at the source's own top-left corner it flips or rotates in place.
+    /// Copy an area to another place on the same layer: pixels of an image in the same frame, flipped or rotated if wanted, or tiles on a map, where transform and frame are refused. Source pixels of index 0 and empty cells leave the destination as it is, unlike set_tiles, where 0 erases and null keeps the tile; every other index is copied, even one whose color is fully transparent. Parts outside the image or map are cut off. With erase_source it becomes a move, and with `to` at the source's own top-left corner it flips or rotates in place.
     CopyRegion {
         frame: Option<FrameId>,
         layer: LayerId,
@@ -79,9 +79,9 @@ pub enum Operation {
         x: u32,
         /// Top edge of the source; 0 is the top row
         y: u32,
-        /// Width of the source in pixels
+        /// Width of the source in pixels, or in tiles on a map
         width: u32,
-        /// Height of the source in pixels
+        /// Height of the source in pixels, or in tiles on a map
         height: u32,
         /// Top-left corner of the result as [x, y]; may be negative
         to: [i32; 2],
@@ -328,14 +328,26 @@ impl Operation {
                 in_image(project.cel_position(frame, layer)?, |cel| Edit::Draw(cel, &commands))
             }
             Self::CopyRegion { frame, layer, x, y, width, height, to, transform, erase_source } => {
-                let (image_index, cel) = project.cel_position(frame, layer)?;
                 let source = Rect { x, y, width, height };
-                block = project.images[image_index].copy(cel, source)?;
-                if let Some(transform) = transform {
-                    block.transform(transform);
+                let cleared = erase_source.then_some(source);
+                match project.layer_position(layer)? {
+                    (Target::Map(_), _) if frame.is_some() || transform.is_some() => {
+                        let message = "tiles on a map cannot be flipped or rotated, and a map has no frames; leave out transform and frame";
+                        return Err(Rejection::new(EditorError::InvalidInput, message));
+                    }
+                    (Target::Map(map_index), layer) => {
+                        let tiles = project.copy_source(MapLayer { map_index, layer }, source)?;
+                        return edit_tiles(editor, map_index, MapEdit::Region(layer, Region::placing(&tiles, to.into(), cleared)));
+                    }
+                    (Target::Image(image_index), layer) => {
+                        let cel = project.cel_in(image_index, frame, layer)?;
+                        block = project.copy_source(ImageCel { image_index, cel }, source)?;
+                        if let Some(transform) = transform {
+                            block.transform(transform);
+                        }
+                        (image_index, Edit::Region(cel, Region::placing(&block, to.into(), cleared)))
+                    }
                 }
-                let region = if erase_source { Region::Move(source, to.into(), &block) } else { Region::Paste(to.into(), &block) };
-                (image_index, Edit::Region(cel, region))
             }
             Self::AddFrame { after, duplicate, duration_ms, id } => {
                 let content = if duplicate { NewFrame::Copy } else { NewFrame::Empty };
@@ -600,11 +612,16 @@ fn set_tiles(editor: &mut Editor, layer: LayerId, rows: &[Vec<Option<u32>>], are
             commands.push(Command::point((x, y), tile));
         }
     }
-    let change = editor.apply_to_map(map_index, MapEdit::Draw(layer, &commands)).map_err(|error| {
-        let message = if error == EditorError::ResourceLimit { over_file_size("these tiles") } else { plain_reason(error) };
-        Rejection::new(error, message)
-    })?;
-    Ok((change, commands.len()))
+    edit_tiles(editor, map_index, MapEdit::Draw(layer, &commands))
+}
+
+fn edit_tiles(editor: &mut Editor, map_index: usize, edit: MapEdit<'_>) -> Result<(ChangeSet, usize), Rejection> {
+    editor.apply_to_map_with_visits(map_index, edit).map_err(refused_tiles)
+}
+
+pub fn refused_tiles(error: EditorError) -> Rejection {
+    let message = if error == EditorError::ResourceLimit { over_file_size("these tiles") } else { plain_reason(error) };
+    Rejection::new(error, message)
 }
 
 fn plain_reason(error: EditorError) -> String {

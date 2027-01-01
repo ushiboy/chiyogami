@@ -5,16 +5,10 @@ import {
   LuArrowRight,
   LuChevronLeft,
   LuChevronRight,
-  LuClipboardPaste,
   LuCopy,
-  LuFlipHorizontal2,
-  LuFlipVertical2,
   LuPlay,
   LuPlus,
-  LuRotateCw,
-  LuScissors,
   LuSquare,
-  LuSquareDashed,
   LuTimer,
   LuTrash2,
 } from 'react-icons/lu';
@@ -26,7 +20,7 @@ import { DurationDialog } from './DurationDialog';
 import { rangeBands } from './editor/bands';
 import { type Asset, paint, snapshot, type WasmEditor } from './editor/core';
 import { followId } from './editor/followId';
-import { areaBetween, ARROWS, clampTo, pasteOrigin, type Point, type Size } from './editor/viewport';
+import type { Point } from './editor/viewport';
 import { downloadBlob, exportStem } from './Files';
 import { FrameList } from './FrameList';
 import { IconButton } from './IconButton';
@@ -38,36 +32,30 @@ import { BottomPanel, PANEL_SELECT, PanelLayout, type Panels, SidePanel } from '
 import { RangeDialog } from './RangeDialog';
 import { SheetDialog } from './SheetDialog';
 import { Tabs } from './Tabs';
-import { DRAWING_TOOLS, nameOf, pickerTool, pressToolKey, SelectionTools, shortcutOf, type Step, Tools } from './Tools';
+import {
+  DRAWING_TOOLS,
+  pickerTool,
+  pressToolKey,
+  SELECT_TOOL,
+  SelectionTools,
+  shortcutOf,
+  type Step,
+  Tools,
+} from './Tools';
 import { useFocusAfterDeletion } from './useFocusAfterDeletion';
+import { PIXEL_ACTIONS, useSelection } from './useSelection';
 import { useStroke } from './useStroke';
-import { useViewport, Viewport, ViewportSelect, ViewportStatus } from './Viewport';
+import { AreaFrame, useViewport, Viewport, ViewportSelect, ViewportStatus } from './Viewport';
 
-const TOOLS = [...DRAWING_TOOLS, [pickerTool('Color picker')], [['select', 'Select', 'R', LuSquareDashed]]] as const;
+const TOOLS = [...DRAWING_TOOLS, [pickerTool('Color picker')], [SELECT_TOOL]] as const;
 
-const ACTIONS = [
-  [
-    ['cut', 'Cut', 'Ctrl+X', LuScissors],
-    ['copy', 'Copy', 'Ctrl+C', LuCopy],
-    ['paste', 'Paste', 'Ctrl+V', LuClipboardPaste],
-    ['clear', 'Delete', 'Delete', LuTrash2],
-  ],
-  [
-    ['flipX', 'Flip horizontal', '', LuFlipHorizontal2],
-    ['flipY', 'Flip vertical', '', LuFlipVertical2],
-    ['rotateRight', 'Rotate', '', LuRotateCw],
-  ],
-] as const;
 const frameTools = tv({
   base: 'flex-row gap-1 border-r border-line pr-2 closed:hidden',
   variants: { isPlaying: { true: 'invisible' } },
 });
 const NEW_FRAME_ACTIONS = ['addFrame', 'duplicateFrame', 'duplicateFlippedFrame'] as const;
 const FRAME_ACTIONS = [...NEW_FRAME_ACTIONS, 'deleteFrame', 'moveFrameLeft', 'moveFrameRight'] as const;
-type RegionAction = (typeof ACTIONS)[number][number][0];
 type Tool = (typeof TOOLS)[number][number][0];
-
-type Area = Point & Size & { floating?: true };
 
 type FrameAction = (typeof FRAME_ACTIONS)[number];
 type Change = Step | LayerAction | FrameAction;
@@ -85,7 +73,6 @@ export function Workspace({ onRevision, editor, item, chosenConsole, onChooseCon
   const { id: image, revision: listed } = item;
   const [size] = useState(() => ({ width: editor.width(image), height: editor.height(image) }));
   const [tool, setTool] = useState<Tool>('pencil');
-  const [area, setArea] = useState<Area>();
   const [state, setState] = useState(() => snapshot(editor, image));
   useLayoutEffect(() => onRevision(state.revision, image), [onRevision, state.revision, image]);
   const [layer, setLayer] = useState(0);
@@ -101,11 +88,6 @@ export function Workspace({ onRevision, editor, item, chosenConsole, onChooseCon
   const [color, setColor] = useState(colors.length > 1 ? 1 : 0);
   const [lostColors, setLostColors] = useState(0);
   const [dialog, setDialog] = useState<'duration' | 'addRange' | 'editRange' | 'sheet'>();
-  if (state.revision < listed) {
-    stop();
-    if (!editor.keepsColor(color)) setLostColors(lostColors + 1);
-    follow('outside', editor.followColor(color));
-  }
   const frameList = useRef<HTMLDivElement>(null);
   const frameButtons = useRef<HTMLFieldSetElement>(null);
   const pictureOfFrame = useCallback(
@@ -114,19 +96,38 @@ export function Workspace({ onRevision, editor, item, chosenConsole, onChooseCon
   );
   const surface = useViewport<'draw' | 'select' | 'move'>(size, {
     onPointer: pointer,
-    onInterrupt: cancel,
+    onInterrupt: () => selection.interrupt(),
     onKeyDown: keyDown,
   });
-  const { zoom, placement, viewport, canvas, active, composing } = surface;
-  const { isDrawing, press, release, drop, draw } = useStroke(surface, { editor, refresh, commit, onError });
+  const { placement, canvas, active } = surface;
+  const stroke = useStroke(surface, { editor, refresh, commit, onError });
+  const { isDrawing, draw } = stroke;
   const isLocked = isDrawing || isPlaying;
+  const selection = useSelection<Tool>(surface, stroke, {
+    editor,
+    target: [image, frame, layer],
+    size,
+    copySize,
+    isLocked,
+    setTool,
+    refresh,
+    changed,
+    commit,
+    onError,
+  });
+  const { area, cancel } = selection;
+  if (state.revision < listed) {
+    stop();
+    if (!editor.keepsColor(color)) setLostColors(lostColors + 1);
+    follow('outside', editor.followColor(color));
+  }
   const toolbar = {
     tools: TOOLS,
     tool,
     disabled: isPlaying,
     canUndo: !isPlaying && (!!area?.floating || isDrawing || state.canUndo),
     canRedo: !isPlaying && !area?.floating && state.canRedo,
-    onSelect: selectTool,
+    onSelect: selection.selectTool,
     onStep: change,
   };
 
@@ -168,18 +169,10 @@ export function Workspace({ onRevision, editor, item, chosenConsole, onChooseCon
   function stop() {
     setPlayingFrame(undefined);
   }
-  function cancel() {
-    const stroke = drop();
-    if (!stroke && area?.floating) {
-      editor.cancel();
-      refresh();
-    }
-    if (stroke?.kind !== 'pan') setArea(undefined);
-  }
   function chooseFrame(position: number) {
     if (position === frame || !frames[position]) return;
     prepareAction(() => {
-      setArea(undefined);
+      selection.clear();
       setFrameId(frames[position]);
     });
   }
@@ -202,12 +195,6 @@ export function Workspace({ onRevision, editor, item, chosenConsole, onChooseCon
   const focusAfterDeletion = useFocusAfterDeletion(() =>
     hasSeveralFrames ? undefined : frameButtons.current?.querySelector('button'),
   );
-  function selectTool(name: Tool) {
-    if (active.current) return;
-    settle();
-    setTool(name);
-    if (name !== 'select') setArea(undefined);
-  }
   function keyDown(event: KeyboardEvent) {
     const modifier = event.ctrlKey || event.metaKey;
     const shortcut = shortcutOf(event);
@@ -223,36 +210,12 @@ export function Workspace({ onRevision, editor, item, chosenConsole, onChooseCon
       }
     }
     if (isPlaying) return;
-    if (!active.current && !event.shiftKey) {
-      if (!modifier && (event.key === ',' || event.key === '.')) {
-        event.preventDefault();
-        chooseFrame(frame + (event.key === ',' ? -1 : 1));
-        return;
-      }
-      if (area?.floating && !modifier) {
-        const delta = ARROWS.get(event.key);
-        if (delta || event.key === 'Enter') {
-          event.preventDefault();
-          if (delta) move(area.x + delta[0], area.y + delta[1]);
-          else if (!event.repeat) commit();
-          return;
-        }
-      }
-      const action = nameOf(ACTIONS.flat(), shortcut);
-      if (action && enabled(action)) {
-        if (action === 'copy' && document.getSelection()?.toString()) return;
-        event.preventDefault();
-        region(action);
-        return;
-      }
-    }
-    if (shortcut === 'Ctrl+A' && !active.current) {
+    if (!active.current && (shortcut === ',' || shortcut === '.')) {
       event.preventDefault();
-      selectTool('select');
-      setArea({ x: 0, y: 0, ...size });
+      chooseFrame(frame + (shortcut === ',' ? -1 : 1));
       return;
     }
-    pressToolKey(event, toolbar);
+    if (!selection.pressKey(event)) pressToolKey(event, toolbar);
   }
 
   function refresh() {
@@ -260,69 +223,11 @@ export function Workspace({ onRevision, editor, item, chosenConsole, onChooseCon
     if (width) paint(canvas.current, editor.rgba(image, frame, x, y, width, height), x, y, width);
   }
 
-  function showFloating() {
-    const [x, y, width, height] = editor.bounds();
-    setArea({ x, y, width, height, floating: true });
-    setTool('select');
-    refresh();
-    onError('');
-  }
-  function beginMove() {
-    if (area && !area.floating) editor.selection(image, frame, layer, 'float', selectionBounds(area));
-  }
-  function move(x: number, y: number) {
-    try {
-      beginMove();
-      editor.moveTo(x, y);
-      showFloating();
-    } catch (error) {
-      onError(messageOf(error));
-    }
-  }
-  function enabled(action: RegionAction) {
-    return !isLocked && (action === 'paste' ? !!copySize : !!area && (!area.floating || isTransform(action)));
-  }
-  function region(action: RegionAction) {
-    if (active.current || composing.current) return;
-    try {
-      if (action === 'paste') {
-        if (!copySize || !viewport.current || !canvas.current) return;
-        settle();
-        const origin = pasteOrigin(
-          viewport.current.getBoundingClientRect(),
-          canvas.current.getBoundingClientRect(),
-          size,
-          copySize,
-          area?.x ?? 0,
-          area?.y ?? 0,
-        );
-        editor.paste(image, frame, layer, ...origin);
-        showFloating();
-      } else if (area) {
-        if (isTransform(action)) {
-          beginMove();
-          editor.transform(action);
-          return showFloating();
-        }
-        editor.selection(image, frame, layer, action, selectionBounds(area));
-        setState(snapshot(editor, image));
-        refresh();
-      }
-      onError('');
-    } catch (error) {
-      onError(messageOf(error));
-    }
-  }
-
   function prepareAction(action: () => void) {
-    if (active.current) return;
-    stop();
-    try {
-      settle();
+    selection.prepare(() => {
+      stop();
       action();
-    } catch (error) {
-      onError(messageOf(error));
-    }
+    });
   }
   function exportPng() {
     prepareAction(() => {
@@ -331,12 +236,12 @@ export function Workspace({ onRevision, editor, item, chosenConsole, onChooseCon
       onError('');
     });
   }
-  function settle() {
-    if (area?.floating) commit();
-  }
   function commit() {
     editor.commit();
-    setArea(undefined);
+    selection.clear();
+    changed();
+  }
+  function changed() {
     setState(snapshot(editor, image));
     refresh();
     onError('');
@@ -348,7 +253,7 @@ export function Workspace({ onRevision, editor, item, chosenConsole, onChooseCon
     if (action === 'undo' || action === 'redo') {
       shown = editor[action]();
       followed = editor.followColor(color);
-      setArea(undefined);
+      selection.clear();
     } else if (isFrameAction(action)) {
       editor.frame(frameId, action);
       if (addsFrame(action)) shown = frame + 1;
@@ -362,7 +267,7 @@ export function Workspace({ onRevision, editor, item, chosenConsole, onChooseCon
     const nextFrame = shown ?? followId(frames, frame, next.frames);
     if (next.frames[nextFrame] !== frameId) {
       setFrameId(next.frames[nextFrame]);
-      setArea(undefined);
+      selection.clear();
     }
     const isSameList = action !== 'outside' && next.ranges.length === ranges.length;
     const kept = isSameList ? next.ranges[ranges.findIndex(isChosen)] : next.ranges.find(isChosen);
@@ -373,18 +278,15 @@ export function Workspace({ onRevision, editor, item, chosenConsole, onChooseCon
     return nextFrame;
   }
   function change(action: Change, targetLayer?: number) {
-    if (action === 'undo' && area?.floating) return cancel();
-    if (active.current) {
-      if (action === 'undo' || action === 'redo') cancel();
-      return;
-    }
-    try {
-      settle();
-      apply(action, targetLayer);
-    } catch (error) {
-      if (action === 'add') onError(additionIssue('layer', layers.length, error));
-      else onError(addsFrame(action) ? additionIssue('frame', frames.length, error) : messageOf(error));
-    }
+    if (selection.absorbs(action)) return;
+    selection.prepare(() => {
+      try {
+        apply(action, targetLayer);
+      } catch (error) {
+        if (action === 'add') onError(additionIssue('layer', layers.length, error));
+        else onError(addsFrame(action) ? additionIssue('frame', frames.length, error) : messageOf(error));
+      }
+    });
   }
   function colorChanged(index: number) {
     show(snapshot(editor, image), index);
@@ -397,33 +299,16 @@ export function Workspace({ onRevision, editor, item, chosenConsole, onChooseCon
   }
 
   function pointer(event: PointerEvent<HTMLElement>, point: Point) {
-    if (isPlaying) return;
-    const stroke = active.current;
-    const isOnCanvas = event.target === canvas.current;
-    if (!stroke && ((!area?.floating && !isOnCanvas) || event.button !== 0)) return;
-    const at = !stroke && isOnCanvas ? clampTo(size, point.x, point.y) : point;
-    if (tool !== 'select' && tool !== 'picker') {
+    const at = selection.pointOf(event, point);
+    if (isPlaying || !at) return;
+    if (tool === 'select') return selection.select(event, point, at);
+    if (tool !== 'picker') {
       draw(event, at, tool === 'fill', () => editor.begin(image, frame, layer, tool, [at.x, at.y], color));
       return;
     }
     try {
-      if (tool === 'picker') {
-        setColor(editor.pick(image, frame, at.x, at.y));
-        onError('');
-        return;
-      }
-      if (!stroke) {
-        const { x, y } = at;
-        const inside = area && x >= area.x && x < area.x + area.width && y >= area.y && y < area.y + area.height;
-        if (area?.floating && !inside) return commit();
-        if (inside) return press(event, 'move', { x: point.x - area.x, y: point.y - area.y });
-        press(event, 'select', at);
-      }
-      if (stroke?.kind === 'move') {
-        const [x, y] = [at.x - stroke.x, at.y - stroke.y];
-        if (area && (x !== area.x || y !== area.y)) move(x, y);
-      } else setArea(areaBetween(stroke ?? at, clampTo(size, at.x, at.y)));
-      if (event.type === 'pointerup') release();
+      setColor(editor.pick(image, frame, at.x, at.y));
+      onError('');
     } catch (error) {
       onError(messageOf(error));
     }
@@ -441,29 +326,12 @@ export function Workspace({ onRevision, editor, item, chosenConsole, onChooseCon
   return (
     <PanelLayout onClickCapture={surface.focusAfterClick}>
       <Tools {...toolbar}>
-        {(area || copySize) && (
-          <SelectionTools
-            actions={ACTIONS}
-            stateOf={(action) => ({ disabled: !enabled(action), onClick: () => region(action) })}
-          />
-        )}
+        {(area || copySize) && <SelectionTools actions={PIXEL_ACTIONS} stateOf={selection.stateOf} />}
       </Tools>
-      <ViewportStatus {...surface} positionLabel="Pixel" hint={area?.floating && 'Enter to apply · Esc to cancel'} />
+      <ViewportStatus {...surface} positionLabel="Pixel" hint={selection.hint} />
       <Viewport {...surface}>
         {check?.outline && !isPlaying && <TileMarks outline={check.outline} size={size} placement={placement} />}
-        {area && (
-          <div className="selection-plane" style={placement}>
-            <div
-              aria-label="Selection"
-              style={{
-                left: area.x * zoom,
-                top: area.y * zoom,
-                width: area.width * zoom,
-                height: area.height * zoom,
-              }}
-            />
-          </div>
-        )}
+        {area && <AreaFrame {...surface} label="Selection" area={area} />}
       </Viewport>
       <SidePanel
         {...panels.side}
@@ -484,10 +352,7 @@ export function Workspace({ onRevision, editor, item, chosenConsole, onChooseCon
             }
             disabled={isLocked}
             onOpen={prepareAction}
-            onSelect={(index) => {
-              settle();
-              setColor(index);
-            }}
+            onSelect={(index) => selection.prepare(() => setColor(index))}
             onAdd={(...channels) => {
               editor.appendColor(image, ...channels);
               colorChanged(colors.length);
@@ -520,10 +385,7 @@ export function Workspace({ onRevision, editor, item, chosenConsole, onChooseCon
                     </>
                   }
                   disabled={isLocked}
-                  onSelect={(index) => {
-                    settle();
-                    setLayer(index);
-                  }}
+                  onSelect={(index) => selection.prepare(() => setLayer(index))}
                   onOpen={prepareAction}
                   onChange={change}
                   onEdit={apply}
@@ -689,18 +551,10 @@ export function Workspace({ onRevision, editor, item, chosenConsole, onChooseCon
   );
 }
 
-function selectionBounds({ x, y, width, height }: Area) {
-  return [x, y, width, height];
-}
-
 function isFrameAction(action: Change): action is FrameAction {
   return FRAME_ACTIONS.some((entry) => entry === action);
 }
 
 function addsFrame(action: Change) {
   return NEW_FRAME_ACTIONS.some((entry) => entry === action);
-}
-
-function isTransform(action: RegionAction) {
-  return action === 'flipX' || action === 'flipY' || action === 'rotateRight';
 }

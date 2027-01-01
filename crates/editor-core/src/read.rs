@@ -9,6 +9,7 @@ use crate::{
     grid::{Grid, Size},
     model::{LIMITS, json::pixels::hex},
     render::Zoom,
+    tile_numbers::TileNumbers,
 };
 
 /// A JSON array of tools as MCP lists them. `inputSchema` describes the fields of [`Read`] without `op`, which holds the name of the tool.
@@ -46,6 +47,7 @@ pub enum Read {
         width: Option<NonZeroU32>,
         height: Option<NonZeroU32>,
         scale: Option<NonZeroU32>,
+        tile_numbers: Option<bool>,
     },
     CheckConsole {
         console: Console,
@@ -168,12 +170,17 @@ impl Editor {
                 project.check_block(surface.target(), rect)?;
                 Ok(Reading::Tiles { revision, rows: rows(tiles, rect, surface.target().rect(project).width).map(<[u32]>::to_vec).collect() })
             }
-            Read::PreviewImage { image, frame, map, x, y, width, height, scale } => {
+            Read::PreviewImage { image, frame, map, x, y, width, height, scale, tile_numbers } => {
                 let side = LIMITS.preview_side_px;
+                let is_numbered = tile_numbers == Some(true);
                 let one = |id| project.frame_position(image, id).map(|(image_index, frame)| (Target::Image(image_index), Some(frame)));
                 let (target, one) = match (map, frame) {
                     (Some(_), _) if image.is_some() || frame.is_some() => {
                         return Err(Rejection::new(EditorError::InvalidInput, "pass map, or image and frame, but not both"));
+                    }
+                    (Some(_), _) if is_numbered => {
+                        let message = "tile_numbers is only for an image; read the numbers of the tiles on a map with get_tiles";
+                        return Err(Rejection::new(EditorError::InvalidInput, message));
                     }
                     (Some(_), _) => (Target::Map(project.map_position(map)?), None),
                     (None, Some(FrameChoice::All)) => (Target::Image(project.image_position(image)?), None),
@@ -198,6 +205,10 @@ impl Editor {
                     EditorError::ResourceLimit => Rejection::new(error, format!("a preview is at most {side} pixels on each side; {ways_out}")),
                     _ => project.misplaced(target, error),
                 })?;
+                let numbers = match target {
+                    Target::Image(image_index) if is_numbered => Some(TileNumbers::of_whole_tiles_in(project, image_index, rect)?),
+                    _ => None,
+                };
                 let shown = match target {
                     Target::Map(map_index) => project.maps()[map_index].area_px(rect),
                     Target::Image(_) => rect,
@@ -205,25 +216,48 @@ impl Editor {
                 let longest = shown.width.max(shown.height);
                 let grid = |zoom: Zoom| Grid::widest(count, Size { w: zoom.side(shown.width), h: zoom.side(shown.height) }, side);
                 let largest = (1..=side / longest).rev().find(|&scale| grid(Zoom::In(scale)).fits(side));
-                let zoom = match (target, scale.map(NonZeroU32::get), largest) {
-                    (Target::Map(_), None, None) => Zoom::Out(longest.div_ceil(side)),
-                    (_, _, None) => {
+                let least = numbers.as_ref().map_or(1, TileNumbers::least_scale_that_fits);
+                let zoom = match (target, &numbers, scale.map(NonZeroU32::get), largest) {
+                    (Target::Map(_), _, None, None) => Ok(Zoom::Out(longest.div_ceil(side))),
+                    (_, Some(numbers), _, _) if largest.is_none_or(|largest| largest < least) => {
+                        let Size { w, h } = numbers.tile();
+                        let (columns, rows) = (side / (w * least), side / (h * least));
+                        let room = if columns * rows == 0 {
+                            format!(
+                                "not even one tile of {w} × {h} pixels; omit tile_numbers, and work a number out from first and columns in get_project: first + row × columns + column, both from 0"
+                            )
+                        } else if count == 1 {
+                            format!("at most {columns} × {rows} tiles; {ways_out}")
+                        } else {
+                            format!("at most {columns} × {rows} tiles of one frame, and fewer of all {count} frames; {ways_out}")
+                        };
+                        Err(format!(
+                            "the tile numbers of this area fit in their tiles at scale {least} or more, at which a preview, at most {side} pixels on each side, holds {room}"
+                        ))
+                    }
+                    (_, _, _, None) => {
                         let subject = if count == 1 { "this area does".into() } else { format!("{count} frames of this area do") };
-                        let message = format!("{subject} not fit in a preview, which is at most {side} pixels on each side; {ways_out}");
-                        return Err(Rejection::new(EditorError::ResourceLimit, message));
+                        Err(format!("{subject} not fit in a preview, which is at most {side} pixels on each side; {ways_out}"))
                     }
-                    (_, Some(scale), Some(largest)) if scale > largest => {
-                        let message = format!(
-                            "a preview is at most {side} pixels on each side, so this area allows a scale up to {largest}; lower the scale or {ways_out}"
-                        );
-                        return Err(Rejection::new(EditorError::ResourceLimit, message));
+                    (_, _, Some(scale), _) if scale < least => {
+                        Err(format!("the tile numbers of this area do not fit in their tiles at this scale; pass scale {least} or more, or omit it"))
                     }
-                    (_, scale, Some(largest)) => Zoom::In(scale.unwrap_or(largest)),
-                };
+                    (_, _, Some(scale), Some(largest)) if scale > largest => Err(format!(
+                        "a preview is at most {side} pixels on each side, so this area allows a scale up to {largest}; lower the scale or {ways_out}"
+                    )),
+                    (_, _, scale, Some(largest)) => Ok(Zoom::In(scale.unwrap_or(largest))),
+                }
+                .map_err(|message| Rejection::new(EditorError::ResourceLimit, message))?;
                 let grid = grid(zoom);
                 let png = grid.to_png(|index| match target {
                     Target::Map(map_index) => project.zoom_map_over_checkerboard(map_index, rect, zoom),
-                    Target::Image(image_index) => project.images()[image_index].zoom_over_checkerboard(one.unwrap_or(index), rect, zoom),
+                    Target::Image(image_index) => {
+                        let mut rgba = project.images()[image_index].zoom_over_checkerboard(one.unwrap_or(index), rect, zoom)?;
+                        if let Some(numbers) = &numbers {
+                            numbers.draw(&mut rgba, grid.cell.w, zoom);
+                        }
+                        Ok(rgba)
+                    }
                 })?;
                 let frames = match (target, one) {
                     (Target::Image(image_index), None) => {

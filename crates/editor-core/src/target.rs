@@ -1,8 +1,8 @@
 use std::fmt::Display;
 
 use crate::{
-    CelPosition, EditorError, FrameId, Image, ImageId, Layer, LayerId, Project, Rect, Rejection, TilemapId,
-    command::{MapLayer, Target},
+    Block, CelPosition, EditorError, FrameId, Image, ImageId, Layer, LayerId, Project, Rect, Rejection, TilemapId,
+    command::{MapLayer, Surface, Target},
     model::LIMITS,
 };
 
@@ -62,8 +62,12 @@ impl Project {
         let (Target::Image(image_index), index) = self.layer_position(layer)? else {
             return Err(other_kind(layer, "on a map", "set_tiles and get_tiles, which take tile numbers"));
         };
+        Ok((image_index, self.cel_in(image_index, frame, index)?))
+    }
+
+    pub(crate) fn cel_in(&self, image_index: usize, frame: Option<FrameId>, layer: usize) -> Result<CelPosition, Rejection> {
         let (_, frame) = self.frame_position(Some(self.images[image_index].id()), frame)?;
-        Ok((image_index, CelPosition { frame, layer: index }))
+        Ok(CelPosition { frame, layer })
     }
 
     pub(crate) fn map_layer(&self, layer: LayerId) -> Result<MapLayer, Rejection> {
@@ -92,6 +96,14 @@ impl Project {
             }
             Err(error) => Err(self.misplaced(target, error)),
         }
+    }
+
+    pub(crate) fn copy_source<S: Surface>(&self, surface: S, source: Rect) -> Result<Block<S::Value>, Rejection> {
+        let target = surface.target();
+        if source.width > 0 && source.height > 0 && source.is_beyond(target.rect(self)) {
+            return Err(self.misplaced(target, EditorError::OutsideImage));
+        }
+        Ok(surface.copy(self, source)?)
     }
 
     pub(crate) fn misplaced(&self, target: Target, error: EditorError) -> Rejection {

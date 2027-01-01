@@ -11,7 +11,7 @@ use std::collections::HashMap;
 
 use editor_core::{
     Added, Block, CelPosition, ChangeSet, Command, Direction, Edit, Editor, EditorError, Image, ImageId, LayerEdit, LayerId, MapEdit, NewImage, NewMap,
-    Project, Rect, Rejection, Target, Tilemap, TilemapId, Tileset, Tool,
+    Project, Rect, Region, Rejection, Target, Tilemap, TilemapId, Tileset, Tool, Transform,
 };
 use random::random;
 use room::{LARGEST_JSON, editor_with_json_room};
@@ -426,6 +426,95 @@ fn req_019_no_undo_and_no_stroke_brings_back_a_tile_or_a_map_that_other_tabs_cha
         editor.commit().expect("no stroke is left");
         assert_eq!((editor.change_set().can_undo, editor.change_set().can_redo), (false, false));
         assert_eq!(editor.project(), other.project());
+    }
+}
+
+const TWO_CELLS: Rect = Rect { x: 0, y: 0, width: 2, height: 1 };
+
+fn float_two_cells(editor: &mut Editor) {
+    let block = editor.project().copy_tiles(0, 0, TWO_CELLS).expect("copy");
+    editor.preview_on_map(0, 0, Region::Move(TWO_CELLS, (0, 0), &block)).expect("float");
+}
+
+#[test]
+fn req_004_and_020_tiles_float_over_a_map_until_they_are_placed_as_one_change() {
+    let mut editor = placed(&town(), json!([[5, 0, 1], [2, 3, 4]]));
+    let map = Target::Map(0).id(editor.project());
+    let before = editor.project().clone();
+    float_two_cells(&mut editor);
+    editor.move_to((-1, 1)).expect("beyond the map");
+    assert_eq!(editor.floating(), Some(((-1, 1), (2, 1))), "its size stays whole");
+    editor.move_to((1, 1)).expect("back");
+    assert_eq!(editor.transform(Transform::FlipX), Err(EditorError::InvalidReference), "tiles have no turned form");
+    assert_eq!(editor.take_dirty(), Some((map, Rect { x: 0, y: 0, width: 2, height: 2 })), "the source and where it is now");
+    assert_eq!((editor.project(), editor.revision()), (&before, 0), "only shown");
+    assert_eq!(editor.apply_to_map(0, MapEdit::Draw(0, &[])), Err(EditorError::PreviewActive), "one at a time");
+    assert_eq!(editor.commit().expect("place").revision, 1, "one change");
+    assert_eq!(rows_of(&editor), [0, 0, 1, 2, 5, 4], "the empty cell keeps the tile under it");
+    assert_eq!(editor.floating(), None);
+    editor.step(Direction::Undo).expect("undo");
+    assert_eq!(editor.project(), &before, "both parts at once");
+
+    for cancel in [|editor: &mut Editor| editor.cancel(), |editor: &mut Editor| assert!(editor.step(Direction::Undo).is_ok())] {
+        float_two_cells(&mut editor);
+        editor.move_to((1, 1)).expect("move");
+        cancel(&mut editor);
+        assert_eq!((editor.floating(), editor.project()), (None, &before));
+    }
+}
+
+#[test]
+fn req_004_and_020_copied_tiles_are_placed_on_another_layer_which_must_be_shown_and_unlocked() {
+    let mut editor = placed(&town(), json!([[5, 0, 1], [0, 0, 0]]));
+    let block = editor.project().copy_tiles(0, 0, TWO_CELLS).expect("copy");
+    editor.edit_layer(Target::Map(0), 0, LayerEdit::AddAbove { id: None, name: None }).expect("a layer above");
+    for (edit, error) in [(LayerEdit::Locked(true), EditorError::LayerLocked), (LayerEdit::Visible(false), EditorError::LayerHidden)] {
+        editor.edit_layer(Target::Map(0), 1, edit).expect("protect");
+        assert_eq!(editor.preview_on_map(0, 1, Region::Paste((1, 1), &block)), Err(error));
+        editor.step(Direction::Undo).expect("unprotect");
+    }
+    editor.preview_on_map(0, 1, Region::Paste((1, 1), &block)).expect("float");
+    editor.commit().expect("place");
+    assert_eq!(rows_of(&editor), [5, 0, 1, 0, 0, 0], "the layer copied from stays");
+    assert_eq!(editor.project().maps()[0].cells(1), Some([0, 0, 0, 0, 5, 0].as_slice()));
+    assert_eq!(editor.project().copy_tiles(0, 2, TWO_CELLS), Err(EditorError::InvalidReference), "no such layer");
+}
+
+#[test]
+fn req_004_and_020_tiles_that_would_make_the_file_too_large_no_longer_float_and_are_painted_over() {
+    let with_a_map = |room| {
+        let mut editor = editor_with_json_room(room);
+        editor.set_tile_size(0, Some((100, 100))).expect("ninety tiles");
+        editor.add_map(NewMap { tile_size: (100, 100), ..FOREST }).expect("a map");
+        editor.apply_to_map(0, MapEdit::Draw(0, &[Command::point((0, 0), 12)])).expect("a tile of two digits");
+        let left = LARGEST_JSON - editor.project().to_json().expect("measure").len();
+        (editor, left)
+    };
+    let (_, left) = with_a_map(1000);
+    let (mut editor, left) = with_a_map(1000 - left);
+    assert_eq!(left, 0, "the file is full");
+    let before = editor.project().clone();
+    let block = editor.project().copy_tiles(0, 0, TWO_CELLS).expect("copy");
+    editor.preview_on_map(0, 0, Region::Paste((1, 1), &block)).expect("float");
+    editor.take_dirty();
+    assert_eq!(editor.commit(), Err(EditorError::ResourceLimit));
+    assert_eq!((editor.floating(), editor.project()), (None, &before));
+    assert_eq!(editor.take_dirty().map(|(_, area)| area), Some(Rect { x: 1, y: 1, width: 1, height: 1 }));
+}
+
+#[test]
+fn req_011_tiles_go_on_floating_in_the_project_of_other_tabs_unless_the_history_is_forgotten() {
+    for is_kept in [true, false] {
+        let mut editor = placed(&town(), json!([[1, 0, 0], [0, 0, 0]]));
+        float_two_cells(&mut editor);
+        let mut other = Editor::new(editor.project().clone());
+        if is_kept {
+            other.apply(1, Edit::Draw(CelPosition::FIRST, &[Command::point((0, 0), 1)])).expect("draw");
+        } else {
+            other.delete_image(1).expect("an unused image");
+        }
+        assert_eq!(editor.renew(other.project().clone()), is_kept, "tells whether it was kept");
+        assert_eq!(editor.floating().is_some(), is_kept);
     }
 }
 

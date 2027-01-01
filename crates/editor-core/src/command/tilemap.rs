@@ -1,5 +1,5 @@
 use super::{
-    Block, ChangeSet, Command, Drawing, Editor, LayerEdit, MapLayer, Tool,
+    Block, ChangeSet, Command, Drawing, Editor, LayerEdit, MapLayer, Region, Tool,
     image::{check_room, check_unlocked, refused_name},
 };
 use crate::{
@@ -52,12 +52,17 @@ impl Editor {
 
     /// `map_index`, here and in the other functions for maps, must be the position of a map in the project.
     pub fn apply_to_map(&mut self, map_index: usize, edit: MapEdit<'_>) -> Result<ChangeSet, EditorError> {
+        self.apply_to_map_with_visits(map_index, edit).map(|(change, _)| change)
+    }
+
+    pub(crate) fn apply_to_map_with_visits(&mut self, map_index: usize, edit: MapEdit<'_>) -> Result<(ChangeSet, usize), EditorError> {
         self.require_idle()?;
         match edit {
-            MapEdit::Draw(layer, commands) => self.draw(MapLayer { map_index, layer }, Drawing::Draw(commands)).map(|(change, _)| change),
+            MapEdit::Draw(layer, commands) => self.draw(MapLayer { map_index, layer }, Drawing::Draw(commands)),
+            MapEdit::Region(layer, region) => self.draw(MapLayer { map_index, layer }, Drawing::Region(region)),
             MapEdit::Layer(index, op) => {
-                let Some((layer, change, bytes)) = self.layer_change(&self.project.maps[map_index], index, op)? else { return Ok(self.change_set()) };
-                self.commit_record(Record::MapStructure { at: MapLayer { map_index, layer }, change, bytes })
+                let Some((layer, change, bytes)) = self.layer_change(&self.project.maps[map_index], index, op)? else { return Ok((self.change_set(), 0)) };
+                Ok((self.commit_record(Record::MapStructure { at: MapLayer { map_index, layer }, change, bytes })?, 0))
             }
         }
     }
@@ -67,12 +72,17 @@ impl Editor {
     pub fn begin_on_map(&mut self, map_index: usize, layer: usize, tool: Tool, at: (u32, u32), tiles: Block<u32>) -> Result<(), EditorError> {
         self.begin_on(MapLayer { map_index, layer }, tool, at, tiles)
     }
+
+    pub fn preview_on_map(&mut self, map_index: usize, layer: usize, region: Region<'_, u32>) -> Result<(), EditorError> {
+        self.stage(MapLayer { map_index, layer }, Drawing::Region(region), region.floating())
+    }
 }
 
 /// Layer positions start at zero at the bottom of the map, and a drawn value is the number of a tile of its size, or 0 for none.
 #[derive(Clone, Copy)]
 pub enum MapEdit<'a> {
     Draw(usize, &'a [Command<u32>]),
+    Region(usize, Region<'a, u32>),
     Layer(usize, LayerEdit<'a>),
 }
 

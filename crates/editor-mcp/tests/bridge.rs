@@ -28,7 +28,7 @@ async fn call_through(client: &Client, page: &mut Page, answer: impl FnOnce(&Val
         send(page, answer(&request)).await;
         request
     };
-    let input = json!({ "scale": 2 });
+    let input = json!({ "scale": 2, "tile_numbers": true });
     let (result, request) = within(async { tokio::join!(call(client, "preview_image", &input), page_side) }).await;
     (request, result)
 }
@@ -70,7 +70,7 @@ async fn req_016_a_call_while_a_page_is_connected_returns_the_result_of_the_page
         let (request, result) = call_through(&client, &mut page, |request| json!({ "type": "done", "id": request["id"], "value": value })).await;
 
         assert_eq!((&request["type"], &request["name"]), (&json!("call"), &json!("preview_image")), "the page is asked to call the same tool");
-        assert_eq!(request["input"], json!(r#"{"scale":2}"#), "with the client's input as JSON text");
+        assert_eq!(request["input"], json!(r#"{"scale":2,"tile_numbers":true}"#), "with the client's input as JSON text");
         assert_eq!(result.is_error, Some(is_error), "the page decides whether it failed");
         assert_eq!(serde_json::to_value(&result.content).expect("JSON"), content, "every block in the page's order");
     }

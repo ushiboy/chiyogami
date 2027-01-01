@@ -235,5 +235,6 @@ async fn req_012_the_descriptions_tell_which_edits_undo_can_take_back() {
     }
     describes("undo", &["While a page is connected", "the user made there"]);
     describes("connect_browser", &["edit", "Disconnect", "Opening, creating, saving and exporting work too", "UnsavedChanges"]);
+    describes("copy_region", &["on a map", "empty cells", "unlike set_tiles, where 0 erases and null keeps the tile"]);
     describes("set_tile_size", &["unless it already has this size"]);
 }

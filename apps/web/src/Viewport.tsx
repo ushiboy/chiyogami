@@ -311,6 +311,29 @@ export function Viewport({ size, cell, zoom, placement, viewport, canvas, handle
   );
 }
 
+interface AreaFrameProps extends Pick<ReturnType<typeof useViewport>, 'cell' | 'zoom' | 'placement'> {
+  label: string;
+  className?: string;
+  area: Point & Size;
+}
+export function AreaFrame({ label, className, area, cell, zoom, placement }: AreaFrameProps) {
+  const [width, height] = [cell.width * zoom, cell.height * zoom];
+  return (
+    <div className="selection-plane" style={placement}>
+      <div
+        aria-label={label}
+        className={className}
+        style={{
+          left: area.x * width,
+          top: area.y * height,
+          width: area.width * width,
+          height: area.height * height,
+        }}
+      />
+    </div>
+  );
+}
+
 interface ScrollbarProps extends Pick<Props, 'placement' | 'frame' | 'scroll' | 'interrupt'> {
   axis: Axis;
   controls: string;

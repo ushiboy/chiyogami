@@ -356,7 +356,7 @@ fn req_009_the_area_to_repaint_names_its_image() {
     editor.delete_image(1).expect("another image");
     assert_eq!(editor.take_dirty(), Some((ids[1], at(0))), "the area belongs to the image, not to its position");
 
-    let block = editor.project().images()[0].copy(CelPosition::FIRST, at(1)).expect("copy");
+    let block = editor.project().copy(0, CelPosition::FIRST, at(1)).expect("copy");
     editor.add_image(image("Moon")).expect("an image to move the preview to");
     editor.preview(0, CelPosition::FIRST, editor_core::Region::Paste((0, 0), &block)).expect("a floating copy");
     editor.preview(1, CelPosition::FIRST, editor_core::Region::Paste((1, 0), &block)).expect("another image instead");

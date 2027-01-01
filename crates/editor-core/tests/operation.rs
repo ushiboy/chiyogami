@@ -222,6 +222,29 @@ fn req_012_copy_region_keeps_pixels_under_zero_and_clips_at_the_edges() {
     }
 }
 
+#[test]
+fn req_012_copy_region_says_the_size_of_the_image_when_the_source_reaches_outside_it() {
+    let mut editor = editor(5, 1);
+    let outside = "a part of the area is outside the image, which is 5 × 1 pixels; x and y count from 0";
+    for (x, y, width, height, error, message) in [
+        (4, 0, 2, 1, EditorError::OutsideImage, Some(outside)),
+        (0, 1, 1, 1, EditorError::OutsideImage, Some(outside)),
+        (0, 0, 1024, 1, EditorError::OutsideImage, Some(outside)),
+        (0, 0, 1025, 1, EditorError::OutsideImage, Some(outside)),
+        (0, 0, 1, 1025, EditorError::OutsideImage, Some(outside)),
+        (u32::MAX, u32::MAX, u32::MAX, u32::MAX, EditorError::OutsideImage, Some(outside)),
+        (0, 0, 0, 1, EditorError::InvalidDimensions, None),
+        (9, 0, 1, 0, EditorError::InvalidDimensions, None),
+        (0, 0, 0, 1025, EditorError::ResourceLimit, None),
+    ] {
+        let json = format!(r#"{{"op":"copy_region","layer":"layer-1","x":{x},"y":{y},"width":{width},"height":{height},"to":[0,0]}}"#);
+        let refusal = answer(&mut editor, &json).expect_err("a source that does not fit");
+        assert_eq!(refusal.error, error, "{json}");
+        assert!(message.is_none_or(|message| refusal.message == message), "{json}: {}", refusal.message);
+    }
+    assert_eq!((pixels(&editor), editor.revision()), ([0; 5].as_slice(), 0), "nothing is written");
+}
+
 fn layers(editor: &Editor) -> Vec<String> {
     editor.project().images()[0].layers().iter().map(|layer| format!("{} {} {}", layer.name, layer.visible, layer.locked)).collect()
 }

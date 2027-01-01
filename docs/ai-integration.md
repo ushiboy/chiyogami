@@ -17,7 +17,7 @@ chiyogami-mcpはすべてを持つ。ページは読み取りツール（次の�
 | `get_project` | なし | true | – |
 | `get_pixels` | frame?, layer, x, y, width, height | true | – |
 | `get_tiles` | layer, x, y, width, height | true | – |
-| `preview_image` | image?, frame?, map?, x?, y?, width?, height?, scale? | true | – |
+| `preview_image` | image?, frame?, map?, x?, y?, width?, height?, scale?, tile_numbers? | true | – |
 | `check_console` | console, image?, frame? | true | – |
 | `get_console` | console | true | – |
 | `set_pixels` | frame?, layer, x, y, rows | false | false |
@@ -68,6 +68,7 @@ chiyogami-mcpはすべてを持つ。ページは読み取りツール（次の�
 - `rows` の誤りと、範囲や[上限](requirements.md#p3の受入条件と上限)の超過は、位置と、収まる大きさにする方法を `message` に書く。
 - `draw_rectangle` は外周だけを描き、`filled: true` で中も塗る。0番なら消去になる。
 - `copy_region` は同じコマの同じ層の中で複製し、0番だけが配置先を残す（0番以外は完全透明の色でも複製する）。`transform` は `flip_x`、`flip_y`、`rotate_right` のどれか。`erase_source: true` で移動になり、`to` を元の左上にするとその場で反転・回転する。
+- `copy_region` にマップの層を渡すと、単位はマスになり、同じ層の中でタイルを写す。空のマス（0）は配置先を残す。0で消し `null` で残す `set_tiles` とは意味が違う。空きも写したいときは、元の範囲を `get_tiles` で読み、その `rows` を `set_tiles` で置く（1万マスを超えるなら、全部を読み終えてから分けて置く）。先に配置先を消すと、元の範囲と重なる所のタイルを失う。`transform` か `frame` を渡すと `InvalidInput` で断る。`set_tiles` の1万マスの制限はない。
 - `change` は `{"name":…}`、`{"visible":…}`、`{"locked":…}`、`{"position":…}` のどれか1つ。`position` は最下層を0とする移動後の位置。
 - `add_layer` は、指定した層のすぐ上に空の層を足す。`name` を省くと[番号の名前](data-model.md#層とパレット)になる。`add_layer`・`delete_layer`・`update_layer` は、層のIDがマップのものならマップの層に働く。
 - `add_frame` は、`after` のコマの直後に空のコマを足し、`duplicate: true` ならそのコマを複製する。`duration_ms` は表示時間（1〜60,000ミリ秒）で、省くと空のコマは100、複製は元のコマと同じになる。複製と一緒に渡せば、絵だけを複製して渡した時間にする。`id` を省くと自動で付く。`delete_frame` は `frame` を必ず指定する。
@@ -83,7 +84,7 @@ chiyogami-mcpはすべてを持つ。ページは読み取りツール（次の�
 
 ### 対象の画像
 
-層とコマのIDは[プロジェクト全体で重ならない](data-model.md)ので、どちらかを受け取る操作はそのIDだけで対象の画像またはマップが決まる。画素のツールにマップの層を、マスのツールに画像の層を渡すと `InvalidReference` で断り、合うツールの名前を示す。`image`（`get_project` の `images` にある画像のUUID）は、どちらも受け取らない `delete_range`・`set_color`・`add_color`・`delete_color`・`export_sheet` と、コマを省ける `preview_image`・`check_console` だけに足す。画像が1件か、コマのIDで画像が決まるなら省略でき、0件や複数件なのに省けば `InvalidInput` とする。先頭や最後に使った画像を代わりに選ぶことはしない。`export_map` の `map` も同じ決まりで、マップが1つなら省略できる。
+層とコマのIDは[プロジェクト全体で重ならない](data-model.md)ので、どちらかを受け取る操作はそのIDだけで対象の画像またはマップが決まる。画素のツールにマップの層を、マスのツールに画像の層を渡すと `InvalidReference` で断り、合うツールの名前を示す。`copy_region` だけは、どちらの層も受け取る。`image`（`get_project` の `images` にある画像のUUID）は、どちらも受け取らない `delete_range`・`set_color`・`add_color`・`delete_color`・`export_sheet` と、コマを省ける `preview_image`・`check_console` だけに足す。画像が1件か、コマのIDで画像が決まるなら省略でき、0件や複数件なのに省けば `InvalidInput` とする。先頭や最後に使った画像を代わりに選ぶことはしない。`export_map` の `map` も同じ決まりで、マップが1つなら省略できる。
 
 | `image` | `frame` | `preview_image` とCLIの `export` の対象 |
 |---|---|---|
@@ -200,6 +201,25 @@ MCPは `isError: true` で返し、知らないツール名だけをJSON-RPCの�
 | 1倍、1倍未満 | 半分にできないため、返す絵の画素ごとに2色を交互に置く |
 
 左上のマスは濃い方の灰色とし、画像の座標を基準にするため、範囲を変えても模様はずれない（縮小した絵だけは、返す絵の左上を基準にする）。2倍以上では、絵に市松と同じ灰色を使っていても、1画素の中が1色かどうかで透明と区別できる。1倍以下では区別できず、低い倍率では見誤りうる。ツールの説明に、範囲を絞って拡大するか、`get_pixels` で番号（透明は `00`）を確かめるよう書く。
+
+#### タイルの番号
+
+`tile_numbers: true` を渡すと、拡大した絵の上に、`set_tiles` で置くときの番号を重ねる。省略と `false` は、番号のない普通のプレビューになる。
+
+- 各タイルの左上に、不透明な黒地に白い数字の札を置き、タイルの境目に1ピクセルの濃い灰色（`#3C3C3C`）の線を引く。数字は幅6・高さ10ピクセルで、倍率を上げても大きくしない。1ピクセル幅の細い字は[読み違えられた](decisions.md#タイル番号のプレビューreq-0160192027-01-01)ため使わない。
+- 絵の大きさ、座標、`scale` の意味、答えのJSONは、番号のないときと同じ。札と線は絵の一部ではなく、タイルの左上を隠すので、隠れた所は番号なしで見るよう、ツールの説明に書く。
+- 番号と線を付けるのは、範囲に全体が入るタイルだけとする。途中で切れたタイルと、端数の画素には付けない。`"all"` では、どのコマにも同じ番号が付く。
+
+| 断る場合 | エラー | 示すこと |
+|---|---|---|
+| マップ | `InvalidInput` | 番号は `get_tiles` で読めること |
+| タイルに分けていない画像 | `InvalidInput` | `set_tile_size` で分けること |
+| 全体が入るタイルが範囲にない | `InvalidInput` | タイルの大きさ |
+| 上限まで拡大しても札がタイルに入らない | `ResourceLimit` | 必要な倍率と、その倍率で入るタイルの数。全コマの一覧では、それが1コマだけを見たときの数であることと、1コマを選べることも示す |
+| 必要な倍率では、細長いタイルが1枚も上限に入らない | `ResourceLimit` | `tile_numbers` を省き、`get_project` の `first` と `columns` から番号を計算すること |
+| 指定した `scale` では札がタイルに入らない | `ResourceLimit` | 必要な倍率 |
+
+札が入るかどうかは、範囲の中で最も大きい番号で決める。8×8ピクセルのタイルなら、3桁で4倍、4桁で5倍が要り、5倍で入るのは25×25枚まで。
 
 #### 全コマの一覧
 

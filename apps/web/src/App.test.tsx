@@ -20,6 +20,7 @@ import {
   TOWN,
   TOWN_PROJECT,
   TOWN_WITH_MAP,
+  townWithMapAsLargeAsCanBeSaved,
   TREE,
   TREE_FRAME,
   TREE_LAST_FRAME,
@@ -80,6 +81,7 @@ const EMPTY_ROWS = [
 ];
 const SELECTION_TOOLS = ['Cut', 'Copy', 'Paste', 'Delete', 'Flip horizontal', 'Flip vertical', 'Rotate'];
 const LONG_NAME_PROJECT = projectNamed('x'.repeat(301));
+const LARGE_PROJECT = { timeout: 30_000 };
 
 const resizeObservers = new Set<() => void>();
 
@@ -1974,6 +1976,17 @@ it.each(['Undo', 'Escape'])('REQ-004 and REQ-005 hold redo back until %s cancels
   );
 });
 
+it.each(['Undo', 'Escape'])('REQ-004 and REQ-009 cancel floating pixels on %s during a pan', async (cancel) => {
+  const { canvas } = await workspace();
+  fireEvent.keyDown(document, { key: 'a', ctrlKey: true });
+  fireEvent.click(button('Flip horizontal'));
+  fireEvent.pointerDown(canvas, { pointerId: 1, button: 1, clientX: 15, clientY: 25 });
+  if (cancel === 'Undo') pressKey('z', { ctrlKey: true });
+  else pressKey('Escape');
+  expect(screen.queryByLabelText('Selection')).toBeNull();
+  expect(button('Undo')).toHaveProperty('disabled', true);
+});
+
 it('REQ-004 applies a floating selection on a press in the margin around the image', async () => {
   const { frame } = await viewport();
   fireEvent.keyDown(document, { key: 'a', ctrlKey: true });
@@ -2165,7 +2178,7 @@ async function startProject() {
 
 async function confirm(action: string) {
   fireEvent.click(button(action));
-  await vi.waitFor(() => expect(screen.queryByRole('button', { name: action })).toBeNull());
+  await vi.waitFor(() => expect(screen.queryByRole('button', { name: action })).toBeNull(), LARGE_PROJECT);
 }
 
 function importPng(name: string) {
@@ -3008,6 +3021,7 @@ it('REQ-017 a failed commit keeps a floating edit on its frame and stops what wa
     'Edit duration…',
     'Delete frame',
     'Play',
+    'Add layer',
   ];
   const actions = [
     ...buttons.map((name) => () => fireEvent.click(button(name))),
@@ -3019,7 +3033,7 @@ it('REQ-017 a failed commit keeps a floating edit on its frame and stops what wa
       throw new Error('Cannot commit');
     });
     attempt();
-    expect(screen.getByRole('alert').textContent).toContain('Cannot commit');
+    expect(screen.getByRole('alert').textContent).toBe('Cannot commit');
     expect([selectedFrame(), waiting.size, screen.queryByRole('dialog')]).toEqual(['1', 0, null]);
     expect(screen.getByLabelText('Selection')).toBeDefined();
   }
@@ -5355,16 +5369,22 @@ function chosen() {
 }
 
 function toolStates() {
-  return ['Pencil', 'Eraser', 'Line', 'Rectangle', 'Fill', 'Tile picker']
+  return ['Pencil', 'Eraser', 'Line', 'Rectangle', 'Fill', 'Tile picker', 'Select']
     .filter((name) => !button(name).matches(':disabled'))
     .map((name) => name + (button(name).getAttribute('aria-pressed') === 'true' ? '*' : ''));
 }
 
-function cellsToChange() {
-  const found = screen.queryByLabelText('Cells to change');
+function cellsOf(label: 'Cells to change' | 'Selection') {
+  const found = screen.queryByLabelText(label);
   if (!found) return null;
   const { left, top, width, height } = found.style;
   return [left, top, width, height].map((length) => parseFloat(length) / 16);
+}
+
+function drag(canvas: HTMLElement, from: [number, number], to: [number, number]) {
+  fireEvent.pointerDown(canvas, at(...from));
+  fireEvent.pointerMove(canvas, at(...to));
+  fireEvent.pointerUp(canvas, at(...to));
 }
 
 describe('REQ-020 the page of a map', () => {
@@ -5385,7 +5405,7 @@ describe('REQ-020 the page of a map', () => {
     expect(painted(screen.getByLabelText<HTMLCanvasElement>('Canvas'))).toEqual([5]);
     expect(screen.getAllByRole('option').map(({ textContent }) => textContent)).toEqual(['Tree']);
     expect(chosen()).toEqual(['Tree', `/images/${TREE}`, '1 tile, column 1, row 1']);
-    expect(toolStates()).toEqual(['Pencil*', 'Eraser', 'Line', 'Rectangle', 'Fill', 'Tile picker']);
+    expect(toolStates()).toEqual(['Pencil*', 'Eraser', 'Line', 'Rectangle', 'Fill', 'Tile picker', 'Select']);
     expect(layerOrder()).toEqual(['Ground']);
   });
 
@@ -5424,10 +5444,9 @@ describe('REQ-020 the page of a map', () => {
     ]);
   });
 
-  it('names each tool with its shortcut in the order of the image page, without a selection', async () => {
+  it('REQ-004 names each tool with its shortcut in the order of the image page, without flips and turns', async () => {
     await openVillage();
-    fireEvent.keyDown(document, { key: 'a', ctrlKey: true });
-    expect(toolbarTitles()).toEqual([
+    const tools = [
       'Undo (Ctrl+Z)',
       'Redo (Ctrl+Y)',
       'Pencil (N)',
@@ -5436,8 +5455,199 @@ describe('REQ-020 the page of a map', () => {
       'Line (L)',
       'Rectangle (U)',
       'Tile picker (O)',
+      'Select (R)',
+    ];
+    expect(toolbarTitles()).toEqual(tools);
+    fireEvent.keyDown(document, { key: 'a', ctrlKey: true });
+    expect(toolbarTitles()).toEqual([...tools, 'Cut (Ctrl+X)', 'Copy (Ctrl+C)', 'Paste (Ctrl+V)', 'Delete (Delete)']);
+    expect([cellsOf('Selection'), toolStates().at(-1)]).toEqual([[0, 0, 3, 2], 'Select*']);
+  });
+
+  it('REQ-004 moves the cells chosen by a drag with the pointer and the arrow keys, and undoes it at once', async () => {
+    const { create } = downloads();
+    const { canvas, painted } = await openVillage();
+    fireEvent.keyDown(document, { key: 'r' });
+    drag(canvas, [0, 0], [1, 1]);
+    expect(cellsOf('Selection')).toEqual([0, 0, 2, 2]);
+    drag(canvas, [0, 0], [1, 0]);
+    pressKey('ArrowDown');
+    expect([cellsOf('Selection'), button('Redo').matches(':disabled')]).toEqual([[1, 1, 2, 2], true]);
+    expect(screen.getByText('Enter to apply · Esc to cancel')).toBeDefined();
+    pressKey('Enter');
+    expect(cellsOf('Selection')).toBeNull();
+    fireEvent.click(button('Undo'));
+    expect([painted(canvas), button('Undo').matches(':disabled')]).toEqual([[5], true]);
+    fireEvent.click(button('Redo'));
+    expect(await placedRows(create)).toEqual([
+      [
+        [0, 0, 0],
+        [0, 8, 1],
+      ],
     ]);
   });
+
+  it('REQ-004 cuts cells, pastes them on another layer, applies them by a press outside, and clears others', async () => {
+    const { create } = downloads();
+    const { canvas } = await openVillage();
+    fireEvent.click(button('Add layer'));
+    fireEvent.click(button('Ground'));
+    fireEvent.keyDown(document, { key: 'r' });
+    drag(canvas, [0, 0], [1, 0]);
+    pressKey('x', { ctrlKey: true });
+    fireEvent.click(button('Layer 2'));
+    pressKey('v', { ctrlKey: true });
+    pressKey('ArrowRight');
+    click(canvas, 0, 1);
+    expect(cellsOf('Selection')).toBeNull();
+    fireEvent.click(button('Ground'));
+    drag(canvas, [2, 1], [2, 1]);
+    pressKey('Delete');
+    expect(await placedRows(create)).toEqual([
+      [
+        [0, 0, 0],
+        [0, 6, 0],
+      ],
+      [
+        [0, 8, 1],
+        [0, 0, 0],
+      ],
+    ]);
+  });
+
+  it.each(['Undo', 'Escape'])('REQ-004 puts floating cells back on %s', async (cancel) => {
+    const { canvas, painted } = await openVillage();
+    pressKey('a', { ctrlKey: true });
+    drag(canvas, [0, 0], [1, 0]);
+    expect(painted(canvas)).toEqual([]);
+    if (cancel === 'Undo') fireEvent.click(button('Undo'));
+    else pressKey('Escape');
+    expect([painted(canvas), cellsOf('Selection'), button('Undo').matches(':disabled')]).toEqual([[5], null, true]);
+  });
+
+  it.each<[string, (canvas: HTMLElement) => void, boolean]>([
+    ['puts floating cells back on Undo', () => pressKey('z', { ctrlKey: true }), false],
+    ['puts floating cells back on Escape', () => pressKey('Escape'), false],
+    [
+      'keeps cells floating on the loss of the pointer',
+      (canvas) => fireEvent.lostPointerCapture(canvas, at(0, 0)),
+      true,
+    ],
+  ])('REQ-004 and REQ-009 %s during a pan', async (_what, interrupt, isKept) => {
+    const { canvas, painted } = await openVillage();
+    pressKey('a', { ctrlKey: true });
+    drag(canvas, [0, 0], [1, 0]);
+    fireEvent.pointerDown(canvas, { ...at(0, 0), button: 1 });
+    interrupt(canvas);
+    expect([painted(canvas), cellsOf('Selection')]).toEqual(isKept ? [[], [1, 0, 3, 2]] : [[5], null]);
+    pressKey('ArrowLeft');
+    expect(cellsOf('Selection')).toEqual(isKept ? [0, 0, 3, 2] : null);
+  });
+
+  it.each<[string, () => void, boolean]>([
+    ['another layer', () => fireEvent.click(button('Layer 2')), false],
+    ['a change to a layer', () => fireEvent.click(button('Visible — Layer 2')), false],
+    ['the dialog of a layer', () => fireEvent.click(button('Edit — Layer 2…')), false],
+    ['another tool', () => fireEvent.click(button('Pencil')), false],
+    ['another paste', () => fireEvent.click(button('Paste')), true],
+    ['other tiles', () => chooseTiles([1, 1]), false],
+    ['another image', () => chooseImage('Hero'), false],
+    ['the export', () => chooseMenuItem('Export map…'), false],
+  ])('REQ-004 applies floating cells before %s', async (_what, choose, isPasted) => {
+    await openVillage();
+    chooseImage('Tree');
+    fireEvent.click(button('Add layer'));
+    fireEvent.click(button('Ground'));
+    pressKey('a', { ctrlKey: true });
+    pressKey('c', { ctrlKey: true });
+    pressKey('v', { ctrlKey: true });
+    pressKey('ArrowRight');
+    const commit = vi.spyOn(core.WasmEditor.prototype, 'commit');
+    choose();
+    expect(commit).toHaveBeenCalledOnce();
+    expect([cellsOf('Selection') !== null, screen.queryByRole('alert')]).toEqual([isPasted, null]);
+  });
+
+  it('REQ-004 keeps the selection while other tiles are chosen, and ends it with the pencil for several', async () => {
+    await openVillage();
+    chooseImage('Tree');
+    pressKey('a', { ctrlKey: true });
+    chooseTiles([1, 1]);
+    expect([cellsOf('Selection'), toolStates().at(-1)]).toEqual([[0, 0, 3, 2], 'Select*']);
+    chooseTiles([0, 0], [1, 0]);
+    expect([cellsOf('Selection'), toolStates()[0]]).toEqual([null, 'Pencil*']);
+  });
+
+  it('REQ-004 moves only the floating cells with the arrow keys while the tiles have the focus', async () => {
+    await openVillage();
+    chooseImage('Tree');
+    pressKey('a', { ctrlKey: true });
+    tileSheet().focus();
+    pressKey('ArrowRight');
+    expect([cellsOf('Selection')?.[0], chosen()[2]]).toEqual([0, '1 tile, column 2, row 1']);
+    pressKey('c', { ctrlKey: true });
+    pressKey('v', { ctrlKey: true });
+    pressKey('ArrowRight');
+    pressKey('ArrowRight', { shiftKey: true });
+    expect([cellsOf('Selection')?.[0], chosen()[2]]).toEqual([1, '1 tile, column 2, row 1']);
+    pressKey('Enter');
+    pressKey('ArrowRight');
+    expect([cellsOf('Selection'), chosen()[2]]).toEqual([null, '1 tile, column 3, row 1']);
+  });
+
+  it('REQ-004 drops cells that are too large to be saved, and tells why', LARGE_PROJECT, async () => {
+    const { canvas, painted } = await openVillage(townWithMapAsLargeAsCanBeSaved());
+    fireEvent.keyDown(document, { key: 'r' });
+    drag(canvas, [0, 0], [0, 0]);
+    pressKey('c', { ctrlKey: true });
+    const draw = vi.spyOn(core.WasmEditor.prototype, 'mapRgba');
+    const waysToApply: [string, () => void][] = [
+      ['Enter', () => pressKey('Enter')],
+      ['a press outside', () => click(canvas, 0, 1)],
+      ['another tool', () => fireEvent.click(button('Pencil'))],
+      ['another layer', () => fireEvent.click(button('Ground'))],
+      ['Ctrl+A', () => pressKey('a', { ctrlKey: true })],
+      ['a new layer', () => fireEvent.click(button('Add layer'))],
+    ];
+    for (const [way, apply] of waysToApply) {
+      pressKey('v', { ctrlKey: true });
+      const moves = 2 - (cellsOf('Selection')?.[0] ?? 0);
+      for (let move = 0; move < moves; move += 1) pressKey('ArrowRight');
+      expect([cellsOf('Selection'), screen.queryByRole('alert')], way).toEqual([[2, 0, 1, 1], null]);
+      draw.mockClear();
+      apply();
+      const reason = 'with these tiles the project would exceed the 16 MiB limit of its file';
+      expect(screen.getByRole('alert').textContent, way).toBe(reason);
+      expect(layerOrder(), way).toEqual(['Ground']);
+      const isUndoDisabled = button('Undo').matches(':disabled');
+      expect([cellsOf('Selection'), toolStates().at(-1), isUndoDisabled], way).toEqual([null, 'Select*', true]);
+      expect(draw, way).toHaveBeenCalledWith(VILLAGE.id, 2, 0, 1, 1);
+      expect(painted(canvas), way).toEqual([5]);
+    }
+  });
+
+  it(
+    'REQ-033 leaves a map with cells too large to be saved, and tells why on the next page',
+    LARGE_PROJECT,
+    async () => {
+      const { create } = downloads();
+      const { canvas } = await openVillage(townWithMapAsLargeAsCanBeSaved());
+      fireEvent.keyDown(document, { key: 'r' });
+      drag(canvas, [0, 0], [0, 0]);
+      pressKey('c', { ctrlKey: true });
+      pressKey('v', { ctrlKey: true });
+      pressKey('ArrowRight');
+      pressKey('ArrowRight');
+      manage();
+      expect(screen.getByRole('alert').textContent).toContain('these tiles the project would exceed the 16 MiB');
+      expect((await savedMaps(create))[0].cells[0].rows[0]).toEqual([71, 1, 0]);
+      fireEvent.click(card('Village').getByRole('link'));
+      await shownCanvas(3);
+      expect([button('Undo').matches(':disabled'), screen.queryByRole('group', { name: 'Selection tools' })]).toEqual([
+        true,
+        null,
+      ]);
+    },
+  );
 
   it('places a tile by a press, erases it, and undoes and redoes each by its button or key', async () => {
     const { create } = downloads();
@@ -5479,7 +5689,7 @@ describe('REQ-020 the page of a map', () => {
     fireEvent.click(button('Eraser'));
     chooseTiles([2, 1], [1, 0]);
     expect(chosen()[2]).toBe('2 × 2 tiles, column 2, row 1');
-    expect(toolStates()).toEqual(['Pencil*', 'Eraser', 'Tile picker']);
+    expect(toolStates()).toEqual(['Pencil*', 'Eraser', 'Tile picker', 'Select']);
     expect(button('Line').title).toBe('Line (L) — Choose one tile to use this');
     fireEvent.keyDown(document, { key: 'l' });
     expect(toolStates()[0]).toBe('Pencil*');
@@ -5487,7 +5697,7 @@ describe('REQ-020 the page of a map', () => {
     click(canvas, 0, 0);
     fireEvent.click(button('Undo'));
     chooseTiles([0, 0]);
-    expect(toolStates()).toEqual(['Pencil*', 'Eraser', 'Line', 'Rectangle', 'Fill', 'Tile picker']);
+    expect(toolStates()).toEqual(['Pencil*', 'Eraser', 'Line', 'Rectangle', 'Fill', 'Tile picker', 'Select']);
     expect(await placedRows(create)).toEqual([
       [
         [8, 2, 3],
@@ -5540,15 +5750,18 @@ describe('REQ-020 the page of a map', () => {
 
   it('frames the cells under the pointer that the tool would change', async () => {
     const { canvas } = await openVillage();
-    expect(cellsToChange()).toBeNull();
+    expect(cellsOf('Cells to change')).toBeNull();
     chooseImage('Tree');
     chooseTiles([0, 0], [1, 0]);
     fireEvent.pointerMove(canvas, at(1, 1));
-    expect([cellsToChange(), screen.getByLabelText('Cell').textContent]).toEqual([[1, 1, 2, 1], '1, 1']);
+    expect([cellsOf('Cells to change'), screen.getByLabelText('Cell').textContent]).toEqual([[1, 1, 2, 1], '1, 1']);
     fireEvent.click(button('Eraser'));
-    expect(cellsToChange()).toEqual([1, 1, 1, 1]);
+    expect(cellsOf('Cells to change')).toEqual([1, 1, 1, 1]);
+    fireEvent.click(button('Select'));
+    expect(cellsOf('Cells to change')).toBeNull();
+    fireEvent.click(button('Eraser'));
     fireEvent.pointerLeave(canvas);
-    expect(cellsToChange()).toBeNull();
+    expect(cellsOf('Cells to change')).toBeNull();
   });
 
   it('REQ-010 renames and deletes a layer of the map in its dialog, which tells why one stays', async () => {
@@ -6135,6 +6348,37 @@ describe('REQ-011 another tab', () => {
     await other.save.change((editor) => editor.setTileSize(TREE, 3, 1));
     await vi.waitFor(() => expect(chosen()).toEqual(['Hero', `/images/${HERO}`, '1 tile, column 1, row 1']));
     expect(button('Redo')).toHaveProperty('disabled', true);
+  });
+
+  it('REQ-004 keeps or drops floating cells, what was copied and the frame together when the other saves', async () => {
+    const town = JSON.parse(TOWN_WITH_MAP);
+    town.maps[0].cells[0].rows[0][0] = 0;
+    town.maps[0].cells[0].rows[1][2] = 0;
+    const { painted } = await openTown(JSON.stringify(town));
+    await saved();
+    const other = await openTab();
+    fireEvent.click(card('Village').getByRole('link'));
+    const canvas = await shownCanvas(3);
+    fireEvent.keyDown(document, { key: 'r' });
+    drag(canvas, [1, 0], [1, 1]);
+    pressKey('c', { ctrlKey: true });
+    drag(canvas, [1, 0], [2, 0]);
+    await other.open(TREE);
+    other.draw(TREE, 0);
+    await vi.waitFor(() => expect(painted(canvas)).toEqual([2]));
+    const canPaste = () => !button('Paste').matches(':disabled');
+    expect([cellsOf('Selection'), canPaste(), button('Undo').matches(':disabled')]).toEqual([
+      [2, 0, 1, 2],
+      true,
+      false,
+    ]);
+    await other.save.change((editor) => editor.deleteItem(HERO));
+    await vi.waitFor(() => expect(painted(canvas)).toEqual([1]));
+    expect([cellsOf('Selection'), button('Undo').matches(':disabled')]).toEqual([null, true]);
+    expect(screen.queryByRole('group', { name: 'Selection tools' })).toBeNull();
+    pressKey('v', { ctrlKey: true });
+    pressKey('ArrowRight');
+    expect([painted(canvas), screen.queryByRole('alert')]).toEqual([[1], null]);
   });
 
   it('stops waiting when the page is left, and shows on the images page what the other saved', async () => {

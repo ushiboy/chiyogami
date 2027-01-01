@@ -1,7 +1,7 @@
 use serde::Serialize;
 
 use super::{
-    Rect,
+    Block, Rect,
     preview::{Overlay, Preview},
 };
 use crate::{
@@ -66,6 +66,13 @@ pub(crate) trait Surface: Copy {
     fn values_mut(self, project: &mut Project) -> &mut [Self::Value];
     fn checker(self, project: &Project) -> Result<impl Fn(Self::Value) -> Result<(), EditorError>, EditorError>;
     fn json_bytes(value: Self::Value) -> usize;
+
+    fn copy(self, project: &Project, rect: Rect) -> Result<Block<Self::Value>, EditorError> {
+        let (_, values) = self.layer(project).ok_or(EditorError::InvalidReference)?;
+        let whole = self.target().rect(project);
+        rect.area(whole)?;
+        Block::new(rect.width, rect.positions(whole).map(|position| values[position as usize]).collect())
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

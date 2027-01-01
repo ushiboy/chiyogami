@@ -4,11 +4,14 @@ mod region;
 mod surface;
 mod tilemap;
 
+use std::sync::Arc;
+
 use crate::{
     Added, CelPosition, EditorError, FrameId, Layer, LayerId, Project,
     history::{Change, Changes, Direction, History, Record, changed_area, replay_values},
     model::{Cel, ColorChange, Frame, FrameChange, FrameRange, LIMITS, LayerChange, LayerStack, RangeChange, StructureChange, palette_entry},
 };
+use preview::Floating;
 pub(crate) use preview::{Overlay, Preview};
 pub use region::{Block, Rect, Region, Transform};
 pub(crate) use surface::{ImageCel, MapLayer, Surface};
@@ -235,8 +238,36 @@ impl Editor {
         self.begin_on(ImageCel { image_index, cel }, tool, at, Block::one(color))
     }
 
+    /// What a move or a paste places floats until [`Editor::commit`], [`Editor::cancel`] or an undo.
     pub fn preview(&mut self, image_index: usize, cel: CelPosition, region: Region<'_>) -> Result<(), EditorError> {
-        self.stage(ImageCel { image_index, cel }, Drawing::Region(region))
+        self.stage(ImageCel { image_index, cel }, Drawing::Region(region), region.floating())
+    }
+
+    /// The top left corner, and the width and the height, of what floats, including what is outside the image or the map.
+    pub fn floating(&self) -> Option<((i32, i32), (u32, u32))> {
+        self.preview.as_ref()?.floating()
+    }
+
+    pub fn move_to(&mut self, at: (i32, i32)) -> Result<(), EditorError> {
+        match &self.preview {
+            Some(Preview::Pixels(overlay)) => {
+                let (surface, floating) = overlay.floated()?;
+                self.float_again(surface, Floating { at, ..floating })
+            }
+            Some(Preview::Cells(overlay)) => {
+                let (surface, floating) = overlay.floated()?;
+                self.float_again(surface, Floating { at, ..floating })
+            }
+            None => Err(EditorError::InvalidReference),
+        }
+    }
+
+    /// Flips or rotates the pixels that float, keeping their top left corner in place. Fails when tiles float.
+    pub fn transform(&mut self, op: Transform) -> Result<(), EditorError> {
+        let Some(Preview::Pixels(overlay)) = &self.preview else { return Err(EditorError::InvalidReference) };
+        let (surface, mut floating) = overlay.floated()?;
+        Arc::make_mut(&mut floating.block).transform(op);
+        self.float_again(surface, floating)
     }
 
     pub fn drag(&mut self, offset: (i32, i32)) -> Result<(), EditorError> {
@@ -291,7 +322,7 @@ impl Editor {
         self.require_idle()?;
         let (tool, block) = match tool {
             Tool::Eraser => (Tool::Pencil, Block::one(S::Value::default())),
-            Tool::Fill => return self.stage(surface, Drawing::Draw(&[Command::fill(at, block.values()[0])])),
+            Tool::Fill => return self.stage(surface, Drawing::Draw(&[Command::fill(at, block.values()[0])]), None),
             Tool::Pencil | Tool::Line | Tool::Rectangle => (tool, block),
         };
         self.require_drawable(surface)?;
@@ -305,12 +336,17 @@ impl Editor {
         Ok(())
     }
 
-    fn stage<S: Surface>(&mut self, surface: S, drawing: Drawing<'_, S::Value>) -> Result<(), EditorError> {
+    fn float_again<S: Surface>(&mut self, surface: S, floating: Floating<S::Value>) -> Result<(), EditorError> {
+        let block = Arc::clone(&floating.block);
+        self.stage(surface, Drawing::Region(Region::placing(&block, floating.at, floating.source)), Some(floating))
+    }
+
+    fn stage<S: Surface>(&mut self, surface: S, drawing: Drawing<'_, S::Value>, floating: Option<Floating<S::Value>>) -> Result<(), EditorError> {
         let (changes, _) = self.execute(surface, drawing)?;
         replay_values(surface.values_mut(&mut self.project), &changes, Direction::Undo);
         self.cancel();
         self.invalidate(surface.target(), changed_area(surface.target().rect(&self.project), &changes));
-        self.preview = Some(S::PREVIEW(Overlay::floating(surface, &changes)));
+        self.preview = Some(S::PREVIEW(Overlay::staged(surface, &changes, floating)));
         Ok(())
     }
 
