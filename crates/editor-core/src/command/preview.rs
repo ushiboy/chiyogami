@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::Arc};
 
 use super::{Block, ImageCel, MapLayer, Point, Rect, Surface, Target, Tool, bounds, remaining_visits, union};
 use crate::{EditorError, Project, history::Change, model::LIMITS};
@@ -110,7 +110,7 @@ enum Gesture<V> {
 pub(super) struct Floating<V> {
     pub(super) source: Option<Rect>,
     pub(super) at: (i32, i32),
-    pub(super) block: Block<V>,
+    pub(super) block: Arc<Block<V>>,
 }
 
 #[derive(Clone)]

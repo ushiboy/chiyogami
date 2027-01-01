@@ -4,6 +4,8 @@ mod region;
 mod surface;
 mod tilemap;
 
+use std::sync::Arc;
+
 use crate::{
     Added, CelPosition, EditorError, FrameId, Layer, LayerId, Project,
     history::{Change, Changes, Direction, History, Record, changed_area, replay_values},
@@ -238,12 +240,12 @@ impl Editor {
 
     /// What a move or a paste places floats until [`Editor::commit`], [`Editor::cancel`] or an undo.
     pub fn preview(&mut self, image_index: usize, cel: CelPosition, region: Region<'_>) -> Result<(), EditorError> {
-        self.stage(ImageCel { image_index, cel }, Drawing::Region(region))
+        self.stage(ImageCel { image_index, cel }, Drawing::Region(region), region.floating())
     }
 
     /// The top left corner and the pixels of what floats, including those outside the image.
     pub fn floating(&self) -> Option<((i32, i32), &Block)> {
-        self.floating_cel().map(|(_, floating)| (floating.at, &floating.block))
+        self.floating_cel().map(|(_, floating)| (floating.at, &*floating.block))
     }
 
     pub fn move_to(&mut self, at: (i32, i32)) -> Result<(), EditorError> {
@@ -252,7 +254,7 @@ impl Editor {
 
     /// Flips or rotates what floats, keeping its top left corner in place.
     pub fn transform(&mut self, op: Transform) -> Result<(), EditorError> {
-        self.float_again(|floating| floating.block.transform(op))
+        self.float_again(|floating| Arc::make_mut(&mut floating.block).transform(op))
     }
 
     pub fn drag(&mut self, offset: (i32, i32)) -> Result<(), EditorError> {
@@ -307,7 +309,7 @@ impl Editor {
         self.require_idle()?;
         let (tool, block) = match tool {
             Tool::Eraser => (Tool::Pencil, Block::one(S::Value::default())),
-            Tool::Fill => return self.stage(surface, Drawing::Draw(&[Command::fill(at, block.values()[0])])),
+            Tool::Fill => return self.stage(surface, Drawing::Draw(&[Command::fill(at, block.values()[0])]), None),
             Tool::Pencil | Tool::Line | Tool::Rectangle => (tool, block),
         };
         self.require_drawable(surface)?;
@@ -330,15 +332,15 @@ impl Editor {
         let (surface, floating) = self.floating_cel().ok_or(EditorError::InvalidReference)?;
         let mut floating = floating.clone();
         change(&mut floating);
-        self.stage(surface, Drawing::Region(Region::placing(&floating.block, floating.at, floating.source)))
+        let block = Arc::clone(&floating.block);
+        self.stage(surface, Drawing::Region(Region::placing(&block, floating.at, floating.source)), Some(floating))
     }
 
-    fn stage<S: Surface>(&mut self, surface: S, drawing: Drawing<'_, S::Value>) -> Result<(), EditorError> {
+    fn stage<S: Surface>(&mut self, surface: S, drawing: Drawing<'_, S::Value>, floating: Option<Floating<S::Value>>) -> Result<(), EditorError> {
         let (changes, _) = self.execute(surface, drawing)?;
         replay_values(surface.values_mut(&mut self.project), &changes, Direction::Undo);
         self.cancel();
         self.invalidate(surface.target(), changed_area(surface.target().rect(&self.project), &changes));
-        let floating = if let Drawing::Region(region) = drawing { region.floating() } else { None };
         self.preview = Some(S::PREVIEW(Overlay::staged(surface, &changes, floating)));
         Ok(())
     }

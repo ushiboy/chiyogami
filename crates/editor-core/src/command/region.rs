@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use serde::{Deserialize, Deserializer, Serialize, de::IntoDeserializer};
 
 use super::{Batch, Edit, Editor, ImageCel, Point, Surface, preview::Floating};
@@ -11,7 +13,7 @@ pub enum Region<'a, V = u8> {
 }
 
 impl<'a, V: Copy + Default> Region<'a, V> {
-    pub fn placing(block: &'a Block<V>, at: (i32, i32), cleared: Option<Rect>) -> Self {
+    pub(crate) fn placing(block: &'a Block<V>, at: (i32, i32), cleared: Option<Rect>) -> Self {
         cleared.map_or(Self::Paste(at, block), |source| Self::Move(source, at, block))
     }
 
@@ -31,7 +33,7 @@ impl<'a, V: Copy + Default> Region<'a, V> {
 
     pub(super) fn floating(self) -> Option<Floating<V>> {
         let source = if let Self::Move(source, ..) = self { Some(source) } else { None };
-        self.placement().map(|(at, block)| Floating { source, at, block: block.clone() })
+        self.placement().map(|(at, block)| Floating { source, at, block: Arc::new(block.clone()) })
     }
 
     fn fill(self) -> Option<(Rect, V)> {
@@ -397,6 +399,34 @@ mod tests {
         assert_eq!(e.commit().expect("commit").revision, 2, "one change");
         assert_eq!(e.project().images()[0].pixels(CelPosition::FIRST).expect("image"), [4, 1, 0, 0, 2, 0, 5, 3, 6], "source cleared, block turned");
         assert_eq!(e.floating(), None, "placed");
+    }
+
+    #[test]
+    fn req_004_a_move_of_floating_pixels_does_not_copy_them() {
+        let (mut e, rect, block) = pattern();
+        e.preview(0, CelPosition::FIRST, Region::Move(rect, (0, 0), &block)).expect("float");
+        let held = |e: &Editor| e.floating().expect("still floats").1.values().as_ptr();
+        let before = e.clone();
+        e.move_to((1, 1)).expect("move");
+        assert_eq!(held(&e), held(&before), "both hold the same pixels");
+    }
+
+    #[test]
+    fn req_004_a_refused_move_or_turn_keeps_what_floats_and_what_is_shown() {
+        let (mut e, rect, block) = pattern();
+        let mut locked = e.clone();
+        locked.apply(0, Edit::Layer(0, LayerEdit::Locked(true))).expect("lock");
+        e.preview(0, CelPosition::FIRST, Region::Move(rect, (1, 1), &block)).expect("float");
+        let shown = e.rgba(0, 0, e.project().images()[0].rect());
+        let unlocked = std::mem::replace(&mut e.project, locked.project);
+        assert_eq!(e.move_to((0, 1)), Err(EditorError::LayerLocked), "move");
+        assert_eq!(e.transform(Transform::RotateRight), Err(EditorError::LayerLocked), "turn");
+        assert_eq!(e.floating(), Some(((1, 1), &block)), "the same pixels at the same place");
+        assert_eq!(e.rgba(0, 0, e.project().images()[0].rect()), shown, "the same picture");
+        e.project = unlocked;
+        e.move_to((0, 1)).expect("goes on");
+        e.commit().expect("commit");
+        assert_eq!(e.project().images()[0].pixels(CelPosition::FIRST).expect("image"), [0, 0, 0, 1, 2, 3, 4, 6, 5], "placed once");
     }
 
     #[test]
