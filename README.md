@@ -73,7 +73,7 @@ chiyogami export-map game.chiyogami.json --output town.tmj
 
 For end-to-end tests, install Chromium once with `pnpm --filter web exec playwright install --only-shell chromium`. Run `pnpm build --base /some/path/` after source changes, then `pnpm test:e2e`. Playwright serves the existing build under that path on port 4173.
 
-CI (`.github/workflows/check.yml`) runs `fmt:check`, `lint`, `test:rust`, `test:web`, `build` and `test:e2e` on pushes to `main` and on pull requests. `.github/workflows/pages.yml` builds the web app with `--base /chiyogami/` and deploys it to GitHub Pages when a `v*` tag is pushed or the workflow is started by hand. After changing a workflow, run `gh actions-lock` (the [gh-actions-lock](https://github.com/github/gh-actions-lock) extension) to update the pins in `.github/workflows/actions.lock`.
+CI (`.github/workflows/check.yml`) runs `fmt:check`, `lint`, `test:rust`, `test:web`, `build` and `test:e2e` on pushes to `main` and on pull requests. `.github/workflows/pages.yml` builds the web app with `--base /chiyogami/` and deploys it to GitHub Pages when a `v*` tag is pushed or the workflow is started by hand. On the same tag, `.github/workflows/release.yml` checks that the tag is `v` and the version of every package, runs the checks and the tests, builds the command-line tool and the MCP server for Linux (x86_64 and aarch64, static), and makes a draft release of them for you to publish. After changing a workflow, run `gh actions-lock` (the [gh-actions-lock](https://github.com/github/gh-actions-lock) extension) to update the pins in `.github/workflows/actions.lock`.
 
 ## Hosting the web app
 
