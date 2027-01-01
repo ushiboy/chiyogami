@@ -20,6 +20,7 @@ const CODEX_DEFINITION_BYTES: usize = 5_000;
 const PNG_IN_THE_PAGE: &str =
     "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAECAYAAACzzX7wAAAANklEQVR4nIXMOw0AMBACUNKcI0TVQi1UAqLQ1M/QpMMl9xYWICQtHCRvoI+JX0Mh3tJ2WigfNgNHB9hM0gMeAAAAAElFTkSuQmCC";
 const EVERY_FRAME_IN_THE_PAGE: &str = "iVBORw0KGgoAAAANSUhEUgAAABAAAAAECAYAAACHtL/sAAAARElEQVR4nKWOywkAIAxDg3SjruAKrqAruIIjdKjO5Ocg1IKnvksIgSQkIhMbZj6C1gcstWTYXFUfnxCEfLPnt3x9+MEC7BEScDEy6X4AAAAASUVORK5CYII=";
+const TILE_NUMBERS_IN_THE_PAGE: &str = "iVBORw0KGgoAAAANSUhEUgAAACAAAAAQCAYAAAB3AH1ZAAAAnUlEQVR4nM2VzRGFIAyEN288PEuwDjlytAX7oiiOUIcl6A11HDzgX4AZ5TsGlkl2klABcGAgpTyNa62RoyduAsaY07gQAhzarj/E6mlAFQad2/IhIsTgdR6u/oeP2R0IK4glrJjrZDkO+ExznYjtoXIceMJae3ueOj3lTsFb+6C8KUglVf+9A+svpZS6vPDU/at+/DdIhZYH8jZPJjPz2DRJ9astnwAAAABJRU5ErkJggg==";
 const WITHOUT_UNDO_STEP: [&str; 14] = [
     "apply_operations",
     "undo",
@@ -504,8 +505,11 @@ async fn req_016_a_preview_is_the_same_png_as_in_the_page() {
     success(&client, "create_project", &json!({"name": "Test"})).await;
     let added = edit(&client, "add_image", json!({"name": "Image 1", "width": 2, "height": 1, "palette": ["#00000000", "#334455FF"]})).await;
     edit(&client, "set_pixels", json!({"layer": added["layer_id"], "x": 1, "y": 0, "rows": ["01"]})).await;
-    let result = call(&client, "preview_image", &json!({"scale": 4})).await;
-    assert_eq!(result.content[0].as_image().map(|image| image.data.as_str()), Some(PNG_IN_THE_PAGE), "apps/web/src/webmcp/tools.test.ts expects it too");
+    edit(&client, "set_tile_size", json!({"image": added["image_id"], "tile_size": [1, 1]})).await;
+    for (arguments, png) in [(json!({"scale": 4}), PNG_IN_THE_PAGE), (json!({"scale": 16, "tile_numbers": true}), TILE_NUMBERS_IN_THE_PAGE)] {
+        let result = call(&client, "preview_image", &arguments).await;
+        assert_eq!(result.content[0].as_image().map(|image| image.data.as_str()), Some(png), "apps/web/src/webmcp/tools.test.ts expects it too: {arguments}");
+    }
 }
 
 #[tokio::test]

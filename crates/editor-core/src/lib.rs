@@ -12,6 +12,7 @@ mod render;
 mod sheet;
 mod summary;
 mod target;
+mod tile_numbers;
 
 pub use codec::PngPalette;
 pub use command::{

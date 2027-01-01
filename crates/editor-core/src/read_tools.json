@@ -50,7 +50,7 @@
   },
   {
     "name": "preview_image",
-    "description": "Look at the visible layers of an image or a map as a PNG, enlarged or shrunk to fit. A gray checkerboard marks transparency and is not part of the image: at scale 2 or more each transparent pixel shows two grays, while a painted pixel is one plain color. At scale 1 or below gray paint and transparency cannot be told apart, and low scales are easy to misread; preview a smaller area at a larger scale, or check the indices with get_pixels. With frame \"all\" the same area of every frame is laid out from left to right and then down, without gaps, and the answer lists each frame with its id, position in playing order, top-left corner `at` in the PNG and duration; the rest of the last row is fully transparent. A map shows the first frame of its tiles. An area of a map that does not fit at scale 1 is shrunk if scale is omitted, and the answer has a scale below 1, such as 0.5, 0.33 or 0.25: the pixels are averaged, so details are lost and colors are mixed. Use it to check the overall layout, and look at details area by area.",
+    "description": "Look at the visible layers of an image or a map as a PNG, enlarged or shrunk to fit. A gray checkerboard marks transparency and is not part of the image: at scale 2 or more each transparent pixel shows two grays, while a painted pixel is one plain color. At scale 1 or below gray paint and transparency cannot be told apart, and low scales are easy to misread; preview a smaller area at a larger scale, or check the indices with get_pixels. With frame \"all\" the same area of every frame is laid out from left to right and then down, without gaps, and the answer lists each frame with its id, position in playing order, top-left corner `at` in the PNG and duration; the rest of the last row is fully transparent. With tile_numbers a black plate with the number in white covers the top left of each tile and dark gray lines run along the borders of the tiles; neither is part of the image, so look at what they hide without tile_numbers. Numbers that would not fit in their tiles are refused with the scale or area to use. A map shows the first frame of its tiles. An area of a map that does not fit at scale 1 is shrunk if scale is omitted, and the answer has a scale below 1, such as 0.5, 0.33 or 0.25: the pixels are averaged, so details are lost and colors are mixed. Use it to check the overall layout, and look at details area by area.",
     "annotations": { "readOnlyHint": true, "openWorldHint": false, "untrustedContentHint": true },
     "inputSchema": {
       "type": "object",
@@ -93,6 +93,10 @@
           "type": ["integer", "null"],
           "minimum": 1,
           "description": "Whole-number enlargement; the PNG may be at most 1024 pixels on each side. The largest that fits if omitted; a map too large for scale 1 is then shrunk"
+        },
+        "tile_numbers": {
+          "type": ["boolean", "null"],
+          "description": "true to see the number of each tile that is wholly inside the area, to choose what to place with set_tiles; only for an image cut into tiles. false if omitted"
         }
       },
       "additionalProperties": false

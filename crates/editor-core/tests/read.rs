@@ -8,8 +8,8 @@ mod picture;
 mod project;
 
 use editor_core::{
-    Block, CelPosition, Command, Direction, Edit, Editor, EditorError, FrameEdit, LayerEdit, NewFrame, Operation, READ_TOOLS, Read, Reading, Rect, Region,
-    Rejection, Tool,
+    Block, CelPosition, Command, Direction, Edit, Editor, EditorError, FrameEdit, LayerEdit, NewFrame, NewMap, Operation, READ_TOOLS, Read, Reading, Rect,
+    Region, Rejection, Tool,
 };
 use ids::{known_ids, known_project};
 use picture::decode;
@@ -18,6 +18,9 @@ use serde_json::{Value, json};
 const DARK: [u8; 4] = [0x99, 0x99, 0x99, 255];
 const LIGHT: [u8; 4] = [0xCC, 0xCC, 0xCC, 255];
 const RED: [u8; 4] = [255, 0, 0, 255];
+const PLATE: [u8; 4] = [0, 0, 0, 255];
+const DIGIT: [u8; 4] = [255, 255, 255, 255];
+const LINE: [u8; 4] = [0x3C, 0x3C, 0x3C, 255];
 const UNPAINTED: &[(u32, u32)] = &[];
 const COLORS: [[u8; 4]; 3] = [[7, 8, 9, 0], RED, [200, 0, 100, 128]];
 
@@ -37,6 +40,11 @@ fn frames(width: u32, height: u32, painted: &[&[(u32, u32)]]) -> Editor {
         let points: Vec<_> = points.iter().map(|&at| Command::point(at, 1)).collect();
         editor.apply(0, Edit::Draw(CelPosition { frame, layer: 0 }, &points)).expect("draw");
     }
+    editor
+}
+
+fn tiled(mut editor: Editor, tile_size: (u32, u32)) -> Editor {
+    editor.set_tile_size(0, Some(tile_size)).expect("tiles");
     editor
 }
 
@@ -66,6 +74,9 @@ fn letters(editor: &Editor, arguments: Value) -> Vec<String> {
         DARK => 'D',
         LIGHT => 'L',
         RED => 'R',
+        PLATE => '#',
+        DIGIT => 'W',
+        LINE => '+',
         [0, 0, 0, 0] => '.',
         other => panic!("unexpected color {other:?}"),
     };
@@ -251,6 +262,119 @@ fn req_016_a_preview_of_every_frame_keeps_the_size_limit_and_tells_the_ways_out(
     assert_eq!(error, EditorError::ResourceLimit, "a larger scale than fits");
     assert!(["up to 2", "1024", "lower the scale", "smaller area", "one frame"].iter().all(|part| message.contains(part)), "{message}");
     assert_eq!(refusal(&full, "preview_image", json!({"frame": "all", "x": 65})).0, EditorError::OutsideImage, "outside the image");
+}
+
+#[test]
+fn req_016_tile_numbers_are_drawn_on_plates_with_lines_at_the_borders_of_the_tiles() {
+    let editor = tiled(editor(13, 9, &[1; 13 * 9]), (6, 8));
+    let shown = letters(&editor, json!({"scale": 2, "tile_numbers": true}));
+    let expected = [
+        "##########++##########++RR",
+        "##########RR##########R+RR",
+        "####WW####RR##WWWW####R+RR",
+        "####WW####RR##WWWW####R+RR",
+        "##WWWW####RR######WW##R+RR",
+        "##WWWW####RR######WW##R+RR",
+        "####WW####RR####WW####R+RR",
+        "####WW####RR####WW####R+RR",
+        "####WW####RR##WW######R+RR",
+        "####WW####RR##WW######R+RR",
+        "##WWWWWW##RR##WWWWWW##R+RR",
+        "##WWWWWW##RR##WWWWWW##R+RR",
+        "##########RR##########R+RR",
+        "##########RR##########R+RR",
+        "+RRRRRRRRRRR+RRRRRRRRRR+RR",
+        "++++++++++++++++++++++++RR",
+        "RRRRRRRRRRRRRRRRRRRRRRRRRR",
+        "RRRRRRRRRRRRRRRRRRRRRRRRRR",
+    ];
+    assert_eq!(shown, expected, "1 and 2, and nothing on the pixels over at the right and bottom");
+}
+
+#[test]
+fn req_016_tile_numbers_keep_the_size_and_the_answer_of_a_preview() {
+    let editor = tiled(editor(16, 16, &[]), (8, 8));
+    let plain = (letters(&editor, json!({})), answer(&editor, "preview_image", json!({})));
+    for off in [json!(false), json!(null)] {
+        let arguments = json!({"tile_numbers": off});
+        assert_eq!((letters(&editor, arguments.clone()), answer(&editor, "preview_image", arguments)), plain, "no numbers unless asked for");
+    }
+    let numbered = letters(&editor, json!({"tile_numbers": true}));
+    assert_eq!((numbered.len(), numbered[0].len()), (plain.0.len(), plain.0[0].len()), "nothing is added around the tiles");
+    assert_eq!(answer(&editor, "preview_image", json!({"tile_numbers": true})), plain.1, "the same answer");
+    assert!(numbered.iter().flat_map(|row| row.chars()).any(|letter| letter == 'W'), "but the numbers are there");
+}
+
+#[test]
+fn req_016_only_tiles_wholly_inside_the_area_are_numbered() {
+    let editor = tiled(editor(18, 24, &[1; 18 * 24]), (6, 8));
+    let shown = letters(&editor, json!({"x": 3, "y": 1, "width": 14, "height": 17, "scale": 2, "tile_numbers": true}));
+    let fifth = letters(&editor, json!({"x": 6, "y": 8, "width": 6, "height": 8, "scale": 2, "tile_numbers": true}));
+    let (columns, rows) = (6..18, 14..30);
+    let cut: Vec<_> = shown[rows.clone()].iter().map(|row| &row[columns.clone()]).collect();
+    assert_eq!(cut, fifth, "the tile in the middle has its own number");
+    assert!(fifth[2].starts_with("##WWWWWW##") && fifth[4].starts_with("##WW######"), "which is 5: {fifth:?}");
+    for (y, row) in shown.iter().enumerate() {
+        for (x, letter) in row.chars().enumerate() {
+            assert!(letter == 'R' || (columns.contains(&x) && rows.contains(&y)), "{letter} on a tile that is cut, at {x}, {y}");
+        }
+    }
+    for area in [json!({"x": 1, "width": 10}), json!({"y": 1, "height": 14})] {
+        let mut arguments = area.clone();
+        arguments["tile_numbers"] = true.into();
+        let (error, message) = refusal(&editor, "preview_image", arguments);
+        assert_eq!(error, EditorError::InvalidInput, "{area} holds no whole tile");
+        assert!(message.contains("6 × 8 pixels"), "the size of a tile: {message}");
+    }
+}
+
+#[test]
+fn req_016_every_frame_shows_the_same_tile_numbers() {
+    let editor = tiled(frames(12, 8, &[&[(5, 7)], &[(11, 7)]]), (6, 8));
+    let every = letters(&editor, json!({"frame": "all", "scale": 3, "tile_numbers": true}));
+    for (position, id) in editor.project().images()[0].frame_ids().enumerate() {
+        let one = letters(&editor, json!({"frame": id, "scale": 3, "tile_numbers": true}));
+        let cell: Vec<_> = every.iter().map(|row| &row[position * 36..][..36]).collect();
+        assert_eq!(cell, one, "frame {position}");
+    }
+}
+
+#[test]
+fn req_016_tile_numbers_are_refused_where_they_do_not_fit_and_tell_what_fits() {
+    let refused = |editor: &Editor, arguments: Value, parts: &[&str]| {
+        let (error, message) = refusal(editor, "preview_image", arguments.clone());
+        assert_eq!(error, EditorError::ResourceLimit, "{arguments}");
+        assert!(parts.iter().all(|part| message.contains(part)), "{arguments}: {message}");
+    };
+    let large = tiled(editor(512, 512, &[]), (8, 8));
+    for scale in [json!(null), json!(1), json!(3)] {
+        refused(&large, json!({"scale": scale, "tile_numbers": true}), &["scale 5", "1024", "25 × 25 tiles", "smaller area"]);
+    }
+    let fitting = |scale: Value| json!({"width": 200, "height": 200, "scale": scale, "tile_numbers": true});
+    assert_eq!(answer(&large, "preview_image", fitting(json!(null)))["scale"], 5, "the area that was told");
+    refused(&large, fitting(json!(4)), &["scale 5 or more"]);
+    refused(&large, fitting(json!(6)), &["up to 5", "lower the scale"]);
+    assert_eq!(answer(&large, "preview_image", json!({"width": 72, "height": 8, "scale": 2, "tile_numbers": true}))["scale"], 2, "one digit needs less");
+    refused(&large, json!({"width": 80, "height": 8, "scale": 2, "tile_numbers": true}), &["scale 3 or more"]);
+
+    let wide = tiled(editor(64, 4, &[]), (32, 4));
+    refused(&wide, json!({"scale": 3, "tile_numbers": true}), &["scale 4 or more"]);
+    assert_eq!(answer(&wide, "preview_image", json!({"scale": 4, "tile_numbers": true}))["scale"], 4, "high enough for a digit");
+
+    let long = tiled(frames(65, 64, &[UNPAINTED; 256]), (8, 8));
+    refused(&long, json!({"frame": "all", "tile_numbers": true}), &["1024", "smaller area", "one frame"]);
+}
+
+#[test]
+fn req_016_tile_numbers_of_a_map_or_of_an_image_without_tiles_are_refused_with_the_tool_to_use() {
+    let mut editor = editor(4, 4, &[]);
+    editor.add_map(NewMap { name: "Village", width: 2, height: 2, tile_size: (2, 2), id: None, layer: None }).expect("a map");
+    let map = editor.project().maps()[0].id();
+    for (arguments, tool) in [(json!({"map": map, "tile_numbers": true}), "get_tiles"), (json!({"tile_numbers": true}), "set_tile_size")] {
+        let (error, message) = refusal(&editor, "preview_image", arguments);
+        assert_eq!((error, message.contains(tool)), (EditorError::InvalidInput, true), "{message}");
+    }
+    assert_eq!(answer(&editor, "preview_image", json!({"map": map, "tile_numbers": false}))["scale"], 256, "a map without numbers");
 }
 
 #[test]
