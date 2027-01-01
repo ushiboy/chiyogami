@@ -8,7 +8,7 @@ The MCP server (stdio) creates, opens, edits, previews and saves projects, and e
 
 ## Try it
 
-Open **<https://ushiboy.github.io/chiyogami/>** in a desktop browser. It is a demo site: your project stays in your browser and nothing guarantees that it is kept there, so save what matters to a file with Project → Download.
+Open the [Demo Site](https://ushiboy.github.io/chiyogami/) in a desktop browser. Your project stays in your browser and nothing guarantees that it is kept there, so save what matters to a file with Project → Download.
 
 Until version 1.0, a new version may bring incompatible changes, to the project file format among others. Project files use format version 5, and files from earlier versions cannot be opened.
 
