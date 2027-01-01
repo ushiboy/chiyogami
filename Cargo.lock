@@ -166,7 +166,7 @@ checksum = "d0881ea181b1df73ff77ffaaf9c7544ecc11e82fba9b5f27b262a3c73a332555"
 
 [[package]]
 name = "editor-cli"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "clap",
  "editor-core",
@@ -178,7 +178,7 @@ dependencies = [
 
 [[package]]
 name = "editor-core"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "editor-core",
  "png",
@@ -190,7 +190,7 @@ dependencies = [
 
 [[package]]
 name = "editor-files"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "editor-core",
  "serde",
@@ -200,7 +200,7 @@ dependencies = [
 
 [[package]]
 name = "editor-mcp"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "base64",
  "editor-core",
@@ -217,7 +217,7 @@ dependencies = [
 
 [[package]]
 name = "editor-wasm"
-version = "0.0.1"
+version = "0.1.0"
 dependencies = [
  "editor-core",
  "js-sys",

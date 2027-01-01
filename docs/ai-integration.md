@@ -171,6 +171,8 @@ MCPは `isError: true` で返し、知らないツール名だけをJSON-RPCの�
 
 開く・保存する場所は、`chiyogami-mcp --dir <ディレクトリ>` で1つだけ許可する。起動時に、ないディレクトリ、ディレクトリでないもの、2回以上の指定は、理由を標準エラーに出して起動しない。指定がなければ開く・保存を拒否し、作成・編集・プレビューだけを使える。保存の規則は[ファイル形式](file-format.md#mcpとcliの保存)に置く。
 
+`chiyogami-mcp --version`（`-V`）は、サーバーを起動せず、`chiyogami-mcp 0.1.0` の形で版を標準出力に出して終わる。ほかの引数と一緒に指定すると、使い方の誤りとして起動しない。
+
 ### シートの書き出し（REQ-018・028）
 
 独立MCPの `export_sheet` は、[対象の画像](#対象の画像)の全コマを1枚のPNGに並べ、座標のJSONを隣に書く。確定済みのプロジェクトを読むだけなので、成否によらずプロジェクト、履歴、revision、保存先、未保存の状態は変わらない。同じ列数なら、2つのファイルはCLIの `export-sheet` と1バイトも違わない。
@@ -316,7 +318,7 @@ chiyogami export-sheet <PROJECT> [--image UUID] [--columns N] --output <FILE.png
 chiyogami export-map <PROJECT> [--map UUID] --output <FILE.tmj> [--force]
 ```
 
-- `--version`（`-V`）は `chiyogami 0.0.1` の形で版を、`--help` は使い方を標準出力に出す。この2つだけはJSONにしない。
+- `--version`（`-V`）は `chiyogami 0.1.0` の形で版を、`--help` は使い方を標準出力に出す。この2つだけはJSONにしない。
 - 終了コードは0が成功、1が処理の失敗、2が使い方の誤り。
 - 標準出力は成功でも失敗でも1行のJSON 1件。`apply` と `export` の成功は、書いたファイルを `{"output":"hero.png"}` で、`export-sheet` の成功は `{"output":"walk.png","json":"walk.json"}` で、`export-map` の成功は `{"output":"town.tmj","images":["town.png","town-tiles-1.png"]}` で返す。`check` の成功は[機種のチェック](#機種のチェックreq-022)の結果で、注意があっても終了コードは0になる。失敗は[共通のエラー](#結果とエラー)で、`revision` は付かない。
 - 人向けの文は標準エラーに出し、成功なら何も出さない。使い方の誤りはclapの表示に従い、標準出力は空になる。

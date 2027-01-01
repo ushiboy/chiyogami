@@ -398,6 +398,8 @@ fn req_028_the_server_starts_only_with_one_directory_that_exists() {
     for (arguments, reason) in [
         (vec![flag], "usage"),
         (vec![flag, folder, flag, folder], "usage"),
+        (vec![flag, folder, Path::new("--version")], "usage"),
+        (vec![Path::new("--version"), flag, folder], "usage"),
         (vec![flag, &absent], "absent"),
         (vec![flag, file], "not a directory"),
         (vec![flag, Path::new("")], "--dir"),
