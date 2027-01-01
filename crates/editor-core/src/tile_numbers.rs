@@ -1,5 +1,5 @@
 use crate::{
-    EditorError, Project, Rect, Rejection, Tileset,
+    Block, EditorError, Project, Rect, Rejection, Tileset,
     grid::{Grid, Size},
     render::Zoom,
 };
@@ -26,7 +26,7 @@ pub(crate) struct TileNumbers {
     left_in_area: u32,
     top_in_area: u32,
     tiles: Grid,
-    numbers: Vec<u32>,
+    numbers: Block<u32>,
 }
 
 impl TileNumbers {
@@ -45,7 +45,7 @@ impl TileNumbers {
             let message = format!("the area holds no whole tile to number; a tile of this image is {width} × {height} pixels, counted from its top left");
             return Err(Rejection::new(EditorError::InvalidInput, message));
         }
-        let numbers = project.tiles_in(image_index, Rect { x: column, y: row, width: columns, height: rows })?.values().to_vec();
+        let numbers = project.tiles_in(image_index, Rect { x: column, y: row, width: columns, height: rows })?;
         let tiles = Grid { count: columns * rows, columns, cell: Size { w: width, h: height } };
         Ok(Self { left_in_area: column * width - area.x, top_in_area: row * height - area.y, tiles, numbers })
     }
@@ -55,7 +55,7 @@ impl TileNumbers {
     }
 
     pub(crate) fn least_scale_that_fits(&self) -> u32 {
-        self.numbers.iter().max().map_or(1, |&largest| {
+        self.numbers.values().iter().max().map_or(1, |&largest| {
             let Size { w, h } = plate(&digits(largest));
             w.div_ceil(self.tile().w).max(h.div_ceil(self.tile().h))
         })
@@ -75,7 +75,7 @@ impl TileNumbers {
         let whole = tiles.size();
         fill(left + whole.w - 1, top, Size { w: 1, ..whole }, LINE);
         fill(left, top + whole.h - 1, Size { h: 1, ..whole }, LINE);
-        for (corner, &number) in tiles.corners().zip(&self.numbers) {
+        for (corner, &number) in tiles.corners().zip(self.numbers.values()) {
             let (left, top, digits) = (left + corner.x, top + corner.y, digits(number));
             fill(left, top, Size { w: 1, ..cell }, LINE);
             fill(left, top, Size { h: 1, ..cell }, LINE);

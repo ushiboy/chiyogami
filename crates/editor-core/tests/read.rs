@@ -362,7 +362,24 @@ fn req_016_tile_numbers_are_refused_where_they_do_not_fit_and_tell_what_fits() {
     assert_eq!(answer(&wide, "preview_image", json!({"scale": 4, "tile_numbers": true}))["scale"], 4, "high enough for a digit");
 
     let long = tiled(frames(65, 64, &[UNPAINTED; 256]), (8, 8));
-    refused(&long, json!({"frame": "all", "tile_numbers": true}), &["1024", "smaller area", "one frame"]);
+    refused(
+        &long,
+        json!({"frame": "all", "tile_numbers": true}),
+        &["scale 3 or more", "42 × 42 tiles of one frame", "fewer of all 256 frames", "smaller area", "one frame by its ID"],
+    );
+
+    for (image, tile, least) in [((1024, 2), (1024, 1), 14), ((2, 1024), (1, 1024), 10)] {
+        let strips = tiled(editor(image.0, image.1, &[]), tile);
+        let parts = [
+            format!("scale {least} or more"),
+            format!("not even one tile of {} × {} pixels", tile.0, tile.1),
+            "omit tile_numbers".into(),
+            "get_project".into(),
+        ];
+        refused(&strips, json!({"tile_numbers": true}), &parts.each_ref().map(String::as_str));
+        let (_, message) = refusal(&strips, "preview_image", json!({"tile_numbers": true}));
+        assert!(!message.contains("smaller area"), "no smaller area would help: {message}");
+    }
 }
 
 #[test]

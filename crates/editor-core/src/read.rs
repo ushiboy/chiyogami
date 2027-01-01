@@ -222,8 +222,17 @@ impl Editor {
                     (_, Some(numbers), _, _) if largest.is_none_or(|largest| largest < least) => {
                         let Size { w, h } = numbers.tile();
                         let (columns, rows) = (side / (w * least), side / (h * least));
+                        let room = if columns * rows == 0 {
+                            format!(
+                                "not even one tile of {w} × {h} pixels; omit tile_numbers, and work a number out from first and columns in get_project: first + row × columns + column, both from 0"
+                            )
+                        } else if count == 1 {
+                            format!("at most {columns} × {rows} tiles; {ways_out}")
+                        } else {
+                            format!("at most {columns} × {rows} tiles of one frame, and fewer of all {count} frames; {ways_out}")
+                        };
                         Err(format!(
-                            "the tile numbers of this area fit in their tiles at scale {least} or more, at which a preview, at most {side} pixels on each side, holds at most {columns} × {rows} tiles; {ways_out}"
+                            "the tile numbers of this area fit in their tiles at scale {least} or more, at which a preview, at most {side} pixels on each side, holds {room}"
                         ))
                     }
                     (_, _, _, None) => {
