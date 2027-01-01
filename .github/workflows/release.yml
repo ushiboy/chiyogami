@@ -23,10 +23,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: jdx/mise-action@v5.6.0
-
-      - name: Install Rust
-        run: rustup toolchain install
+      - uses: $/.github/actions/setup
 
       - name: Check that the tag is the version of every package
         run: |
@@ -36,11 +33,6 @@ jobs:
             | map(select("v" + .version != $tag))
             | if . == [] then "\($tag) is the version of every package" else error("\($tag) is not the version of \(.)") end
           ' "$RUNNER_TEMP/workspace.json" package.json apps/web/package.json
-
-      - uses: Swatinem/rust-cache@v2.9.3
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
 
       - name: Check formatting
         run: pnpm fmt:check
