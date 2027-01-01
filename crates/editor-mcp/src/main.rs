@@ -113,7 +113,10 @@ impl ServerHandler for EditorServer {
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<(), Box<dyn Error>> {
     let arguments: Vec<_> = std::env::args_os().skip(1).collect();
-    if matches!(arguments.as_slice(), [flag] if flag == "--version" || flag == "-V") {
+    if arguments.iter().any(|argument| argument == "--version" || argument == "-V") {
+        if arguments.len() > 1 {
+            return Err(USAGE.into());
+        }
         writeln!(io::stdout(), "chiyogami-mcp {}", env!("CARGO_PKG_VERSION"))?;
         return Ok(());
     }
