@@ -2,7 +2,8 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
-const LICENSE_FILE = /^(licen[cs]e|unlicense|copying|copyright|notice)/i;
+const LICENSE_FILE = /^(licen[cs]e|unlicense|copying)/i;
+const ATTRIBUTION_FILE = /^(copyright|notice)/i;
 const SEPARATOR = '='.repeat(80);
 
 const DISTRIBUTIONS = {
@@ -28,7 +29,6 @@ type NpmPackage = { name: string; versions: string[]; license: string; paths: st
 export function thirdPartyLicenses(distribution: Distribution): string {
   const namesOf = new Map<string, string[]>();
   for (const { name, license, texts } of DISTRIBUTIONS[distribution]()) {
-    if (!texts.join('')) throw new Error(`${name} has no license file`);
     for (const text of texts) namesOf.set(text, [...(namesOf.get(text) ?? []), `${name} (${license})`]);
   }
   const sections = [...namesOf].map(([text, names]) => `${SEPARATOR}\n${names.join('\n')}\n${SEPARATOR}\n\n${text}\n`);
@@ -44,6 +44,7 @@ function rustStandardLibrary(): Software {
 function crates(target: string, roots: string[]): Software[] {
   const tree = run('cargo', [
     'tree',
+    '--color=never',
     '--locked',
     `--target=${target}`,
     '--edges=normal,no-proc-macro',
@@ -51,12 +52,22 @@ function crates(target: string, roots: string[]): Software[] {
     '--format={p}',
     ...roots.flatMap((root) => ['--package', root]),
   ]);
-  const linked = new Set(tree.split('\n').map((line) => line.split(' ', 2).join(' ')));
   const { packages } = JSON.parse(run('cargo', ['metadata', '--locked', '--format-version', '1'])) as {
     packages: CargoPackage[];
   };
-  return packages
-    .filter(({ name, version, source }) => source && linked.has(`${name} v${version}`))
+  const packageOf = new Map(packages.map((found) => [`${found.name} v${found.version}`, found]));
+  const linked = tree
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => line.split(' ', 2).join(' '));
+  return [...new Set(linked)]
+    .toSorted()
+    .map((id) => {
+      const found = packageOf.get(id);
+      if (!found) throw new Error(`cargo metadata does not list ${id}`);
+      return found;
+    })
+    .filter(({ source }) => source)
     .map(({ name, version, license, manifest_path }) => ({
       name: `${name} ${version}`,
       license,
@@ -83,13 +94,20 @@ function copied(name: string, license: string, file: string): Software {
 }
 
 function licenseTexts(directory: string): string[] {
-  return readdirSync(directory, { withFileTypes: true })
-    .filter((entry) => entry.isFile() && LICENSE_FILE.test(entry.name))
-    .map((entry) => readText(join(directory, entry.name)));
+  const files = readdirSync(directory, { withFileTypes: true })
+    .filter((entry) => entry.isFile())
+    .map((entry) => entry.name);
+  const licenses = files.filter((file) => LICENSE_FILE.test(file));
+  if (licenses.length === 0) throw new Error(`${directory} has no license file`);
+  return [...licenses, ...files.filter((file) => ATTRIBUTION_FILE.test(file))].map((file) =>
+    readText(join(directory, file)),
+  );
 }
 
 function readText(file: string | URL): string {
-  return readFileSync(file, 'utf8').replaceAll('\r\n', '\n').trim();
+  const text = readFileSync(file, 'utf8').replaceAll('\r\n', '\n').trim();
+  if (!text) throw new Error(`${file} is empty`);
+  return text;
 }
 
 function run(command: string, args: string[]): string {

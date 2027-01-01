@@ -132,8 +132,8 @@ test('REQ-026 loads the editor and its assets from the deployment directory', as
 test('REQ-026 serves the licenses of the software in the build beside it', async ({ request }) => {
   const licenses = await (await request.get('./THIRD_PARTY_LICENSES.txt')).text();
 
-  for (const name of ['png', 'react', 'tailwindcss', 'Lucide icons', 'Single Page Apps for GitHub Pages'])
-    expect(licenses).toMatch(new RegExp(`^${name}.* \\(`, 'mu'));
+  for (const name of ['png', 'react', 'tailwindcss', 'Lucide icons,', 'Single Page Apps for GitHub Pages'])
+    expect(licenses).toMatch(new RegExp(`^${name} `, 'mu'));
 });
 
 test('REQ-008, REQ-011 and REQ-026 restore a saved stroke on reload, at index.html and at a deep URL', async ({
