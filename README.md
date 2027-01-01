@@ -2,58 +2,46 @@
 
 A 2D graphics editor for retro-style game assets (sprites, tilesets, animations, backgrounds and tilemaps), designed for people and external AI agents.
 
-The [Rust core (P1)](docs/roadmap.md#p1-コア基盤), the [web editor (P2)](docs/roadmap.md#p2-基本webエディタ), the [AI integration (P3)](docs/roadmap.md#p3-ai連携), the [game asset features (P4)](docs/roadmap.md#p4-ゲーム素材機能) and [editing together with agents (P5)](docs/roadmap.md#p5-共同編集高度機能) are complete. The browser app has a page to manage the project, its images, their tiles and its maps, and a page to edit one image or one map. A project holds several images, each with a palette of its own. You can draw, edit layers and selections, add and play animation frames, undo and redo, check a frame against the colors of an old console, import and export PNGs, export sprite sheets and maps as ZIPs, and save projects as JSON. The latest project is autosaved in the browser, and tabs can edit different images and maps of it at once. The [UI design](docs/ui-design.md) (Japanese) describes the pages, shortcuts and file actions.
+The browser app has a page to manage the project, its images, their tiles and its maps, and a page to edit one image or one map. A project holds several images, each with a palette of its own. You can draw, edit layers and selections, add and play animation frames, undo and redo, check a frame against the colors of an old console, import and export PNGs, export sprite sheets and maps as ZIPs, and save projects as JSON. The latest project is autosaved in the browser, and tabs can edit different images and maps of it at once. The [UI design](docs/ui-design.md) (Japanese) describes the pages, shortcuts and file actions.
 
 The MCP server (stdio) creates, opens, edits, previews and saves projects, and exports sprite sheets and maps. The page lets agents read, preview and check the open project through WebMCP or the server, and edit it together with you through the server. The command-line tool validates projects, checks an image against the colors of an old console, applies patches, and exports PNGs, sprite sheets and maps.
 
-The requirements and the design are in [docs/](docs/README.md) (Japanese). [AGENTS.md](AGENTS.md) is how to work on the code, for people and agents alike.
+## Try it
 
-## Layout
+Open **<https://ushiboy.github.io/chiyogami/>** in a desktop browser. It is a demo site: your project stays in your browser and nothing guarantees that it is kept there, so save what matters to a file with Project → Download.
 
-```text
-crates/editor-core   editing model and rules, independent of any environment
-crates/editor-wasm   WebAssembly bindings for the browser
-crates/editor-mcp    MCP server (the chiyogami-mcp command)
-crates/editor-files  reading and safe saving of project files, and saving of sprite sheets and maps
-crates/editor-cli    command-line tool (the chiyogami command)
-apps/web             React web app
-docs/                requirements and design
-licenses/            licenses of the third-party software in the builds, and their generator
-```
+Until version 1.0, a new version may bring incompatible changes, to the project file format among others. Project files use format version 5, and files from earlier versions cannot be opened.
 
-## Setup
+## Install the command-line tool and the MCP server
 
-[mise](https://mise.jdx.dev/) installs Node, pnpm and wasm-pack from `mise.toml`. rustup installs Rust from `rust-toolchain.toml`.
+The [releases](https://github.com/ushiboy/chiyogami/releases) have static binaries for Linux on `x86_64` and `aarch64`. Download the `.tar.gz` for your machine and `SHA256SUMS` into an empty directory, then check and unpack it there:
 
 ```bash
-mise install
-rustup toolchain install
-pnpm install
+sha256sum --ignore-missing -c SHA256SUMS
+tar -xzf chiyogami-v*-linux-musl.tar.gz
 ```
 
-## Commands
+The unpacked directory holds `chiyogami` (the command-line tool), `chiyogami-mcp` (the MCP server), `LICENSE`, `THIRD_PARTY_LICENSES.txt` and this `README.md`. Put the two commands where you like, for example in a directory on your `PATH`. For other systems, [build them from source](#commands).
 
-| Command         | What it does                                                                           |
-| --------------- | -------------------------------------------------------------------------------------- |
-| `pnpm dev`      | Build the wasm and start the web app's dev server                                      |
-| `pnpm build`    | Build the wasm and the web app into `apps/web/dist` (`--base` sets the path to serve)  |
-| `pnpm test`     | Run the Rust tests and the web app's tests (`test:rust`, `test:web`)                   |
-| `pnpm test:e2e` | Build the MCP server and run the Chromium tests against the existing static build      |
-| `pnpm fmt`      | Format with rustfmt and oxfmt (`fmt:check` only checks)                                |
-| `pnpm lint`     | clippy (also for `wasm32-unknown-unknown`), oxlint and `tsc` (`lint:rust`, `lint:web`) |
+## Use it with an AI agent
 
-`pnpm build:wasm` builds `crates/editor-wasm` with wasm-pack into the generated directory `apps/web/src/wasm`. The `dev`, `build`, `test:web` and `lint:web` scripts run it first.
-
-`cargo run -p editor-mcp` starts the MCP server on stdio. To use it with an MCP client, run `cargo build -p editor-mcp` and configure the client to launch `target/debug/chiyogami-mcp --dir <directory>`. It opens and saves only `.chiyogami.json` files, and exports sprite sheets (`export_sheet`) and maps (`export_map`), inside that directory; without `--dir`, projects stay in memory. For example, with Claude Code and Codex CLI:
+Register `chiyogami-mcp` with your MCP client. With Claude Code or Codex CLI:
 
 ```bash
-claude mcp add chiyogami -- /path/to/chiyogami-mcp --dir /path/to/projects
-codex mcp add chiyogami -- /path/to/chiyogami-mcp --dir /path/to/projects
+claude mcp add chiyogami -- /path/to/chiyogami-mcp --dir /path/to/projects --allow-origin https://ushiboy.github.io
+codex mcp add chiyogami -- /path/to/chiyogami-mcp --dir /path/to/projects --allow-origin https://ushiboy.github.io
 ```
 
-To work with the agent on the project open in the page, ask it to call `connect_browser`, choose Connect… in the page's MCP menu, paste the code it returns, and press Connect. The agent can then read and edit what you can edit on that page, you see each edit at once, and undo takes back its edits like your own. It can also save the project on the page to a file in the `--dir` directory, export its sheets and maps, and, from the page with the list of images and maps, open or create another project in its place; it asks before losing changes that were not saved to a file. Only deleting images and maps is refused until you choose Disconnect. A page that is not served from localhost needs `--allow-origin <origin>` in the server's command. See [AI integration](docs/ai-integration.md) for the tools and the details.
+- `--dir` is the one directory where the server opens and saves `.chiyogami.json` files and exports sprite sheets (`export_sheet`) and maps (`export_map`). Without it, projects stay in memory
+- `--allow-origin` lets a page that is not served from localhost connect to the server, here the demo site. It takes an origin, so leave out the path `/chiyogami/`. Without it, only pages served from localhost connect
 
-`cargo build -p editor-cli` builds the command-line tool as `target/debug/chiyogami`. It prints one line of JSON and refuses to replace a file without `--force`. See [the CLI contract](docs/ai-integration.md#clireq-015) for the patch format and exit codes.
+To work with the agent on the project open in the page, ask it to call `connect_browser`, choose Connect… in the page's MCP menu, paste the code it returns, and press Connect. The agent can then read and edit what you can edit on that page, you see each edit at once, and undo takes back its edits like your own. It can also save the project on the page to a file in the `--dir` directory, export its sheets and maps, and, from the page with the list of images and maps, open or create another project in its place; it asks before losing changes that were not saved to a file. Only deleting images and maps is refused until you choose Disconnect. See [AI integration](docs/ai-integration.md) for the tools and the details.
+
+The demo site is updated with each release, and connects only to a server that speaks the same version of their protocol. If it does not connect, update `chiyogami-mcp` first. The browser may also ask whether the site may reach your local network; allow it.
+
+## Use the command-line tool
+
+`chiyogami` prints one line of JSON and refuses to replace a file without `--force`. See [the CLI contract](docs/ai-integration.md#clireq-015) for the patch format and exit codes.
 
 ```bash
 chiyogami validate hero.chiyogami.json
@@ -69,13 +57,55 @@ chiyogami export-map game.chiyogami.json --output town.tmj
 
 `export-sheet` puts all frames of an image in one PNG and writes their coordinates, durations and ranges beside it (`walk.json`), in the array form of Aseprite. `export-map` writes a map in the JSON form of Tiled, and beside it PNGs of the whole map and of its tiles (`town.png`, `town-tiles-1.png`).
 
-`validate` lists the images and the maps with the IDs that `--image`, `--frame` and `--map` take; each is optional while there is only one to choose. Project files use format version 5, and files from earlier versions cannot be opened.
+`validate` lists the images and the maps with the IDs that `--image`, `--frame` and `--map` take; each is optional while there is only one to choose.
+
+## Development
+
+The requirements and the design are in [docs/](docs/README.md) (Japanese). [AGENTS.md](AGENTS.md) is how to work on the code, for people and agents alike.
+
+### Layout
+
+```text
+crates/editor-core   editing model and rules, independent of any environment
+crates/editor-wasm   WebAssembly bindings for the browser
+crates/editor-mcp    MCP server (the chiyogami-mcp command)
+crates/editor-files  reading and safe saving of project files, and saving of sprite sheets and maps
+crates/editor-cli    command-line tool (the chiyogami command)
+apps/web             React web app
+docs/                requirements and design
+licenses/            licenses of the third-party software in the builds, and their generator
+```
+
+### Setup
+
+[mise](https://mise.jdx.dev/) installs Node, pnpm and wasm-pack from `mise.toml`. rustup installs Rust from `rust-toolchain.toml`.
+
+```bash
+mise install
+rustup toolchain install
+pnpm install
+```
+
+### Commands
+
+| Command         | What it does                                                                           |
+| --------------- | -------------------------------------------------------------------------------------- |
+| `pnpm dev`      | Build the wasm and start the web app's dev server                                      |
+| `pnpm build`    | Build the wasm and the web app into `apps/web/dist` (`--base` sets the path to serve)  |
+| `pnpm test`     | Run the Rust tests and the web app's tests (`test:rust`, `test:web`)                   |
+| `pnpm test:e2e` | Build the MCP server and run the Chromium tests against the existing static build      |
+| `pnpm fmt`      | Format with rustfmt and oxfmt (`fmt:check` only checks)                                |
+| `pnpm lint`     | clippy (also for `wasm32-unknown-unknown`), oxlint and `tsc` (`lint:rust`, `lint:web`) |
+
+`pnpm build:wasm` builds `crates/editor-wasm` with wasm-pack into the generated directory `apps/web/src/wasm`. The `dev`, `build`, `test:web` and `lint:web` scripts run it first.
+
+`cargo build -p editor-cli -p editor-mcp` builds the command-line tool and the MCP server as `target/debug/chiyogami` and `target/debug/chiyogami-mcp`.
 
 For end-to-end tests, install Chromium once with `pnpm --filter web exec playwright install --only-shell chromium`. Run `pnpm build --base /some/path/` after source changes, then `pnpm test:e2e`. Playwright serves the existing build under that path on port 4173.
 
 CI (`.github/workflows/check.yml`) runs `fmt:check`, `lint`, `test:rust`, `test:web`, `build` and `test:e2e` on pushes to `main` and on pull requests. `.github/workflows/pages.yml` builds the web app with `--base /chiyogami/` and deploys it to GitHub Pages when a release is published or the workflow is started by hand. When a `v*` tag is pushed, `.github/workflows/release.yml` checks that the tag is `v` and the version of every package, runs the checks and the tests, builds the command-line tool and the MCP server for Linux (x86_64 and aarch64, static), and makes a draft release of them for you to publish, which then deploys the web app. After changing a workflow, run `gh actions-lock` (the [gh-actions-lock](https://github.com/github/gh-actions-lock) extension) to update the pins in `.github/workflows/actions.lock`.
 
-## Hosting the web app
+### Hosting the web app
 
 Serve the files in `apps/web/dist` from a static host. No backend is required. The path they are served from is fixed at build time: `/` by default, or for example `pnpm build --base /chiyogami/`. It must start with `/`; a relative path or a full URL does not work, and a build served from another path does not load.
 
