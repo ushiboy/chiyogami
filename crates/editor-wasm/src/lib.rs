@@ -56,7 +56,6 @@ pub struct WasmEditor {
     editor: Editor,
     clipboard: Option<(ImageId, Block)>,
     color_changes: Vec<ColorChange>,
-    floating: Option<Floating>,
 }
 
 #[wasm_bindgen]
@@ -293,7 +292,7 @@ impl WasmEditor {
         match action {
             "float" => {
                 let block = project.copy(image_index, index, source).map_err(error)?;
-                self.floating = Some(Floating::start(&mut self.editor, (image_index, index), Some(source), block, (source.x as i32, source.y as i32))?);
+                self.editor.preview(image_index, index, Region::Move(source, (source.x as i32, source.y as i32), &block)).map_err(error)?;
             }
             "cut" => self.clipboard = Some((id, self.editor.cut(image_index, index, source).map_err(error)?)),
             "clear" => {
@@ -316,31 +315,27 @@ impl WasmEditor {
         let image_index = self.image_index(image)?;
         let index = cel(frame, layer)?;
         let block = self.copied(self.image(image)?.id()).cloned().ok_or_else(|| error(EditorError::InvalidReference))?;
-        self.floating = Some(Floating::start(&mut self.editor, (image_index, index), None, block, (integer(x)?, integer(y)?))?);
-        Ok(())
+        self.editor.preview(image_index, index, Region::Paste((integer(x)?, integer(y)?), &block)).map_err(error)
     }
 
     #[wasm_bindgen(js_name=moveTo)]
     pub fn move_to(&mut self, x: f64, y: f64) -> Result<(), Error> {
-        self.floating.as_mut().ok_or_else(|| error(EditorError::InvalidReference))?.place(&mut self.editor, (integer(x)?, integer(y)?))
+        self.editor.move_to((integer(x)?, integer(y)?)).map_err(error)
     }
 
     pub fn bounds(&self) -> Result<Vec<i32>, Error> {
-        let f = self.floating.as_ref().ok_or_else(|| error(EditorError::InvalidReference))?;
-        Ok(vec![f.at.0, f.at.1, f.block.width() as i32, f.block.height() as i32])
+        let ((x, y), block) = self.editor.floating().ok_or_else(|| error(EditorError::InvalidReference))?;
+        Ok(vec![x, y, block.width() as i32, block.height() as i32])
     }
 
     pub fn transform(&mut self, op: &str) -> Result<(), Error> {
-        let f = self.floating.as_ref().ok_or_else(|| error(EditorError::InvalidReference))?;
-        let mut block = f.block.clone();
-        block.transform(match op {
+        let op = match op {
             "flipX" => Transform::FlipX,
             "flipY" => Transform::FlipY,
             "rotateRight" => Transform::RotateRight,
             _ => return Err(Error::new("unknown transform")),
-        });
-        self.floating = Some(Floating::start(&mut self.editor, f.cel, f.source, block, f.at)?);
-        Ok(())
+        };
+        self.editor.transform(op).map_err(error)
     }
 
     /// What the console, named as [`read_tools`] names it, could not show in a committed frame. Gives every crowded tile, unlike `check_console` of [`WasmEditor::read`].
@@ -501,14 +496,11 @@ impl WasmEditor {
     }
 
     pub fn cancel(&mut self) {
-        self.floating = None;
         self.editor.cancel()
     }
 
     pub fn undo(&mut self) -> Result<Option<usize>, Error> {
-        let frame = self.step(Direction::Undo)?;
-        self.floating = None;
-        Ok(frame)
+        self.step(Direction::Undo)
     }
 
     pub fn redo(&mut self) -> Result<Option<usize>, Error> {
@@ -539,13 +531,12 @@ impl WasmEditor {
     }
 
     pub fn commit(&mut self) -> Result<(), Error> {
-        self.floating = None;
         self.editor.commit().map(|_| ()).map_err(error)
     }
 
     /// Ends the work on an image or a map: applies what floats, drops an unfinished stroke, then forgets what was copied and every undo and redo.
     pub fn leave(&mut self) -> Result<(), Error> {
-        if self.floating.is_some() {
+        if self.editor.floating().is_some() {
             self.commit()?;
         } else {
             self.cancel();
@@ -639,28 +630,7 @@ impl WasmEditor {
 impl From<Project> for WasmEditor {
     fn from(project: Project) -> Self {
         let session = (js_sys::Math::random() * 2f64.powi(32)) as u32;
-        Self { editor: Editor::with_session(project, session), clipboard: None, color_changes: Vec::new(), floating: None }
-    }
-}
-
-struct Floating {
-    cel: (usize, CelPosition),
-    source: Option<Rect>,
-    block: Block,
-    at: (i32, i32),
-}
-
-impl Floating {
-    fn start(editor: &mut Editor, cel: (usize, CelPosition), source: Option<Rect>, block: Block, at: (i32, i32)) -> Result<Self, Error> {
-        let mut next = Self { cel, source, block, at };
-        next.place(editor, at)?;
-        Ok(next)
-    }
-    fn place(&mut self, editor: &mut Editor, at: (i32, i32)) -> Result<(), Error> {
-        let (image_index, index) = self.cel;
-        editor.preview(image_index, index, Region::placing(&self.block, at, self.source)).map_err(error)?;
-        self.at = at;
-        Ok(())
+        Self { editor: Editor::with_session(project, session), clipboard: None, color_changes: Vec::new() }
     }
 }
 

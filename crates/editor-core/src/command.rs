@@ -9,6 +9,7 @@ use crate::{
     history::{Change, Changes, Direction, History, Record, changed_area, replay_values},
     model::{Cel, ColorChange, Frame, FrameChange, FrameRange, LIMITS, LayerChange, LayerStack, RangeChange, StructureChange, palette_entry},
 };
+use preview::Floating;
 pub(crate) use preview::{Overlay, Preview};
 pub use region::{Block, Rect, Region, Transform};
 pub(crate) use surface::{ImageCel, MapLayer, Surface};
@@ -235,8 +236,23 @@ impl Editor {
         self.begin_on(ImageCel { image_index, cel }, tool, at, Block::one(color))
     }
 
+    /// What a move or a paste places floats until [`Editor::commit`], [`Editor::cancel`] or an undo.
     pub fn preview(&mut self, image_index: usize, cel: CelPosition, region: Region<'_>) -> Result<(), EditorError> {
         self.stage(ImageCel { image_index, cel }, Drawing::Region(region))
+    }
+
+    /// The top left corner and the pixels of what floats, including those outside the image.
+    pub fn floating(&self) -> Option<((i32, i32), &Block)> {
+        self.floating_cel().map(|(_, floating)| (floating.at, &floating.block))
+    }
+
+    pub fn move_to(&mut self, at: (i32, i32)) -> Result<(), EditorError> {
+        self.float_again(|floating| floating.at = at)
+    }
+
+    /// Flips or rotates what floats, keeping its top left corner in place.
+    pub fn transform(&mut self, op: Transform) -> Result<(), EditorError> {
+        self.float_again(|floating| floating.block.transform(op))
     }
 
     pub fn drag(&mut self, offset: (i32, i32)) -> Result<(), EditorError> {
@@ -305,12 +321,25 @@ impl Editor {
         Ok(())
     }
 
+    fn floating_cel(&self) -> Option<(ImageCel, &Floating<u8>)> {
+        let Some(Preview::Pixels(overlay)) = &self.preview else { return None };
+        Some((overlay.surface, overlay.floating()?))
+    }
+
+    fn float_again(&mut self, change: impl FnOnce(&mut Floating<u8>)) -> Result<(), EditorError> {
+        let (surface, floating) = self.floating_cel().ok_or(EditorError::InvalidReference)?;
+        let mut floating = floating.clone();
+        change(&mut floating);
+        self.stage(surface, Drawing::Region(Region::placing(&floating.block, floating.at, floating.source)))
+    }
+
     fn stage<S: Surface>(&mut self, surface: S, drawing: Drawing<'_, S::Value>) -> Result<(), EditorError> {
         let (changes, _) = self.execute(surface, drawing)?;
         replay_values(surface.values_mut(&mut self.project), &changes, Direction::Undo);
         self.cancel();
         self.invalidate(surface.target(), changed_area(surface.target().rect(&self.project), &changes));
-        self.preview = Some(S::PREVIEW(Overlay::floating(surface, &changes)));
+        let floating = if let Drawing::Region(region) = drawing { region.floating() } else { None };
+        self.preview = Some(S::PREVIEW(Overlay::staged(surface, &changes, floating)));
         Ok(())
     }
 

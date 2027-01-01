@@ -1,6 +1,6 @@
 use serde::{Deserialize, Deserializer, Serialize, de::IntoDeserializer};
 
-use super::{Batch, Edit, Editor, ImageCel, Point, Surface};
+use super::{Batch, Edit, Editor, ImageCel, Point, Surface, preview::Floating};
 use crate::{CelPosition, EditorError, Project, model::pixel_count};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -27,6 +27,11 @@ impl<'a, V: Copy + Default> Region<'a, V> {
             visits = source_and_destination;
         }
         Ok(visits)
+    }
+
+    pub(super) fn floating(self) -> Option<Floating<V>> {
+        let source = if let Self::Move(source, ..) = self { Some(source) } else { None };
+        self.placement().map(|(at, block)| Floating { source, at, block: block.clone() })
     }
 
     fn fill(self) -> Option<(Rect, V)> {
@@ -196,7 +201,7 @@ impl<V: Copy + Default + Eq> Batch<'_, V> {
 mod tests {
     use super::*;
     use crate::{
-        Direction, Project,
+        Direction, Project, Tool,
         command::{
             Command, LayerEdit,
             tests::{assert_rejected, blank_editor},
@@ -371,6 +376,27 @@ mod tests {
         assert_eq!(e.revision(), 3, "same revision");
         assert_eq!(e.commit().expect("commit").revision, 4, "original preview still commits");
         assert_eq!(e.project().images()[0].pixels(CelPosition::FIRST).expect("image"), [0, 0, 0, 0, 1, 2, 6, 4, 6], "original move survives");
+    }
+
+    #[test]
+    fn req_004_floating_pixels_move_and_turn_from_the_full_copy_and_stay_as_they_were_when_refused() {
+        let (mut e, rect, block) = pattern();
+        assert_eq!(e.move_to((1, 1)), Err(EditorError::InvalidReference), "nothing floats");
+        e.begin(0, CelPosition::FIRST, Tool::Pencil, (0, 0), 1).expect("stroke");
+        assert_eq!(e.floating(), None, "a stroke does not float");
+        assert_eq!(e.transform(Transform::FlipX), Err(EditorError::InvalidReference), "nor turn");
+        e.cancel();
+        e.preview(0, CelPosition::FIRST, Region::Move(rect, (0, 0), &block)).expect("float");
+        e.move_to((-2, 5)).expect("beyond the image");
+        e.transform(Transform::RotateRight).expect("turn what is out of sight");
+        assert_eq!(e.floating().map(|(at, block)| (at, block.width(), block.height())), Some(((-2, 5), 2, 3)), "top left stays");
+        e.move_to((0, 0)).expect("back");
+        let missing = CelPosition { frame: 0, layer: 1 };
+        assert_eq!(e.preview(0, missing, Region::Paste((1, 1), &block)), Err(EditorError::InvalidReference), "no such layer");
+        assert_eq!(e.floating().map(|(at, block)| (at, block.width())), Some(((0, 0), 2)), "still the one before");
+        assert_eq!(e.commit().expect("commit").revision, 2, "one change");
+        assert_eq!(e.project().images()[0].pixels(CelPosition::FIRST).expect("image"), [4, 1, 0, 0, 2, 0, 5, 3, 6], "source cleared, block turned");
+        assert_eq!(e.floating(), None, "placed");
     }
 
     #[test]

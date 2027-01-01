@@ -214,6 +214,31 @@ it('REQ-004 transforms the full floating selection before clipping and restores 
   expect([e.pick(image, 0, 0, 0), e.pick(image, 0, 3, 0)]).toEqual([1, 0]);
 });
 
+it('REQ-004 moves and transforms only what floats, which a stroke does not and which ends on commit, cancel or undo', () => {
+  const e = releasing(projectWithImage('Test', 2, 1, PALETTE));
+  const [image] = e.images();
+  const float = () => e.selection(image, 0, 0, 'float', [0, 0, 1, 1]);
+  const nothingFloats = () => {
+    for (const ask of [() => e.bounds(), () => e.moveTo(1, 0), () => e.transform('flipX')])
+      refused(ask, 'InvalidReference', /./);
+  };
+  nothingFloats();
+  e.begin(image, 0, 0, 'pencil', [0, 0], 1);
+  nothingFloats();
+  e.commit();
+  e.begin(image, 0, 0, 'fill', [1, 0], 1);
+  nothingFloats();
+  e.cancel();
+  for (const end of [() => e.cancel(), () => e.undo(), () => e.commit(), () => e.leave()]) {
+    float();
+    expect(() => e.begin(image, 0, 0, 'pencil', [0, 0], 1)).toThrow(expect.objectContaining({ name: 'PreviewActive' }));
+    expect(e.bounds()).toEqual(new Int32Array([0, 0, 1, 1]));
+    end();
+    nothingFloats();
+  }
+  expect([e.pick(image, 0, 0, 0), e.pick(image, 0, 1, 0), e.revision()]).toEqual([1, 0, 1n]);
+});
+
 it('REQ-004 preserves the clipboard and project when cut is rejected and replaces it on success', () => {
   const e = releasing(projectWithImage('Test', 2, 1, PALETTE));
   const [image] = e.images();
