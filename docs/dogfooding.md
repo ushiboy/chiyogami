@@ -14,8 +14,7 @@
 
 ## もとになった試用
 
-- 素材一式の試用（2026-12-30）：Claude Opus 5.6、Codex（GPT Astra 6.3）、Gemini Neonの3者（どれもMedium）に、`chiyogami-mcp` だけでNESの横スクロールアクションの1面分の素材を作らせた。D-21〜D-23が挙がった。
-- [村マップの試用](testing.md#p5の村マップの試用2027-01-01)（2027-01-01）：Claude Code Opus 5.6とCodex GPT Astra 6.3の2者（どちらもMedium）に、見下ろしRPGの村マップを作らせ、手直しさせた。D-24（マップの範囲選択・コピー・移動、対応済み）が挙がり、D-22（タイル番号のプレビュー、対応済み）の優先度が上がった。
+- 素材一式の試用（2026-12-30）：Claude Opus 5.6、Codex（GPT Astra 6.3）、Gemini Neonの3者（どれもMedium）に、`chiyogami-mcp` だけでNESの横スクロールアクションの1面分の素材を作らせた。D-21とD-23が挙がった。
 
 ## D-21 画像やコマをまたいで領域をコピーできない
 
