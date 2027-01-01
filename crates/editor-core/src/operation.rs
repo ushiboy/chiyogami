@@ -9,7 +9,7 @@ use serde_json::{Map, Value, value::RawValue};
 use crate::{
     Added, ChangeSet, ColorChange, Command, Edit, EditScope, Editor, EditorError, FrameEdit, FrameId, Image, ImageId, Layer, LayerEdit, LayerId, MapEdit,
     NewFrame, NewImage, NewMap, Project, RangeEdit, Rect, Region, TilemapId, Transform,
-    command::{MapLayer, Surface, Target, remaining_visits},
+    command::{ImageCel, MapLayer, Target, remaining_visits},
     model::{
         FrameRange, LIMITS,
         json::{Entries, Object, colors, pixels::index},
@@ -71,7 +71,7 @@ pub enum Operation {
         /// Palette index; 0 erases to transparent
         color: u8,
     },
-    /// Copy an area to another place on the same layer: pixels of an image in the same frame, flipped or rotated if wanted, or tiles on a map, where transform and frame are refused. Source pixels of index 0 and empty cells leave the destination as it is, unlike 0 in set_tiles, which erases; every other index is copied, even one whose color is fully transparent. Parts outside the image or map are cut off. With erase_source it becomes a move, and with `to` at the source's own top-left corner it flips or rotates in place.
+    /// Copy an area to another place on the same layer: pixels of an image in the same frame, flipped or rotated if wanted, or tiles on a map, where transform and frame are refused. Source pixels of index 0 and empty cells leave the destination as it is, unlike set_tiles, where 0 erases and null keeps the tile; every other index is copied, even one whose color is fully transparent. Parts outside the image or map are cut off. With erase_source it becomes a move, and with `to` at the source's own top-left corner it flips or rotates in place.
     CopyRegion {
         frame: Option<FrameId>,
         layer: LayerId,
@@ -330,19 +330,24 @@ impl Operation {
             Self::CopyRegion { frame, layer, x, y, width, height, to, transform, erase_source } => {
                 let source = Rect { x, y, width, height };
                 let cleared = erase_source.then_some(source);
-                if let (Target::Map(map_index), layer) = project.layer_position(layer)? {
-                    if frame.is_some() || transform.is_some() {
+                match project.layer_position(layer)? {
+                    (Target::Map(_), _) if frame.is_some() || transform.is_some() => {
                         let message = "tiles on a map cannot be flipped or rotated, and a map has no frames; leave out transform and frame";
                         return Err(Rejection::new(EditorError::InvalidInput, message));
                     }
-                    return copy_tiles(editor, MapLayer { map_index, layer }, source, to.into(), cleared);
+                    (Target::Map(map_index), layer) => {
+                        let tiles = project.copy_source(MapLayer { map_index, layer }, source)?;
+                        return edit_tiles(editor, map_index, MapEdit::Region(layer, Region::placing(&tiles, to.into(), cleared)));
+                    }
+                    (Target::Image(image_index), layer) => {
+                        let cel = project.cel_in(image_index, frame, layer)?;
+                        block = project.copy_source(ImageCel { image_index, cel }, source)?;
+                        if let Some(transform) = transform {
+                            block.transform(transform);
+                        }
+                        (image_index, Edit::Region(cel, Region::placing(&block, to.into(), cleared)))
+                    }
                 }
-                let (image_index, cel) = project.cel_position(frame, layer)?;
-                block = project.copy(image_index, cel, source)?;
-                if let Some(transform) = transform {
-                    block.transform(transform);
-                }
-                (image_index, Edit::Region(cel, Region::placing(&block, to.into(), cleared)))
             }
             Self::AddFrame { after, duplicate, duration_ms, id } => {
                 let content = if duplicate { NewFrame::Copy } else { NewFrame::Empty };
@@ -608,12 +613,6 @@ fn set_tiles(editor: &mut Editor, layer: LayerId, rows: &[Vec<Option<u32>>], are
         }
     }
     edit_tiles(editor, map_index, MapEdit::Draw(layer, &commands))
-}
-
-fn copy_tiles(editor: &mut Editor, surface: MapLayer, source: Rect, to: (i32, i32), cleared: Option<Rect>) -> Result<(ChangeSet, usize), Rejection> {
-    let project = editor.project();
-    let tiles = surface.copy(project, source).map_err(|error| project.misplaced(surface.target(), error))?;
-    edit_tiles(editor, surface.map_index, MapEdit::Region(surface.layer, Region::placing(&tiles, to, cleared)))
 }
 
 fn edit_tiles(editor: &mut Editor, map_index: usize, edit: MapEdit<'_>) -> Result<(ChangeSet, usize), Rejection> {

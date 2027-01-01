@@ -68,10 +68,14 @@ impl Rect {
 
     pub(crate) fn area(self, whole: Self) -> Result<usize, EditorError> {
         let area = pixel_count(self.width, self.height)?;
-        if self.width > whole.width.saturating_sub(self.x) || self.height > whole.height.saturating_sub(self.y) {
+        if self.is_beyond(whole) {
             return Err(EditorError::OutsideImage);
         }
         Ok(area)
+    }
+
+    pub(crate) fn is_beyond(self, whole: Self) -> bool {
+        self.width > whole.width.saturating_sub(self.x) || self.height > whole.height.saturating_sub(self.y)
     }
 
     pub(crate) fn positions(self, whole: Self) -> impl Iterator<Item = u32> {

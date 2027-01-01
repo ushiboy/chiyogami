@@ -227,7 +227,13 @@ fn req_004_and_020_copy_region_refuses_what_a_map_cannot_take_and_changes_nothin
         let parts = ["flipped or rotated", "no frames", "leave out transform and frame"];
         assert_refused(&mut editor, &copy(&format!(r#""to":[2,0],{unfit}"#)), EditorError::InvalidInput, &parts);
     }
-    for (side, beyond) in [(r#""x":0"#, r#""x":3"#), (r#""y":0"#, r#""y":2"#), (r#""width":2"#, r#""width":5"#)] {
+    for (side, beyond) in [
+        (r#""x":0"#, r#""x":3"#),
+        (r#""y":0"#, r#""y":2"#),
+        (r#""width":2"#, r#""width":5"#),
+        (r#""width":2"#, r#""width":1025"#),
+        (r#""height":2"#, r#""height":1025"#),
+    ] {
         let outside = copy(r#""to":[0,0]"#).replace(side, beyond);
         assert_refused(&mut editor, &outside, EditorError::OutsideImage, &["outside the map", "4 × 3 tiles"]);
     }
