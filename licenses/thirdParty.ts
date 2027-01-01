@@ -29,6 +29,7 @@ type NpmPackage = { name: string; versions: string[]; license: string; paths: st
 export function thirdPartyLicenses(distribution: Distribution): string {
   const namesOf = new Map<string, string[]>();
   for (const { name, license, texts } of DISTRIBUTIONS[distribution]()) {
+    if (texts.length === 0) throw new Error(`${name} has no license text`);
     for (const text of texts) namesOf.set(text, [...(namesOf.get(text) ?? []), `${name} (${license})`]);
   }
   const sections = [...namesOf].map(([text, names]) => `${SEPARATOR}\n${names.join('\n')}\n${SEPARATOR}\n\n${text}\n`);
