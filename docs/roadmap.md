@@ -11,7 +11,10 @@ P0からP5まで完了した。次は[次に取り組むこと](#次に取り組
 ## 公開時に行うこと
 
 - ブラウザのエージェントからのWebMCPの呼び出しと、ほかのブラウザでの互換性を[判断する](decisions.md#未決事項)。
-- 本物の公開先のページから、許可の表示を押してchiyogami-mcpにつながることを確かめる。非公開リポジトリのGitHub Pagesには有料プランが要り、公開したページは誰でも見られる。
+- [配信とリリースのワークフロー](testing.md#ci)を、GitHub上で初めて動かす。どちらも用意はできたが、まだ実行していない。先に、Pagesの配信元を「GitHub Actions」にし、`github-pages` 環境で `v*` タグからの配信を許可する。
+- 本物のGitHub Pages（`https://ushiboy.github.io/chiyogami/`）で、次の2つを確かめる。どちらも未確認。
+  - ページのURLを直接開くと、[元のURLに戻る](architecture.md#静的配信req-026)こと。
+  - 許可の表示を押して、chiyogami-mcpに[つながる](ai-integration.md#ブリッジ)こと。
 
 ## フェーズ
 

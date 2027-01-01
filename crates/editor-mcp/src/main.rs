@@ -3,7 +3,12 @@ mod folder;
 mod session;
 mod tools;
 
-use std::{error::Error, ffi::OsString, path::Path};
+use std::{
+    error::Error,
+    ffi::OsString,
+    io::{self, Write},
+    path::Path,
+};
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use bridge::Bridge;
@@ -39,7 +44,7 @@ const REPLACE_PROJECT: &str = "replace_project";
 const PROJECT: &str = "project";
 const TRY_AGAIN: &str = "try again, and if it fails again, ask the user to look at the page and connect it again with the code of connect_browser";
 const LOOK_BEFORE_RETRY: &str = "it is unknown whether the change was made in the page, so look with get_project before you retry. If its answer is not the project of the page, the page has gone; ask the user to connect it again with the code of connect_browser first";
-const USAGE: &str = "usage: chiyogami-mcp [--dir DIRECTORY] [--allow-origin ORIGIN]...";
+const USAGE: &str = "usage: chiyogami-mcp --version | [--dir DIRECTORY] [--allow-origin ORIGIN]...";
 
 struct EditorServer {
     tools: Vec<(Kind, Tool)>,
@@ -107,7 +112,15 @@ impl ServerHandler for EditorServer {
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<(), Box<dyn Error>> {
-    let Options { allowed_origins, folder } = Options::parse(std::env::args_os().skip(1))?;
+    let arguments: Vec<_> = std::env::args_os().skip(1).collect();
+    if arguments.iter().any(|argument| argument == "--version" || argument == "-V") {
+        if arguments.len() > 1 {
+            return Err(USAGE.into());
+        }
+        writeln!(io::stdout(), "chiyogami-mcp {}", env!("CARGO_PKG_VERSION"))?;
+        return Ok(());
+    }
+    let Options { allowed_origins, folder } = Options::parse(arguments.into_iter())?;
     EditorServer::new(allowed_origins, folder)?.serve(stdio()).await?.waiting().await?;
     Ok(())
 }
