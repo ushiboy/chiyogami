@@ -26,6 +26,13 @@ impl Preview {
         }
     }
 
+    pub(super) fn floating(&self) -> Option<((i32, i32), (u32, u32))> {
+        match self {
+            Self::Pixels(overlay) => overlay.floating().map(Floating::place_and_size),
+            Self::Cells(overlay) => overlay.floating().map(Floating::place_and_size),
+        }
+    }
+
     pub(super) fn drag(&mut self, project: &Project, offset: (i32, i32)) -> Result<Option<Rect>, EditorError> {
         match self {
             Self::Pixels(overlay) => overlay.drag(project, offset),
@@ -56,6 +63,10 @@ impl<S: Surface> Overlay<S> {
 
     pub(super) fn floating(&self) -> Option<&Floating<S::Value>> {
         if let Gesture::Floating(floating) = &self.gesture { Some(floating) } else { None }
+    }
+
+    pub(super) fn floated(&self) -> Result<(S, Floating<S::Value>), EditorError> {
+        Ok((self.surface, self.floating().ok_or(EditorError::InvalidReference)?.clone()))
     }
 
     fn area(&self, project: &Project) -> Option<Rect> {
@@ -111,6 +122,12 @@ pub(super) struct Floating<V> {
     pub(super) source: Option<Rect>,
     pub(super) at: (i32, i32),
     pub(super) block: Arc<Block<V>>,
+}
+
+impl<V: Copy> Floating<V> {
+    fn place_and_size(&self) -> ((i32, i32), (u32, u32)) {
+        (self.at, (self.block.width(), self.block.height()))
+    }
 }
 
 #[derive(Clone)]

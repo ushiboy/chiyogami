@@ -9,7 +9,6 @@ import {
   LuPlay,
   LuPlus,
   LuSquare,
-  LuSquareDashed,
   LuTimer,
   LuTrash2,
 } from 'react-icons/lu';
@@ -21,7 +20,7 @@ import { DurationDialog } from './DurationDialog';
 import { rangeBands } from './editor/bands';
 import { type Asset, paint, snapshot, type WasmEditor } from './editor/core';
 import { followId } from './editor/followId';
-import { clampTo, type Point } from './editor/viewport';
+import type { Point } from './editor/viewport';
 import { downloadBlob, exportStem } from './Files';
 import { FrameList } from './FrameList';
 import { IconButton } from './IconButton';
@@ -33,13 +32,22 @@ import { BottomPanel, PANEL_SELECT, PanelLayout, type Panels, SidePanel } from '
 import { RangeDialog } from './RangeDialog';
 import { SheetDialog } from './SheetDialog';
 import { Tabs } from './Tabs';
-import { DRAWING_TOOLS, pickerTool, pressToolKey, SelectionTools, shortcutOf, type Step, Tools } from './Tools';
+import {
+  DRAWING_TOOLS,
+  pickerTool,
+  pressToolKey,
+  SELECT_TOOL,
+  SelectionTools,
+  shortcutOf,
+  type Step,
+  Tools,
+} from './Tools';
 import { useFocusAfterDeletion } from './useFocusAfterDeletion';
-import { SELECTION_ACTIONS, useSelection } from './useSelection';
+import { PIXEL_ACTIONS, useSelection } from './useSelection';
 import { useStroke } from './useStroke';
-import { useViewport, Viewport, ViewportSelect, ViewportStatus } from './Viewport';
+import { AreaFrame, useViewport, Viewport, ViewportSelect, ViewportStatus } from './Viewport';
 
-const TOOLS = [...DRAWING_TOOLS, [pickerTool('Color picker')], [['select', 'Select', 'R', LuSquareDashed]]] as const;
+const TOOLS = [...DRAWING_TOOLS, [pickerTool('Color picker')], [SELECT_TOOL]] as const;
 
 const frameTools = tv({
   base: 'flex-row gap-1 border-r border-line pr-2 closed:hidden',
@@ -91,23 +99,23 @@ export function Workspace({ onRevision, editor, item, chosenConsole, onChooseCon
     onInterrupt: () => cancel(),
     onKeyDown: keyDown,
   });
-  const { zoom, placement, canvas, active } = surface;
+  const { placement, canvas, active } = surface;
   const stroke = useStroke(surface, { editor, refresh, commit, onError });
   const { isDrawing, draw } = stroke;
   const isLocked = isDrawing || isPlaying;
-  const selection = useSelection(surface, stroke, {
+  const selection = useSelection<Tool>(surface, stroke, {
     editor,
     target: [image, frame, layer],
     size,
     copySize,
     isLocked,
-    chooseSelect: () => setTool('select'),
+    setTool,
     refresh,
     changed,
     commit,
     onError,
   });
-  const { area, settle, cancel } = selection;
+  const { area, cancel } = selection;
   if (state.revision < listed) {
     stop();
     if (!editor.keepsColor(color)) setLostColors(lostColors + 1);
@@ -119,7 +127,7 @@ export function Workspace({ onRevision, editor, item, chosenConsole, onChooseCon
     disabled: isPlaying,
     canUndo: !isPlaying && (!!area?.floating || isDrawing || state.canUndo),
     canRedo: !isPlaying && !area?.floating && state.canRedo,
-    onSelect: selectTool,
+    onSelect: selection.selectTool,
     onStep: change,
   };
 
@@ -187,12 +195,6 @@ export function Workspace({ onRevision, editor, item, chosenConsole, onChooseCon
   const focusAfterDeletion = useFocusAfterDeletion(() =>
     hasSeveralFrames ? undefined : frameButtons.current?.querySelector('button'),
   );
-  function selectTool(name: Tool) {
-    if (active.current) return;
-    settle();
-    setTool(name);
-    if (name !== 'select') selection.clear();
-  }
   function keyDown(event: KeyboardEvent) {
     const modifier = event.ctrlKey || event.metaKey;
     const shortcut = shortcutOf(event);
@@ -222,14 +224,10 @@ export function Workspace({ onRevision, editor, item, chosenConsole, onChooseCon
   }
 
   function prepareAction(action: () => void) {
-    if (active.current) return;
-    stop();
-    try {
-      settle();
+    selection.prepare(() => {
+      stop();
       action();
-    } catch (error) {
-      onError(messageOf(error));
-    }
+    });
   }
   function exportPng() {
     prepareAction(() => {
@@ -280,13 +278,9 @@ export function Workspace({ onRevision, editor, item, chosenConsole, onChooseCon
     return nextFrame;
   }
   function change(action: Change, targetLayer?: number) {
-    if (action === 'undo' && area?.floating) return cancel();
-    if (active.current) {
-      if (action === 'undo' || action === 'redo') cancel();
-      return;
-    }
+    if (selection.absorbs(action)) return;
     try {
-      settle();
+      selection.settle();
       apply(action, targetLayer);
     } catch (error) {
       if (action === 'add') onError(additionIssue('layer', layers.length, error));
@@ -304,10 +298,8 @@ export function Workspace({ onRevision, editor, item, chosenConsole, onChooseCon
   }
 
   function pointer(event: PointerEvent<HTMLElement>, point: Point) {
-    if (isPlaying) return;
-    const isOnCanvas = event.target === canvas.current;
-    if (!active.current && ((!area?.floating && !isOnCanvas) || event.button !== 0)) return;
-    const at = !active.current && isOnCanvas ? clampTo(size, point.x, point.y) : point;
+    const at = selection.pointOf(event, point);
+    if (isPlaying || !at) return;
     if (tool === 'select') return selection.select(event, point, at);
     if (tool !== 'picker') {
       draw(event, at, tool === 'fill', () => editor.begin(image, frame, layer, tool, [at.x, at.y], color));
@@ -333,24 +325,12 @@ export function Workspace({ onRevision, editor, item, chosenConsole, onChooseCon
   return (
     <PanelLayout onClickCapture={surface.focusAfterClick}>
       <Tools {...toolbar}>
-        {(area || copySize) && <SelectionTools actions={SELECTION_ACTIONS} stateOf={selection.stateOf} />}
+        {(area || copySize) && <SelectionTools actions={PIXEL_ACTIONS} stateOf={selection.stateOf} />}
       </Tools>
-      <ViewportStatus {...surface} positionLabel="Pixel" hint={area?.floating && 'Enter to apply · Esc to cancel'} />
+      <ViewportStatus {...surface} positionLabel="Pixel" hint={selection.hint} />
       <Viewport {...surface}>
         {check?.outline && !isPlaying && <TileMarks outline={check.outline} size={size} placement={placement} />}
-        {area && (
-          <div className="selection-plane" style={placement}>
-            <div
-              aria-label="Selection"
-              style={{
-                left: area.x * zoom,
-                top: area.y * zoom,
-                width: area.width * zoom,
-                height: area.height * zoom,
-              }}
-            />
-          </div>
-        )}
+        {area && <AreaFrame {...surface} label="Selection" area={area} />}
       </Viewport>
       <SidePanel
         {...panels.side}
@@ -371,10 +351,7 @@ export function Workspace({ onRevision, editor, item, chosenConsole, onChooseCon
             }
             disabled={isLocked}
             onOpen={prepareAction}
-            onSelect={(index) => {
-              settle();
-              setColor(index);
-            }}
+            onSelect={(index) => selection.prepare(() => setColor(index))}
             onAdd={(...channels) => {
               editor.appendColor(image, ...channels);
               colorChanged(colors.length);
@@ -407,10 +384,7 @@ export function Workspace({ onRevision, editor, item, chosenConsole, onChooseCon
                     </>
                   }
                   disabled={isLocked}
-                  onSelect={(index) => {
-                    settle();
-                    setLayer(index);
-                  }}
+                  onSelect={(index) => selection.prepare(() => setLayer(index))}
                   onOpen={prepareAction}
                   onChange={change}
                   onEdit={apply}

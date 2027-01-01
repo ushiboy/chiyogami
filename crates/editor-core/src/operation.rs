@@ -616,10 +616,12 @@ fn set_tiles(editor: &mut Editor, layer: LayerId, rows: &[Vec<Option<u32>>], are
 }
 
 fn edit_tiles(editor: &mut Editor, map_index: usize, edit: MapEdit<'_>) -> Result<(ChangeSet, usize), Rejection> {
-    editor.apply_to_map_with_visits(map_index, edit).map_err(|error| {
-        let message = if error == EditorError::ResourceLimit { over_file_size("these tiles") } else { plain_reason(error) };
-        Rejection::new(error, message)
-    })
+    editor.apply_to_map_with_visits(map_index, edit).map_err(refused_tiles)
+}
+
+pub fn refused_tiles(error: EditorError) -> Rejection {
+    let message = if error == EditorError::ResourceLimit { over_file_size("these tiles") } else { plain_reason(error) };
+    Rejection::new(error, message)
 }
 
 fn plain_reason(error: EditorError) -> String {

@@ -134,7 +134,11 @@ export function App() {
         }
       });
     return () => {
-      openSave.leave();
+      try {
+        openSave.leave();
+      } catch (error) {
+        arrivalNotice.current = messageOf(error);
+      }
       setPage(undefined);
     };
   }, [openSave, kind, itemId, navigate]);

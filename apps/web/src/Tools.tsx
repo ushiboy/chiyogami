@@ -8,6 +8,7 @@ import {
   LuRectangleHorizontal,
   LuRedo2,
   LuSlash,
+  LuSquareDashed,
   LuUndo2,
 } from 'react-icons/lu';
 import { tv } from 'tailwind-variants/lite';
@@ -25,6 +26,7 @@ export const DRAWING_TOOLS = [
     ['rectangle', 'Rectangle', 'U', LuRectangleHorizontal],
   ],
 ] as const;
+export const SELECT_TOOL = ['select', 'Select', 'R', LuSquareDashed] as const;
 const STEPS = [
   ['undo', 'Undo', 'Ctrl+Z', LuUndo2],
   ['redo', 'Redo', 'Ctrl+Y', LuRedo2],

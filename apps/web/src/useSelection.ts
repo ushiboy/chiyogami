@@ -16,48 +16,78 @@ import { nameOf, shortcutOf } from './Tools';
 import type { useStroke } from './useStroke';
 import type { useViewport } from './Viewport';
 
-const TRANSFORMS = [
-  ['flipX', 'Flip horizontal', '', LuFlipHorizontal2],
-  ['flipY', 'Flip vertical', '', LuFlipVertical2],
-  ['rotateRight', 'Rotate', '', LuRotateCw],
-] as const;
-export const SELECTION_ACTIONS = [
+export const CELL_ACTIONS = [
   [
     ['cut', 'Cut', 'Ctrl+X', LuScissors],
     ['copy', 'Copy', 'Ctrl+C', LuCopy],
     ['paste', 'Paste', 'Ctrl+V', LuClipboardPaste],
     ['clear', 'Delete', 'Delete', LuTrash2],
   ],
-  TRANSFORMS,
 ] as const;
-type SelectionAction = (typeof SELECTION_ACTIONS)[number][number][0];
+const TRANSFORMS = [
+  ['flipX', 'Flip horizontal', '', LuFlipHorizontal2],
+  ['flipY', 'Flip vertical', '', LuFlipVertical2],
+  ['rotateRight', 'Rotate', '', LuRotateCw],
+] as const;
+export const PIXEL_ACTIONS = [...CELL_ACTIONS, TRANSFORMS] as const;
+type SelectionAction = (typeof PIXEL_ACTIONS)[number][number][0];
 
 type Area = Point & Size & { floating?: true };
 
-interface Page {
+interface Page<Tool> {
   editor: WasmEditor;
-  target: readonly [image: string, frame: number, layer: number];
+  target: readonly [item: string, frame: number | undefined, layer: number];
+  /** In the pixels of an image or the cells of a map. */
   size: Size;
   copySize: Size | undefined;
   isLocked: boolean;
-  chooseSelect: () => void;
+  setTool: (tool: Tool | 'select') => void;
   refresh: () => void;
   changed: () => void;
   commit: () => void;
   onError: (message: string) => void;
 }
-export function useSelection(
+export function useSelection<Tool extends string>(
   { active, composing, viewport, canvas }: ReturnType<typeof useViewport<'draw' | 'select' | 'move'>>,
   { press, release, drop }: ReturnType<typeof useStroke<'select' | 'move'>>,
-  { editor, target, size, copySize, isLocked, chooseSelect, refresh, changed, commit, onError }: Page,
+  { editor, target, size, copySize, isLocked, setTool, refresh, changed, commit, onError }: Page<Tool>,
 ) {
   const [area, setArea] = useState<Area>();
 
   function clear() {
     setArea(undefined);
   }
+  function clearIfDropped() {
+    if (area?.floating && !editor.isFloating()) clear();
+  }
   function settle() {
     if (area?.floating) commit();
+  }
+  function attempt(action: () => void) {
+    try {
+      action();
+    } catch (error) {
+      onError(messageOf(error));
+    }
+  }
+  function prepare(action: () => void) {
+    if (active.current) return;
+    attempt(() => {
+      settle();
+      action();
+    });
+  }
+  function selectTool(name: Tool) {
+    prepare(() => {
+      setTool(name);
+      if (name !== 'select') clear();
+    });
+  }
+  function absorbs(change: string) {
+    const isBusy = !!active.current;
+    const cancels = change === 'undo' ? isBusy || !!area?.floating : change === 'redo' && isBusy;
+    if (cancels) cancel();
+    return cancels || isBusy;
   }
   function cancel() {
     const stroke = drop();
@@ -68,18 +98,18 @@ export function useSelection(
     if (stroke?.kind !== 'pan') clear();
   }
   function pressKey(event: KeyboardEvent) {
-    if (active.current || event.shiftKey) return false;
+    if (isLocked || active.current || event.shiftKey) return false;
     const shortcut = shortcutOf(event);
     if (area?.floating) {
       const delta = ARROWS.get(shortcut);
       if (delta || shortcut === 'Enter') {
         event.preventDefault();
         if (delta) move(area.x + delta[0], area.y + delta[1]);
-        else if (!event.repeat) commit();
+        else if (!event.repeat) attempt(commit);
         return true;
       }
     }
-    const action = nameOf(SELECTION_ACTIONS.flat(), shortcut);
+    const action = nameOf(CELL_ACTIONS.flat(), shortcut);
     if (action && isEnabled(action)) {
       if (action === 'copy' && document.getSelection()?.toString()) return true;
       event.preventDefault();
@@ -88,14 +118,23 @@ export function useSelection(
     }
     if (shortcut !== 'Ctrl+A') return false;
     event.preventDefault();
-    settle();
-    chooseSelect();
-    setArea({ x: 0, y: 0, ...size });
+    attempt(() => {
+      settle();
+      setTool('select');
+      setArea({ x: 0, y: 0, ...size });
+    });
     return true;
+  }
+  function pointOf(event: PointerEvent<HTMLElement>, point: Point) {
+    if (active.current) return point;
+    const isOnCanvas = event.target === canvas.current;
+    const canPress = isOnCanvas || !!area?.floating;
+    if (!canPress || event.button !== 0) return;
+    return isOnCanvas ? clampTo(size, point.x, point.y) : point;
   }
   function select(event: PointerEvent<HTMLElement>, point: Point, at: Point) {
     const stroke = active.current;
-    try {
+    attempt(() => {
       if (!stroke) {
         const { x, y } = at;
         const inside = area && x >= area.x && x < area.x + area.width && y >= area.y && y < area.y + area.height;
@@ -108,9 +147,7 @@ export function useSelection(
         if (area && (x !== area.x || y !== area.y)) move(x, y);
       } else setArea(areaBetween(stroke ?? at, clampTo(size, at.x, at.y)));
       if (event.type === 'pointerup') release();
-    } catch (error) {
-      onError(messageOf(error));
-    }
+    });
   }
   function stateOf(action: SelectionAction) {
     return { disabled: !isEnabled(action), onClick: () => act(action) };
@@ -120,7 +157,7 @@ export function useSelection(
   }
   function act(action: SelectionAction) {
     if (active.current || composing.current) return;
-    try {
+    attempt(() => {
       if (action === 'paste') {
         if (!copySize || !viewport.current || !canvas.current) return;
         settle();
@@ -143,18 +180,14 @@ export function useSelection(
         editor.selection(...target, action, boundsOf(area));
         changed();
       }
-    } catch (error) {
-      onError(messageOf(error));
-    }
+    });
   }
   function move(x: number, y: number) {
-    try {
+    attempt(() => {
       float();
       editor.moveTo(x, y);
       showFloating();
-    } catch (error) {
-      onError(messageOf(error));
-    }
+    });
   }
   function float() {
     if (area && !area.floating) editor.selection(...target, 'float', boundsOf(area));
@@ -162,11 +195,26 @@ export function useSelection(
   function showFloating() {
     const [x, y, width, height] = editor.bounds();
     setArea({ x, y, width, height, floating: true });
-    chooseSelect();
+    setTool('select');
     refresh();
     onError('');
   }
-  return { area, clear, settle, cancel, pressKey, select, stateOf };
+  const hint = area?.floating && 'Enter to apply · Esc to cancel';
+  return {
+    area,
+    hint,
+    clear,
+    clearIfDropped,
+    settle,
+    prepare,
+    selectTool,
+    absorbs,
+    cancel,
+    pressKey,
+    pointOf,
+    select,
+    stateOf,
+  };
 }
 
 function boundsOf({ x, y, width, height }: Area) {

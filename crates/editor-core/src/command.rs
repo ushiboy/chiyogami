@@ -243,18 +243,31 @@ impl Editor {
         self.stage(ImageCel { image_index, cel }, Drawing::Region(region), region.floating())
     }
 
-    /// The top left corner and the pixels of what floats, including those outside the image.
-    pub fn floating(&self) -> Option<((i32, i32), &Block)> {
-        self.floating_cel().map(|(_, floating)| (floating.at, &*floating.block))
+    /// The top left corner, and the width and the height, of what floats, including what is outside the image or the map.
+    pub fn floating(&self) -> Option<((i32, i32), (u32, u32))> {
+        self.preview.as_ref()?.floating()
     }
 
     pub fn move_to(&mut self, at: (i32, i32)) -> Result<(), EditorError> {
-        self.float_again(|floating| floating.at = at)
+        match &self.preview {
+            Some(Preview::Pixels(overlay)) => {
+                let (surface, floating) = overlay.floated()?;
+                self.float_again(surface, Floating { at, ..floating })
+            }
+            Some(Preview::Cells(overlay)) => {
+                let (surface, floating) = overlay.floated()?;
+                self.float_again(surface, Floating { at, ..floating })
+            }
+            None => Err(EditorError::InvalidReference),
+        }
     }
 
-    /// Flips or rotates what floats, keeping its top left corner in place.
+    /// Flips or rotates the pixels that float, keeping their top left corner in place. Fails when tiles float.
     pub fn transform(&mut self, op: Transform) -> Result<(), EditorError> {
-        self.float_again(|floating| Arc::make_mut(&mut floating.block).transform(op))
+        let Some(Preview::Pixels(overlay)) = &self.preview else { return Err(EditorError::InvalidReference) };
+        let (surface, mut floating) = overlay.floated()?;
+        Arc::make_mut(&mut floating.block).transform(op);
+        self.float_again(surface, floating)
     }
 
     pub fn drag(&mut self, offset: (i32, i32)) -> Result<(), EditorError> {
@@ -323,15 +336,7 @@ impl Editor {
         Ok(())
     }
 
-    fn floating_cel(&self) -> Option<(ImageCel, &Floating<u8>)> {
-        let Some(Preview::Pixels(overlay)) = &self.preview else { return None };
-        Some((overlay.surface, overlay.floating()?))
-    }
-
-    fn float_again(&mut self, change: impl FnOnce(&mut Floating<u8>)) -> Result<(), EditorError> {
-        let (surface, floating) = self.floating_cel().ok_or(EditorError::InvalidReference)?;
-        let mut floating = floating.clone();
-        change(&mut floating);
+    fn float_again<S: Surface>(&mut self, surface: S, floating: Floating<S::Value>) -> Result<(), EditorError> {
         let block = Arc::clone(&floating.block);
         self.stage(surface, Drawing::Region(Region::placing(&block, floating.at, floating.source)), Some(floating))
     }

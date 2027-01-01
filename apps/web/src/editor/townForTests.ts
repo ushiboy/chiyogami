@@ -72,6 +72,28 @@ const PROJECT = {
 };
 export const TOWN_PROJECT = JSON.stringify(PROJECT);
 
+export function townWithMapAsLargeAsCanBeSaved() {
+  const town = JSON.parse(TOWN_WITH_MAP);
+  town.images[0].tiles.first = 70;
+  town.maps[0].cells[0].rows = [
+    [71, 1, 0],
+    [0, 6, 70],
+  ];
+  const editor = WasmEditor.openJson(new TextEncoder().encode(JSON.stringify(town)));
+  try {
+    const room = () => 16 * 1024 * 1024 - editor.json().length;
+    const add = (width: number, height: number) => editor.addImage('Filler', width, height, new Uint8Array(4));
+    for (let count = 0; count < 7; count++) add(1024, 1024);
+    add(1024, Math.floor((room() - 1000) / 2048));
+    add(Math.floor((room() - 1000) / 2), 1);
+    for (const image of editor.images().slice(2))
+      editor.renameItem(image, 'Filler' + 'x'.repeat(Math.min(room(), 290)));
+    return new TextDecoder().decode(editor.json());
+  } finally {
+    editor.free();
+  }
+}
+
 export const TOWN_WITH_MAP = JSON.stringify({
   ...PROJECT,
   images: [

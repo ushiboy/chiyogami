@@ -26,7 +26,7 @@ pub use map_export::MapExport;
 pub use model::{
     Added, CelPosition, ColorChange, EditorError, FrameId, FrameRange, Image, ImageId, Layer, LayerId, NewImage, NewMap, Project, Tilemap, TilemapId, Tileset,
 };
-pub use operation::{Addition, FrameProperty, Operation, Patch, Refusal, Rejection, parse_call};
+pub use operation::{Addition, FrameProperty, Operation, Patch, Refusal, Rejection, parse_call, refused_tiles};
 pub use read::{READ_TOOLS, Read, Reading};
 pub use render::Zoom;
 pub use sheet::{Sheet, SheetLayout};

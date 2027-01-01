@@ -19,10 +19,11 @@ interface Props {
   chosen: ChosenTiles;
   tile: Size;
   isSideOpen: boolean;
+  ignoresArrowKeys: boolean;
   onChoose: (chosen: ChosenTiles) => void;
   onError: (message: string) => void;
 }
-export function TileSheet({ editor, chosen, tile, isSideOpen, onChoose, onError }: Props) {
+export function TileSheet({ editor, chosen, tile, isSideOpen, ignoresArrowKeys, onChoose, onError }: Props) {
   const { image, from, to } = chosen;
   const [columns, rows] = editor.tileGrid(image.id, tile.width, tile.height);
   const grid = { width: columns, height: rows };
@@ -43,7 +44,7 @@ export function TileSheet({ editor, chosen, tile, isSideOpen, onChoose, onError 
   }
   function press(event: KeyboardEvent) {
     const step = ARROWS.get(event.key);
-    if (!step || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (!step || ignoresArrowKeys || event.ctrlKey || event.metaKey || event.altKey) return;
     event.preventDefault();
     const at = clampTo(grid, to.x + step[0], to.y + step[1]);
     onChoose({ image, from: event.shiftKey ? from : at, to: at });

@@ -2,8 +2,7 @@ import { type PointerEvent, useLayoutEffect, useState } from 'react';
 import { Link } from 'react-router';
 
 import { counted, type Asset, itemSnapshot, paint, type WasmEditor } from './editor/core';
-import { areaBetween, clampTo, type Point, type Size } from './editor/viewport';
-import { clearing } from './ItemDialogs';
+import { areaBetween, type Point, type Size } from './editor/viewport';
 import { pathOf } from './ItemList';
 import { changeLayer, type LayerAction, layerAfter, Layers } from './Layers';
 import { MapExportDialog } from './MapExportDialog';
@@ -12,11 +11,12 @@ import { additionIssue, messageOf } from './messageOf';
 import { BottomPanel, PANEL_SELECT, PanelLayout, type Panels, SidePanel } from './Panels';
 import { PictureCanvas } from './PictureCanvas';
 import { TileSheet, type ChosenTiles } from './TileSheet';
-import { DRAWING_TOOLS, pickerTool, pressToolKey, type Step, Tools } from './Tools';
+import { DRAWING_TOOLS, pickerTool, pressToolKey, SELECT_TOOL, SelectionTools, type Step, Tools } from './Tools';
+import { CELL_ACTIONS, useSelection } from './useSelection';
 import { useStroke } from './useStroke';
-import { useViewport, Viewport, ViewportSelect, ViewportStatus } from './Viewport';
+import { AreaFrame, useViewport, Viewport, ViewportSelect, ViewportStatus } from './Viewport';
 
-const TOOLS = [...DRAWING_TOOLS, [pickerTool('Tile picker')]] as const;
+const TOOLS = [...DRAWING_TOOLS, [pickerTool('Tile picker')], [SELECT_TOOL]] as const;
 type Tool = (typeof TOOLS)[number][number][0];
 const ONE_TILE_TOOLS: Tool[] = ['line', 'rectangle', 'fill'];
 const FIRST_TILE = { from: { x: 0, y: 0 }, to: { x: 0, y: 0 } };
@@ -39,33 +39,50 @@ export function MapWorkspace({ onRevision, editor, items, item, panels, onError 
   const source = images.find(({ id }) => id === choice?.image.id) ?? images[0];
   const { from, to } = choice && choice.image.id === source?.id ? choice : FIRST_TILE;
   const chosen = source && { image: source, from, to };
-  const area = chosen && areaBetween(chosen.from, chosen.to);
-  const hasManyTiles = !!area && area.width * area.height > 1;
+  const block = chosen && areaBetween(chosen.from, chosen.to);
+  const hasManyTiles = !!block && block.width * block.height > 1;
   const [tool, setTool] = useState<Tool>('pencil');
   const [hovered, setHovered] = useState<Point>();
   const [state, setState] = useState(() => itemSnapshot(editor, map));
   useLayoutEffect(() => onRevision(state.revision, map), [onRevision, state.revision, map]);
   const [layer, setLayer] = useState(0);
-  const { layers } = state;
-  if (state.revision < listed) follow('outside');
-  const surface = useViewport<'draw'>(size, {
+  const { layers, copySize } = state;
+  const surface = useViewport<'draw' | 'select' | 'move'>(size, {
     cell: tile,
     onPointer: pointer,
     onHover: setHovered,
-    onInterrupt: () => drop(),
+    onInterrupt: () => cancel(),
     onKeyDown: keyDown,
   });
-  const { zoom, placement, canvas, active } = surface;
-  const { isDrawing, drop, draw } = useStroke(surface, { editor, refresh, commit, onError });
+  const { canvas } = surface;
+  const stroke = useStroke(surface, { editor, refresh, commit, onError });
+  const { isDrawing, draw } = stroke;
+  const selection = useSelection<Tool>(surface, stroke, {
+    editor,
+    target: [map, undefined, layer],
+    size: { width: columns, height: rows },
+    copySize,
+    isLocked: isDrawing || !chosen,
+    setTool,
+    refresh,
+    changed,
+    commit,
+    onError,
+  });
+  const { area, cancel } = selection;
+  if (state.revision < listed) {
+    selection.clearIfDropped();
+    follow('outside');
+  }
   const toolbar = {
     tools: TOOLS,
     tool,
     disabled: !chosen,
     refusalOf: (name: Tool) =>
       hasManyTiles && ONE_TILE_TOOLS.includes(name) ? 'Choose one tile to use this' : undefined,
-    canUndo: isDrawing || state.canUndo,
-    canRedo: state.canRedo,
-    onSelect: selectTool,
+    canUndo: !!area?.floating || isDrawing || state.canUndo,
+    canRedo: !area?.floating && state.canRedo,
+    onSelect: selection.selectTool,
     onStep: change,
   };
   useLayoutEffect(() => {
@@ -76,16 +93,24 @@ export function MapWorkspace({ onRevision, editor, items, item, panels, onError 
     }
   }, [pixels, size, canvas, onError]);
 
-  function selectTool(name: Tool) {
-    if (!active.current) setTool(name);
+  function openDialog(open: () => void) {
+    selection.prepare(() => {
+      onError('');
+      open();
+    });
   }
   function choose(next: ChosenTiles) {
-    setChosen(next);
-    if (next.from.x !== next.to.x || next.from.y !== next.to.y) setTool('pencil');
+    selection.prepare(() => {
+      setChosen(next);
+      if (next.from.x === next.to.x && next.from.y === next.to.y) return;
+      setTool('pencil');
+      selection.clear();
+    });
   }
   function keyDown(event: KeyboardEvent) {
-    if (event.key === 'Escape') drop();
-    else pressToolKey(event, toolbar);
+    if (event.key === 'Escape') {
+      if (!event.repeat) cancel();
+    } else if (!selection.pressKey(event)) pressToolKey(event, toolbar);
   }
   function refresh() {
     const [x, y, width, height] = editor.takeDirty(map);
@@ -99,14 +124,23 @@ export function MapWorkspace({ onRevision, editor, items, item, panels, onError 
     );
   }
   function commit() {
-    editor.commit();
+    try {
+      editor.commit();
+    } finally {
+      selection.clear();
+      changed();
+    }
+  }
+  function changed() {
     setState(itemSnapshot(editor, map));
     refresh();
     onError('');
   }
   function apply(action: Step | LayerAction, targetLayer = layer, layerName = '') {
-    if (action === 'undo' || action === 'redo') editor[action]();
-    else changeLayer(editor, map, action, targetLayer, layerName);
+    if (action === 'undo' || action === 'redo') {
+      editor[action]();
+      selection.clear();
+    } else changeLayer(editor, map, action, targetLayer, layerName);
     follow(action);
     refresh();
     onError('');
@@ -117,23 +151,21 @@ export function MapWorkspace({ onRevision, editor, items, item, panels, onError 
     setState(next);
   }
   function change(action: Step | LayerAction, targetLayer?: number) {
-    if (active.current) {
-      if (action === 'undo' || action === 'redo') drop();
-      return;
-    }
+    if (selection.absorbs(action)) return;
     try {
+      selection.settle();
       apply(action, targetLayer);
     } catch (error) {
       onError(action === 'add' ? additionIssue('layer', layers.length, error) : messageOf(error));
     }
   }
   function pointer(event: PointerEvent<HTMLElement>, point: Point) {
-    const stroke = active.current;
-    if (!area || (!stroke && (event.target !== canvas.current || event.button !== 0))) return;
-    const at = stroke ? point : clampTo({ width: columns, height: rows }, point.x, point.y);
+    const at = selection.pointOf(event, point);
+    if (!block || !at) return;
+    if (tool === 'select') return selection.select(event, point, at);
     if (tool === 'picker') return pick(at);
     draw(event, at, tool === 'fill', () => {
-      const { x, y, width, height } = area;
+      const { x, y, width, height } = block;
       editor.beginOnMap(map, layer, tool, [at.x, at.y], chosen.image.id, [x, y, width, height]);
     });
   }
@@ -145,49 +177,46 @@ export function MapWorkspace({ onRevision, editor, items, item, panels, onError 
     onError('');
   }
 
-  const changed = tool === 'pencil' && area ? area : { width: 1, height: 1 };
+  const { width, height } = tool === 'pencil' && block ? block : { width: 1, height: 1 };
   return (
     <PanelLayout onClickCapture={surface.focusAfterClick}>
-      <Tools {...toolbar} />
-      <ViewportStatus {...surface} positionLabel="Cell" />
+      <Tools {...toolbar}>
+        {(area || copySize) && <SelectionTools actions={CELL_ACTIONS} stateOf={selection.stateOf} />}
+      </Tools>
+      <ViewportStatus {...surface} positionLabel="Cell" hint={selection.hint} />
       <Viewport {...surface}>
-        {hovered && chosen && (
-          <div className="selection-plane" style={placement}>
-            <div
-              aria-label="Cells to change"
-              className="chosen-tiles"
-              style={{
-                left: hovered.x * tile.width * zoom,
-                top: hovered.y * tile.height * zoom,
-                width: changed.width * tile.width * zoom,
-                height: changed.height * tile.height * zoom,
-              }}
-            />
-          </div>
+        {hovered && chosen && tool !== 'select' && (
+          <AreaFrame
+            {...surface}
+            label="Cells to change"
+            className="chosen-tiles"
+            area={{ ...hovered, width, height }}
+          />
         )}
+        {area && <AreaFrame {...surface} label="Selection" area={area} />}
       </Viewport>
       <SidePanel
         {...panels.side}
         disabled={isDrawing}
         top={
-          area && (
+          block && (
             <fieldset>
               <legend>Tiles to place</legend>
               <div className="tile">
                 <PictureCanvas
-                  key={[chosen.image.id, listed, area.x, area.y, area.width, area.height].join()}
+                  key={[chosen.image.id, listed, block.x, block.y, block.width, block.height].join()}
                   label="Chosen tiles"
-                  width={area.width * tile.width}
-                  height={area.height * tile.height}
+                  width={block.width * tile.width}
+                  height={block.height * tile.height}
                   box={CHOSEN_PICTURE}
                   pixels={() =>
                     editor.rgba(
                       chosen.image.id,
                       0,
-                      area.x * tile.width,
-                      area.y * tile.height,
-                      area.width * tile.width,
-                      area.height * tile.height,
+                      block.x * tile.width,
+                      block.y * tile.height,
+                      block.width * tile.width,
+                      block.height * tile.height,
                     )
                   }
                   onError={onError}
@@ -201,8 +230,8 @@ export function MapWorkspace({ onRevision, editor, items, item, panels, onError 
                     {chosen.image.name}
                   </Link>
                   <small role="status">
-                    {hasManyTiles ? `${area.width} × ${area.height} tiles` : counted(1, 'tile')}
-                    <span className="unseen">{`, column ${area.x + 1}, row ${area.y + 1}`}</span>
+                    {hasManyTiles ? `${block.width} × ${block.height} tiles` : counted(1, 'tile')}
+                    <span className="unseen">{`, column ${block.x + 1}, row ${block.y + 1}`}</span>
                   </small>
                 </div>
               </div>
@@ -215,8 +244,8 @@ export function MapWorkspace({ onRevision, editor, items, item, panels, onError 
           layer={layer}
           legend="Layers"
           disabled={isDrawing}
-          onOpen={clearing(onError)}
-          onSelect={setLayer}
+          onOpen={openDialog}
+          onSelect={(next) => selection.prepare(() => setLayer(next))}
           onChange={change}
           onEdit={apply}
           onError={onError}
@@ -230,7 +259,7 @@ export function MapWorkspace({ onRevision, editor, items, item, panels, onError 
             value={chosen.image.id}
             onChoose={(id) => {
               const image = images.find((entry) => entry.id === id);
-              if (image) setChosen({ image, ...FIRST_TILE });
+              if (image) choose({ image, ...FIRST_TILE });
             }}
             focusViewport={surface.focus}
           >
@@ -247,7 +276,7 @@ export function MapWorkspace({ onRevision, editor, items, item, panels, onError 
           <Menu
             label="Tiles menu"
             disabled={isDrawing}
-            groups={[[{ label: 'Export map…', onChoose: () => clearing(onError)(() => setExporting(true)) }]]}
+            groups={[[{ label: 'Export map…', onChoose: () => openDialog(() => setExporting(true)) }]]}
           />
         </div>
         {isExporting && <MapExportDialog editor={editor} item={item} state={state} close={() => setExporting(false)} />}
@@ -257,6 +286,7 @@ export function MapWorkspace({ onRevision, editor, items, item, panels, onError 
             chosen={chosen}
             tile={tile}
             isSideOpen={panels.side.isOpen}
+            ignoresArrowKeys={!!area?.floating}
             onChoose={choose}
             onError={onError}
           />

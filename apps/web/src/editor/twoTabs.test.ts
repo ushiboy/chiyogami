@@ -7,7 +7,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Autosave } from './autosave';
 import { WasmEditor } from './core';
 import { closeTabs, failWrites, openTab } from './tabsForTests';
-import { HERO, projectWithImage, TOWN_PROJECT, TOWN_WITH_MAP, TREE, VILLAGE } from './townForTests';
+import {
+  HERO,
+  projectWithImage,
+  TOWN_PROJECT,
+  TOWN_WITH_MAP,
+  townWithMapAsLargeAsCanBeSaved,
+  TREE,
+  VILLAGE,
+} from './townForTests';
 
 const PALETTE = new Uint8Array([0, 0, 0, 0]);
 
@@ -354,6 +362,18 @@ describe('REQ-011 and REQ-020 a map in two tabs', () => {
       ['Hero', 'Oak'],
       [1, 1, 7],
     ]);
+  });
+
+  it('is given back when it is left with floating tiles that are too large to be placed', async () => {
+    const [one, two] = [await savedTown(townWithMapAsLargeAsCanBeSaved()), await openTab()];
+    await one.open(VILLAGE);
+    one.editor.selection(VILLAGE, undefined, 0, 'copy', [0, 0, 1, 1]);
+    one.editor.paste(VILLAGE, undefined, 0, 2, 0);
+    expect(() => one.save.leave()).toThrow(expect.objectContaining({ name: 'ResourceLimit' }));
+    expect(await two.open(VILLAGE)).toBe('open');
+    expect((await rowsOf())[0]).toEqual([71, 1, 0]);
+    await one.save.change(rename(TREE, 'Oa'));
+    expect(one.names[1]).toBe('Oa');
   });
 
   it('reads the project of the other once, and saves what is placed then as it is here', async () => {

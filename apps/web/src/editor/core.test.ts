@@ -8,6 +8,7 @@ import {
   TOWN,
   TOWN_PROJECT,
   TOWN_WITH_MAP,
+  townWithMapAsLargeAsCanBeSaved,
   TREE,
   TREE_FRAME,
   TREE_LAST_FRAME,
@@ -1291,6 +1292,81 @@ it('REQ-020 places an area of tiles of an image on a map, redraws only that, and
   editor.redo();
   editor.leave();
   expect([editor.canUndo(), editor.canRedo()]).toEqual([false, false]);
+});
+
+it('REQ-004 and REQ-020 move, cut, copy, paste and clear cells of a map, only in that map', () => {
+  const { editor, map, rows } = village();
+  editor.addMap('Forest', 3, 2, 1, 1);
+  const other = editor.maps()[1];
+  expect([itemSnapshot(editor, map).copySize, editor.isFloating()]).toEqual([undefined, false]);
+  editor.selection(map, undefined, 0, 'float', [0, 0, 3, 1]);
+  editor.moveTo(1, 1);
+  expect([[...editor.bounds()], editor.isFloating(), editor.revision()]).toEqual([[1, 1, 3, 1], true, 1n]);
+  expect(() => editor.transform('flipX')).toThrow(expect.objectContaining({ name: 'InvalidReference' }));
+  editor.commit();
+  expect([rows(), editor.isFloating()]).toEqual([
+    [
+      [0, 0, 0],
+      [0, 8, 1],
+    ],
+    false,
+  ]);
+  editor.selection(map, undefined, 0, 'cut', [1, 1, 1, 1]);
+  editor.selection(map, undefined, 0, 'clear', [2, 1, 1, 1]);
+  expect(rows()).toEqual([
+    [0, 0, 0],
+    [0, 0, 0],
+  ]);
+  expect(itemSnapshot(editor, map).copySize).toEqual({ width: 1, height: 1 });
+  for (const item of [other, HERO]) {
+    expect(itemSnapshot(editor, item).copySize).toBeUndefined();
+    expect(() => editor.paste(item, 0, 0, 0, 0)).toThrow(expect.objectContaining({ name: 'InvalidReference' }));
+  }
+  editor.layer(map, 0, 'add');
+  editor.paste(map, undefined, 1, 2, 0);
+  editor.commit();
+  const { maps } = JSON.parse(new TextDecoder().decode(editor.json()));
+  expect(maps[0].cells[1].rows).toEqual([
+    [0, 0, 8],
+    [0, 0, 0],
+  ]);
+  editor.leave();
+  expect(itemSnapshot(editor, map).copySize).toBeUndefined();
+});
+
+it('REQ-004 refuses to select in an image without a frame', () => {
+  const { editor } = village();
+  refused(() => editor.selection(HERO, undefined, 0, 'copy', [0, 0, 1, 1]), 'InvalidReference', /./);
+});
+
+it('REQ-019 and REQ-020 forget copied cells when a tile lost its number in another tab, and keep them otherwise', () => {
+  for (const [change, isKept] of [
+    [(other: WasmEditor) => other.renameItem(TREE, 'Oak'), true],
+    [(other: WasmEditor) => other.deleteItem(HERO), false],
+    [(other: WasmEditor) => other.setTileSize(HERO, 2, 1), false],
+  ] as const) {
+    const { editor, map } = village();
+    editor.selection(map, undefined, 0, 'cut', [0, 0, 1, 1]);
+    editor.selection(map, undefined, 0, 'clear', [0, 0, 3, 2]);
+    const other = releasing(WasmEditor.openJson(editor.json()));
+    change(other);
+    editor.takeSaved(other.json(), [map]);
+    expect(itemSnapshot(editor, map).copySize).toEqual(isKept ? { width: 1, height: 1 } : undefined);
+  }
+});
+
+it('REQ-033 ends everything on a map although what floats is too large to be placed, and tells why', () => {
+  const editor = releasing(WasmEditor.openJson(new TextEncoder().encode(townWithMapAsLargeAsCanBeSaved())));
+  const before = editor.json();
+  expect(before.length).toBe(16 * 1024 * 1024);
+  editor.layer(VILLAGE, 0, 'lock');
+  editor.undo();
+  editor.selection(VILLAGE, undefined, 0, 'copy', [0, 0, 1, 1]);
+  editor.paste(VILLAGE, undefined, 0, 2, 0);
+  refused(() => editor.leave(), 'ResourceLimit', /these tiles .* 16 MiB/);
+  expect([editor.isFloating(), editor.canUndo(), editor.canRedo()]).toEqual([false, false, false]);
+  expect(itemSnapshot(editor, VILLAGE).copySize).toBeUndefined();
+  expect(Buffer.compare(editor.json(), before)).toBe(0);
 });
 
 it('REQ-021 names the files of a map, the images its tiles come from, and gives the contents, in one order', () => {

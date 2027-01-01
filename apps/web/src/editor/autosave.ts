@@ -188,17 +188,20 @@ export class Autosave {
     });
   }
 
-  /** Ends what {@link open} began, and gives the item back once it is saved. */
+  /** Ends what {@link open} began, and gives the item back once it is saved. Does so also when it throws as {@link WasmEditor.leave} does. */
   leave() {
     const { page, editor } = this;
     page?.opening.abort();
-    if (page?.isEditing && editor) {
-      editor.leave();
-      this.changed(editor.revision(), page.item);
-      this.events.onProject(editor);
+    try {
+      if (page?.isEditing) editor?.leave();
+    } finally {
+      if (page?.isEditing && editor) {
+        this.changed(editor.revision(), page.item);
+        this.events.onProject(editor);
+      }
+      this.page = undefined;
+      this.flush();
     }
-    this.page = undefined;
-    this.flush();
   }
 
   changed = (revision: bigint, item: string) => {

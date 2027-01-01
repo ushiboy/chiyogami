@@ -72,6 +72,10 @@ impl Editor {
     pub fn begin_on_map(&mut self, map_index: usize, layer: usize, tool: Tool, at: (u32, u32), tiles: Block<u32>) -> Result<(), EditorError> {
         self.begin_on(MapLayer { map_index, layer }, tool, at, tiles)
     }
+
+    pub fn preview_on_map(&mut self, map_index: usize, layer: usize, region: Region<'_, u32>) -> Result<(), EditorError> {
+        self.stage(MapLayer { map_index, layer }, Drawing::Region(region), region.floating())
+    }
 }
 
 /// Layer positions start at zero at the bottom of the map, and a drawn value is the number of a tile of its size, or 0 for none.

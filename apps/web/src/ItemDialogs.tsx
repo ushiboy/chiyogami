@@ -229,10 +229,3 @@ export function ItemForm({ title, action, disabled, onSubmit, deletion, close, o
     </form>
   );
 }
-
-export function clearing(onError: (message: string) => void) {
-  return (open: () => void) => {
-    onError('');
-    open();
-  };
-}
