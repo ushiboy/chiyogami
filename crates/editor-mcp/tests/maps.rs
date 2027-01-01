@@ -42,6 +42,14 @@ async fn req_020_an_added_image_is_cut_into_tiles_placed_on_a_map_previewed_undo
     assert_eq!((&undone["map_id"], undone.get("image_id")), (map, None), "undo names the map");
     assert_eq!(rows().await, json!([[1, 2, 1, 2], [1, 2, 1, 2], [0, 0, 0, 0]]), "only the last call is taken back");
     edit(&client, "redo", json!({})).await;
+    let gap = json!({"op": "set_tiles", "layer": layer, "x": 3, "y": 0, "rows": [[0]]});
+    let move_down = json!({"op": "copy_region", "layer": layer, "x": 2, "y": 0, "width": 2, "height": 1, "to": [0, 2], "erase_source": true});
+    edit(&client, "apply_operations", json!({"operations": [gap, move_down]})).await;
+    assert_eq!(rows().await, json!([[1, 0, 0, 0], [1, 2, 2, 2], [1, 0, 0, 0]]), "the move sees the edit before it");
+    edit(&client, "undo", json!({"steps": 2})).await;
+    edit(&client, "copy_region", json!({"layer": layer, "x": 0, "y": 0, "width": 2, "height": 1, "to": [2, 2]})).await;
+    assert_eq!(rows().await, json!([[1, 0, 1, 2], [1, 2, 2, 2], [0, 0, 1, 0]]), "a copy by a call of its own");
+    edit(&client, "undo", json!({})).await;
     edit(&client, "save_project", json!({"path": TOWN})).await;
     let saved = project(&client).await;
     let opened = success(&client, "open_project", &json!({"path": TOWN})).await;

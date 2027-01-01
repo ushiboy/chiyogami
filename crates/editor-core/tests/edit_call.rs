@@ -21,7 +21,8 @@ const TOWN: &str = r##"{"operations":[
     {"op":"add_map","name":"Village","width":2,"height":1,"tile_size":[1,1],"id":"map-1","layer_id":"layer-3"}
 ]}"##;
 const POINT: &str = r#"{"layer":"layer-1","x":0,"y":0,"rows":["01"]}"#;
-const CONTENTS: [(&str, &str, Target); 17] = [
+const TILE_COPY: &str = r#"{"layer":"layer-3","x":0,"y":0,"width":1,"height":1,"to":[1,0]}"#;
+const CONTENTS: [(&str, &str, Target); 18] = [
     ("set_pixels", POINT, STAR),
     ("draw_line", r#"{"layer":"layer-1","from":[0,0],"to":[1,0],"color":2}"#, STAR),
     ("draw_rectangle", r#"{"layer":"layer-1","from":[0,0],"to":[1,0],"color":1}"#, STAR),
@@ -36,6 +37,7 @@ const CONTENTS: [(&str, &str, Target); 17] = [
     ("set_color", r##"{"image":"image-1","index":3,"rgba":"#778899FF"}"##, STAR),
     ("delete_color", r#"{"image":"image-1","index":3}"#, STAR),
     ("set_tiles", r#"{"layer":"layer-3","x":0,"y":0,"rows":[[1,2]]}"#, VILLAGE),
+    ("copy_region", TILE_COPY, VILLAGE),
     ("add_layer", r#"{"above":"layer-3","id":"layer-4"}"#, VILLAGE),
     ("update_layer", r#"{"layer":"layer-4","change":{"visible":false}}"#, VILLAGE),
     ("delete_layer", r#"{"layer":"layer-4"}"#, VILLAGE),
@@ -100,7 +102,9 @@ fn req_028_no_call_touches_a_stroke_in_progress_while_the_undo_of_the_user_still
     editor.take_dirty();
     let committed = editor.project().clone();
     let batch = together(&[("set_pixels", POINT)]);
-    for (tool, arguments) in [("undo", "{}"), ("undo", r#"{"steps":2}"#), ("redo", "{}"), ("set_pixels", POINT), ("apply_operations", &batch)] {
+    for (tool, arguments) in
+        [("undo", "{}"), ("undo", r#"{"steps":2}"#), ("redo", "{}"), ("set_pixels", POINT), ("copy_region", TILE_COPY), ("apply_operations", &batch)]
+    {
         editor.begin(0, CelPosition::FIRST, Tool::Pencil, (1, 0), 1).expect("a stroke");
         let rejection = refused(&mut editor, scope, tool, arguments);
         assert_eq!(rejection.error, EditorError::PreviewActive, "{tool}");

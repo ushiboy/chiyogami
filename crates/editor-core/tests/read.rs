@@ -339,7 +339,7 @@ fn req_016_only_committed_pixels_are_read_during_a_stroke_or_a_floating_selectio
     assert_eq!(all(&editor), committed, "during a stroke");
     editor.cancel();
     let whole = Rect { x: 0, y: 0, width: 3, height: 1 };
-    let block: Block = editor.project().images()[0].copy(CelPosition::FIRST, whole).expect("copy");
+    let block: Block = editor.project().copy(0, CelPosition::FIRST, whole).expect("copy");
     editor.preview(0, CelPosition::FIRST, Region::Move(whole, (2, 0), &block)).expect("float");
     assert_eq!(all(&editor), committed, "during a floating selection");
     editor.commit().expect("commit");

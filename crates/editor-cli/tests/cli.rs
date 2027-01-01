@@ -321,12 +321,13 @@ fn req_015_a_patch_cuts_an_image_adds_a_map_and_places_tiles_that_validate_lists
         add,
         r#"{"op":"set_tiles","layer":"layer-3","x":0,"y":0,"rows":[[1,2]],"width":3,"height":2}"#,
         r#"{"op":"set_tiles","layer":"layer-3","x":1,"y":1,"rows":[[0,null]]}"#,
+        r#"{"op":"copy_region","layer":"layer-3","x":1,"y":0,"width":1,"height":2,"to":[2,0],"erase_source":true}"#,
         r#"{"op":"add_layer","above":"layer-3"}"#,
         r#"{"op":"rename_map","map":"map-1","name":"Harbor"}"#,
     ];
     success(&apply(&operations, "town"));
     let town = Project::from_json(fs::read(directory.path().join("town")).expect("read")).expect("a project");
-    assert_eq!(town.maps()[0].cells(0), Some(&[1, 2, 1, 1, 0, 1][..]));
+    assert_eq!(town.maps()[0].cells(0), Some(&[1, 0, 2, 1, 0, 1][..]));
     let listed = success(&run(directory.path(), &["validate", "town"]));
     assert_eq!(json!([listed["maps"][0]["name"], listed["maps"][0]["layers"].as_array().map(Vec::len)]), json!(["Harbor", 2]));
     assert_eq!(listed["images"][0]["tiles"], json!({"first": 1, "columns": 2, "count": 2, "tile_size": [1, 1]}));

@@ -68,6 +68,7 @@ chiyogami-mcpはすべてを持つ。ページは読み取りツール（次の�
 - `rows` の誤りと、範囲や[上限](requirements.md#p3の受入条件と上限)の超過は、位置と、収まる大きさにする方法を `message` に書く。
 - `draw_rectangle` は外周だけを描き、`filled: true` で中も塗る。0番なら消去になる。
 - `copy_region` は同じコマの同じ層の中で複製し、0番だけが配置先を残す（0番以外は完全透明の色でも複製する）。`transform` は `flip_x`、`flip_y`、`rotate_right` のどれか。`erase_source: true` で移動になり、`to` を元の左上にするとその場で反転・回転する。
+- `copy_region` にマップの層を渡すと、単位はマスになり、同じ層の中でタイルを写す。空のマス（0）は配置先を残す。0で消す `set_tiles` とは意味が違うので、空きも写したいときは、先に `set_tiles` で配置先を消す。`transform` か `frame` を渡すと `InvalidInput` で断る。`set_tiles` の1万マスの制限はない。
 - `change` は `{"name":…}`、`{"visible":…}`、`{"locked":…}`、`{"position":…}` のどれか1つ。`position` は最下層を0とする移動後の位置。
 - `add_layer` は、指定した層のすぐ上に空の層を足す。`name` を省くと[番号の名前](data-model.md#層とパレット)になる。`add_layer`・`delete_layer`・`update_layer` は、層のIDがマップのものならマップの層に働く。
 - `add_frame` は、`after` のコマの直後に空のコマを足し、`duplicate: true` ならそのコマを複製する。`duration_ms` は表示時間（1〜60,000ミリ秒）で、省くと空のコマは100、複製は元のコマと同じになる。複製と一緒に渡せば、絵だけを複製して渡した時間にする。`id` を省くと自動で付く。`delete_frame` は `frame` を必ず指定する。
@@ -83,7 +84,7 @@ chiyogami-mcpはすべてを持つ。ページは読み取りツール（次の�
 
 ### 対象の画像
 
-層とコマのIDは[プロジェクト全体で重ならない](data-model.md)ので、どちらかを受け取る操作はそのIDだけで対象の画像またはマップが決まる。画素のツールにマップの層を、マスのツールに画像の層を渡すと `InvalidReference` で断り、合うツールの名前を示す。`image`（`get_project` の `images` にある画像のUUID）は、どちらも受け取らない `delete_range`・`set_color`・`add_color`・`delete_color`・`export_sheet` と、コマを省ける `preview_image`・`check_console` だけに足す。画像が1件か、コマのIDで画像が決まるなら省略でき、0件や複数件なのに省けば `InvalidInput` とする。先頭や最後に使った画像を代わりに選ぶことはしない。`export_map` の `map` も同じ決まりで、マップが1つなら省略できる。
+層とコマのIDは[プロジェクト全体で重ならない](data-model.md)ので、どちらかを受け取る操作はそのIDだけで対象の画像またはマップが決まる。画素のツールにマップの層を、マスのツールに画像の層を渡すと `InvalidReference` で断り、合うツールの名前を示す。`copy_region` だけは、どちらの層も受け取る。`image`（`get_project` の `images` にある画像のUUID）は、どちらも受け取らない `delete_range`・`set_color`・`add_color`・`delete_color`・`export_sheet` と、コマを省ける `preview_image`・`check_console` だけに足す。画像が1件か、コマのIDで画像が決まるなら省略でき、0件や複数件なのに省けば `InvalidInput` とする。先頭や最後に使った画像を代わりに選ぶことはしない。`export_map` の `map` も同じ決まりで、マップが1つなら省略できる。
 
 | `image` | `frame` | `preview_image` とCLIの `export` の対象 |
 |---|---|---|

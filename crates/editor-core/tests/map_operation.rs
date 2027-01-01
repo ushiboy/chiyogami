@@ -79,6 +79,10 @@ fn place(rows: &str, rest: &str) -> String {
     format!(r#"{{"op":"set_tiles","layer":"layer-3","rows":{rows},{rest}}}"#)
 }
 
+fn copy(rest: &str) -> String {
+    format!(r#"{{"op":"copy_region","layer":"layer-3","x":0,"y":0,"width":2,"height":2,{rest}}}"#)
+}
+
 fn project(editor: &Editor) -> Value {
     serde_json::to_value(read(editor, r#"{"op":"get_project"}"#).expect("the project")).expect("JSON")
 }
@@ -194,6 +198,50 @@ fn req_020_refused_tiles_name_the_map_and_what_to_do_next() {
 }
 
 #[test]
+fn req_004_and_020_copy_region_copies_or_moves_tiles_and_keeps_those_under_empty_cells_in_one_undo_step() {
+    let before = json!([[1, 0, 3, 3], [2, 4, 3, 3], [0, 0, 0, 0]]);
+    for (rest, expected) in [
+        (r#""to":[2,0]"#, json!([[1, 0, 1, 3], [2, 4, 2, 4], [0, 0, 0, 0]])),
+        (r#""to":[2,0],"transform":null,"erase_source":true"#, json!([[0, 0, 1, 3], [0, 0, 2, 4], [0, 0, 0, 0]])),
+        (r#""to":[1,1],"erase_source":true"#, json!([[0, 0, 3, 3], [0, 1, 3, 3], [0, 2, 4, 0]])),
+        (r#""to":[-1,1]"#, json!([[1, 0, 3, 3], [2, 4, 3, 3], [4, 0, 0, 0]])),
+        (r#""to":[3,2]"#, json!([[1, 0, 3, 3], [2, 4, 3, 3], [0, 0, 0, 1]])),
+    ] {
+        let mut editor = town();
+        apply(&mut editor, &place(&before.to_string(), r#""x":0,"y":0"#));
+        let start = editor.revision();
+        assert_eq!(apply(&mut editor, &copy(rest)).revision, start + 1, "one revision for {rest}");
+        assert_eq!(tiles(&editor), expected, "{rest}");
+        editor.step(Direction::Undo).expect("one undo");
+        assert_eq!(tiles(&editor), before, "{rest} is taken back at once");
+        editor.step(Direction::Redo).expect("one redo");
+        assert_eq!(tiles(&editor), expected, "{rest} is made again");
+    }
+}
+
+#[test]
+fn req_004_and_020_copy_region_refuses_what_a_map_cannot_take_and_changes_nothing() {
+    let mut editor = town();
+    apply(&mut editor, &place("[[1,2],[3,4]]", r#""x":0,"y":0"#));
+    for unfit in [r#""transform":"flip_x""#, r#""frame":"frame-1""#, r#""transform":"rotate_right","frame":"frame-1""#] {
+        let parts = ["flipped or rotated", "no frames", "leave out transform and frame"];
+        assert_refused(&mut editor, &copy(&format!(r#""to":[2,0],{unfit}"#)), EditorError::InvalidInput, &parts);
+    }
+    for (side, beyond) in [(r#""x":0"#, r#""x":3"#), (r#""y":0"#, r#""y":2"#), (r#""width":2"#, r#""width":5"#)] {
+        let outside = copy(r#""to":[0,0]"#).replace(side, beyond);
+        assert_refused(&mut editor, &outside, EditorError::OutsideImage, &["outside the map", "4 × 3 tiles"]);
+    }
+    assert_refused(&mut editor, &copy(r#""to":[0,0]"#).replace(r#""width":2"#, r#""width":0"#), EditorError::InvalidDimensions, &[]);
+    for (change, error, part) in
+        [(r#"{"locked":true}"#, EditorError::LayerLocked, "\"locked\": false"), (r#"{"locked":false}"#, EditorError::LayerHidden, "\"visible\": true")]
+    {
+        apply(&mut editor, r#"{"op":"update_layer","layer":"layer-3","change":{"visible":false}}"#);
+        apply(&mut editor, &format!(r#"{{"op":"update_layer","layer":"layer-3","change":{change}}}"#));
+        assert_refused(&mut editor, &copy(r#""to":[2,0]"#), error, &[part]);
+    }
+}
+
+#[test]
 fn req_028_set_tiles_and_get_tiles_take_up_to_10_000_tiles() {
     let mut editor = one_image();
     apply(&mut editor, TOWN[1]);
@@ -247,11 +295,7 @@ fn req_020_the_tools_for_layers_work_on_a_map_by_the_id_of_the_layer() {
 #[test]
 fn req_020_a_layer_of_the_other_kind_is_refused_with_the_tools_that_fit() {
     let mut editor = town();
-    for operation in [
-        r#"{"op":"set_pixels","layer":"layer-3","x":0,"y":0,"rows":["01"]}"#,
-        r#"{"op":"flood_fill","layer":"layer-3","at":[0,0],"color":1}"#,
-        r#"{"op":"copy_region","layer":"layer-3","x":0,"y":0,"width":1,"height":1,"to":[1,1]}"#,
-    ] {
+    for operation in [r#"{"op":"set_pixels","layer":"layer-3","x":0,"y":0,"rows":["01"]}"#, r#"{"op":"flood_fill","layer":"layer-3","at":[0,0],"color":1}"#] {
         assert_refused(&mut editor, operation, EditorError::InvalidReference, &["\"layer-3\" is on a map", "set_tiles", "get_tiles"]);
     }
     let on_image = r#"{"op":"set_tiles","layer":"layer-1","x":0,"y":0,"rows":[[1]]}"#;
@@ -394,17 +438,24 @@ fn req_016_the_last_column_of_a_shrunk_map_averages_only_the_pixels_there_are() 
 }
 
 #[test]
-fn req_028_placed_tiles_and_added_maps_count_toward_a_patch() {
+fn req_028_placed_and_copied_tiles_and_added_maps_count_toward_a_patch() {
     let start = apply_patch(one_image().project().clone(), patch(&[TOWN[1], TOWN[3]])).expect("a map");
     let add = r#"{"op":"add_map","name":"World","width":1024,"height":1024,"tile_size":[2,1],"id":"map-2"}"#;
     let delete = r#"{"op":"delete_map","map":"map-2"}"#;
     let kept = place("[[null]]", r#""x":0,"y":0,"width":4,"height":3"#);
     let start_over = |operations: &[&str]| apply_patch(start.project().clone(), patch(operations));
-    let mut operations = [add, delete].repeat(8);
+    let operations = [add, delete].repeat(8);
     start_over(&operations).expect("exactly 8,388,608 visits");
-    operations.push(&kept);
-    let refusal = start_over(&operations).err().expect("twelve visits more, though nothing changes");
-    assert_eq!((refusal.operation, refusal.error), (Some(16), EditorError::ResourceLimit));
+    for more in [kept, copy(r#""to":[2,0]"#)] {
+        let refusal = start_over(&[operations.as_slice(), &[&more]].concat()).err().expect("more visits, though nothing changes");
+        assert_eq!((refusal.operation, refusal.error), (Some(16), EditorError::ResourceLimit), "{more}");
+    }
+    let half = r#"{"op":"copy_region","layer":"layer-4","x":0,"y":0,"width":512,"height":1024,"to":[512,0]}"#;
+    let world = add.replace("}", r#","layer_id":"layer-4"}"#);
+    let within = [[add, delete].repeat(6), vec![&world, half]].concat();
+    start_over(&within).expect("a copy visits its source and its destination");
+    let refusal = start_over(&[within.as_slice(), &[&copy(r#""to":[2,0]"#)]].concat()).err().expect("no visit is left");
+    assert_eq!((refusal.operation, refusal.error), (Some(14), EditorError::ResourceLimit));
 }
 
 #[test]
@@ -418,6 +469,9 @@ fn req_020_tiles_a_layer_or_a_name_over_the_file_size_say_so() {
     let block = place("[[900000]]", r#""x":0,"y":0,"width":10,"height":50"#);
     assert_refused(&mut editor, &block, EditorError::ResourceLimit, &limit);
     assert_refused(&mut editor, r#"{"op":"add_layer","above":"layer-3"}"#, EditorError::ResourceLimit, &limit);
+    apply(&mut editor, &place("[[900000]]", r#""x":0,"y":0,"width":10,"height":10"#));
+    let copied = r#"{"op":"copy_region","layer":"layer-3","x":0,"y":0,"width":10,"height":10,"to":[0,10]}"#;
+    assert_refused(&mut editor, copied, EditorError::ResourceLimit, &limit);
     let long = format!(r#"{{"op":"update_layer","layer":"layer-3","change":{{"name":"{}"}}}}"#, r"\u0001".repeat(300));
     assert_refused(&mut editor, &long, EditorError::ResourceLimit, &limit);
 }

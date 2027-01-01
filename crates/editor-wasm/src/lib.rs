@@ -285,20 +285,21 @@ impl WasmEditor {
 
     pub fn selection(&mut self, image: &str, frame: f64, layer: f64, action: &str, bounds: &[f64]) -> Result<(), Error> {
         let image_index = self.image_index(image)?;
-        let image = &self.editor.project().images()[image_index];
+        let project = self.editor.project();
+        let id = project.images()[image_index].id();
         let index = cel(frame, layer)?;
         let &[x, y, width, height] = bounds else { return Err(error(EditorError::InvalidDimensions)) };
         let source = rect(x, y, width, height)?;
         match action {
             "float" => {
-                let block = image.copy(index, source).map_err(error)?;
+                let block = project.copy(image_index, index, source).map_err(error)?;
                 self.floating = Some(Floating::start(&mut self.editor, (image_index, index), Some(source), block, (source.x as i32, source.y as i32))?);
             }
-            "cut" => self.clipboard = Some((image.id(), self.editor.cut(image_index, index, source).map_err(error)?)),
+            "cut" => self.clipboard = Some((id, self.editor.cut(image_index, index, source).map_err(error)?)),
             "clear" => {
                 self.editor.apply(image_index, Edit::Region(index, Region::Fill(source, 0))).map_err(error)?;
             }
-            "copy" => self.clipboard = Some((image.id(), image.copy(index, source).map_err(error)?)),
+            "copy" => self.clipboard = Some((id, project.copy(image_index, index, source).map_err(error)?)),
             _ => return Err(Error::new("unknown selection action")),
         }
         Ok(())
@@ -656,12 +657,8 @@ impl Floating {
         Ok(next)
     }
     fn place(&mut self, editor: &mut Editor, at: (i32, i32)) -> Result<(), Error> {
-        let region = match self.source {
-            Some(source) => Region::Move(source, at, &self.block),
-            None => Region::Paste(at, &self.block),
-        };
         let (image_index, index) = self.cel;
-        editor.preview(image_index, index, region).map_err(error)?;
+        editor.preview(image_index, index, Region::placing(&self.block, at, self.source)).map_err(error)?;
         self.at = at;
         Ok(())
     }
