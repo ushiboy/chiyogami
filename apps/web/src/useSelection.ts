@@ -90,12 +90,15 @@ export function useSelection<Tool extends string>(
     return cancels || isBusy;
   }
   function cancel() {
-    const stroke = drop();
-    if (!stroke && area?.floating) {
+    drop();
+    if (editor.isFloating()) {
       editor.cancel();
       refresh();
     }
-    if (stroke?.kind !== 'pan') clear();
+    clear();
+  }
+  function interrupt() {
+    if (drop()?.kind !== 'pan') clear();
   }
   function pressKey(event: KeyboardEvent) {
     if (isLocked || active.current || event.shiftKey) return false;
@@ -205,11 +208,11 @@ export function useSelection<Tool extends string>(
     hint,
     clear,
     clearIfDropped,
-    settle,
     prepare,
     selectTool,
     absorbs,
     cancel,
+    interrupt,
     pressKey,
     pointOf,
     select,

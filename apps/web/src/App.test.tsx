@@ -1976,6 +1976,17 @@ it.each(['Undo', 'Escape'])('REQ-004 and REQ-005 hold redo back until %s cancels
   );
 });
 
+it.each(['Undo', 'Escape'])('REQ-004 and REQ-009 cancel floating pixels on %s during a pan', async (cancel) => {
+  const { canvas } = await workspace();
+  fireEvent.keyDown(document, { key: 'a', ctrlKey: true });
+  fireEvent.click(button('Flip horizontal'));
+  fireEvent.pointerDown(canvas, { pointerId: 1, button: 1, clientX: 15, clientY: 25 });
+  if (cancel === 'Undo') pressKey('z', { ctrlKey: true });
+  else pressKey('Escape');
+  expect(screen.queryByLabelText('Selection')).toBeNull();
+  expect(button('Undo')).toHaveProperty('disabled', true);
+});
+
 it('REQ-004 applies a floating selection on a press in the margin around the image', async () => {
   const { frame } = await viewport();
   fireEvent.keyDown(document, { key: 'a', ctrlKey: true });
@@ -3010,6 +3021,7 @@ it('REQ-017 a failed commit keeps a floating edit on its frame and stops what wa
     'Edit duration…',
     'Delete frame',
     'Play',
+    'Add layer',
   ];
   const actions = [
     ...buttons.map((name) => () => fireEvent.click(button(name))),
@@ -3021,7 +3033,7 @@ it('REQ-017 a failed commit keeps a floating edit on its frame and stops what wa
       throw new Error('Cannot commit');
     });
     attempt();
-    expect(screen.getByRole('alert').textContent).toContain('Cannot commit');
+    expect(screen.getByRole('alert').textContent).toBe('Cannot commit');
     expect([selectedFrame(), waiting.size, screen.queryByRole('dialog')]).toEqual(['1', 0, null]);
     expect(screen.getByLabelText('Selection')).toBeDefined();
   }
@@ -5512,6 +5524,25 @@ describe('REQ-020 the page of a map', () => {
     expect([painted(canvas), cellsOf('Selection'), button('Undo').matches(':disabled')]).toEqual([[5], null, true]);
   });
 
+  it.each<[string, (canvas: HTMLElement) => void, boolean]>([
+    ['puts floating cells back on Undo', () => pressKey('z', { ctrlKey: true }), false],
+    ['puts floating cells back on Escape', () => pressKey('Escape'), false],
+    [
+      'keeps cells floating on the loss of the pointer',
+      (canvas) => fireEvent.lostPointerCapture(canvas, at(0, 0)),
+      true,
+    ],
+  ])('REQ-004 and REQ-009 %s during a pan', async (_what, interrupt, isKept) => {
+    const { canvas, painted } = await openVillage();
+    pressKey('a', { ctrlKey: true });
+    drag(canvas, [0, 0], [1, 0]);
+    fireEvent.pointerDown(canvas, { ...at(0, 0), button: 1 });
+    interrupt(canvas);
+    expect([painted(canvas), cellsOf('Selection')]).toEqual(isKept ? [[], [1, 0, 3, 2]] : [[5], null]);
+    pressKey('ArrowLeft');
+    expect(cellsOf('Selection')).toEqual(isKept ? [0, 0, 3, 2] : null);
+  });
+
   it.each<[string, () => void, boolean]>([
     ['another layer', () => fireEvent.click(button('Layer 2')), false],
     ['a change to a layer', () => fireEvent.click(button('Visible — Layer 2')), false],
@@ -5575,6 +5606,7 @@ describe('REQ-020 the page of a map', () => {
       ['another tool', () => fireEvent.click(button('Pencil'))],
       ['another layer', () => fireEvent.click(button('Ground'))],
       ['Ctrl+A', () => pressKey('a', { ctrlKey: true })],
+      ['a new layer', () => fireEvent.click(button('Add layer'))],
     ];
     for (const [way, apply] of waysToApply) {
       pressKey('v', { ctrlKey: true });
@@ -5583,7 +5615,9 @@ describe('REQ-020 the page of a map', () => {
       expect([cellsOf('Selection'), screen.queryByRole('alert')], way).toEqual([[2, 0, 1, 1], null]);
       draw.mockClear();
       apply();
-      expect(screen.getByRole('alert').textContent, way).toContain('these tiles the project would exceed the 16 MiB');
+      const reason = 'with these tiles the project would exceed the 16 MiB limit of its file';
+      expect(screen.getByRole('alert').textContent, way).toBe(reason);
+      expect(layerOrder(), way).toEqual(['Ground']);
       const isUndoDisabled = button('Undo').matches(':disabled');
       expect([cellsOf('Selection'), toolStates().at(-1), isUndoDisabled], way).toEqual([null, 'Select*', true]);
       expect(draw, way).toHaveBeenCalledWith(VILLAGE.id, 2, 0, 1, 1);

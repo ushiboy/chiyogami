@@ -290,16 +290,20 @@ impl WasmEditor {
         let surface = self.surface(item, frame, layer)?;
         let &[x, y, width, height] = bounds else { return Err(error(EditorError::InvalidDimensions)) };
         let source = rect(x, y, width, height)?;
-        let clip = surface.copy(self.editor.project(), source).map_err(error)?;
-        let id = self.target(item)?.id(self.editor.project());
+        let copy = |editor: &Editor| surface.copy(editor.project(), source).map_err(error);
         match action {
-            "float" => surface.float(&mut self.editor, &clip, (source.x as i32, source.y as i32), Some(source)).map_err(error)?,
-            "cut" => {
-                surface.clear(&mut self.editor, source).map_err(error)?;
-                self.clipboard = Some((id, clip));
-            }
             "clear" => surface.clear(&mut self.editor, source).map_err(error)?,
-            "copy" => self.clipboard = Some((id, clip)),
+            "float" => {
+                let clip = copy(&self.editor)?;
+                surface.float(&mut self.editor, &clip, (source.x as i32, source.y as i32), Some(source)).map_err(error)?;
+            }
+            "copy" | "cut" => {
+                let clip = copy(&self.editor)?;
+                if action == "cut" {
+                    surface.clear(&mut self.editor, source).map_err(error)?;
+                }
+                self.clipboard = Some((self.target(item)?.id(self.editor.project()), clip));
+            }
             _ => return Err(Error::new("unknown selection action")),
         }
         Ok(())

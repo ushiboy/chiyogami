@@ -51,7 +51,7 @@ export function MapWorkspace({ onRevision, editor, items, item, panels, onError 
     cell: tile,
     onPointer: pointer,
     onHover: setHovered,
-    onInterrupt: () => cancel(),
+    onInterrupt: () => selection.interrupt(),
     onKeyDown: keyDown,
   });
   const { canvas } = surface;
@@ -152,12 +152,13 @@ export function MapWorkspace({ onRevision, editor, items, item, panels, onError 
   }
   function change(action: Step | LayerAction, targetLayer?: number) {
     if (selection.absorbs(action)) return;
-    try {
-      selection.settle();
-      apply(action, targetLayer);
-    } catch (error) {
-      onError(action === 'add' ? additionIssue('layer', layers.length, error) : messageOf(error));
-    }
+    selection.prepare(() => {
+      try {
+        apply(action, targetLayer);
+      } catch (error) {
+        onError(action === 'add' ? additionIssue('layer', layers.length, error) : messageOf(error));
+      }
+    });
   }
   function pointer(event: PointerEvent<HTMLElement>, point: Point) {
     const at = selection.pointOf(event, point);

@@ -115,6 +115,31 @@ describe('REQ-014 and REQ-028 an edit from outside', () => {
     expect(tab.editor.pick(HERO, 0, 1, 0)).toBe(1);
   });
 
+  it('REQ-004 and REQ-020 is refused while pasted tiles float on the map, which stay as they are', async () => {
+    const tab = await town();
+    await tab.open(VILLAGE);
+    for (const x of [1, 2]) await tab.edit('set_tiles', { layer: GROUND, x, y: 0, rows: [[2]] });
+    await tab.edit('undo', {});
+    tab.editor.selection(VILLAGE, undefined, 0, 'copy', [0, 0, 1, 1]);
+    tab.editor.paste(VILLAGE, undefined, 0, 2, 1);
+    const floating = () => [tab.editor.isFloating(), tab.editor.bounds(), tab.editor.canRedo(), ...stateOf(tab)];
+    const before = floating();
+    expect(before.slice(0, 3)).toEqual([true, new Int32Array([2, 1, 1, 1]), true]);
+    for (const [tool, args] of [
+      ['set_tiles', { layer: GROUND, x: 0, y: 0, rows: [[1]] }],
+      ['undo', {}],
+      ['redo', {}],
+    ] as const)
+      expect((await tab.edit(tool, args)).answer.error, tool).toBe('PreviewActive');
+    expect(floating()).toEqual(before);
+    tab.editor.commit();
+    await tab.flushed();
+    expect((await saved()).maps[0].cells[0].rows).toEqual([
+      [8, 2, 0],
+      [0, 6, 8],
+    ]);
+  });
+
   it('is refused while the page waits for the image that another tab has, and works once it is open', async () => {
     const [one, two] = [await town(), await openTab()];
     await one.open(HERO);

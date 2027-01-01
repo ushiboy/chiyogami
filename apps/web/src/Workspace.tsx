@@ -96,7 +96,7 @@ export function Workspace({ onRevision, editor, item, chosenConsole, onChooseCon
   );
   const surface = useViewport<'draw' | 'select' | 'move'>(size, {
     onPointer: pointer,
-    onInterrupt: () => cancel(),
+    onInterrupt: () => selection.interrupt(),
     onKeyDown: keyDown,
   });
   const { placement, canvas, active } = surface;
@@ -279,13 +279,14 @@ export function Workspace({ onRevision, editor, item, chosenConsole, onChooseCon
   }
   function change(action: Change, targetLayer?: number) {
     if (selection.absorbs(action)) return;
-    try {
-      selection.settle();
-      apply(action, targetLayer);
-    } catch (error) {
-      if (action === 'add') onError(additionIssue('layer', layers.length, error));
-      else onError(addsFrame(action) ? additionIssue('frame', frames.length, error) : messageOf(error));
-    }
+    selection.prepare(() => {
+      try {
+        apply(action, targetLayer);
+      } catch (error) {
+        if (action === 'add') onError(additionIssue('layer', layers.length, error));
+        else onError(addsFrame(action) ? additionIssue('frame', frames.length, error) : messageOf(error));
+      }
+    });
   }
   function colorChanged(index: number) {
     show(snapshot(editor, image), index);
