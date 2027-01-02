@@ -2399,6 +2399,211 @@ it('REQ-006 ignores a file read or refused after cancellation or unmount', async
   }
 });
 
+function starFile() {
+  return new File([PROJECT_WITH_UUIDS], 'star.chiyogami.json');
+}
+
+interface Dragged {
+  target: Element;
+  files: File[];
+  types: string[];
+  isFolder: boolean;
+}
+function dragFiles(
+  type: 'dragenter' | 'dragover' | 'dragleave' | 'drop',
+  { target = document.body, files = [], types = ['Files'], isFolder = false }: Partial<Dragged> = {},
+) {
+  const event = new Event(type, { bubbles: true, cancelable: true });
+  const items = files.map(() => ({ webkitGetAsEntry: () => ({ isDirectory: isFolder }) }));
+  const dataTransfer = { types, files, items, dropEffect: 'uninitialized' };
+  Object.defineProperty(event, 'dataTransfer', { value: dataTransfer });
+  fireEvent(target, event);
+  return { isCancelled: event.defaultPrevented, dropEffect: dataTransfer.dropEffect };
+}
+
+async function emptyPage() {
+  canvasApi();
+  render(<Page />);
+  await screen.findByRole('button', { name: 'New…' });
+}
+
+async function projectPage() {
+  await seedDefaultProject();
+  canvasApi();
+  render(<Page />);
+  await screen.findByText('1 image');
+}
+
+describe('dropping a project file', () => {
+  const OVERLAY = 'Drop a project file to open it';
+
+  function expectRefusedDrop() {
+    const file = starFile();
+    const read = vi.spyOn(file, 'arrayBuffer');
+    dragFiles('dragenter', { files: [file] });
+    expect(screen.queryByText(OVERLAY)).toBeNull();
+    expect(dragFiles('dragover', { files: [file] })).toEqual({ isCancelled: true, dropEffect: 'none' });
+    expect(screen.queryByText(OVERLAY)).toBeNull();
+    expect(dragFiles('drop', { files: [file] }).isCancelled).toBe(true);
+    expect(read).not.toHaveBeenCalled();
+  }
+
+  it('REQ-006 and REQ-033 opens the file on the empty management page without confirmation', async () => {
+    await emptyPage();
+    expect(dragFiles('dragover', { files: [starFile()] })).toEqual({ isCancelled: true, dropEffect: 'copy' });
+    expect(dragFiles('drop', { files: [starFile()] }).isCancelled).toBe(true);
+    await screen.findByText('1 image');
+    expect(shownProject()).toBe('Star');
+    expect(screen.queryByRole('button', { name: 'Replace' })).toBeNull();
+  });
+
+  it('REQ-006 and REQ-033 asks before it replaces the open project, which Cancel keeps', async () => {
+    await projectPage();
+    dragFiles('drop', { files: [starFile()] });
+    await screen.findByRole('button', { name: 'Replace' });
+    await confirm('Cancel');
+    expect(shownProject()).toBe('Untitled');
+    expect(document.activeElement).toBe(button('Project'));
+    dragFiles('drop', { files: [starFile()] });
+    await screen.findByRole('button', { name: 'Replace' });
+    await confirm('Replace');
+    expect(shownProject()).toBe('Star');
+  });
+
+  it.each([
+    ['several files', { files: [starFile(), starFile()] }, 'Drop one project file at a time.'],
+    ['a folder', { files: [starFile()], isFolder: true }, 'Drop a project file, not a folder.'],
+  ])('REQ-006 and REQ-027 reads nothing of %s and tells why', async (_what, dragged, reason) => {
+    const reads = dragged.files.map((file) => vi.spyOn(file, 'arrayBuffer'));
+    await projectPage();
+    dragFiles('drop', dragged);
+    expect(screen.getByRole('alert').textContent).toBe(reason);
+    for (const read of reads) expect(read).not.toHaveBeenCalled();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(shownProject()).toBe('Untitled');
+  });
+
+  it('REQ-006 does nothing when the drop has no file', async () => {
+    await projectPage();
+    expect(dragFiles('drop').isCancelled).toBe(true);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('REQ-006 and REQ-027 refuses an oversized file before reading and an invalid one with the reasons of Open…, and focuses the Project button of the empty page', async () => {
+    await emptyPage();
+    const huge = new File([], 'big.json');
+    Object.defineProperty(huge, 'size', { value: 16 * 1024 * 1024 + 1 });
+    const read = vi.spyOn(huge, 'arrayBuffer');
+    const files = [huge, new File([indexedPng(2, [0])], 'sprite.png'), new File(['{'], 'broken.json')];
+    for (const file of files) {
+      fireEvent.change(screen.getByLabelText('Project JSON'), { target: { files: [file] } });
+      const reason = (await screen.findByRole('alert')).textContent;
+      fireEvent.click(dismissal(reason));
+      button('New…').focus();
+      dragFiles('drop', { files: [file] });
+      expect((await screen.findByRole('alert')).textContent).toBe(reason);
+      expect(screen.queryByRole('dialog')).toBeNull();
+      expect(document.activeElement).toBe(button('Project'));
+      fireEvent.click(dismissal(reason));
+    }
+    expect(read).not.toHaveBeenCalled();
+    expect(button('Asset')).toHaveProperty('disabled', true);
+  });
+
+  it('REQ-006 focuses the Project button after the reading of a dropped file is cancelled on the empty page', async () => {
+    await emptyPage();
+    const file = starFile();
+    vi.spyOn(file, 'arrayBuffer').mockReturnValue(new Promise(() => {}));
+    dragFiles('drop', { files: [file] });
+    expect(document.activeElement).toBe(button('Cancel'));
+    fireEvent.click(button('Cancel'));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.activeElement).toBe(button('Project'));
+  });
+
+  it('REQ-006 and REQ-027 changes nothing while a dialog is open, also one that opened during the drag', async () => {
+    await projectPage();
+    dragFiles('dragenter', { files: [starFile()] });
+    expect(screen.getByText(OVERLAY)).toBeDefined();
+    await startProject();
+    const file = starFile();
+    const read = vi.spyOn(file, 'arrayBuffer');
+    expect(dragFiles('drop', { files: [file] }).isCancelled).toBe(true);
+    expect(read).not.toHaveBeenCalled();
+    expectRefusedDrop();
+    expect(screen.getByRole('dialog', { name: 'New project' })).toBeDefined();
+    fillField('Name', 'Pending');
+    fireEvent.click(button('Create'));
+    expectRefusedDrop();
+    expect(within(screen.getByRole('dialog', { name: 'Replace project' })).getByText('Pending')).toBeDefined();
+    await confirm('Replace');
+    expect(shownProject()).toBe('Pending');
+  });
+
+  it('REQ-027 and REQ-033 changes nothing while the page is loading', async () => {
+    canvasApi();
+    render(<Page />);
+    expect(screen.getByRole('status').textContent).toBe('Loading…');
+    expectRefusedDrop();
+    await screen.findByRole('button', { name: 'New…' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('REQ-027 and REQ-033 changes nothing on the page of an image, also with its list open', async () => {
+    await workspace();
+    const { pathname } = location;
+    expectRefusedDrop();
+    openDrawer();
+    expectRefusedDrop();
+    expect([location.pathname, document.title]).toEqual([pathname, 'Image 1 – Untitled – chiyogami']);
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('REQ-027 and REQ-033 changes nothing at the address of an image not found yet', async () => {
+    await seedDefaultProject();
+    canvasApi();
+    vi.spyOn(Autosave.prototype, 'open').mockReturnValue(new Promise<never>(() => {}));
+    history.replaceState(null, '', '/images/00000000-0000-4000-8000-000000000000');
+    render(<Page />);
+    await screen.findByRole('button', { name: 'Project' });
+    expectRefusedDrop();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.title).toBe('Untitled – chiyogami');
+  });
+
+  it('REQ-033 keeps telling where to drop while the file moves between the header and the content, until it leaves', async () => {
+    await projectPage();
+    const header = screen.getByRole('banner');
+    const content = screen.getByText('1 image');
+    dragFiles('dragenter', { target: header });
+    expect(screen.getByText(OVERLAY)).toBeDefined();
+    for (const [from, to] of [
+      [header, content],
+      [content, header],
+    ]) {
+      dragFiles('dragenter', { target: to });
+      dragFiles('dragleave', { target: from });
+      expect(screen.getByText(OVERLAY)).toBeDefined();
+    }
+    dragFiles('dragleave', { target: header });
+    expect(screen.queryByText(OVERLAY)).toBeNull();
+    dragFiles('dragenter', { target: content });
+    dragFiles('drop', { target: content });
+    expect(screen.queryByText(OVERLAY)).toBeNull();
+  });
+
+  it('REQ-033 leaves dragged text and links to the browser', async () => {
+    await projectPage();
+    for (const type of ['dragenter', 'dragover', 'drop'] as const)
+      expect(dragFiles(type, { types: ['text/plain', 'text/uri-list'] })).toEqual({
+        isCancelled: false,
+        dropEffect: 'uninitialized',
+      });
+    expect(screen.queryByText(OVERLAY)).toBeNull();
+  });
+});
+
 it('REQ-001 keeps invalid new projects in the form and focuses safe actions for keyboard replacement', async () => {
   await workspace();
   manage();

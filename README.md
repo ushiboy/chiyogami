@@ -4,7 +4,7 @@ A 2D graphics editor for retro-style game assets (sprites, tilesets, animations,
 
 The browser app has a page to manage the project, its images, their tiles and its maps, and a page to edit one image or one map. A project holds several images, each with a palette of its own. You can draw, edit layers and selections, add and play animation frames, undo and redo, check a frame against the colors of an old console, import and export PNGs, export sprite sheets and maps as ZIPs, and save projects as JSON. The latest project is autosaved in the browser, and tabs can edit different images and maps of it at once. The [UI design](docs/ui-design.md) (Japanese) describes the pages, shortcuts and file actions.
 
-The MCP server (stdio) creates, opens, edits, previews and saves projects, and exports sprite sheets and maps. The page lets agents read, preview and check the open project through WebMCP or the server, and edit it together with you through the server. The command-line tool validates projects, checks an image against the colors of an old console, applies patches, and exports PNGs, sprite sheets and maps.
+The MCP server (stdio, or resident over HTTP) creates, opens, edits, previews and saves projects, and exports sprite sheets and maps. The page lets agents read, preview and check the open project through WebMCP or the server, and edit it together with you through the server. The command-line tool validates projects, checks an image against the colors of an old console, applies patches, and exports PNGs, sprite sheets and maps.
 
 ## Try it
 
@@ -34,6 +34,23 @@ codex mcp add chiyogami -- /path/to/chiyogami-mcp --dir /path/to/projects --allo
 
 - `--dir` is the one directory where the server opens and saves `.chiyogami.json` files and exports sprite sheets (`export_sheet`) and maps (`export_map`). Without it, projects stay in memory
 - `--allow-origin` lets pages of one more origin connect to the server, here the demo site. It takes an origin, so leave out the path `/chiyogami/`. Without it, only pages at `http://localhost:<port>` and `http://127.0.0.1:<port>` connect, over HTTP and not HTTPS
+
+Started this way, the server and its connection to the page end with the client. To keep both across sessions and agents, run one resident server yourself and let every client connect to it. Make its secret token once, in a file only you can read:
+
+```bash
+(umask 077; openssl rand -hex 32 > ~/.chiyogami-mcp-token)
+```
+
+Then start the server with that token:
+
+```bash
+export CHIYOGAMI_MCP_TOKEN=$(cat ~/.chiyogami-mcp-token)
+chiyogami-mcp --http 8787 --dir /path/to/projects --allow-origin https://ushiboy.github.io
+```
+
+Run the same `export` in the shell that starts your MCP client. If you registered the server with `claude mcp add` as above, run `claude mcp remove chiyogami` first, because that registration takes precedence over the one in `.mcp.json`.
+
+The server listens only on `127.0.0.1` and refuses clients that do not send the token. [AI integration](docs/ai-integration.md#常駐するhttpのサーバー) shows how to register it with Claude Code and Codex CLI.
 
 To work with the agent on the project open in the page, ask it to call `connect_browser`, choose Connect… in the page's MCP menu, paste the code it returns, and press Connect. The agent can then read and edit what you can edit on that page, you see each edit at once, and undo takes back its edits like your own. It can also save the project on the page to a file in the `--dir` directory, export its sheets and maps, and, from the page with the list of images and maps, open or create another project in its place; it asks before losing changes that were not saved to a file. Only deleting images and maps is refused until you choose Disconnect. See [AI integration](docs/ai-integration.md) for the tools and the details.
 

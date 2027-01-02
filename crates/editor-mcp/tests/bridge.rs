@@ -9,7 +9,7 @@ mod page;
 use call::{call, text};
 use common::{Client, connect, connect_to, within};
 use futures_util::StreamExt;
-use page::{DEV_SERVER_ORIGIN, Page, connection_code, next_call, open_page, open_page_from_dev_server, open_page_of_version, send};
+use page::{DEV_SERVER_ORIGIN, Page, answer_with_text, connection_code, next_call, open_page, open_page_from_dev_server, open_page_of_version, send};
 use rmcp::model::{CallToolRequestParams, CallToolResult};
 use serde_json::{Value, json};
 use tokio::{net::TcpStream, process::Command};
@@ -82,8 +82,7 @@ async fn req_022_the_limits_of_a_console_come_from_the_page_while_one_is_connect
     let mut page = open_page_from_dev_server(&client).await;
     let page_side = async {
         let request = next_call(&mut page).await;
-        let content = json!([{ "type": "text", "text": "from the page" }]);
-        send(&mut page, json!({ "type": "done", "id": request["id"], "value": { "content": content, "isError": false } })).await;
+        answer_with_text(&mut page, &request, "from the page", false).await;
         request
     };
 
@@ -132,11 +131,10 @@ async fn req_014_every_edit_goes_to_the_connected_page_with_its_arguments_as_the
     let client = connect(&[]).await;
     let mut page = open_page_from_dev_server(&client).await;
     let arguments = json!({"layer": "a", "at": [2.0, 1], "note": "\"é\"", "expected_revision": "1-2"});
-    let answer = json!({"content": [{"type": "text", "text": r#"{"revision":"1-3"}"#}], "isError": false});
     for tool in ["flood_fill", "rename_project", "delete_image", "apply_operations", "undo", "redo"] {
         let page_side = async {
             let request = next_call(&mut page).await;
-            send(&mut page, json!({"type": "done", "id": request["id"], "value": answer})).await;
+            answer_with_text(&mut page, &request, r#"{"revision":"1-3"}"#, false).await;
             request
         };
         let (result, request) = within(async { tokio::join!(call(&client, tool, &arguments), page_side) }).await;

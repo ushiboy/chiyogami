@@ -27,6 +27,7 @@ import {
   zoomAt,
 } from './editor/viewport';
 import { IconButton } from './IconButton';
+import { isPageBlocked } from './isPageBlocked';
 
 const PIXEL = { width: 1, height: 1 };
 const GRID_FROM_PX = 8;
@@ -141,12 +142,7 @@ export function useViewport<Kind extends string>(size: Size, page: Page) {
     if (event.type === 'pointerup') finish();
   }
   function typing(target: EventTarget | null) {
-    return (
-      !!document.querySelector('dialog[open], [inert]') ||
-      composing.current ||
-      isInput(target) ||
-      isInput(document.activeElement)
-    );
+    return isPageBlocked() || composing.current || isInput(target) || isInput(document.activeElement);
   }
   const wheel = useEffectEvent((event: WheelEvent) => {
     event.preventDefault();

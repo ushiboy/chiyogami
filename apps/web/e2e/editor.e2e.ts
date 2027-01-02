@@ -3,7 +3,7 @@ import { join } from 'node:path';
 
 import { expect, test, type Page } from '@playwright/test';
 
-import { startMcp } from './mcp';
+import { type McpClient, startMcp, startResidentMcp } from './mcp';
 
 async function pixel(page: Page, column: number, row: number) {
   return page.getByLabel('Canvas').evaluate(
@@ -43,7 +43,7 @@ async function openImage(page: Page) {
   await expect(page.getByLabel('Canvas')).toBeVisible();
 }
 
-async function connect(page: Page, mcp: Awaited<ReturnType<typeof startMcp>>) {
+async function connect(page: Page, mcp: McpClient) {
   await page.getByRole('button', { name: 'MCP' }).click();
   await page.getByRole('menuitem', { name: 'Connect…' }).click();
   await page.getByLabel('Connection code').fill((await mcp.call('connect_browser')).text);
@@ -193,6 +193,51 @@ test('REQ-024 and REQ-007 export the imported PNG pixels at their original dimen
     [...file],
   );
   expect(result).toEqual({ width: 3, height: 1, rgba });
+});
+
+test('REQ-006, REQ-027 and REQ-033 keep the page of an image when a file is dropped there, and open the project file dropped on the management page', async ({
+  page,
+}, testInfo) => {
+  await createProject(page, 'Dropped');
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Project' }).click();
+  await page.getByRole('menuitem', { name: 'Download' }).click();
+  const file = testInfo.outputPath('dropped.chiyogami.json');
+  await (await download).saveAs(file);
+
+  const client = await page.context().newCDPSession(page);
+  const drag = (type: 'dragEnter' | 'dragOver' | 'drop') =>
+    client.send('Input.dispatchDragEvent', {
+      type,
+      x: 640,
+      y: 400,
+      data: { items: [], files: [file], dragOperationsMask: 1 },
+    });
+  const overlay = page.getByText('Drop a project file to open it');
+
+  await page.getByRole('button', { name: 'Add Image…' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Add image' }).click();
+  await expect(page.getByLabel('Canvas')).toBeVisible();
+  const address = page.url();
+  await drag('dragEnter');
+  await drag('dragOver');
+  await expect(overlay).toHaveCount(0);
+  await drag('drop');
+  await expect(page.getByLabel('Canvas')).toBeVisible();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  expect(page.url()).toBe(address);
+
+  await page.getByRole('link', { name: 'Dropped' }).click();
+  await expect(page.getByText('1 image')).toBeVisible();
+  await drag('dragEnter');
+  await drag('dragOver');
+  await expect(overlay).toBeVisible();
+  await drag('drop');
+  await expect(overlay).toHaveCount(0);
+  await page.getByRole('button', { name: 'Replace' }).click();
+  await expect(page.getByText(/no assets yet/i)).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Dropped' })).toBeVisible();
+  expect(page.context().pages()).toEqual([page]);
 });
 
 test('REQ-009 draws at the intended image coordinate after zooming', async ({ page }) => {
@@ -854,6 +899,30 @@ test('REQ-014 shows an edit of an AI client at once, saves it, keeps it after a 
     expect(JSON.parse((await mcp.call('get_project')).text).can_redo).toBe(true);
   } finally {
     mcp.stop();
+  }
+});
+
+test('REQ-012, REQ-014 and REQ-028 lets the next AI client of the resident server edit the page connected with the code of the one before', async ({
+  page,
+}) => {
+  await openImage(page);
+  const server = await startResidentMcp();
+  try {
+    await connect(page, await server.connect());
+
+    const next = await server.connect();
+    const { revision, images } = JSON.parse((await next.call('get_project')).text);
+    const { isError } = await next.call('set_pixels', {
+      layer: images[0].layers[0].id,
+      x: 1,
+      y: 0,
+      rows: ['01'],
+      expected_revision: revision,
+    });
+    expect(isError).toBe(false);
+    expect(await pixel(page, 1, 0)).toEqual([24, 24, 24, 255]);
+  } finally {
+    server.stop();
   }
 });
 

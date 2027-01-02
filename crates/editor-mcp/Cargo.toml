@@ -14,18 +14,28 @@ name = "chiyogami-mcp"
 path = "src/main.rs"
 
 [dependencies]
+axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio"] }
 base64 = "0.23.1"
 editor-core = { path = "../editor-core", features = ["schemars"] }
 editor-files = { path = "../editor-files" }
 futures-util = "0.3.34"
 getrandom = "0.4.4"
-rmcp = { version = "3.16.0", default-features = false, features = ["server", "transport-io"] }
+rmcp = { version = "3.16.0", default-features = false, features = [
+  "server",
+  "transport-io",
+  "transport-streamable-http-server",
+] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
+subtle = { version = "2.6.1", default-features = false }
 tokio = { version = "1.54.2", features = ["rt", "macros", "net", "sync", "time"] }
 tokio-tungstenite = "0.30.0"
 
 [dev-dependencies]
-rmcp = { version = "3.16.0", default-features = false, features = ["client", "transport-child-process"] }
+rmcp = { version = "3.16.0", default-features = false, features = [
+  "client",
+  "transport-child-process",
+  "transport-streamable-http-client-reqwest",
+] }
 tempfile = { version = "3.27.0", default-features = false }
 tokio = { version = "1.54.2", features = ["process", "test-util", "time"] }

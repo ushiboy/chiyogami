@@ -7,7 +7,7 @@
 | core | `crates/editor-core` | cargo test |
 | ファイルの保存 | `crates/editor-files/tests` | cargo test。権限を外すテストがあるため、rootでは実行しない |
 | CLI | `crates/editor-cli/tests` | バイナリを起動し、終了コード・標準出力・ファイルを調べる |
-| MCP | `crates/editor-mcp/tests` | rmcpのクライアントがバイナリをstdioで起動する |
+| MCP | `crates/editor-mcp/tests` | rmcpのクライアントがバイナリをstdioで起動する。常駐するHTTPのサーバーは `http.rs` が起動し、rmcpのクライアントと、手で組んだ要求でつなぐ |
 | Wasmと画面 | `apps/web/src` | Vitest。Wasmは実際のビルドを読み込む。DOMはjsdom、ブリッジの相手は偽のサーバー |
 | E2E | `apps/web/e2e` | PlaywrightのChromiumで、本番ビルドを操作する。AIとの共同編集は実際の `chiyogami-mcp` につなぐ |
 
