@@ -24,7 +24,7 @@ flowchart TD
 | `crates/editor-core` | モデル、編集の規則、検証、履歴、合成、形式変換。DOM、OSのファイル、ネットワークと、MCPの通信・SDKを知らない |
 | `crates/editor-wasm` | coreとブラウザの境界。型とエラーの変換だけを行う |
 | `crates/editor-files` | プロジェクトファイルの読み込みと[壊れにくい保存](file-format.md#mcpとcliの保存)、[シートとマップの保存](file-format.md#cliとmcpの書き出し)。CLIとMCPに同じ処理を書かないために分ける |
-| `crates/editor-mcp` | stdioのMCPサーバー、開いているプロジェクトの保持、`--dir` の検査、ブリッジ |
+| `crates/editor-mcp` | MCPサーバー（stdioと、[常駐するHTTP](ai-integration.md#常駐するhttpのサーバー)）、開いているプロジェクトの保持、`--dir` の検査、ブリッジ |
 | `crates/editor-cli` | 引数の解析、結果のJSONと終了コード |
 | `apps/web` | React、Canvas 2D、入力、自動保存（`src/editor`）、ブリッジ接続（`src/bridge`）、WebMCP登録（`src/webmcp`） |
 
@@ -41,6 +41,7 @@ flowchart TD
 - 書き出しに Web Worker は使わない。最も重いプロジェクトでは、画面がシートで約1.8秒、マップで最大約4.6秒[止まる](testing.md#シートの大きさ2026-12-26)が、頻繁に行う操作ではないため。
 - ルーティングは react-router の `BrowserRouter` だけを使い、データルーターとloaderは使わない。
 - rmcpは必要なfeatureだけを有効にする。chronoは脆弱性の報告（RUSTSEC-2026-0543）があるため入れない。
+- MCPのHTTPは、rmcpのStreamable HTTPの部品をaxumで待ち受ける。axumも必要なfeature（HTTP/1とtokio）だけにする。トークンの照合には、依存のないsubtleを使う。自前の比較では、最適化で比べる時間が内容によって変わらないと言い切れないため。
 - 画面のテストは jsdom を使う。happy-dom は、WebMCPのポリフィルが前提とする `Document.prototype.defaultView` がなく使えない。jsdomのWebSocketは動かないので、ブリッジの通信だけはnode環境で試す。
 
 ### 画面のスタイル

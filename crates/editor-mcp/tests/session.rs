@@ -1,15 +1,18 @@
 #![cfg(test)]
 
+#[path = "common/after_page.rs"]
+mod after_page;
 #[path = "common/calls.rs"]
 mod calls;
 mod common;
 #[path = "common/page.rs"]
 mod page;
 
+use after_page::until_the_server_answers_itself;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use calls::{at_revision, bottom, call, create_with_image, edit, failure, first_image, folder_and_client, new_project, project, refused_for, success, text};
 use common::{Client, connect, within};
-use page::{next_call, open_page_from_dev_server, send};
+use page::{answer_with_text, next_call, open_page_from_dev_server};
 use rmcp::{
     ServiceError,
     model::{CallToolRequestParams, Tool},
@@ -121,10 +124,6 @@ fn works_on_files(tool: &Tool) -> bool {
 
 fn is_change(tool: &Tool) -> bool {
     !WITHOUT_PROJECT.contains(&tool.name.as_ref()) && !is_read_only(tool)
-}
-
-async fn until_the_server_answers_itself(client: &Client) {
-    within(async { while call(client, "get_project", &json!({})).await.is_error == Some(true) {} }).await;
 }
 
 #[tokio::test]
@@ -273,7 +272,7 @@ async fn req_028_the_reading_and_editing_tools_work_on_the_project_of_a_connecte
     for (id, tool) in (1..).zip(forwarded) {
         let page_side = async {
             let request = next_call(&mut page).await;
-            send(&mut page, json!({"type": "done", "id": request["id"], "value": {"content": [{"type": "text", "text": answer}], "isError": false}})).await;
+            answer_with_text(&mut page, &request, &answer, false).await;
             request
         };
         let arguments = example(&tool.name, &before.0);

@@ -12,12 +12,14 @@ import { downloadBlob, downloadProject, Files, type FilesHandle, projectName } f
 import { IconButton } from './IconButton';
 import { ImageDrawer } from './ImageDrawer';
 import { ImagesPage } from './ImagesPage';
+import { isPageBlocked } from './isPageBlocked';
 import { AddImageDialog, AddMapDialog, type TileSizeOption, tileSizesOf } from './ItemDialogs';
 import { pathOf } from './ItemList';
 import { MapWorkspace } from './MapWorkspace';
 import { Menu } from './Menu';
 import { messageOf } from './messageOf';
 import { usePanels } from './Panels';
+import { useFileDrop } from './useFileDrop';
 import { bridgeTools, editorTools, registerEditorTools } from './webmcp/tools';
 import { Workspace } from './Workspace';
 
@@ -168,7 +170,15 @@ export function App() {
   const panels = usePanels();
   const [isListing, setListing] = useState(false);
   const files = useRef<FilesHandle>(null);
+  const projectButton = useRef<HTMLButtonElement>(null);
   const assetButton = useRef<HTMLButtonElement>(null);
+  const isDropOffered = useFileDrop(() => !itemId && files.current !== null && !isPageBlocked(), openDropped);
+  function openDropped({ files: dropped, items }: DataTransfer) {
+    if (dropped.length > 1) setProblem('Drop one project file at a time.');
+    else if ([...items].some((entry) => entry.webkitGetAsEntry()?.isDirectory))
+      setProblem('Drop a project file, not a folder.');
+    else if (dropped.length) files.current?.openDropped(dropped[0], projectButton.current);
+  }
   function openItem(next: Pick<Asset, 'kind' | 'id'>) {
     setAssetDialog(undefined);
     void navigate(pathOf(next));
@@ -224,6 +234,7 @@ export function App() {
                   <Menu
                     label="Project"
                     trigger="Project"
+                    triggerRef={projectButton}
                     groups={[
                       [
                         { label: 'New…', onChoose: (trigger) => files.current?.newProject(trigger) },
@@ -388,6 +399,13 @@ export function App() {
             />
           ))}
       </main>
+      {isDropOffered && (
+        <div className="pointer-events-none fixed inset-0 z-3 grid place-items-center bg-backdrop">
+          <p className="m-0 rounded-md border-2 border-dashed border-accent bg-white px-8 py-6 text-[16px]">
+            Drop a project file to open it
+          </p>
+        </div>
+      )}
     </>
   );
 }

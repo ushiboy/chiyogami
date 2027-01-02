@@ -51,6 +51,7 @@ type Replacement = OfProject & { kind: 'replace'; name: string };
 export interface FilesHandle {
   newProject: (opener: HTMLButtonElement | null) => void;
   openJson: (opener: HTMLButtonElement | null) => void;
+  openDropped: (file: File, opener: HTMLButtonElement | null) => void;
   renameProject: (opener: HTMLButtonElement | null) => void;
   importPng: (opener: HTMLButtonElement | null) => void;
 }
@@ -64,7 +65,6 @@ export interface Props {
 }
 export function Files({ ref, editor, save, fallbackFocus, onError, replace }: Props) {
   const request = useRef(0);
-  const cancel = useRef<HTMLButtonElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   const opener = useRef<HTMLButtonElement | null>(null);
   const candidate = useRef<WasmEditor | null>(null);
@@ -73,38 +73,25 @@ export function Files({ ref, editor, save, fallbackFocus, onError, replace }: Pr
   const [mode, setMode] = useState<'Reading JSON' | 'Reading PNG' | Creation | Imported | Renaming | Replacement>();
   const [issue, setIssue] = useState('');
   const { attempt, isBusy } = useAttempt(onError);
-  const openDialog = useCallback(
-    (nextMode: Creation | Renaming, button: HTMLButtonElement | null) => {
-      onError('');
-      opener.current = button;
-      setIssue('');
-      setMode(nextMode);
-      dialog.current?.showModal();
+  useImperativeHandle(ref, () => ({
+    newProject: (button) => openDialog({ kind: 'new' }, button),
+    openJson: (button) => {
+      begin(button);
+      jsonInput.current?.click();
     },
-    [onError],
-  );
-  useImperativeHandle(
-    ref,
-    () => ({
-      newProject: (button) => openDialog({ kind: 'new' }, button),
-      openJson: (button) => {
-        onError('');
-        opener.current = button;
-        jsonInput.current?.click();
-      },
-      renameProject: (button) => {
-        if (editor) openDialog({ kind: 'rename', projectId: editor.projectId() }, button);
-      },
-      importPng: (button) => {
-        if (!editor) return;
-        onError('');
-        opener.current = button;
-        pngInput.current?.click();
-      },
-    }),
-    [editor, onError, openDialog],
-  );
-  useLayoutEffect(() => cancel.current?.focus(), [mode]);
+    openDropped: (file, button) => {
+      begin(button);
+      void open(file, 'JSON');
+    },
+    renameProject: (button) => {
+      if (editor) openDialog({ kind: 'rename', projectId: editor.projectId() }, button);
+    },
+    importPng: (button) => {
+      if (!editor) return;
+      begin(button);
+      pngInput.current?.click();
+    },
+  }));
   const drop = useCallback(() => {
     request.current++;
     candidate.current?.free();
@@ -114,6 +101,16 @@ export function Files({ ref, editor, save, fallbackFocus, onError, replace }: Pr
   useLayoutEffect(() => {
     if (!isBusy.current && isOutdated()) close();
   });
+  function begin(button: HTMLButtonElement | null) {
+    onError('');
+    opener.current = button;
+  }
+  function openDialog(nextMode: Creation | Renaming, button: HTMLButtonElement | null) {
+    begin(button);
+    setIssue('');
+    setMode(nextMode);
+    dialog.current?.showModal();
+  }
   function isOutdated() {
     return typeof mode === 'object' && 'projectId' in mode && mode.projectId !== save.projectId;
   }
@@ -224,34 +221,16 @@ export function Files({ ref, editor, save, fallbackFocus, onError, replace }: Pr
     close();
   }
   function namingOf(kind: keyof typeof TITLES) {
-    if (kind === 'new') return { title: TITLES.new, action: 'Create', name: DEFAULTS.name, submit: create };
-    if (kind === 'rename' && editor)
-      return { title: TITLES.rename, action: 'Rename', name: editor.name(), submit: rename };
+    if (kind === 'new') return { title: TITLES.new, action: 'Create', name: DEFAULTS.name };
+    if (kind === 'rename' && editor) return { title: TITLES.rename, action: 'Rename', name: editor.name() };
   }
-  const naming = typeof mode === 'object' && namingOf(mode.kind);
+  const kind = typeof mode === 'object' ? mode.kind : undefined;
+  const naming = kind && namingOf(kind);
   const problem = issue && <p role="alert">{issue}</p>;
   return (
     <>
-      {(
-        [
-          ['JSON', jsonInput],
-          ['PNG', pngInput],
-        ] as const
-      ).map(([format, inputRef]) => (
-        <input
-          key={format}
-          hidden
-          type="file"
-          aria-label={`Project ${format}`}
-          accept={FORMATS[format].accept}
-          ref={inputRef}
-          onChange={(event) => {
-            const file = event.currentTarget.files?.[0];
-            event.currentTarget.value = '';
-            if (file) void open(file, format);
-          }}
-        />
-      ))}
+      <FileInput ref={jsonInput} format="JSON" onChoose={open} />
+      <FileInput ref={pngInput} format="PNG" onChoose={open} />
       <dialog
         ref={dialog}
         aria-label={typeof mode === 'object' ? TITLES[mode.kind] : mode}
@@ -262,7 +241,7 @@ export function Files({ ref, editor, save, fallbackFocus, onError, replace }: Pr
       >
         {typeof mode === 'string' && <p>{mode}…</p>}
         {naming && (
-          <form onSubmit={naming.submit}>
+          <form onSubmit={kind === 'new' ? create : rename}>
             <h2>{naming.title}</h2>
             <label>
               Name
@@ -313,12 +292,34 @@ export function Files({ ref, editor, save, fallbackFocus, onError, replace }: Pr
           </Confirmation>
         )}
         {typeof mode === 'string' && (
-          <button ref={cancel} onClick={cancelUnlessBusy}>
+          <button autoFocus onClick={cancelUnlessBusy}>
             Cancel
           </button>
         )}
       </dialog>
     </>
+  );
+}
+
+interface FileInputProps {
+  ref: Ref<HTMLInputElement>;
+  format: Format;
+  onChoose: (file: File, format: Format) => Promise<void>;
+}
+function FileInput({ ref, format, onChoose }: FileInputProps) {
+  return (
+    <input
+      hidden
+      type="file"
+      aria-label={`Project ${format}`}
+      accept={FORMATS[format].accept}
+      ref={ref}
+      onChange={(event) => {
+        const file = event.currentTarget.files?.[0];
+        event.currentTarget.value = '';
+        if (file) void onChoose(file, format);
+      }}
+    />
   );
 }
 

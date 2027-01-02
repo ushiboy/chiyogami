@@ -1,5 +1,7 @@
 #![cfg(test)]
 
+#[path = "common/after_page.rs"]
+mod after_page;
 #[path = "common/calls.rs"]
 mod calls;
 mod common;
@@ -8,11 +10,12 @@ mod page;
 
 use std::{fs, path::Path, pin::pin};
 
+use after_page::until_the_server_answers_itself;
 use calls::{at_revision, bottom, call, connect_in, create_with_image, edit, failure, folder_and_client, project, refused_for, success, text};
 use common::{Client, connect};
 use editor_core::{Editor, Project, Read};
 use editor_files::{Existing, Place, read_project, write_map, write_sheet};
-use page::{Page, next_call, open_page_from_dev_server, send};
+use page::{Page, answer_with_text, connection_code, next_call, open_page_from_dev_server, send};
 use serde_json::{Value, json};
 
 const STAR: &str = "star.chiyogami.json";
@@ -39,8 +42,7 @@ impl Browser {
                 result = &mut calling => return (result.is_error == Some(true), text(&result)),
                 request = next_call(&mut self.page) => {
                     let (is_error, text) = self.answer(&request);
-                    let value = json!({"content": [{"type": "text", "text": text}], "isError": is_error});
-                    send(&mut self.page, json!({"type": "done", "id": request["id"], "value": value})).await;
+                    answer_with_text(&mut self.page, &request, &text, is_error).await;
                 }
             }
         }
@@ -282,7 +284,7 @@ async fn req_028_the_project_of_the_server_waits_unchanged_while_a_page_is_conne
     assert_eq!(kept["revision"], browser.revision());
     browser.page.close(None).await.expect("the page closes");
 
-    common::within(async { while call(&client, "get_project", &json!({})).await.is_error == Some(true) {} }).await;
+    until_the_server_answers_itself(&client).await;
     assert_eq!(project(&client).await, before, "its history, its file and its unsaved change");
     refused_for(&client, "save_project", json!({"path": MOON}), "FileExists", &["overwrite: true"]).await;
     assert_eq!(fs::read(folder.path().join(STAR)).expect("the file"), file);
@@ -312,13 +314,30 @@ async fn req_028_a_page_that_goes_away_leaves_no_file_and_an_unknown_replacement
 }
 
 #[tokio::test]
+async fn req_028_connect_browser_answers_while_a_save_or_an_open_waits_for_a_page_that_hangs() {
+    let (_folder, client) = folder_and_client().await;
+    let code = connection_code(&client).await;
+    for (tool, arguments) in [("save_project", at_revision(json!({"path": STAR}), &json!("1-2"))), ("create_project", json!({"name": "New"}))] {
+        let mut page = open_page_from_dev_server(&client).await;
+        let page_side = async {
+            next_call(&mut page).await;
+            assert_eq!(connection_code(&client).await, code, "{tool} is still waiting");
+            page.close(None).await.expect("the page closes");
+        };
+        let (failed, ()) = tokio::join!(failure(&client, tool, &arguments), page_side);
+        assert_eq!(failed["error"], "PageFailed", "{tool} waited until the page closed");
+    }
+    let refused = failure(&client, "connect_browser", &json!({"port": 1})).await;
+    assert_eq!(refused["error"], "InvalidInput", "its arguments are still checked");
+}
+
+#[tokio::test]
 async fn req_028_a_text_as_long_as_the_largest_project_arrives_even_when_every_byte_of_it_is_escaped() {
     let (_folder, client) = folder_and_client().await;
     let mut page = open_page_from_dev_server(&client).await;
-    let value = json!({"content": [{"type": "text", "text": "\"".repeat(Project::MAX_JSON_BYTES)}], "isError": false});
     let page_side = async {
         let request = next_call(&mut page).await;
-        send(&mut page, json!({"type": "done", "id": request["id"], "value": value})).await;
+        answer_with_text(&mut page, &request, &"\"".repeat(Project::MAX_JSON_BYTES), false).await;
     };
     let arguments = at_revision(json!({"path": STAR}), &json!("1-2"));
     let (read, ()) = tokio::join!(failure(&client, "save_project", &arguments), page_side);

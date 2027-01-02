@@ -1,6 +1,6 @@
 use futures_util::{SinkExt, StreamExt};
 use rmcp::model::CallToolRequestParams;
-use serde_json::Value;
+use serde_json::{Value, json};
 use tokio::net::TcpStream;
 use tokio_tungstenite::{
     MaybeTlsStream, WebSocketStream, connect_async_with_config,
@@ -38,6 +38,11 @@ pub async fn open_page_from_dev_server(client: &Client) -> Page {
 
 pub async fn send(page: &mut Page, message: Value) {
     page.send(Message::text(message.to_string())).await.expect("the page sends");
+}
+
+pub async fn answer_with_text(page: &mut Page, request: &Value, text: &str, is_error: bool) {
+    let value = json!({"content": [{"type": "text", "text": text}], "isError": is_error});
+    send(page, json!({"type": "done", "id": request["id"], "value": value})).await;
 }
 
 pub async fn next_call(page: &mut Page) -> Value {

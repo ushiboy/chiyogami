@@ -1,5 +1,6 @@
 mod bridge;
 mod folder;
+mod http;
 mod session;
 mod tools;
 
@@ -44,7 +45,7 @@ const REPLACE_PROJECT: &str = "replace_project";
 const PROJECT: &str = "project";
 const TRY_AGAIN: &str = "try again, and if it fails again, ask the user to look at the page and connect it again with the code of connect_browser";
 const LOOK_BEFORE_RETRY: &str = "it is unknown whether the change was made in the page, so look with get_project before you retry. If its answer is not the project of the page, the page has gone; ask the user to connect it again with the code of connect_browser first";
-const USAGE: &str = "usage: chiyogami-mcp --version | [--dir DIRECTORY] [--allow-origin ORIGIN]...";
+const USAGE: &str = "usage: chiyogami-mcp --version | [--http PORT] [--dir DIRECTORY] [--allow-origin ORIGIN]...";
 
 struct EditorServer {
     tools: Vec<(Kind, Tool)>,
@@ -67,6 +68,9 @@ impl EditorServer {
     }
 
     async fn run(&self, kind: Kind, tool: &Tool, arguments: JsonObject) -> Result<CallToolResult, ErrorData> {
+        if kind == Kind::Page && Request::parse(kind, &tool.name, arguments.clone()).is_ok() {
+            return self.connect_browser().await;
+        }
         let mut session = self.session.lock().await;
         let page = self.bridge.get().filter(|bridge| kind != Kind::Page && bridge.has_page());
         if let Some(bridge) = page
@@ -120,8 +124,12 @@ async fn main() -> Result<(), Box<dyn Error>> {
         writeln!(io::stdout(), "chiyogami-mcp {}", env!("CARGO_PKG_VERSION"))?;
         return Ok(());
     }
-    let Options { allowed_origins, folder } = Options::parse(arguments.into_iter())?;
-    EditorServer::new(allowed_origins, folder)?.serve(stdio()).await?.waiting().await?;
+    let Options { http_port, allowed_origins, folder } = Options::parse(arguments.into_iter())?;
+    let server = EditorServer::new(allowed_origins, folder)?;
+    if let Some(port) = http_port {
+        return http::serve(server, port).await;
+    }
+    server.serve(stdio()).await?.waiting().await?;
     Ok(())
 }
 
@@ -245,6 +253,7 @@ struct OpenedInPage {
 
 #[derive(Default)]
 struct Options {
+    http_port: Option<u16>,
     allowed_origins: Vec<String>,
     folder: Option<Folder>,
 }
@@ -255,6 +264,10 @@ impl Options {
         while let Some(flag) = arguments.next() {
             let value = arguments.next().ok_or(USAGE)?;
             match flag.to_str() {
+                Some("--http") if options.http_port.is_none() => {
+                    let port = value.to_str().ok_or(USAGE)?;
+                    options.http_port = Some(port.parse().map_err(|error| format!("--http {port}: {error}"))?);
+                }
                 Some("--allow-origin") => options.allowed_origins.push(value.into_string().map_err(|_| USAGE)?),
                 Some("--dir") if options.folder.is_none() => {
                     options.folder = Some(Folder::new(Path::new(&value)).map_err(|error| format!("--dir {}: {error}", value.display()))?);
