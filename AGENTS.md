@@ -102,7 +102,7 @@ Rust follows [.agents/rules/rust.md](.agents/rules/rust.md), TypeScript follows 
 
 ## Commits
 
-Commit only when the user asks. CI (`.github/workflows/check.yml`) runs the same checks as `pnpm fmt:check`, `pnpm lint`, and `pnpm test`, then builds the web app, installs Chromium and runs `pnpm test:e2e` against that build. For local E2E tests, install Chromium once with `pnpm --filter web exec playwright install --only-shell chromium`, then run `pnpm build --base /some/path/` and `pnpm test:e2e`.
+Commit only when the user asks. CI (`.github/workflows/check.yml`) runs the same checks as `pnpm fmt:check`, `pnpm lint`, and `pnpm test`, then builds the web app, installs Chromium and runs `pnpm test:e2e` against that build. On a pull request it skips the checks the changed files don't need ([table](docs/testing.md#ci)); a file that the table doesn't name runs them all, so when a test starts reading a file outside its own area, update the workflow and the table. For local E2E tests, install Chromium once with `pnpm --filter web exec playwright install --only-shell chromium`, then run `pnpm build --base /some/path/` and `pnpm test:e2e`.
 
 ## Where agent files live
 
