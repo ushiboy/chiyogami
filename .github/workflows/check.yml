@@ -9,7 +9,43 @@ on:
 permissions: {}
 
 jobs:
-  check:
+  changes:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      rust: ${{ steps.select.outputs.rust }}
+      web: ${{ steps.select.outputs.web }}
+      e2e: ${{ steps.select.outputs.e2e }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+
+      - name: Select the checks the changed files need
+        id: select
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            files=$(git diff --name-only --no-renames HEAD^1 HEAD)
+            rust=false web=false e2e=false
+          else
+            files=
+            rust=true web=true e2e=true
+          fi
+          while IFS= read -r file; do
+            case "$file" in
+              docs/file-format.md) rust=true ;;
+              docs/* | .agents/* | *.md) ;;
+              crates/editor-cli/*) rust=true ;;
+              crates/editor-files/* | crates/editor-mcp/*) rust=true e2e=true ;;
+              apps/web/*) web=true e2e=true ;;
+              *) rust=true web=true e2e=true ;;
+            esac
+          done <<< "$files"
+          printf '%s\n' "rust=$rust" "web=$web" "e2e=$e2e" | tee -a "$GITHUB_OUTPUT"
+
+  format:
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -23,13 +59,44 @@ jobs:
       - name: Check formatting
         run: pnpm fmt:check
 
-      - name: Lint
-        run: pnpm lint
+  rust:
+    needs: changes
+    if: needs.changes.outputs.rust == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: $/.github/actions/setup
+
+      - name: Lint Rust
+        run: pnpm lint:rust
 
       - name: Test Rust
         run: pnpm test:rust
 
+  web:
+    needs: changes
+    if: needs.changes.outputs.e2e == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: $/.github/actions/setup
+
+      - name: Lint the web app
+        if: needs.changes.outputs.web == 'true'
+        run: pnpm lint:web
+
       - name: Test the web app
+        if: needs.changes.outputs.web == 'true'
         run: pnpm test:web
 
       - name: Build the web app
@@ -40,3 +107,12 @@ jobs:
 
       - name: Test the static build
         run: pnpm test:e2e
+
+  check:
+    needs: [changes, format, rust, web]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fail unless every job succeeded or was skipped
+        if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+        run: exit 1

@@ -15,7 +15,22 @@
 
 ## CI
 
-[`.github/workflows/check.yml`](../.github/workflows/check.yml) が、mainへのpushとPRで整形の確認、lint、Rustとwebのテスト、webのビルド、E2Eを行う。使用するActionsは `gh actions-lock` でSHAを固定し、`verify-lockfile.yml` で検証する。共通の準備は `.github/actions/setup` にまとめ、`$/.github/actions/setup` の形で呼ぶ。`./` で始まる形では、中で使うActionsのSHAを固定できない。依存の更新はdependabotが、公開から7日おいて提案する。GitHub Pagesへの配信は、リリースを公開したときに `pages.yml` が行い、テストは走らせない。
+[`.github/workflows/check.yml`](../.github/workflows/check.yml) が、mainへのpushと手動の実行で、整形の確認、lint、Rustとwebのテスト、webのビルド、E2Eをすべて行う。PRでは整形の確認を必ず行い、ほかは変更したファイルに応じて次のものだけを行う。複数の行に当たれば、その和を行う。
+
+| 変更したファイル | Rustのlintとテスト | webのlintとテスト | webのビルドとE2E |
+|---|---|---|---|
+| `docs/`、`.agents/`、Markdown（`docs/file-format.md` を除く） | | | |
+| `docs/file-format.md` | ✓ | | |
+| `crates/editor-cli/` | ✓ | | |
+| `crates/editor-files/`、`crates/editor-mcp/` | ✓ | | ✓ |
+| `apps/web/` | | ✓ | ✓ |
+| そのほかすべて | ✓ | ✓ | ✓ |
+
+`docs/file-format.md` は、JSONの例をcore、CLI、MCPのテストが読み込む。`crates/editor-files` は、E2Eが使うMCPサーバーに含まれる。
+
+mainのルールセットが必須とするのは `check` ジョブで、ほかのジョブの結果をまとめる。飛ばしたジョブは成功として扱う。必須のチェックが終わらなくなるため、`paths-ignore` でワークフローごと止めることはしない。
+
+使用するActionsは `gh actions-lock` でSHAを固定し、`verify-lockfile.yml` で検証する。共通の準備は `.github/actions/setup` にまとめ、`$/.github/actions/setup` の形で呼ぶ。`./` で始まる形では、中で使うActionsのSHAを固定できない。依存の更新はdependabotが、公開から7日おいて提案する。GitHub Pagesへの配信は、リリースを公開したときに `pages.yml` が行い、テストは走らせない。
 
 リリースは `v*` タグのpushで `release.yml` が行う。タグと全パッケージの版が違えば止める。整形の確認、lint、Rustとwebのテストを通した後、x86_64とaarch64のLinux向けに静的リンクのCLIとMCPサーバーを作り、それぞれの環境で `--version` の表示を確かめる。E2Eは行わない。できるのは下書きで、人が中身を見て公開すると、ページも配信される。
 
